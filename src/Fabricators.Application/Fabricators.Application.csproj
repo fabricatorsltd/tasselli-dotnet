@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsPackable>true</IsPackable>
+        <PackageId>Fabricators.Application</PackageId>
+        <Description>Application-layer contracts: CQRS markers and handlers, repository abstractions, cache and timezone context.</Description>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Fabricators.Kernel\Fabricators.Kernel.csproj" />
+    </ItemGroup>
+</Project>

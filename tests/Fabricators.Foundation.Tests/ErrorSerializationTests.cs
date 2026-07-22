@@ -1,0 +1,65 @@
+using System.Text.Json;
+using Fabricators.Kernel.Common;
+using Xunit;
+
+namespace Fabricators.Foundation.Tests;
+
+// A product-defined error subtype registered at runtime through
+// ErrorPolymorphism.Register (NOT declared with a JsonDerivedType attribute on
+// Error). This is the case the foundation's extensibility must support.
+public sealed record RateLimitedError() : Error("Test.RateLimited", "Too many requests.", ErrorType.Forbidden)
+{
+    public int RetryAfterSeconds { get; init; } = 30;
+}
+
+public sealed class ErrorSerializationTests
+{
+    private readonly JsonSerializerOptions _options;
+
+    public ErrorSerializationTests()
+    {
+        ErrorPolymorphism.Register(typeof(RateLimitedError));
+        _options = new JsonSerializerOptions().AddErrorPolymorphism();
+    }
+
+    [Fact]
+    public void Kernel_subtype_serializes_its_derived_members()
+    {
+        Error error = new ValidationError([Error.Failure("field.required", "Required.")]);
+
+        string json = JsonSerializer.Serialize(error, _options);
+
+        Assert.Contains("Errors", json, StringComparison.Ordinal);
+        Assert.Contains("field.required", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Product_subtype_serializes_its_derived_members_via_modifier()
+    {
+        Error error = new RateLimitedError { RetryAfterSeconds = 42 };
+
+        string json = JsonSerializer.Serialize(error, _options);
+
+        Assert.Contains("RetryAfterSeconds", json, StringComparison.Ordinal);
+        Assert.Contains("42", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Attribute_and_modifier_subtypes_coexist_on_the_same_base()
+    {
+        Error validation = new ValidationError([Error.Failure("a", "b")]);
+        Error rateLimited = new RateLimitedError();
+
+        string validationJson = JsonSerializer.Serialize(validation, _options);
+        string rateLimitedJson = JsonSerializer.Serialize(rateLimited, _options);
+
+        Assert.Contains("Errors", validationJson, StringComparison.Ordinal);
+        Assert.Contains("RetryAfterSeconds", rateLimitedJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Register_rejects_a_non_error_type()
+    {
+        Assert.Throws<ArgumentException>(() => ErrorPolymorphism.Register(typeof(string)));
+    }
+}

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Fabricators.Application/Fabricators.Application.csproj" />
+    <Project Path="src/Fabricators.Infrastructure/Fabricators.Infrastructure.csproj" />
+    <Project Path="src/Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj" />
+    <Project Path="src/Fabricators.Kernel/Fabricators.Kernel.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Fabricators.Foundation.Tests/Fabricators.Foundation.Tests.csproj" />
+  </Folder>
+</Solution>
