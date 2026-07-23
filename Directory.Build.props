@@ -13,9 +13,9 @@
         <!-- Foundation version. Single source of truth for all four packages while
              MAJOR is 0 (ADR-003). Bump here, tag the repo to match, then publish. -->
         <Version>0.1.0</Version>
-        <Authors>Fabricators</Authors>
-        <Company>FABRICATORS LTD</Company>
-        <Copyright>Fabricators 2026</Copyright>
+        <Authors>fabricators</Authors>
+        <Company>FABRICATORS S.R.L.</Company>
+        <Copyright>fabricators 2026</Copyright>
 
         <!-- Packaging. Projects opt in with IsPackable=true; everything else
              (tests) stays non-packable by this default. -->

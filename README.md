@@ -1,6 +1,6 @@
-# Fabricators .NET Foundation
+# fabricators .NET foundation
 
-Shared, domain-agnostic .NET kernel for Fabricators products, published as versioned NuGet
+Shared, domain-agnostic .NET kernel for fabricators products, published as versioned NuGet
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
