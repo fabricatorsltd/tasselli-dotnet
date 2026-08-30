@@ -2,7 +2,7 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>Fabricators.Infrastructure</PackageId>
-        <Description>Infrastructure implementations: EF Core repository base, FusionCache cache service, domain-events dispatcher contract.</Description>
+        <Description>Infrastructure implementations: EF persistence and batch upserts, FusionCache, domain-event dispatch, and storage-backed API keys.</Description>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="..\Fabricators.Kernel\Fabricators.Kernel.csproj" />
@@ -10,6 +10,8 @@
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.EntityFrameworkCore" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="ZiggyCreatures.FusionCache" />
     </ItemGroup>

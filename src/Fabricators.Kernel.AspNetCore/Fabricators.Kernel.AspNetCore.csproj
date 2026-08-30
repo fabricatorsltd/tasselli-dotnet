@@ -2,7 +2,7 @@
     <PropertyGroup>
         <IsPackable>true</IsPackable>
         <PackageId>Fabricators.Kernel.AspNetCore</PackageId>
-        <Description>ASP.NET Core host bindings for the kernel: Result-to-HTTP mapping, the error status hook, and the IModule contract.</Description>
+        <Description>ASP.NET Core host bindings: Result-to-HTTP mapping, API-key authentication and scope authorization, and the IModule contract.</Description>
     </PropertyGroup>
     <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />

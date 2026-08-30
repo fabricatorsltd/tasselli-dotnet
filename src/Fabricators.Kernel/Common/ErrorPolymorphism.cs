@@ -49,6 +49,15 @@ public static class ErrorPolymorphism
         }
     }
 
+    /// <summary>Clear runtime registrations. Intended for test isolation.</summary>
+    public static void Reset()
+    {
+        lock (Gate)
+        {
+            Registered.Clear();
+        }
+    }
+
     /// <summary>
     /// <see cref="IJsonTypeInfoResolver"/> modifier that appends the registered
     /// subtypes to <see cref="Error"/>'s polymorphism options. Installed via

@@ -12,7 +12,7 @@ public sealed record RateLimitedError() : Error("Test.RateLimited", "Too many re
     public int RetryAfterSeconds { get; init; } = 30;
 }
 
-public sealed class ErrorSerializationTests
+public sealed class ErrorSerializationTests : IDisposable
 {
     private readonly JsonSerializerOptions _options;
 
@@ -21,6 +21,8 @@ public sealed class ErrorSerializationTests
         ErrorPolymorphism.Register(typeof(RateLimitedError));
         _options = new JsonSerializerOptions().AddErrorPolymorphism();
     }
+
+    public void Dispose() => ErrorPolymorphism.Reset();
 
     [Fact]
     public void Kernel_subtype_serializes_its_derived_members()
@@ -61,5 +63,15 @@ public sealed class ErrorSerializationTests
     public void Register_rejects_a_non_error_type()
     {
         Assert.Throws<ArgumentException>(() => ErrorPolymorphism.Register(typeof(string)));
+    }
+
+    [Fact]
+    public void Reset_removes_runtime_registrations()
+    {
+        ErrorPolymorphism.Reset();
+        JsonSerializerOptions options = new JsonSerializerOptions().AddErrorPolymorphism();
+
+        Assert.Throws<NotSupportedException>(() =>
+            JsonSerializer.Serialize<Error>(new RateLimitedError(), options));
     }
 }

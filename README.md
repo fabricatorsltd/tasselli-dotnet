@@ -8,10 +8,10 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 | Package | Contains | Depends on |
 |---------|----------|------------|
-| `Fabricators.Kernel` | `Result`/`Error`, `ErrorType`, error polymorphism registry, domain events, `AggregateRoot`, `Email` | nothing (no ASP.NET, DI, or EF) |
-| `Fabricators.Kernel.AspNetCore` | `Result`-to-HTTP mapping, `ErrorHttpStatus` hook, `IModule` | `Fabricators.Kernel`, ASP.NET Core |
-| `Fabricators.Application` | CQRS markers/handlers, `IRepository<T>`, `ICacheService`, `ITimeZoneContext` | `Fabricators.Kernel` |
-| `Fabricators.Infrastructure` | `EfRepositoryBase`, `FusionCacheService`, `IDomainEventsDispatcher` | `Fabricators.Application`, EF Core, FusionCache |
+| `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
+| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, API-key authentication, scope authorization, rate-limit partitioning | `Fabricators.Kernel`, ASP.NET Core |
+| `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts | `Fabricators.Kernel` |
+| `Fabricators.Infrastructure` | EF repositories/upserts, domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
 
 All four version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
@@ -47,6 +47,48 @@ token: reference it through an env var in `nuget.config`.
   </packageSourceCredentials>
 </configuration>
 ```
+
+## Machine consumers
+
+Version 0.3.0 adds storage-backed API keys for service-to-service calls. Plaintext
+keys are generated from 256 bits of random data, returned once by `IApiKeyManager`,
+and stored only as SHA-256 hashes. A consumer may have two active keys during a
+rotation overlap. Authentication produces stable consumer, key and scope claims.
+
+The consuming service owns the tables and migration. Apply both configurations
+from its `DbContext`:
+
+```csharp
+modelBuilder.ApplyConfiguration(new ApiConsumerConfiguration("security"));
+modelBuilder.ApplyConfiguration(new ApiKeyRecordConfiguration("security"));
+```
+
+Register the provider against that context's sets, then use the scheme as a named
+scheme on machine endpoints:
+
+```csharp
+builder.Services.AddFabricatorsApiKeys<MirrorDbContext>(
+    static db => db.ApiConsumers,
+    static db => db.ApiKeys);
+builder.Services.AddAuthentication()
+    .AddApiKey(ApiKeyDefaults.AuthenticationScheme, static _ => { });
+builder.Services.AddApiScopeAuthorization();
+
+app.MapGet("/v1/football/fixtures", GetFixtures)
+    .RequireApiScope("sport:football:read");
+```
+
+`AddFabricatorsApiKeys` registers a hosted lifecycle that hydrates the snapshot
+before host startup completes, refreshes it on `RefreshInterval`, and persists
+coalesced `LastUsedUtc` observations off the request path. A failed initial
+hydration stops startup. Later store failures may use the last good snapshot only
+until `MaximumStaleAge`; after that all key resolution fails closed. In a
+replicated API, explicit issue/revoke invalidation is local to the process and the
+other replicas converge on their next refresh.
+
+The EF configurations intentionally do not ship a migration: each service applies
+them to its own context, schema and migration history. Key issuance and revocation
+are administrative operations; do not expose them from an unauthenticated API.
 
 ## Build
 

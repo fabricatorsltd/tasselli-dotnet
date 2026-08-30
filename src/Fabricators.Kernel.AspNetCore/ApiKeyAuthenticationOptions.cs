@@ -16,6 +16,9 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
     /// <summary>The request header the presented key is read from. Defaults to <see cref="ApiKeyDefaults.HeaderName"/>.</summary>
     public string HeaderName { get; set; } = ApiKeyDefaults.HeaderName;
 
+    /// <summary>Maximum accepted header length, bounding request-path hashing work.</summary>
+    public int MaximumKeyLength { get; set; } = 512;
+
     /// <summary>
     /// The accepted keys. A presented key authenticates when it equals one of
     /// these (constant-time compare, see <see cref="ApiKeyMatcher"/>). Ignored
@@ -31,4 +34,11 @@ public sealed class ApiKeyAuthenticationOptions : AuthenticationSchemeOptions
     /// responsible for making it constant-time when the key is a secret.
     /// </summary>
     public Func<string, ClaimsPrincipal?>? Validator { get; set; }
+
+    public override void Validate()
+    {
+        base.Validate();
+        ArgumentException.ThrowIfNullOrWhiteSpace(HeaderName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaximumKeyLength, 1);
+    }
 }
