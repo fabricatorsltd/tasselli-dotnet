@@ -50,7 +50,7 @@ token: reference it through an env var in `nuget.config`.
 
 ## Machine consumers
 
-Version 0.3.0 adds storage-backed API keys for service-to-service calls. Plaintext
+Version 0.3.1 adds storage-backed API keys for service-to-service calls. Plaintext
 keys are generated from 256 bits of random data, returned once by `IApiKeyManager`,
 and stored only as SHA-256 hashes. A consumer may have two active keys during a
 rotation overlap. Authentication produces stable consumer, key and scope claims.
