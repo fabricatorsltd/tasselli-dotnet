@@ -14,5 +14,6 @@
         <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="ZiggyCreatures.FusionCache" />
+        <PackageReference Include="Isopoh.Cryptography.Argon2" />
     </ItemGroup>
 </Project>

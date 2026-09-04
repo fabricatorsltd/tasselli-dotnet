@@ -9,8 +9,14 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="9.0.6" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.6" />
     <PackageVersion Include="ZiggyCreatures.FusionCache" Version="2.3.0" />
+    <PackageVersion Include="Isopoh.Cryptography.Argon2" Version="2.0.0" />
     <!-- Testing -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="9.0.6" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.6" />
+    <!-- The Sqlite provider pulls SQLitePCLRaw 2.1.10, which carries GHSA-2m69-gcr7-jv3q
+         (NU1903). 2.1.12 is the first release that clears it; 2.1.11 does not. Top-level
+         pin, test-only: no shipped package references the provider. -->
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />

@@ -90,6 +90,45 @@ The EF configurations intentionally do not ship a migration: each service applie
 them to its own context, schema and migration history. Key issuance and revocation
 are administrative operations; do not expose them from an unauthenticated API.
 
+## Human sessions
+
+Beside the machine-consumer path, the foundation ships the storage side of a
+human login: Argon2id password hashing, opaque rotating refresh-token families,
+and the session counter that makes revocation bite inside an access token's TTL.
+
+The consuming service owns the tables and the migration, as it does for API keys:
+
+```csharp
+modelBuilder.ApplyConfiguration(new RefreshSessionRecordConfiguration("security"));
+modelBuilder.ApplyConfiguration(new UserSessionCounterConfiguration("security"));
+```
+
+```csharp
+builder.Services.AddFabricatorsUserSessions<MirrorDbContext>(
+    static db => db.RefreshSessions,
+    static db => db.UserSessionCounters);
+```
+
+The counter and the session rows must live in one database, because a revocation
+that kills a family without moving the counter leaves the access token issued
+from it valid until it expires, and `IUserSessionStore` makes that one
+transaction. The store is the counter's sole owner: nothing else may write it.
+
+Consumed rows are retained until they expire, because a row that is present and
+used is the replay signal. Pruning is the service's own maintenance job and must
+not run inside that window.
+
+`IAccessTokenIssuer` is deliberately not implemented here. Signing a JWT needs a
+token-handler dependency this package does not take, so the product supplies the
+issuer and stamps `FabricatorsClaimTypes.SessionVersion` from
+`GetSessionVersionAsync`. Comparing that claim on the request path is not shipped
+either: it needs a kernel resolver and snapshot machinery like `IApiKeyResolver`'s.
+
+Timestamps are mapped as `DateTimeOffset`, which SQL Server and PostgreSQL
+compare natively. A provider that cannot translate a `DateTimeOffset` comparison
+needs a value converter to a sortable primitive layered on top of the shipped
+configuration; SQLite is the known case.
+
 ## Build
 
 ```

@@ -1,0 +1,113 @@
+using System.Security.Cryptography;
+using System.Text;
+using Fabricators.Application.Security;
+using Isopoh.Cryptography.Argon2;
+using Isopoh.Cryptography.SecureArray;
+
+namespace Fabricators.Infrastructure.Security;
+
+/// <summary>
+/// Argon2id password hasher, OWASP's first choice, at the parameters the the consumer
+/// backend already runs: m=19456 (19 MiB), t=2, p=1, a 16-byte salt drawn per
+/// call and a 32-byte digest.
+///
+/// Stored format is the PHC string the Argon2 reference defines, which the
+/// library encodes and decodes for us:
+///
+///   $argon2id$v=19$m=19456,t=2,p=1$&lt;base64 salt&gt;$&lt;base64 hash&gt;
+///
+/// The parameters are part of the stored value on purpose. the consumer's own format is
+/// <c>base64(salt):base64(hash)</c>, which records nothing about how the digest
+/// was produced, and that makes
+/// <see cref="PasswordVerification.SuccessRehashNeeded"/> undecidable: a verifier
+/// cannot tell a digest made under today's cost from one made under a weaker cost
+/// it is supposed to replace, so cost can never be raised on a running system
+/// without a reset mail. Recording them turns that into a comparison. The two
+/// formats do not interoperate, so a product carrying the consumer's stored hashes needs a
+/// legacy verification branch before it can adopt this one.
+/// </summary>
+public sealed class Argon2idPasswordHasher : IPasswordHasher
+{
+    private const int SaltLength = 16;
+    private const int HashLength = 32;
+    private const int MemoryCost = 19456;
+    private const int TimeCost = 2;
+    private const int Parallelism = 1;
+
+    public string Hash(string password)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+
+        return Argon2.Hash(new Argon2Config
+        {
+            Type = Argon2Type.HybridAddressing,
+            Version = Argon2Version.Nineteen,
+            Password = Encoding.UTF8.GetBytes(password),
+            Salt = RandomNumberGenerator.GetBytes(SaltLength),
+            MemoryCost = MemoryCost,
+            TimeCost = TimeCost,
+            Lanes = Parallelism,
+            Threads = Parallelism,
+            HashLength = HashLength,
+        });
+    }
+
+    public PasswordVerification Verify(string password, string expectedHash)
+    {
+        ArgumentNullException.ThrowIfNull(password);
+        ArgumentNullException.ThrowIfNull(expectedHash);
+
+        Argon2Config stored = new();
+        SecureArray<byte>? decoded = null;
+        try
+        {
+            // Decoded first, and only for its parameters: a stored value this
+            // hasher cannot read is a failure and never a silent success.
+            if (!stored.DecodeString(expectedHash, out decoded) || decoded is null)
+            {
+                return PasswordVerification.Failed;
+            }
+
+            if (!Argon2.Verify(expectedHash, password))
+            {
+                return PasswordVerification.Failed;
+            }
+        }
+        catch (Exception exception) when (exception is FormatException
+            or ArgumentException
+            or IndexOutOfRangeException
+            or ArgumentOutOfRangeException)
+        {
+            // A malformed or truncated stored value. Denying is the fail-closed
+            // answer, and the outcome enum has nowhere else to put it. Resource
+            // failures out of the memory-hard KDF are deliberately not caught
+            // here: those are operational faults, not a wrong password.
+            return PasswordVerification.Failed;
+        }
+        finally
+        {
+            decoded?.Dispose();
+        }
+
+        return NeedsRehash(stored)
+            ? PasswordVerification.SuccessRehashNeeded
+            : PasswordVerification.Success;
+    }
+
+    /// <summary>
+    /// Rehash when the stored digest is weaker than what this hasher now
+    /// produces, never when it is stronger: raising cost must not be undone by
+    /// the next successful login on a hash somebody already upgraded. A different
+    /// algorithm or Argon2 version is also a rehash, because "weaker" is not
+    /// comparable across them. Parallelism is absent on purpose: p=1 is the floor
+    /// this hasher uses, so a stored value can only match it or exceed it.
+    /// </summary>
+    private static bool NeedsRehash(Argon2Config stored) =>
+        stored.Type != Argon2Type.HybridAddressing
+        || stored.Version != Argon2Version.Nineteen
+        || stored.MemoryCost < MemoryCost
+        || stored.TimeCost < TimeCost
+        || stored.HashLength < HashLength
+        || stored.Salt is null
+        || stored.Salt.Length < SaltLength;
+}

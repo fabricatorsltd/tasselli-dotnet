@@ -17,9 +17,10 @@ namespace Fabricators.Foundation.Tests;
 /// in one transaction, the conditional UPDATE with no preceding liveness query)
 /// is invisible to a single-threaded fixture. An adapter written as
 /// read-decide-yield-write throughout derives this suite, passes every test, and
-/// still rotates one token twice under real interleaving. Closing that needs a
-/// fixture over a real store driving parallel redemptions. A green run here is
-/// not a verified CAS.
+/// still rotates one token twice under real interleaving. Closing that needs
+/// more than a real store: it needs an engine whose writers genuinely interleave,
+/// which SQLite is not (see ConcurrentUserSessionStoreContractTests). A green run
+/// here is not a verified CAS, and neither is a green run there.
 /// </summary>
 public abstract class UserSessionStoreContractTests
 {
