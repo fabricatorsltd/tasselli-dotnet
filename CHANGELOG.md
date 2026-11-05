@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (Unreleased)
+## 0.5.0 (2026-11-05)
 
 - Add `FieldValidationError`, `RetryAfterError`, `LimitExceededError` and `ImpersonationRefusedError` as kernel
   error subtypes, declared on `Error` so they serialize without `ErrorPolymorphism.Register`.
