@@ -7,8 +7,11 @@ namespace Fabricators.Kernel.Common;
 /// <summary>
 /// Runtime registration of product-defined <see cref="Error"/> subtypes for
 /// serialization. The kernel's own subtypes (<see cref="ValidationError"/>,
-/// <see cref="RequireAuthConfirmationError"/>) are declared with
-/// <see cref="JsonDerivedTypeAttribute"/> on <see cref="Error"/>; a consuming
+/// <see cref="RequireAuthConfirmationError"/>, <see cref="FieldValidationError"/>,
+/// <see cref="RetryAfterError"/>, <see cref="LimitExceededError"/>,
+/// <see cref="ImpersonationRefusedError"/>) are declared with
+/// <see cref="JsonDerivedTypeAttribute"/> on <see cref="Error"/> and need no
+/// registration; a consuming
 /// product registers its own subtypes here so their extra members reach the
 /// wire without editing this package (ADR-003).
 ///

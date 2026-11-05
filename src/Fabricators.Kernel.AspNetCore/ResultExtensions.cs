@@ -1,3 +1,4 @@
+using System.Globalization;
 using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
 
@@ -10,12 +11,35 @@ public static class ResultExtensions
     /// The status comes from <see cref="ErrorHttpStatus"/> (a generic default
     /// table plus the product override), so handler authors return a
     /// <c>Result.Failure(Error.NotFound(...))</c> and never reach for inline
-    /// status wrappers.
+    /// status wrappers. A <see cref="RetryAfterError"/> answered with 429 or 503
+    /// also sets the <c>Retry-After</c> header (seconds).
     /// </summary>
     private static IResult FailureToHttp<T>(Error error, T? value = default)
     {
         ResultEnvelope<T> envelope = new(false, value, error);
-        return Results.Json(envelope, statusCode: ErrorHttpStatus.Resolve(error));
+        int status = ErrorHttpStatus.Resolve(error);
+        IResult result = Results.Json(envelope, statusCode: status);
+        return error is RetryAfterError retry
+            && status is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable
+                ? new RetryAfterResult(result, retry.RetryAfterSeconds)
+                : result;
+    }
+
+    private sealed class RetryAfterResult(IResult inner, int seconds)
+        : IResult, IStatusCodeHttpResult, IValueHttpResult, IContentTypeHttpResult
+    {
+        public int? StatusCode => (inner as IStatusCodeHttpResult)?.StatusCode;
+
+        public object? Value => (inner as IValueHttpResult)?.Value;
+
+        public string? ContentType => (inner as IContentTypeHttpResult)?.ContentType;
+
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            ArgumentNullException.ThrowIfNull(httpContext);
+            httpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            return inner.ExecuteAsync(httpContext);
+        }
     }
 
     public static IResult ToApiResult(this Result result) =>

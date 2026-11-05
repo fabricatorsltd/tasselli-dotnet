@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (Unreleased)
+
+- Add `FieldValidationError`, `RetryAfterError`, `LimitExceededError` and `ImpersonationRefusedError` as kernel
+  error subtypes, declared on `Error` so they serialize without `ErrorPolymorphism.Register`.
+- Answer `RetryAfterError` with 429 and a `Retry-After` header from `ToApiResult`.
+
 ## 0.4.0 (2026-11-05)
 
 - Require .NET 10; update the SDK, Microsoft libraries, FusionCache and test tooling to stable releases.

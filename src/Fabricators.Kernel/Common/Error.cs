@@ -4,7 +4,7 @@ namespace Fabricators.Kernel.Common;
 
 // Tell STJ to serialize the runtime type when an Error is nested inside an
 // envelope. Without this, derived members on subtypes (ValidationError.Errors,
-// RequireAuthConfirmationError.ActionToken) get dropped because the declared
+// RetryAfterError.RetryAfterSeconds) get dropped because the declared
 // type is Error. No `TypeDiscriminator` value: clients don't get a synthetic
 // `$type` field; they branch on `error.type` (the ErrorType enum).
 //
@@ -13,6 +13,10 @@ namespace Fabricators.Kernel.Common;
 // has to edit this package to add one (ADR-003).
 [JsonDerivedType(typeof(ValidationError))]
 [JsonDerivedType(typeof(RequireAuthConfirmationError))]
+[JsonDerivedType(typeof(FieldValidationError))]
+[JsonDerivedType(typeof(RetryAfterError))]
+[JsonDerivedType(typeof(LimitExceededError))]
+[JsonDerivedType(typeof(ImpersonationRefusedError))]
 public record Error
 {
     public static readonly Error None = new(string.Empty, string.Empty, ErrorType.Failure);

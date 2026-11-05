@@ -38,6 +38,7 @@ public static class ErrorHttpStatus
     private static int Default(Error error) => error switch
     {
         ValidationError => StatusCodes.Status422UnprocessableEntity,
+        RetryAfterError => StatusCodes.Status429TooManyRequests,
         _ => error.Type switch
         {
             ErrorType.Validation => StatusCodes.Status422UnprocessableEntity,

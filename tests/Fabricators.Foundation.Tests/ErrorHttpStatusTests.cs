@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Fabricators.Foundation.Tests;
 
+[Collection(nameof(ErrorHttpStatus))]
 public sealed class ErrorHttpStatusTests : IDisposable
 {
     public void Dispose() => ErrorHttpStatus.Reset();
