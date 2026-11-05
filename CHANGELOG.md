@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Unreleased
+## 0.4.0 (2026-11-05)
 
 - Require .NET 10; update the SDK, Microsoft libraries, FusionCache and test tooling to stable releases.
 - Add an enforcing antiforgery gate for JSON writes, anonymous endpoint opt-in and reviewed opt-out.
