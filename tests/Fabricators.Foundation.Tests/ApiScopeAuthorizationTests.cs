@@ -41,7 +41,7 @@ public sealed class ApiScopeAuthorizationTests
     }
 
     [Fact]
-    public void Rate_limit_partition_trusts_cloudflare_header_only_behind_gate()
+    public void Rate_limit_partition_never_trusts_a_raw_cloudflare_header()
     {
         DefaultHttpContext context = new();
         context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.1");
@@ -55,7 +55,7 @@ public sealed class ApiScopeAuthorizationTests
         string authenticated = ApiKeyRateLimitPartition.ResolveClientKey(context, behindCloudflare: true);
 
         Assert.Equal("ip:192.0.2.1", direct);
-        Assert.Equal("ip:198.51.100.2", proxied);
+        Assert.Equal("ip:192.0.2.1", proxied);
         Assert.Equal("consumer:mirror", authenticated);
     }
 

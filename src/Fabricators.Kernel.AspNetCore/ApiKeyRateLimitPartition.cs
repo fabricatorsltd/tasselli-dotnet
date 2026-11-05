@@ -1,7 +1,5 @@
-using System.Net;
 using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Primitives;
 
 namespace Fabricators.Kernel.AspNetCore;
 
@@ -10,29 +8,24 @@ public static class ApiKeyRateLimitPartition
     /// <summary>
     /// Resolves a stable rate-limit partition. Authenticated machine consumers
     /// partition by consumer id. Unauthenticated requests partition by the
-    /// remote address; Cloudflare's header is trusted only behind the explicit
-    /// deployment gate.
+    /// resolved client address (IPv6 grouped by /64). Raw forwarding headers are never trusted.
     /// </summary>
-    public static string ResolveClientKey(HttpContext context, bool behindCloudflare)
+    public static string ResolveClientKey(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         string? consumerId = context.User.FindFirst(FabricatorsClaimTypes.ConsumerId)?.Value;
-        if (!string.IsNullOrWhiteSpace(consumerId))
+        if (context.User.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(consumerId))
         {
             return $"consumer:{consumerId}";
         }
 
-        string? address = null;
-        if (behindCloudflare
-            && context.Request.Headers.TryGetValue("CF-Connecting-IP", out StringValues forwarded)
-            && forwarded.Count == 1
-            && IPAddress.TryParse(forwarded[0], out IPAddress? cloudflareAddress))
-        {
-            address = cloudflareAddress.ToString();
-        }
-
-        address ??= context.Connection.RemoteIpAddress?.ToString();
-        return string.IsNullOrWhiteSpace(address) ? "anonymous" : $"ip:{address}";
+        return context.GetClientIpPartition();
     }
+
+    /// <summary>
+    /// Compatibility overload. The flag no longer enables raw Cloudflare-header trust;
+    /// use authenticated BFF forwarding before resolving the partition.
+    /// </summary>
+    public static string ResolveClientKey(HttpContext context, bool behindCloudflare) => ResolveClientKey(context);
 }

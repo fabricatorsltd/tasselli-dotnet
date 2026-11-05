@@ -9,11 +9,34 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 | Package | Contains | Depends on |
 |---------|----------|------------|
 | `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
-| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, API-key authentication, scope authorization, rate-limit partitioning | `Fabricators.Kernel`, ASP.NET Core |
+| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning | `Fabricators.Kernel`, ASP.NET Core |
 | `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts | `Fabricators.Kernel` |
 | `Fabricators.Infrastructure` | EF repositories/upserts, domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
 
 All four version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
+
+The current source targets **.NET 10** and requires the SDK selected by `global.json`.
+Consumers must target .NET 10 or later. The 0.4.0 source version is a breaking upgrade from
+0.3.x: it also removes implicit trust in raw Cloudflare IP headers, including the retained
+`ResolveClientKey(context, behindCloudflare)` overload. Configure authenticated BFF forwarding
+before resolving IP partitions. The package version in source is not evidence of publication.
+
+## Browser request security
+
+Use the [request-security integration guide](docs/request-security.md) to wire antiforgery
+enforcement and the BFF trust boundary into a product host. Installing the package alone does
+not change a consumer's middleware pipeline or its SvelteKit BFF.
+
+- JSON writes require an enforcing gate after authorization; `UseAntiforgery()` alone is insufficient.
+- Anonymous cookie-based writes opt in with `RequireAntiforgery()`; reviewed machine/webhook
+  routes opt out with `DisableAntiforgery()` and retain their own authentication.
+- Every rate-limit, audit and login-abuse consumer reads the resolved address through
+  `GetClientIp()` / `GetClientIpPartition()`, never raw CF or forwarded headers.
+- BFF IP forwarding requires explicit enablement and an authenticated, overwritten IP header.
+  Forwarding proof is stripped before downstream middleware, even when forwarding is disabled.
+
+Product-specific
+login, lockout thresholds, cookies, BFF token re-minting, and room authorization stay in consumers.
 
 ## Extensibility
 
@@ -134,6 +157,7 @@ configuration; SQLite is the known case.
 ```
 dotnet build -c Release
 dotnet test  -c Release
+dotnet pack  -c Release --no-build -o artifacts
 ```
 
 Publishing is automated: push a `v*` tag (matching the `Directory.Build.props` version) and
