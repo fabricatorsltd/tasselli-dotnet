@@ -9,6 +9,8 @@
   proof-header removal and no implicit trust in Cloudflare or X-Forwarded-For headers.
 - Make API-key rate limiting use the same resolved address and IPv6 /64 partitioning.
   The legacy boolean overload remains source-compatible but no longer trusts raw Cloudflare headers.
+- Cap `Email` input at 320 characters and match it with a non-backtracking generated regex,
+  so pathological input can no longer stall validation.
 - Document consumer middleware order, BFF obligations and incremental adoption.
 
 This is a breaking consumer upgrade from 0.3.x. Consumers must target .NET 10, recompile,
