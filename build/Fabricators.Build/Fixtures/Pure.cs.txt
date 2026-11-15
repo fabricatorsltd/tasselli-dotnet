@@ -9,3 +9,4 @@ var key = new CacheScope("tenant", "company", "maker.app").Key("probe");
 await cache.SetAsync(key, "ok", TimeSpan.FromSeconds(30));
 if (await cache.GetOrDefaultAsync<string>(key) != "ok") throw new Exception();
 Console.WriteLine(typeof(IMcpToolContribution).FullName);
+Console.WriteLine(typeof(Fabricators.Application.Mailing.IMailboxReader).FullName);

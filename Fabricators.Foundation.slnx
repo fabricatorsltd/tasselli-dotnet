@@ -18,6 +18,8 @@
     <Project Path="src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj" />
     <Project Path="src/Fabricators.Validation/Fabricators.Validation.csproj" />
     <Project Path="src/Fabricators.Mcp/Fabricators.Mcp.csproj" />
+    <Project Path="src/Fabricators.Mailing.MicrosoftGraph/Fabricators.Mailing.MicrosoftGraph.csproj" />
+    <Project Path="src/Fabricators.Mailing/Fabricators.Mailing.csproj" />
     <Project Path="src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj" />
 
     <Project Path="src/Fabricators.Application/Fabricators.Application.csproj" />

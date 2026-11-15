@@ -10,13 +10,22 @@ public sealed record OutgoingMail(
     string Subject,
     string TextBody,
     string? HtmlBody = null
-);
+)
+{
+    public ImmutableArray<string> Cc { get; init; } = [];
+    public ImmutableArray<string> Bcc { get; init; } = [];
+    public ImmutableArray<string> ReplyTo { get; init; } = [];
+    public string? InReplyTo { get; init; }
+    public ImmutableArray<string> References { get; init; } = [];
+
+    public override string ToString() => "[outgoing mail]";
+}
 
 // Acceptance by an SMTP server is not a delivery receipt.
-public sealed record MailSubmission(
-    string MessageId,
-    DateTimeOffset AcceptedAt
-);
+public sealed record MailSubmission(string MessageId, DateTimeOffset AcceptedAt)
+{
+    public Guid? ProviderRequestId { get; init; }
+}
 
 public interface IMailTransport
 {

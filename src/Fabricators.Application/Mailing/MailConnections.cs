@@ -1,0 +1,145 @@
+using System.Collections.Immutable;
+
+namespace Fabricators.Application.Mailing;
+
+public enum MailProvider
+{
+    Smtp,
+    MicrosoftGraph,
+    Imap,
+}
+
+public enum MailboxOwnership
+{
+    Service,
+    User,
+}
+
+public enum MailAuthentication
+{
+    Anonymous,
+    Password,
+    DelegatedOAuth,
+    ApplicationOAuth,
+}
+
+[Flags]
+public enum MailCapability
+{
+    None = 0,
+    Send = 1,
+    Read = 2,
+}
+
+/// <summary>A server-resolved snapshot, not proof supplied by an API caller.</summary>
+public sealed record MailConnection(
+    string Id,
+    long Revision,
+    MailProvider Provider,
+    MailboxOwnership Ownership,
+    MailAuthentication Authentication,
+    string MailboxId,
+    MailCapability Capabilities,
+    ImmutableArray<string> AllowedSenders
+)
+{
+    public override string ToString() => "[mail connection]";
+}
+
+/// <summary>Resolve current ownership/grants from trusted product context; deny absent access.</summary>
+public interface IMailConnectionAuthority
+{
+    Task<MailConnection?> ResolveAsync(
+        string connectionId,
+        MailCapability capability,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Revalidate all snapshot fields, revision, enabled state and caller grants before I/O.</summary>
+    Task EnsureCurrentAsync(
+        MailConnection connection,
+        MailCapability capability,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface IConnectedMailTransport
+{
+    Task<MailSubmission> SubmitAsync(
+        string connectionId,
+        OutgoingMail message,
+        CancellationToken cancellationToken = default
+    );
+}
+
+/// <summary>Provider adapter; current authority must be rechecked before external submission.</summary>
+public interface IMailConnectionTransport
+{
+    MailProvider Provider { get; }
+
+    Task<MailSubmission> SubmitAsync(
+        MailConnection connection,
+        OutgoingMail message,
+        CancellationToken cancellationToken = default
+    );
+}
+
+public enum MailTokenAudience
+{
+    MicrosoftGraph,
+    Smtp,
+    Imap,
+}
+
+/// <summary>Runtime-only bearer lease. Never serialize, persist or log its revealed value.</summary>
+public sealed class MailAccessToken(
+    string connectionId,
+    long connectionRevision,
+    MailTokenAudience audience,
+    DateTimeOffset expiresAt,
+    string value
+)
+{
+    private readonly string _value = value;
+
+    public string ConnectionId { get; } = connectionId;
+    public long ConnectionRevision { get; } = connectionRevision;
+    public MailTokenAudience Audience { get; } = audience;
+    public DateTimeOffset ExpiresAt { get; } = expiresAt;
+
+    public string Reveal() => _value;
+
+    public override string ToString() => "[mail access token]";
+}
+
+/// <summary>Host-owned token acquisition/cache; serialize refresh, encrypt persistence and fence disconnects.</summary>
+public interface IMailAccessTokenSource
+{
+    Task<MailAccessToken> GetAsync(
+        MailConnection connection,
+        MailTokenAudience audience,
+        CancellationToken cancellationToken
+    );
+}
+
+public enum MailFailure
+{
+    Unavailable,
+    InvalidConfiguration,
+    AuthenticationRequired,
+    AccessDenied,
+    Throttled,
+    Rejected,
+    UnknownOutcome,
+}
+
+public sealed class MailSubmissionException(
+    MailFailure failure,
+    TimeSpan? retryAfter = null,
+    int? statusCode = null
+) : Exception("Mail submission failed: " + failure)
+{
+    public MailFailure Failure { get; } = failure;
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+    public int? StatusCode { get; } = statusCode;
+}

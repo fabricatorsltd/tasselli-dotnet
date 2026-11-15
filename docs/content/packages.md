@@ -41,7 +41,17 @@ strong authentication and the shared session lifecycle. Fabricators.Documentatio
 Fabricators.Documentation.Tool provide this headless documentation pipeline.
 These optional packages are supplied together in 0.7.0; they were absent in 0.6.0.
 
-## Ownership stays explicit
+## Connected mail in 0.8.0
+
+Fabricators.Mailing adds connection dispatch and shared MIME composition.
+Fabricators.Mailing.MicrosoftGraph provides a separate Graph sender; the MailKit
+adapter adds connection-bound SMTP password/XOAUTH2 while retaining old APIs.
+Application owns the provider-free connection/token/reader ports. Incoming readers,
+OAuth consent/acquisition/storage and product outbox orchestration remain separate.
+Read the [connection and outcome contract](doc:connected-mail)
+before composing the adapters.
+
+## Product ownership
 
 Keep Company, Party, licenses and accounting rules in the product. Keep generic
 provider integration and security primitives in foundation. Product apps contribute

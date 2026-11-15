@@ -16,7 +16,8 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.7.1**, including session-policy and metadata corrections.
+This bundle describes **0.8.0**, including connected SMTP/Graph mail and future
+reader contracts. Consumers retain their explicitly selected release line.
 Its version must match compiled
 assemblies; consumers select an explicit package version from the feed. Page
 status distinguishes released capabilities from future integrations.

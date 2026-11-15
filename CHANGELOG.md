@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0 (2026-11-15)
+
+- Add provider-neutral mail connections, runtime token leases and future mailbox
+  reading contracts without a reader, synchronization worker or attachment fetch.
+- Add shared MIME/dispatch and a separate scoped Microsoft Graph adapter; retain
+  legacy SMTP APIs and add connected SMTP password/XOAUTH2 with current admission.
+- Add optional Cc/Bcc/reply/thread data without changing existing constructors;
+  redact mail/token state and classify uncertain sends without automatic retries.
+- Add loopback HTTP/SMTP conformance and independent packaged-consumer coverage.
+
 ## 0.7.1 (2026-11-15)
 
 - Preserve established sessions during routine factor enrollment/removal and

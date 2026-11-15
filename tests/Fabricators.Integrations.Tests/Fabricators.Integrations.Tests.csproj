@@ -29,4 +29,7 @@
     <ProjectReference Include="../../src/Fabricators.Mcp/Fabricators.Mcp.csproj" />
     <ProjectReference Include="../../src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Fabricators.Mailing.MicrosoftGraph\Fabricators.Mailing.MicrosoftGraph.csproj" />
+  </ItemGroup>
 </Project>

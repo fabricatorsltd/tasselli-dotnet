@@ -156,15 +156,6 @@
           "Microsoft.TestPlatform.ObjectModel": "18.11.0"
         }
       },
-      "MimeKit": {
-        "type": "Transitive",
-        "resolved": "4.16.0",
-        "contentHash": "X0LFxeM4gPRIhODyY/HYS9b+zRZ7y//v59rFzgS6wLxcPuZThnMtNZHtrr0fjLyRRkg3gqJBtvW36XfUzZ7Djw==",
-        "dependencies": {
-          "BouncyCastle.Cryptography": "2.6.2",
-          "System.Security.Cryptography.Pkcs": "10.0.0"
-        }
-      },
       "ModelContextProtocol.Core": {
         "type": "Transitive",
         "resolved": "2.3.1",
@@ -302,32 +293,32 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.7.1, )"
+          "Fabricators.Kernel": "[0.8.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )"
+          "Fabricators.Application": "[0.8.0, )"
         }
       },
       "fabricators.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.7.1, )"
+          "Fabricators.Authentication": "[0.8.0, )"
         }
       },
       "fabricators.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.7.1, )",
+          "Fabricators.Authentication": "[0.8.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
       "fabricators.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )",
+          "Fabricators.Application": "[0.8.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
@@ -337,24 +328,38 @@
       "fabricators.kernel": {
         "type": "Project"
       },
+      "fabricators.mailing": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Application": "[0.8.0, )",
+          "MimeKit": "[4.16.0, )"
+        }
+      },
       "fabricators.mailing.mailkit": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )",
+          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Mailing": "[0.8.0, )",
           "MailKit": "[4.16.0, )"
+        }
+      },
+      "fabricators.mailing.microsoftgraph": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Mailing": "[0.8.0, )"
         }
       },
       "fabricators.mcp": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp.Contracts": "[0.7.1, )",
+          "Fabricators.Mcp.Contracts": "[0.8.0, )",
           "ModelContextProtocol": "[2.3.1, )"
         }
       },
       "fabricators.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp": "[0.7.1, )",
+          "Fabricators.Mcp": "[0.8.0, )",
           "ModelContextProtocol.AspNetCore": "[2.3.1, )"
         }
       },
@@ -375,14 +380,14 @@
       "fabricators.observability.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.7.1, )",
+          "Fabricators.Observability": "[0.8.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.15.2, )"
         }
       },
       "fabricators.observability.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.7.1, )",
+          "Fabricators.Observability": "[0.8.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
@@ -396,27 +401,27 @@
       "fabricators.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )"
+          "Fabricators.Application": "[0.8.0, )"
         }
       },
       "fabricators.scheduling.cronos": {
         "type": "Project",
         "dependencies": {
           "Cronos": "[0.11.0, )",
-          "Fabricators.Application": "[0.7.1, )"
+          "Fabricators.Application": "[0.8.0, )"
         }
       },
       "fabricators.templating.scriban": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )",
+          "Fabricators.Application": "[0.8.0, )",
           "Scriban": "[7.2.5, )"
         }
       },
       "fabricators.validation": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.1, )",
+          "Fabricators.Application": "[0.8.0, )",
           "FluentValidation": "[12.0.0, )",
           "Scrutor": "[6.1.0, )"
         }
@@ -459,6 +464,16 @@
         "contentHash": "Ut0kgtfoKX9QElQVEXSEAgdQc79jISWStVWSOhfPDDHNSKMwFzSXG3gtdYFTAbsBoV+8NtXdVaj4xwdqeky8UA==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "10.0.14"
+        }
+      },
+      "MimeKit": {
+        "type": "CentralTransitive",
+        "requested": "[4.16.0, )",
+        "resolved": "4.16.0",
+        "contentHash": "X0LFxeM4gPRIhODyY/HYS9b+zRZ7y//v59rFzgS6wLxcPuZThnMtNZHtrr0fjLyRRkg3gqJBtvW36XfUzZ7Djw==",
+        "dependencies": {
+          "BouncyCastle.Cryptography": "2.6.2",
+          "System.Security.Cryptography.Pkcs": "10.0.0"
         }
       },
       "ModelContextProtocol": {

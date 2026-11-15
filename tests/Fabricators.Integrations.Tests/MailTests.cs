@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -60,7 +61,10 @@ public sealed class MailTests
     private static async Task ServeAsync(
         TcpListener listener,
         TaskCompletionSource<string> body,
+        TaskCompletionSource<string> authentication,
+        ConcurrentQueue<string> recipients,
         bool reject,
+        bool abort,
         CancellationToken token
     )
     {
@@ -86,7 +90,15 @@ public sealed class MailTests
             if (command.StartsWith("EHLO", StringComparison.Ordinal))
             {
                 await writer.WriteLineAsync(
-                    "250-fixture\r\n250 SIZE 1048576".AsMemory(),
+                    "250-fixture\r\n250-AUTH PLAIN XOAUTH2\r\n250 SIZE 1048576".AsMemory(),
+                    token
+                );
+            }
+            else if (command.StartsWith("AUTH ", StringComparison.Ordinal))
+            {
+                authentication.TrySetResult(command);
+                await writer.WriteLineAsync(
+                    "235 authenticated".AsMemory(),
                     token
                 );
             }
@@ -110,6 +122,10 @@ public sealed class MailTests
                     content.AppendLine(line);
                 }
                 body.TrySetResult(content.ToString());
+                if (abort)
+                {
+                    return;
+                }
                 await writer.WriteLineAsync("250 accepted".AsMemory(), token);
             }
             else if (command == "QUIT")
@@ -119,12 +135,16 @@ public sealed class MailTests
             }
             else
             {
+                if (command.StartsWith("RCPT ", StringComparison.Ordinal))
+                {
+                    recipients.Enqueue(command);
+                }
                 await writer.WriteLineAsync("250 ok".AsMemory(), token);
             }
         }
     }
 
-    private sealed class SmtpFixture : IAsyncDisposable
+    internal sealed class SmtpFixture : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new(
@@ -135,11 +155,22 @@ public sealed class MailTests
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public Task Completion { get; }
+        public TaskCompletionSource<string> Authentication { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<string> Recipients { get; } = new();
 
-        public SmtpFixture(bool reject)
+        public SmtpFixture(bool reject, bool abort = false)
         {
             _listener.Start();
-            Completion = ServeAsync(_listener, Body, reject, _stop.Token);
+            Completion = ServeAsync(
+                _listener,
+                Body,
+                Authentication,
+                Recipients,
+                reject,
+                abort,
+                _stop.Token
+            );
         }
 
         public async ValueTask DisposeAsync()

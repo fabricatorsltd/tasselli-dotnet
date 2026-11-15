@@ -1,6 +1,6 @@
 # Foundation capability status
 
-Updated 2026-11-15. Release version: **0.7.1**. Consumer upgrades and product deployment remain
+Updated 2026-11-15. Release version: **0.8.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 | Capability | State | Evidence / remaining boundary |
@@ -20,6 +20,10 @@ explicit operations; a package version alone does not establish either.
 | Revoke every other session and enforce management policy | Supplied in 0.7.1 | Authenticated family is preserved, other users isolated, pending proofs fenced; assurance/freshness/permission and PostgreSQL race/rollback tests |
 | Optional encrypted login information | Supplied in 0.7.1 | Server-observed user agent/IP, client labels and consent-declared unverified GPS; off by default, ownership/validation/rollback and additive 0.7.0 upgrade tests |
 | Product identity endpoints, risk admission, protected key ring and OIDC assurance mapping | Product integration required | Mandatory authority/directory contracts; no permissive fallback; shared session endpoints supplied |
+| Google, Apple and Microsoft OIDC bridge/profiles | Planned | [Identity/mail impact assessment](identity-mailing-roadmap.md); provider fixtures before live configuration, no new implemented login-provider claim |
+| Provider-neutral mail connections and token-source ports | Supplied in 0.8.0 | Current authority, scoped DI, sender/capability/revision/audience checks; product owns OAuth consent, acquisition/cache/protected storage and refresh fencing |
+| Microsoft Graph sending alongside connected SMTP | Supplied in 0.8.0 | [Connected mail](connected-mail.md); MIME, delegated/application modes, SMTP password/XOAUTH2 and explicit acceptance/failure/unknown outcomes; compatibility retained |
+| Incoming Graph/IMAP mailbox reading | Contracts supplied in 0.8.0; adapters planned | Confirmed first increment includes contracts only; no reader, synchronization, attachment fetch or webhook worker is implemented |
 | Reusable documentation contract/exporter | Supplied in 0.7.0 | Bounded explicit inputs, deterministic Markdown/JSON assets and installed-tool checks |
 | First foundation documentation corpus | Supplied in 0.7.0 | 13 authored pages plus generated reference for 25 declared packages; source examples reuse tested fixtures |
 | Complete public API explanatory coverage | Incomplete | Missing XML summaries are counted explicitly; no generated prose invented |
@@ -28,9 +32,10 @@ explicit operations; a package version alone does not establish either.
 | New full bundle served through developer MCP | Planned | Current MCP retains its embedded catalog; do not claim automatic adoption |
 | example product/third-party app documentation composition and access filtering | Planned | Reuse Foundation contract with publisher/app IDs and server-side filtering of all indexes |
 
-Run the complete verification gate from the repository root. The v0.7.1 tag
-publishes the 25-package family after verification. Existing release tags remain
-unchanged. example product's pinned runtime dependencies and frontend are separate work.
+Run the complete verification gate from the repository root. Published v0.7.1
+contains 25 packages; version 0.8.0 has 27, with two new mail
+packages. Existing release tags remain unchanged. example product's pinned runtime dependencies
+and frontend are separate work; no consumer upgrade is implied.
 
 Published 0.7.0 evidence: 329 SDK-only tests and four real PostgreSQL tests passed
 locally and in CI. Version 0.7.1 adds session retention, management policy,
@@ -43,3 +48,9 @@ installed tools and deterministic documentation exports. See the verification
 output for current test/symbol counts. CI validates each pushed commit separately;
 physical/native mobile acceptance has not run. Missing explanatory API summaries
 remain reported separately from metadata coverage.
+
+Version 0.8.0 local acceptance passes **377 SDK-only tests plus all 11 real
+PostgreSQL tests (388 distinct tests)**. The complete gate passes locked restore,
+formatting, info-level analyzers/unused imports/layout, a zero-warning Release build,
+all **27 package archives**, independent consumers/installed tools and deterministic
+documentation exports. CI validates the pushed source and tag separately.

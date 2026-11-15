@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -84,6 +84,26 @@
       "status": "released",
       "source": "docs/mobile-authentication.md",
       "keywords": ["sessions", "Capacitor", "CSRF", "refresh", "revocation"]
+    },
+    {
+      "id": "connected-mail",
+      "title": "Submit mail through authorized connections",
+      "summary": "Compose SMTP and Graph sending, current authority, token sources and explicit outcomes.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/connected-mail.md",
+      "keywords": ["SMTP", "Graph", "OAuth", "mail", "mailboxes", "outbox"]
+    },
+    {
+      "id": "identity-mailing-roadmap",
+      "title": "Plan identity providers and connected mailboxes",
+      "summary": "Define OIDC, SMTP/Graph, OAuth grant and incoming mailbox boundaries before implementation.",
+      "group": "Integrations",
+      "kind": "concept",
+      "status": "planned",
+      "source": "docs/identity-mailing-roadmap.md",
+      "keywords": ["OIDC", "Google", "Apple", "Microsoft", "Graph", "SMTP", "mailboxes"]
     },
     {
       "id": "caching",
@@ -229,6 +249,14 @@
     {
       "id": "Fabricators.Scheduling.Cronos",
       "project": "src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj"
+    },
+    {
+      "id": "Fabricators.Mailing",
+      "project": "src/Fabricators.Mailing/Fabricators.Mailing.csproj"
+    },
+    {
+      "id": "Fabricators.Mailing.MicrosoftGraph",
+      "project": "src/Fabricators.Mailing.MicrosoftGraph/Fabricators.Mailing.MicrosoftGraph.csproj"
     },
     {
       "id": "Fabricators.Mailing.MailKit",

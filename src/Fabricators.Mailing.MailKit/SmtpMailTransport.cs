@@ -62,35 +62,27 @@ public sealed class SmtpMailTransport(
         CancellationToken cancellationToken = default
     )
     {
-        ArgumentNullException.ThrowIfNull(message);
-        Check(message.MessageId, 200);
-        Check(message.Subject, 500);
-        if (
-            message.To.IsDefaultOrEmpty
-            || message.To.Length > 50
-            || message.TextBody.Length > 1_048_576
-            || message.HtmlBody?.Length > 1_048_576
-        )
-        {
-            throw new ArgumentException("Mail exceeds its delivery bounds.");
-        }
-        using var mime = new MimeMessage
-        {
-            MessageId = message.MessageId,
-            Subject = message.Subject,
-        };
-        mime.From.Add(MailboxAddress.Parse(message.From));
-        foreach (string address in message.To)
-        {
-            Check(address, 320);
-            mime.To.Add(MailboxAddress.Parse(address));
-        }
-        var body = new BodyBuilder
-        {
-            TextBody = message.TextBody,
-            HtmlBody = message.HtmlBody,
-        };
-        mime.Body = body.ToMessageBody();
+        using MimeMessage mime = MailMessageComposer.Create(message);
+        return await SubmitMimeAsync(
+            mime,
+            null,
+            null,
+            static () => { },
+            cancellationToken
+        );
+    }
+
+    internal async Task<MailSubmission> SubmitMimeAsync(
+        MimeMessage mime,
+        string? oauthUsername,
+        string? accessToken,
+        Action submitting,
+        CancellationToken cancellationToken
+    )
+    {
+        string messageId =
+            mime.MessageId
+            ?? throw new ArgumentException("Missing mail identity.");
         using var client = new SmtpClient
         {
             Timeout = _options.TimeoutMilliseconds,
@@ -107,7 +99,14 @@ public sealed class SmtpMailTransport(
             security,
             cancellationToken
         );
-        if (_options.Username is not null)
+        if (accessToken is not null)
+        {
+            await client.AuthenticateAsync(
+                new SaslMechanismOAuth2(oauthUsername!, accessToken),
+                cancellationToken
+            );
+        }
+        else if (_options.Username is not null)
         {
             await client.AuthenticateAsync(
                 _options.Username,
@@ -115,17 +114,9 @@ public sealed class SmtpMailTransport(
                 cancellationToken
             );
         }
+        submitting();
         await client.SendAsync(mime, cancellationToken);
-        return new(mime.MessageId, clock.GetUtcNow());
-    }
-
-    private static void Check(string value, int maximum)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        if (value.Length > maximum || value.Any(char.IsControl))
-        {
-            throw new ArgumentException("Invalid mail header.");
-        }
+        return new(messageId, clock.GetUtcNow());
     }
 }
 

@@ -15,6 +15,11 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.8.0** adds `Fabricators.Mailing` and
+`Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
+reader contracts. See [connected mail](docs/connected-mail.md) for required authority/
+token sources, error semantics and compatibility. Consumers upgrade through explicit versions.
+
 Version **0.6.0** adds optional adapters as separate packages, selected by
 the trusted product host. Installing one does not configure an example product deployment.
 

@@ -108,7 +108,11 @@ internal static class PackageChecks
         string pure = CreateProject(
             temporary,
             "pure",
-            ["Fabricators.Caching.FusionCache", "Fabricators.Mcp.Contracts"],
+            [
+                "Fabricators.Caching.FusionCache",
+                "Fabricators.Mcp.Contracts",
+                "Fabricators.Application",
+            ],
             "Pure.cs.txt",
             executable: true
         );
@@ -180,6 +184,7 @@ internal static class PackageChecks
             [
                 "Fabricators.Caching.FusionCache",
                 "Fabricators.Mailing.MailKit",
+                "Fabricators.Mailing.MicrosoftGraph",
                 "Fabricators.Observability.AspNetCore",
                 "Fabricators.Observability.EntityFrameworkCore",
                 "Fabricators.OpenApi",
