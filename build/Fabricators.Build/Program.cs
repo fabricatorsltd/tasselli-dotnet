@@ -97,7 +97,14 @@ internal static class Program
         {
             throw new InvalidOperationException(output);
         }
-        Console.Write(output);
+        if (expectedCode == 0)
+        {
+            Console.Write(output);
+        }
+        else
+        {
+            Console.WriteLine($"Expected rejection verified: {requiredText}.");
+        }
         return output;
     }
 
