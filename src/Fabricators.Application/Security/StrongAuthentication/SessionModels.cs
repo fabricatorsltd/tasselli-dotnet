@@ -21,7 +21,22 @@ public sealed record SessionPolicy(
     AuthenticationAssurance RequiredAssurance,
     StrongAuthenticationMethods Methods,
     TimeSpan MaximumAuthenticationAge
-);
+)
+{
+    public SessionRevocationPolicy? Revocation { get; init; }
+}
+
+public sealed record SessionRevocationPolicy(
+    AuthenticationAssurance RequiredAssurance,
+    TimeSpan MaximumAuthenticationAge,
+    bool AllowIndividual = true,
+    bool AllowOthers = true,
+    bool AllowAll = true
+)
+{
+    public static SessionRevocationPolicy Default { get; } =
+        new(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(10));
+}
 
 public sealed record SessionPrincipal(
     AuthenticationSubject Subject,
@@ -59,7 +74,10 @@ public sealed record SessionState(
     DateTimeOffset AbsoluteExpiresAt,
     DateTimeOffset RefreshExpiresAt,
     DateTimeOffset? RevokedAt
-);
+)
+{
+    public SessionLoginInformation? LoginInformation { get; init; }
+}
 
 public sealed record SessionGrant(
     string AccessToken,
@@ -96,7 +114,10 @@ public sealed record SessionStart(
     TimeSpan AbsoluteLifetime,
     TimeSpan RetryWindow,
     int MaximumSessions
-);
+)
+{
+    public SessionLoginInformation? LoginInformation { get; init; }
+}
 
 public sealed record SessionRefresh(
     string TokenHash,
@@ -195,6 +216,15 @@ public interface IInteractiveSessionStore
         bool all,
         CancellationToken cancellationToken
     );
+
+    Task RevokeOtherSessionsAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement other-session revocation."
+        );
 
     Task<int> PruneSessionsAsync(
         DateTimeOffset now,

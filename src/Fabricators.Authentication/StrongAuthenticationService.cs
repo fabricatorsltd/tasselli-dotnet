@@ -61,7 +61,8 @@ public sealed class StrongAuthenticationService(
             StrongAuthenticationMethods.Primary,
             account.SecurityVersion,
             "",
-            _options.CompletionLifetime
+            _options.CompletionLifetime,
+            account.CredentialVersion
         );
         return await TicketAsync(
             account,
@@ -140,7 +141,8 @@ public sealed class StrongAuthenticationService(
             StrongAuthenticationMethods.Totp,
             context.Account.SecurityVersion,
             state,
-            _options.EnrollmentLifetime
+            _options.EnrollmentLifetime,
+            context.Account.CredentialVersion
         );
         await store.CreateChallengeAsync(challenge, cancellationToken);
         string label = Uri.EscapeDataString(
@@ -184,7 +186,10 @@ public sealed class StrongAuthenticationService(
         {
             await FailedAsync(challenge, cancellationToken);
         }
-        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        AuthenticationAccount changed = ChangedCredentials(
+            context.Account,
+            context.Policy
+        ) with
         {
             Totp = new(
                 AuthenticationRules.Token(),
@@ -226,7 +231,8 @@ public sealed class StrongAuthenticationService(
             StrongAuthenticationMethods.Passkey,
             context.Account.SecurityVersion,
             generated.State,
-            _options.EnrollmentLifetime
+            _options.EnrollmentLifetime,
+            context.Account.CredentialVersion
         );
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(challenge.Id, generated.PublicKeyJson, challenge.ExpiresAt);
@@ -278,7 +284,10 @@ public sealed class StrongAuthenticationService(
         {
             throw Error("Authentication.FactorAlreadyExists");
         }
-        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        AuthenticationAccount changed = ChangedCredentials(
+            context.Account,
+            context.Policy
+        ) with
         {
             Passkeys = context.Account.Passkeys.Add(
                 credential with
@@ -327,7 +336,8 @@ public sealed class StrongAuthenticationService(
             StrongAuthenticationMethods.Passkey,
             account?.SecurityVersion,
             generated.State,
-            _options.VerificationLifetime
+            _options.VerificationLifetime,
+            account?.CredentialVersion
         );
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(challenge.Id, generated.PublicKeyJson, challenge.ExpiresAt);
@@ -410,7 +420,8 @@ public sealed class StrongAuthenticationService(
             method,
             account.SecurityVersion,
             state,
-            _options.VerificationLifetime
+            _options.VerificationLifetime,
+            account.CredentialVersion
         );
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(challenge.Id, json, challenge.ExpiresAt);
@@ -538,7 +549,10 @@ public sealed class StrongAuthenticationService(
                     Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
                 ),
         ];
-        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        AuthenticationAccount changed = ChangedCredentials(
+            context.Account,
+            context.Policy
+        ) with
         {
             RecoveryHashes = [.. codes.Select(AuthenticationRules.Hash)],
         };
@@ -571,7 +585,10 @@ public sealed class StrongAuthenticationService(
         {
             throw Error("Authentication.FactorUnavailable");
         }
-        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        AuthenticationAccount changed = ChangedCredentials(
+            context.Account,
+            context.Policy
+        ) with
         {
             Passkeys = keys,
             Totp = totp ? null : context.Account.Totp,
@@ -900,6 +917,7 @@ public sealed class StrongAuthenticationService(
             policy.MaximumAuthenticationAge <= TimeSpan.Zero
             || policy.MaximumAuthenticationAge > TimeSpan.FromDays(1)
             || !Enum.IsDefined(policy.RequiredAssurance)
+            || !Enum.IsDefined(policy.SessionEffect)
         )
         {
             throw Error("Authentication.InvalidPolicy");
@@ -926,7 +944,8 @@ public sealed class StrongAuthenticationService(
         StrongAuthenticationMethods method,
         long? securityVersion,
         string state,
-        TimeSpan lifetime
+        TimeSpan lifetime,
+        long? credentialVersion
     )
     {
         DateTimeOffset now = clock.GetUtcNow();
@@ -945,7 +964,10 @@ public sealed class StrongAuthenticationService(
             now + lifetime,
             0,
             0
-        );
+        )
+        {
+            CredentialVersion = credentialVersion,
+        };
     }
 
     private async Task<AuthenticationChallenge> BoundChallengeAsync(
@@ -1107,11 +1129,16 @@ public sealed class StrongAuthenticationService(
         );
 
     private static AuthenticationAccount ChangedCredentials(
-        AuthenticationAccount account
+        AuthenticationAccount account,
+        AuthenticationPolicy policy
     ) =>
         account with
         {
-            SecurityVersion = checked(account.SecurityVersion + 1),
+            CredentialVersion = checked(account.CredentialVersion + 1),
+            SecurityVersion =
+                policy.SessionEffect == FactorChangeSessionEffect.RevokeAll
+                    ? checked(account.SecurityVersion + 1)
+                    : account.SecurityVersion,
             Completions = [],
         };
 
@@ -1122,7 +1149,10 @@ public sealed class StrongAuthenticationService(
     {
         if (
             challenge.SecurityVersion is { } expected
-            && expected != account.SecurityVersion
+                && expected != account.SecurityVersion
+            || challenge.Subject is not null
+                && (challenge.CredentialVersion ?? 0)
+                    != account.CredentialVersion
         )
         {
             throw Error("Authentication.InvalidProof");

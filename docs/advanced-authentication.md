@@ -3,6 +3,11 @@
 Status: backend integrations supplied in **0.7.0**. Physical-device acceptance,
 client bridges, product identity and deployment configuration remain host-owned.
 
+Version 0.7.1 separates credential revisions from
+session revocation, adds revoke-others and explicit management policy, and permits
+opt-in encrypted login descriptions. These changes are not in published 0.7.0.
+See [session policy, metadata and migration](mobile-authentication.md).
+
 ## Methods and consuming applications
 
 Foundation must offer optional integrations that consuming product hosts can

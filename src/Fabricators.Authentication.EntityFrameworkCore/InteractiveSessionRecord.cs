@@ -15,6 +15,7 @@ public sealed class InteractiveSessionRecord
     public long RefreshExpiresUtcTicks { get; set; }
     public long? RevokedUtcTicks { get; set; }
     public string ProtectedAuthentication { get; set; } = "";
+    public string? ProtectedLoginInformation { get; set; }
 }
 
 public sealed class InteractiveSessionTokenRecord

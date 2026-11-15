@@ -439,7 +439,7 @@ public sealed class InteractiveSessionTests
     }
 
     [Fact]
-    public async Task GlobalLogoutFencesPendingLoginAndFactorChangesRevokeExistingSessions()
+    public async Task GlobalLogoutAndExplicitFactorPolicyRevokeExistingSessions()
     {
         await using var f = new SessionFixture();
         await f.InitializeAsync();
@@ -464,6 +464,10 @@ public sealed class InteractiveSessionTests
             )
         );
         SessionGrant fresh = await f.LoginAsync();
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            SessionEffect = FactorChangeSessionEffect.RevokeAll,
+        };
         f.Base.Authority.Actor = f.Base.Authority.Actor with
         {
             SessionBinding = f.Client(fresh).Binding,

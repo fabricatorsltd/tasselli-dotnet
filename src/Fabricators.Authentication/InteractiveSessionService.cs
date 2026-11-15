@@ -49,15 +49,36 @@ public sealed class InteractiveSessionService(
                 ["Invalid session configuration."]
             );
 
-    public async Task<SessionGrant> LoginAsync(
+    public Task<SessionGrant> LoginAsync(
         AuthenticationSubject subject,
         string proof,
         string requestId,
         SessionClient client,
         CancellationToken cancellationToken = default
+    ) =>
+        LoginWithInformationAsync(
+            subject,
+            proof,
+            requestId,
+            client,
+            null,
+            cancellationToken
+        );
+
+    public async Task<SessionGrant> LoginWithInformationAsync(
+        AuthenticationSubject subject,
+        string proof,
+        string requestId,
+        SessionClient client,
+        SessionLoginInformation? loginInformation,
+        CancellationToken cancellationToken = default
     )
     {
         ValidateClient(client);
+        SessionRules.ValidateLoginInformation(
+            loginInformation,
+            clock.GetUtcNow()
+        );
         SessionPrincipal principal = await PrincipalAsync(
             subject,
             cancellationToken
@@ -77,7 +98,10 @@ public sealed class InteractiveSessionService(
                 _options.AbsoluteLifetime,
                 _options.RetryWindow,
                 _options.MaximumSessions
-            ),
+            )
+            {
+                LoginInformation = loginInformation,
+            },
             cancellationToken
         );
     }
@@ -189,6 +213,7 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        await RequireRevocationAsync(identity, false, all, cancellationToken);
         await store.RevokeSessionAsync(
             identity.Session,
             target ?? identity.Session.Id,
@@ -198,7 +223,61 @@ public sealed class InteractiveSessionService(
         );
     }
 
+    public async Task RevokeOtherSessionsAsync(
+        string accessToken,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        await RequireRevocationAsync(identity, true, false, cancellationToken);
+        await store.RevokeOtherSessionsAsync(
+            identity.Session,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+    }
+
     public static string NewRequestId() => AuthenticationRules.Token();
+
+    private async Task RequireRevocationAsync(
+        SessionIdentity identity,
+        bool others,
+        bool all,
+        CancellationToken token
+    )
+    {
+        SessionPrincipal principal = await PrincipalAsync(
+            identity.Session.Authentication.Subject,
+            token
+        );
+        SessionRules.RequirePolicy(
+            identity.Session.Authentication,
+            principal.Policy,
+            clock.GetUtcNow()
+        );
+        SessionRevocationPolicy policy =
+            principal.Policy.Revocation ?? SessionRevocationPolicy.Default;
+        if (
+            others ? !policy.AllowOthers
+            : all ? !policy.AllowAll
+            : !policy.AllowIndividual
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.RevocationDenied"
+            );
+        }
+        identity.RequireAssurance(
+            policy.RequiredAssurance,
+            policy.MaximumAuthenticationAge,
+            clock.GetUtcNow()
+        );
+    }
 
     private async Task<SessionPrincipal> PrincipalAsync(
         AuthenticationSubject subject,
@@ -274,10 +353,79 @@ public static class SessionRules
             !Enum.IsDefined(policy.RequiredAssurance)
             || policy.MaximumAuthenticationAge <= TimeSpan.Zero
             || policy.MaximumAuthenticationAge > TimeSpan.FromDays(90)
+            || policy.Revocation is { } revocation
+                && (
+                    !Enum.IsDefined(revocation.RequiredAssurance)
+                    || revocation.MaximumAuthenticationAge <= TimeSpan.Zero
+                    || revocation.MaximumAuthenticationAge
+                        > TimeSpan.FromDays(90)
+                )
         )
         {
             throw new StrongAuthenticationException(
                 "Authentication.InvalidPolicy"
+            );
+        }
+    }
+
+    public static void ValidateLoginInformation(
+        SessionLoginInformation? value,
+        DateTimeOffset now
+    )
+    {
+        if (value is null)
+        {
+            return;
+        }
+        foreach (
+            (string? text, int limit) in new[]
+            {
+                (value.UserAgent, 512),
+                (value.DeviceName, 100),
+                (value.ClientVersion, 64),
+            }
+        )
+        {
+            if (
+                text is not null
+                && (
+                    string.IsNullOrWhiteSpace(text)
+                    || text.Length > limit
+                    || text.Any(char.IsControl)
+                )
+            )
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.InvalidLoginInformation"
+                );
+            }
+        }
+        if (
+            value.IpAddress is not null
+            && !System.Net.IPAddress.TryParse(value.IpAddress, out _)
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidLoginInformation"
+            );
+        }
+        if (
+            value.Location is { } location
+            && (
+                !location.ConsentReported
+                || !double.IsFinite(location.Latitude)
+                || !double.IsFinite(location.Longitude)
+                || !double.IsFinite(location.AccuracyMeters)
+                || location.Latitude is < -90 or > 90
+                || location.Longitude is < -180 or > 180
+                || location.AccuracyMeters is < 0 or > 100000
+                || location.CapturedAt > now.AddMinutes(5)
+                || location.CapturedAt < now.AddDays(-1)
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidLoginInformation"
             );
         }
     }

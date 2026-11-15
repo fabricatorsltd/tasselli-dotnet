@@ -11,13 +11,13 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.7.0, )"
+          "Fabricators.Kernel": "[0.7.1, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.7.0, )"
+          "Fabricators.Application": "[0.7.1, )"
         }
       },
       "fabricators.kernel": {

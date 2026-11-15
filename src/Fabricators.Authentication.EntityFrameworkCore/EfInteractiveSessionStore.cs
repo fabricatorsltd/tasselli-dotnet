@@ -239,7 +239,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     absolute,
                     refresh,
                     null
-                );
+                )
+                {
+                    LoginInformation = request.LoginInformation,
+                };
                 var created = new InteractiveSessionRecord
                 {
                     Id = state.Id,
@@ -257,6 +260,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         "session:" + state.Id.ToString("N"),
                         authentication
                     ),
+                    ProtectedLoginInformation = request.LoginInformation is null
+                        ? null
+                        : Protect(
+                            "session-login:" + state.Id.ToString("N"),
+                            request.LoginInformation
+                        ),
                 };
                 SessionGrant grant = Grant(
                     state,
@@ -499,85 +508,26 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         bool all,
         CancellationToken cancellationToken
     ) =>
-        SessionTransactionAsync(
-            async context =>
-            {
-                string key = AuthenticationRules.SubjectKey(
-                    initiator.Authentication.Subject
-                );
-                AuthenticationAccountRecord row = await LockAccountAsync(
-                    context,
-                    key,
-                    cancellationToken
-                );
-                AuthenticationAccount account = DecodeAccount(row);
-                InteractiveSessionRecord actor = await context
-                    .Set<InteractiveSessionRecord>()
-                    .SingleAsync(
-                        value => value.Id == initiator.Id,
-                        cancellationToken
-                    );
-                RequireSession(
-                    actor,
-                    account,
-                    initiator.ApplicationId,
-                    initiator.Profile,
-                    initiator.ClientId,
-                    now
-                );
-                if (actor.BindingHash != initiator.BindingHash)
-                {
-                    throw InvalidSession();
-                }
-                IQueryable<InteractiveSessionRecord> targets = context
-                    .Set<InteractiveSessionRecord>()
-                    .Where(value =>
-                        value.AccountKey == key && value.RevokedUtcTicks == null
-                    );
-                if (!all)
-                {
-                    targets = targets.Where(value =>
-                        value.Id == targetSessionId
-                        && value.ApplicationId == initiator.ApplicationId
-                    );
-                }
-                int changed = await targets.ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            value => value.RevokedUtcTicks,
-                            now.UtcTicks
-                        ),
-                    cancellationToken
-                );
-                if (all)
-                {
-                    WriteAccount(
-                        row,
-                        account with
-                        {
-                            SessionVersion = checked(
-                                account.SessionVersion + 1
-                            ),
-                            Completions = [],
-                        }
-                    );
-                }
-                if (changed > 0 || all)
-                {
-                    context.Add(
-                        Audit(
-                            account.Subject.Authority,
-                            key,
-                            all
-                                ? "Authentication.AllSessionsRevoked"
-                                : "Authentication.SessionRevoked",
-                            now
-                        )
-                    );
-                    await context.SaveChangesAsync(cancellationToken);
-                }
-                return true;
-            },
+        RevokeSessionsAsync(
+            initiator,
+            targetSessionId,
+            now,
+            all,
+            false,
+            cancellationToken
+        );
+
+    public Task RevokeOtherSessionsAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        RevokeSessionsAsync(
+            initiator,
+            Guid.Empty,
+            now,
+            false,
+            true,
             cancellationToken
         );
 
@@ -642,6 +592,100 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(value => families.Contains(value.Id))
                 .ExecuteDeleteAsync(cancellationToken);
     }
+
+    private Task<bool> RevokeSessionsAsync(
+        SessionState initiator,
+        Guid targetSessionId,
+        DateTimeOffset now,
+        bool all,
+        bool others,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync(
+            async context =>
+            {
+                string key = AuthenticationRules.SubjectKey(
+                    initiator.Authentication.Subject
+                );
+                AuthenticationAccountRecord row = await LockAccountAsync(
+                    context,
+                    key,
+                    cancellationToken
+                );
+                AuthenticationAccount account = DecodeAccount(row);
+                InteractiveSessionRecord actor = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleAsync(
+                        value => value.Id == initiator.Id,
+                        cancellationToken
+                    );
+                RequireSession(
+                    actor,
+                    account,
+                    initiator.ApplicationId,
+                    initiator.Profile,
+                    initiator.ClientId,
+                    now
+                );
+                if (actor.BindingHash != initiator.BindingHash)
+                {
+                    throw InvalidSession();
+                }
+                IQueryable<InteractiveSessionRecord> targets = context
+                    .Set<InteractiveSessionRecord>()
+                    .Where(value =>
+                        value.AccountKey == key && value.RevokedUtcTicks == null
+                    );
+                if (others)
+                {
+                    targets = targets.Where(value => value.Id != initiator.Id);
+                }
+                else if (!all)
+                {
+                    targets = targets.Where(value =>
+                        value.Id == targetSessionId
+                        && value.ApplicationId == initiator.ApplicationId
+                    );
+                }
+                int changed = await targets.ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            value => value.RevokedUtcTicks,
+                            now.UtcTicks
+                        ),
+                    cancellationToken
+                );
+                if (all || others)
+                {
+                    WriteAccount(
+                        row,
+                        account with
+                        {
+                            SessionVersion = all
+                                ? checked(account.SessionVersion + 1)
+                                : account.SessionVersion,
+                            Completions = [],
+                        }
+                    );
+                }
+                if (changed > 0 || all || others)
+                {
+                    context.Add(
+                        Audit(
+                            account.Subject.Authority,
+                            key,
+                            others ? "Authentication.OtherSessionsRevoked"
+                                : all ? "Authentication.AllSessionsRevoked"
+                                : "Authentication.SessionRevoked",
+                            now
+                        )
+                    );
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+                return true;
+            },
+            cancellationToken
+        );
 
     private async Task<TResult> SessionTransactionAsync<TResult>(
         Func<TContext, Task<TResult>> action,
@@ -768,7 +812,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             Instant(row.AbsoluteExpiresUtcTicks),
             Instant(row.RefreshExpiresUtcTicks),
             row.RevokedUtcTicks is { } revoked ? Instant(revoked) : null
-        );
+        )
+        {
+            LoginInformation = row.ProtectedLoginInformation is null
+                ? null
+                : Unprotect<SessionLoginInformation>(
+                    "session-login:" + row.Id.ToString("N"),
+                    row.ProtectedLoginInformation
+                ),
+        };
     }
 
     private void WriteAccount(

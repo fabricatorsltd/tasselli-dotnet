@@ -14,6 +14,278 @@ namespace Fabricators.Integrations.Tests;
 
 public sealed class SessionHttpTests
 {
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task RevokeOthersUsesTheAuthenticatedCallerAndRetainsItsCredentials(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var other = new Browser(host);
+        await other.BeginAsync();
+        JsonElement otherGrant = await other.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof = await other.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        var caller = new Browser(host);
+        string? binding = null,
+            access = null;
+        if (profile == SessionProfile.Browser)
+        {
+            await caller.BeginAsync();
+            await caller.JsonAsync(
+                "/auth/session/browser/login",
+                new
+                {
+                    userId = "user-1",
+                    proof = await caller.PrimaryProofAsync(),
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+            );
+            using HttpResponseMessage csrfDenied = await caller.SendAsync(
+                "/auth/session/browser/revoke-others",
+                new { },
+                csrf: false
+            );
+            Assert.False(csrfDenied.IsSuccessStatusCode);
+        }
+        else
+        {
+            binding = await host.NativeContextAsync("ios");
+            JsonElement proof = await host.JsonAsync(
+                "/fixture/native/primary",
+                new { },
+                binding
+            );
+            JsonElement grant = await host.JsonAsync(
+                "/auth/session/native/login",
+                new
+                {
+                    userId = "user-1",
+                    proof = proof.GetProperty("token").GetString(),
+                    requestId = InteractiveSessionService.NewRequestId(),
+                },
+                binding
+            );
+            binding = grant.GetProperty("binding").GetString();
+            access = grant.GetProperty("accessToken").GetString();
+        }
+        object misleadingInput = new
+        {
+            sessionId = otherGrant
+                .GetProperty("session")
+                .GetProperty("id")
+                .GetGuid(),
+        };
+        using HttpResponseMessage revoke =
+            profile == SessionProfile.Browser
+                ? await caller.SendAsync(
+                    "/auth/session/browser/revoke-others",
+                    misleadingInput
+                )
+                : await host.SendAsync(
+                    "/auth/session/native/revoke-others",
+                    misleadingInput,
+                    binding,
+                    access
+                );
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using HttpResponseMessage kept =
+            profile == SessionProfile.Browser
+                ? await caller.SendAsync("/auth/session/me")
+                : await host.SendAsync(
+                    "/auth/session/me",
+                    binding: binding,
+                    access: access
+                );
+        kept.EnsureSuccessStatusCode();
+        using HttpResponseMessage rejected = await other.SendAsync(
+            "/auth/session/me"
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+    }
+
+    [Fact]
+    public async Task PasskeyEnrollmentPreservesAnExistingCookieSession()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        JsonElement registration = await browser.JsonAsync(
+            "/fixture/browser/enroll/options",
+            new { }
+        );
+        await browser.JsonAsync(
+            "/fixture/browser/enroll/complete",
+            new
+            {
+                challengeId = registration
+                    .GetProperty("challengeId")
+                    .GetString(),
+                credential = device.Register(
+                    registration.GetProperty("publicKeyJson").GetString()!
+                ),
+            }
+        );
+        using HttpResponseMessage stillAuthenticated = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        stillAuthenticated.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
+    public async Task OptionalLoginInformationUsesServerIpAndRejectsGpsWithoutDeclaredConsent()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync(options =>
+        {
+            options.CaptureUserAgent = true;
+            options.CaptureIpAddress = true;
+            options.CaptureDeviceInformation = true;
+            options.CaptureClientLocation = true;
+        });
+        host.Client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "fixture-agent/1.0"
+        );
+        host.Client.DefaultRequestHeaders.Add(
+            "X-Forwarded-For",
+            "203.0.113.99"
+        );
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        string proof = await browser.PrimaryProofAsync();
+        var location = new ClientReportedLocation(
+            45,
+            9,
+            20,
+            host.State.Base.Clock.GetUtcNow(),
+            false
+        );
+        using HttpResponseMessage denied = await browser.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+                loginInformation = new SessionClientInformation(
+                    "test phone",
+                    "1.2.3",
+                    location
+                ),
+            }
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        using HttpResponseMessage forgedIp = await browser.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+                loginInformation = new { ipAddress = "203.0.113.99" },
+            }
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, forgedIp.StatusCode);
+        JsonElement login = await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+                loginInformation = new SessionClientInformation(
+                    "test phone",
+                    "1.2.3",
+                    location with
+                    {
+                        ConsentReported = true,
+                    }
+                ),
+            }
+        );
+        JsonElement information = login
+            .GetProperty("session")
+            .GetProperty("loginInformation");
+        Assert.Equal(
+            "192.0.2.45",
+            information.GetProperty("ipAddress").GetString()
+        );
+        Assert.Equal(
+            "fixture-agent/1.0",
+            information.GetProperty("userAgent").GetString()
+        );
+        Assert.Equal(
+            "test phone",
+            information.GetProperty("deviceName").GetString()
+        );
+        using HttpResponseMessage me = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        me.EnsureSuccessStatusCode();
+        Assert.Contains("test phone", await me.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task LoginInformationCaptureIsDisabledByDefault()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        host.Client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "fixture-agent/1.0"
+        );
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        string proof = await browser.PrimaryProofAsync();
+        using HttpResponseMessage denied = await browser.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+                loginInformation = new SessionClientInformation("test phone"),
+            }
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        JsonElement login = await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        Assert.Equal(
+            JsonValueKind.Null,
+            login
+                .GetProperty("session")
+                .GetProperty("loginInformation")
+                .ValueKind
+        );
+    }
+
     [Fact]
     public async Task BrowserPasskeyProofBecomesAnAuthenticatedCookieSession()
     {
@@ -550,7 +822,9 @@ public sealed class SessionHttpTests
         public HttpClient Client { get; private set; } = null!;
         public int Writes { get; private set; }
 
-        public async Task StartAsync()
+        public async Task StartAsync(
+            Action<SessionHttpOptions>? configure = null
+        )
         {
             await State.InitializeAsync();
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -614,6 +888,7 @@ public sealed class SessionHttpTests
                         ["https://localhost"]
                     ),
                 ];
+                configure?.Invoke(options);
             });
             builder.Services.AddSingleton<IAuthenticationStateProtector>(
                 new DataProtectionAuthenticationStateProtector(
@@ -625,6 +900,9 @@ public sealed class SessionHttpTests
             App.Use(
                 async (http, next) =>
                 {
+                    http.Connection.RemoteIpAddress = IPAddress.Parse(
+                        "192.0.2.45"
+                    );
                     try
                     {
                         await next(http);

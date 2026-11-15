@@ -1,7 +1,6 @@
 # Foundation capability status
 
-Updated 2026-11-15. Release line: **0.7.0**. Package publication is tracked by
-the v0.7.0 release workflow. Consumer upgrades and product deployment remain
+Updated 2026-11-15. Release version: **0.7.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 | Capability | State | Evidence / remaining boundary |
@@ -17,6 +16,9 @@ explicit operations; a package version alone does not establish either.
 | Browser/PWA and Capacitor iOS/Android backend profiles | Supplied in 0.7.0 | Cookie/CSRF and native bearer/binding HTTP tests; approved Android signing origins, AASA/DAL metadata and explicit CORS; client bridges/device acceptance pending |
 | Common login-proof → session → protected request → refresh → revocation lifecycle | Supplied in 0.7.0 | Atomic exchange/rotation, bounded retry recovery, replay isolation, live directory/policy and both epochs; [mobile contract](mobile-authentication.md) |
 | Trusted security-event invalidation and pruning | Supplied in 0.7.0 | Stable event-ID deduplication; fresh login survives event redelivery; bounded cleanup retains unexpired replay evidence |
+| Preserve sessions on routine MFA changes | Supplied in 0.7.1 | Separate credential revision fences pending proofs; explicit global effect remains available; 0.7.0 retains unconditional invalidation |
+| Revoke every other session and enforce management policy | Supplied in 0.7.1 | Authenticated family is preserved, other users isolated, pending proofs fenced; assurance/freshness/permission and PostgreSQL race/rollback tests |
+| Optional encrypted login information | Supplied in 0.7.1 | Server-observed user agent/IP, client labels and consent-declared unverified GPS; off by default, ownership/validation/rollback and additive 0.7.0 upgrade tests |
 | Product identity endpoints, risk admission, protected key ring and OIDC assurance mapping | Product integration required | Mandatory authority/directory contracts; no permissive fallback; shared session endpoints supplied |
 | Reusable documentation contract/exporter | Supplied in 0.7.0 | Bounded explicit inputs, deterministic Markdown/JSON assets and installed-tool checks |
 | First foundation documentation corpus | Supplied in 0.7.0 | 13 authored pages plus generated reference for 25 declared packages; source examples reuse tested fixtures |
@@ -26,15 +28,15 @@ explicit operations; a package version alone does not establish either.
 | New full bundle served through developer MCP | Planned | Current MCP retains its embedded catalog; do not claim automatic adoption |
 | example product/third-party app documentation composition and access filtering | Planned | Reuse Foundation contract with publisher/app IDs and server-side filtering of all indexes |
 
-Run the complete verification gate from the repository root. The v0.7.0 tag
+Run the complete verification gate from the repository root. The v0.7.1 tag
 publishes the 25-package family after verification. Existing release tags remain
 unchanged. example product's pinned runtime dependencies and frontend are separate work.
 
-Local evidence on macOS, 2026-11-15: **329 tests passed** in the SDK-only gate
-(226 existing + 103 integration); four PostgreSQL tests are explicitly skipped
-there and **all four pass separately** on real PostgreSQL 16. Total: **333 passing
-tests across the two gates**, including populated-schema upgrade/DDL rollback.
-The complete gate also verifies
+Published 0.7.0 evidence: 329 SDK-only tests and four real PostgreSQL tests passed
+locally and in CI. Version 0.7.1 adds session retention, management policy,
+HTTP metadata and concurrency/schema acceptance. Local verification passes 343
+SDK-only tests and all 11 PostgreSQL tests (354 distinct tests), with PostgreSQL
+16 covering the populated 0.7.0 upgrade and DDL rollback. The complete gate also verifies
 locked restore, info-level analyzers, unused imports, formatting/layout,
 zero-warning Release build, 25 package archives, independent consumers, three
 installed tools and deterministic documentation exports. See the verification

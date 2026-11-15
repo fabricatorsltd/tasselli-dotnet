@@ -8,6 +8,99 @@ namespace Fabricators.Integrations.Tests;
 public sealed class PostgresSessionTests
 {
     [PostgresFact, Trait("Category", "Postgres")]
+    public async Task OtherSessionRefreshRacingRevocationCannotResurrectTheOtherSession()
+    {
+        await using var f = new SessionFixture(postgres: true);
+        await f.InitializeAsync();
+        SessionGrant caller = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync(SessionProfile.Native);
+        Task<SessionGrant?> refresh = Task.Run(async () =>
+        {
+            try
+            {
+                return await f.Sessions.RefreshAsync(
+                    other.RefreshToken,
+                    InteractiveSessionService.NewRequestId(),
+                    f.Client(other)
+                );
+            }
+            catch (StrongAuthenticationException)
+            {
+                return null;
+            }
+        });
+        await Task.WhenAll(
+            refresh,
+            f.Sessions.RevokeOtherSessionsAsync(
+                caller.AccessToken,
+                f.Client(caller)
+            )
+        );
+        if (await refresh is { } successor)
+        {
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.AuthenticateAsync(
+                    successor.AccessToken,
+                    f.Client(successor)
+                )
+            );
+        }
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other))
+        );
+        await f.Sessions.AuthenticateAsync(
+            caller.AccessToken,
+            f.Client(caller)
+        );
+        await f.Sessions.RefreshAsync(
+            caller.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(caller)
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task FactorEnrollmentRacingRefreshPreservesTheSession()
+    {
+        await using var f = new SessionFixture(postgres: true);
+        await f.InitializeAsync();
+        SessionGrant caller = await f.LoginAsync();
+        f.Base.Authority.Actor = new(
+            f.Base.Subject,
+            caller.Binding,
+            f.Base.Clock.GetUtcNow(),
+            AuthenticationAssurance.Primary,
+            0
+        );
+        TotpEnrollment setup = await f.Base.Service.BeginTotpEnrollmentAsync(
+            "Authenticator"
+        );
+        Task<SessionGrant> refresh = Task.Run(() =>
+            f.Sessions.RefreshAsync(
+                caller.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(caller)
+            )
+        );
+        await Task.WhenAll(
+            refresh,
+            f.Base.Service.CompleteTotpEnrollmentAsync(
+                setup.ChallengeId,
+                f.Base.Code(setup.SharedSecret)
+            )
+        );
+        SessionGrant next = await refresh;
+        await f.Sessions.AuthenticateAsync(next.AccessToken, f.Client(next));
+        Assert.Equal(0, next.Session.Authentication.SecurityVersion);
+        Assert.Equal(
+            1,
+            (
+                await f.Base.Store.ReadAsync(f.Base.Subject, default)
+            )!.CredentialVersion
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public async Task ParallelRefreshesUseRowLocksAndReturnOneSuccessor()
     {
         await using var f = new SessionFixture(postgres: true);

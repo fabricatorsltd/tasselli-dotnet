@@ -274,13 +274,18 @@ public static class SessionEndpoints
                             LoginInput input = await ReadAsync<LoginInput>(
                                 http
                             );
-                            SessionGrant grant = await sessions.LoginAsync(
-                                new(options.Value.Authority, input.UserId),
-                                input.Proof,
-                                input.RequestId,
-                                client,
-                                http.RequestAborted
-                            );
+                            SessionGrant grant =
+                                await sessions.LoginWithInformationAsync(
+                                    new(options.Value.Authority, input.UserId),
+                                    input.Proof,
+                                    input.RequestId,
+                                    client,
+                                    transport.ReadLoginInformation(
+                                        http,
+                                        input.LoginInformation
+                                    ),
+                                    http.RequestAborted
+                                );
                             return Reply(http, transport, grant);
                         }
                     )
@@ -406,6 +411,38 @@ public static class SessionEndpoints
             );
         group
             .MapPost(
+                "/revoke-others",
+                (
+                    HttpContext http,
+                    InteractiveSessionService sessions,
+                    SessionHttpTransport transport
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
+                        {
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
+                            );
+                            await sessions.RevokeOtherSessionsAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                http.RequestAborted
+                            );
+                            return Results.NoContent();
+                        }
+                    )
+            )
+            .RequireAuthorization(
+                new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
+                {
+                    AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
+                }
+            );
+        group
+            .MapPost(
                 "/revoke/{sessionId:guid}",
                 (
                     HttpContext http,
@@ -497,6 +534,7 @@ public static class SessionEndpoints
             state.Authentication.Assurance,
             state.Authentication.AuthenticatedAt,
             state.AbsoluteExpiresAt,
+            state.LoginInformation,
         };
 
     private static async Task<IResult> HandleAsync(
@@ -512,13 +550,15 @@ public static class SessionEndpoints
         catch (StrongAuthenticationException error)
         {
             int status =
-                error.Code
+                error.Code == "Authentication.InvalidLoginInformation" ? 400
+                : error.Code
                     is "Authentication.RefreshConflict"
                         or "Authentication.RefreshSuperseded"
                     ? 409
                 : error.Code
                     is "Authentication.ClientRejected"
                         or "Authentication.CsrfRejected"
+                        or "Authentication.RevocationDenied"
                     ? 403
                 : 401;
             return Results.Json(new { code = error.Code }, statusCode: status);
@@ -583,7 +623,8 @@ public static class SessionEndpoints
     private sealed record LoginInput(
         string UserId,
         string Proof,
-        string RequestId
+        string RequestId,
+        SessionClientInformation? LoginInformation = null
     );
 
     private sealed record RefreshInput(string RequestId);

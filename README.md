@@ -46,6 +46,11 @@ and headless documentation packages, including a shared opaque-token session
 lifecycle for browser/PWA and Capacitor. See [advanced authentication](docs/advanced-authentication.md)
 and the [capability status register](docs/feature-status.md).
 
+Version **0.7.1** separates routine factor
+maintenance from session revocation, adds revocation of every other session and
+opt-in encrypted login information. Published 0.7.0 retains its original behavior.
+See the [session policy and metadata contract](docs/mobile-authentication.md).
+
 ## Developer documentation
 
 The first documentation product is foundation itself. Start with the
@@ -62,7 +67,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```text
-dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.0
+dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.1
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). Cloudflare is

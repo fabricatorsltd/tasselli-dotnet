@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1 (2026-11-15)
+
+- Preserve established sessions during routine factor enrollment/removal and
+  recovery-code regeneration. Fence pending challenges/completions with a separate
+  credential revision; global factor-change revocation is an explicit host policy.
+- Add authenticated other-session revocation, preserving the caller's family and
+  refresh credentials while fencing pending proofs. Enforce host-selected
+  assurance, freshness and individual/other/global revocation permissions.
+- Add opt-in encrypted login information: observed user agent/server-resolved IP,
+  client device/version labels and consent-declared, unverified GPS coordinates.
+  No capture is enabled by default and none of these fields establish identity.
+- Add an additive nullable metadata mapping with EF-generated populated 0.7.0
+  upgrade/rollback tests. Existing live sessions remain usable after migration.
+
 ## 0.7.0 (2026-11-15)
 
 - Add optional strong-authentication orchestration, native ASP.NET Core WebAuthn,

@@ -20,6 +20,15 @@ public sealed record NativeSessionClient(
     string[] WebViewOrigins
 );
 
+public sealed record SessionClientInformation(
+    string? DeviceName = null,
+    string? ClientVersion = null,
+    ClientReportedLocation? Location = null
+)
+{
+    public override string ToString() => "[client login information]";
+}
+
 public sealed class SessionHttpOptions
 {
     public string[] BrowserOrigins { get; set; } = [];
@@ -27,6 +36,11 @@ public sealed class SessionHttpOptions
     public string CookiePrefix { get; set; } = "__Host-foundation-";
     public TimeSpan ContextLifetime { get; set; } = TimeSpan.FromDays(30);
     public TimeSpan CsrfLifetime { get; set; } = TimeSpan.FromMinutes(30);
+    public bool CaptureUserAgent { get; set; }
+    public bool CaptureIpAddress { get; set; }
+    public bool CaptureDeviceInformation { get; set; }
+    public bool CaptureClientLocation { get; set; }
+    public Func<HttpContext, string?>? ClientIpResolver { get; set; }
 
     public bool IsValid() =>
         BrowserOrigins is { Length: > 0 and <= 10 }
@@ -298,6 +312,44 @@ public sealed class SessionHttpTransport(
 
     public string BrowserRefreshToken(HttpContext context) =>
         Cookie(context, RefreshCookie) ?? throw Denied();
+
+    public SessionLoginInformation? ReadLoginInformation(
+        HttpContext context,
+        SessionClientInformation? information
+    )
+    {
+        if (
+            information is not null
+            && (
+                !_options.CaptureDeviceInformation
+                    && (
+                        information.DeviceName is not null
+                        || information.ClientVersion is not null
+                    )
+                || !_options.CaptureClientLocation
+                    && information.Location is not null
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidLoginInformation"
+            );
+        }
+        string? ip = _options.CaptureIpAddress
+            ? _options.ClientIpResolver is { } resolver
+                ? resolver(context)
+                : context.Connection.RemoteIpAddress?.ToString()
+            : null;
+        var value = new SessionLoginInformation(
+            _options.CaptureUserAgent ? Header(context, "User-Agent") : null,
+            ip,
+            information?.DeviceName,
+            information?.ClientVersion,
+            information?.Location
+        );
+        SessionRules.ValidateLoginInformation(value, clock.GetUtcNow());
+        return value == new SessionLoginInformation() ? null : value;
+    }
 
     public bool IsPasskeyOriginAllowed(
         HttpContext context,

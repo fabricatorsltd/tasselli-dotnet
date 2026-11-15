@@ -62,7 +62,7 @@ public sealed class StrongAuthenticationTests
                 row.ProtectedPayload
             );
             Assert.DoesNotContain("Totp", row.ProtectedPayload);
-            Assert.Equal(1, row.SecurityVersion);
+            Assert.Equal(0, row.SecurityVersion);
         }
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             fixture.Service.CompleteTotpEnrollmentAsync(
@@ -86,7 +86,7 @@ public sealed class StrongAuthenticationTests
             fixture.Subject,
             AuthenticationPurpose.StepUp
         );
-        Assert.Equal(1, proof.SecurityVersion);
+        Assert.Equal(0, proof.SecurityVersion);
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             fixture.Service.RedeemAsync(
                 ticket.Token,
@@ -360,9 +360,7 @@ public sealed class StrongAuthenticationTests
             await fixture.Store.ReadAsync(fixture.Subject, default)
         )!;
         Assert.DoesNotContain(codes[0], account.RecoveryHashes);
-        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-            fixture.Service.RequireCurrentAssuranceAsync()
-        );
+        await fixture.Service.RequireCurrentAssuranceAsync();
         AuthenticationOptions denied =
             await fixture.Service.BeginVerificationAsync(
                 StrongAuthenticationMethods.Recovery
@@ -414,6 +412,7 @@ public sealed class StrongAuthenticationTests
         fixture.Authority.Policy = fixture.Authority.Policy with
         {
             RequireEnrolledFactor = false,
+            SessionEffect = FactorChangeSessionEffect.RevokeAll,
         };
         await fixture.Service.RemoveFactorAsync(id);
         Assert.Empty(await fixture.Service.ListFactorsAsync());

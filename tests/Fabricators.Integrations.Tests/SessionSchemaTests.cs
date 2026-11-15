@@ -13,12 +13,120 @@ namespace Fabricators.Integrations.Tests;
 public sealed class SessionSchemaTests
 {
     [Fact]
+    public Task SqliteUpgradeFrom070KeepsLiveSessionsAndRollsBackMetadataDdl() =>
+        UpgradeFrom070Async(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresUpgradeFrom070KeepsLiveSessionsAndRollsBackMetadataDdl() =>
+        UpgradeFrom070Async(true);
+
+    [Fact]
     public Task SqlitePopulatedUpgradeAndDdlRollbackAreGeneratedByEf() =>
         UpgradeAsync(postgres: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresPopulatedUpgradeAndDdlRollbackAreGeneratedByEf() =>
         UpgradeAsync(postgres: true);
+
+    private static async Task UpgradeFrom070Async(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await using StrongAuthenticationTests.AuthenticationContext current =
+            f.Base.Factory.CreateDbContext();
+        string connection = current.Database.GetConnectionString()!;
+        var options = new DbContextOptionsBuilder<Version070Context>();
+        if (postgres)
+        {
+            options.UseNpgsql(connection);
+        }
+        else
+        {
+            options.UseSqlite(connection);
+        }
+        var factory = new Version070Factory(options.Options);
+        await using Version070Context legacy =
+            await factory.CreateDbContextAsync();
+        await legacy.Database.EnsureCreatedAsync();
+        var oldStore = new EfStrongAuthenticationStore<Version070Context>(
+            factory,
+            f.Base.StateProtector
+        );
+        var oldSessions = new InteractiveSessionService(
+            oldStore,
+            f.Principals,
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            ),
+            f.Base.Clock
+        );
+        SessionClient client = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(client);
+        SessionGrant grant = await oldSessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        AuthenticationAccount account = (
+            await oldStore.ReadAsync(f.Base.Subject, default)
+        )!;
+        System.Text.Json.Nodes.JsonObject payload = JsonSerializer
+            .SerializeToNode(account)!
+            .AsObject();
+        payload.Remove("CredentialVersion");
+        AuthenticationAccountRecord row = await legacy
+            .Set<AuthenticationAccountRecord>()
+            .SingleAsync();
+        row.ProtectedPayload = f.Base.StateProtector.Protect(
+            "account:" + row.Key,
+            payload.ToJsonString()
+        );
+        await legacy.SaveChangesAsync();
+        IModel before = legacy.GetService<IDesignTimeModel>().Model;
+        IModel after = current.GetService<IDesignTimeModel>().Model;
+        IReadOnlyList<MigrationOperation> operations = current
+            .GetService<IMigrationsModelDiffer>()
+            .GetDifferences(
+                before.GetRelationalModel(),
+                after.GetRelationalModel()
+            );
+        AddColumnOperation added = Assert.IsType<AddColumnOperation>(
+            Assert.Single(operations)
+        );
+        Assert.Equal("ProtectedLoginInformation", added.Name);
+        Assert.True(added.IsNullable);
+        IReadOnlyList<MigrationCommand> commands = current
+            .GetService<IMigrationsSqlGenerator>()
+            .Generate(operations, after);
+        await ApplyAsync(f.Base.Factory, commands, commit: false);
+        await oldSessions.AuthenticateAsync(grant.AccessToken, f.Client(grant));
+        await ApplyAsync(f.Base.Factory, commands, commit: true);
+        SessionIdentity upgraded = await f.Sessions.AuthenticateAsync(
+            grant.AccessToken,
+            f.Client(grant)
+        );
+        Assert.Null(upgraded.Session.LoginInformation);
+        Assert.Equal(
+            0,
+            (
+                await f.Base.Store.ReadAsync(f.Base.Subject, default)
+            )!.CredentialVersion
+        );
+        SessionGrant refreshed = await f.Sessions.RefreshAsync(
+            grant.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(grant)
+        );
+        Assert.Equal(grant.Session.Id, refreshed.Session.Id);
+        Assert.Equal(
+            grant.Session.Authentication,
+            refreshed.Session.Authentication
+        );
+    }
 
     private static async Task UpgradeAsync(bool postgres)
     {
@@ -141,6 +249,47 @@ public sealed class SessionSchemaTests
                     await transaction.RollbackAsync();
                 }
             });
+    }
+
+    private sealed class Version070Factory(
+        DbContextOptions<Version070Context> options
+    ) : IDbContextFactory<Version070Context>
+    {
+        public Version070Context CreateDbContext() => new(options);
+
+        public Task<Version070Context> CreateDbContextAsync(
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class Version070Context(
+        DbContextOptions<Version070Context> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationCredentialConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationChallengeConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionConfiguration()
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionTokenConfiguration()
+            );
+            modelBuilder
+                .Entity<InteractiveSessionRecord>()
+                .Ignore(value => value.ProtectedLoginInformation);
+        }
     }
 
     private sealed class LegacyContext(DbContextOptions<LegacyContext> options)

@@ -1,6 +1,7 @@
 # Integrate strong authentication and sessions
 
-Status: backend integration supplied in **0.7.0**. Earlier packages do not contain this stack.
+Status: backend integration supplied in **0.7.0**. Version **0.7.1** adds
+the policy/metadata corrections below; they are not in 0.7.0.
 Products own their directory, trusted actor resolution, policy, deployment and
 client integration; foundation supplies the reusable backend lifecycle.
 
@@ -42,8 +43,16 @@ refresh token. Same-operation retries return the encrypted short-lived original
 result; conflicting or superseded requests receive 409. Late replay revokes only
 the affected family. Every protected request checks authoritative state, both
 epochs and current roles/policy. Refresh preserves original assurance, method,
-authentication time and the absolute expiry. Factor changes and global logout
-invalidate sessions without waiting for access expiry.
+authentication time and the absolute expiry. In 0.7.1, ordinary factor
+maintenance preserves sessions while a separate credential revision fences
+pending challenges/proofs. Global revocation is explicit host policy. In published
+0.7.0 every factor mutation still invalidates all sessions.
+
+Version 0.7.1 adds revoke-others, retaining the authenticated caller's family
+and credentials, plus explicit management assurance/freshness/permission policy.
+Optional login metadata is disabled by default and encrypted when enabled. IP and
+user agent are server-observed descriptions; consent-declared GPS/device labels
+remain unverified client information. See [session policy and metadata](doc:mobile-authentication).
 
 The legacy IUserSessionStore/IAccessTokenIssuer stack is separate and has no
 automatic migration to this opaque-token adapter. Trusted directory/security

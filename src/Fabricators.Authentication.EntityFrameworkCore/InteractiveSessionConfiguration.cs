@@ -39,6 +39,9 @@ public sealed class InteractiveSessionConfiguration(string? schema = null)
         });
         builder.HasIndex(value => value.AbsoluteExpiresUtcTicks);
         builder
+            .Property(value => value.ProtectedLoginInformation)
+            .HasMaxLength(16384);
+        builder
             .HasOne<AuthenticationAccountRecord>()
             .WithMany()
             .HasForeignKey(value => value.AccountKey)

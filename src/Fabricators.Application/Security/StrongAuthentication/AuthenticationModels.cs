@@ -38,6 +38,12 @@ public enum AuthenticationOperation
     RegenerateRecovery,
 }
 
+public enum FactorChangeSessionEffect
+{
+    Preserve,
+    RevokeAll,
+}
+
 public sealed record AuthenticationSubject(string Authority, string UserId);
 
 // Created by the host from verified primary/session identity, never bound from JSON.
@@ -59,7 +65,11 @@ public sealed record AuthenticationPolicy(
     bool AllowBootstrapEnrollment,
     TimeSpan MaximumAuthenticationAge,
     string ApplicationId
-);
+)
+{
+    public FactorChangeSessionEffect SessionEffect { get; init; } =
+        FactorChangeSessionEffect.Preserve;
+}
 
 public sealed record PasskeyCredential(
     string Id,
@@ -113,6 +123,8 @@ public sealed record AuthenticationAccount(
     long SessionVersion = 0
 )
 {
+    public long CredentialVersion { get; init; }
+
     public override string ToString() => "[authentication account]";
 }
 
@@ -134,6 +146,8 @@ public sealed record AuthenticationChallenge(
     string? ClaimToken = null
 )
 {
+    public long? CredentialVersion { get; init; }
+
     public override string ToString() => "[authentication challenge]";
 }
 
