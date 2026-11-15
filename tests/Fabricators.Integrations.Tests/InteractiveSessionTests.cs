@@ -1,0 +1,592 @@
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class InteractiveSessionTests
+{
+    [Fact]
+    public async Task TrustedIdentityInvalidationCancelsSessionsAndPendingProofsWithoutAnActiveCaller()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            Guid.NewGuid(),
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        SessionGrant first = await f.LoginAsync();
+        SessionClient pending = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(pending);
+        var securityEvent = Guid.NewGuid();
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            securityEvent,
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(first.AccessToken, f.Client(first))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.LoginAsync(
+                f.Base.Subject,
+                proof.Token,
+                InteractiveSessionService.NewRequestId(),
+                pending
+            )
+        );
+        SessionGrant fresh = await f.LoginAsync();
+        Assert.Equal(2, fresh.Session.Authentication.SessionVersion);
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            securityEvent,
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        await f.Sessions.AuthenticateAsync(fresh.AccessToken, f.Client(fresh));
+    }
+
+    [Fact]
+    public async Task PruningRetiresRetrySecretsAndExpiredFamiliesWithoutRemovingLiveReplayEvidence()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(first)
+        );
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(31));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow(),
+            1000,
+            default
+        );
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            Assert.All(
+                await db.Set<InteractiveSessionTokenRecord>().ToArrayAsync(),
+                row => Assert.Null(row.ProtectedResponse)
+            );
+            Assert.Single(
+                await db.Set<InteractiveSessionTokenRecord>()
+                    .Where(row => row.UsedUtcTicks != null)
+                    .ToListAsync()
+            );
+        }
+        f.Base.Clock.Advance(TimeSpan.FromDays(31));
+        await f.Base.Store.PruneSessionsAsync(
+            f.Base.Clock.GetUtcNow(),
+            1000,
+            default
+        );
+        await using StrongAuthenticationTests.AuthenticationContext empty =
+            f.Base.Factory.CreateDbContext();
+        Assert.Empty(
+            await empty.Set<InteractiveSessionRecord>().ToArrayAsync()
+        );
+        Assert.Empty(
+            await empty.Set<InteractiveSessionTokenRecord>().ToArrayAsync()
+        );
+    }
+
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task LoginAccessRefreshAndLogoutShareTheSameStateMachine(
+        SessionProfile profile
+    )
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync(profile);
+        SessionClient client = f.Client(first);
+        Assert.Equal(
+            f.Base.Subject,
+            (await f.Sessions.AuthenticateAsync(first.AccessToken, client))
+                .Session
+                .Authentication
+                .Subject
+        );
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(6));
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(first.AccessToken, client)
+        );
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        Assert.Equal(first.Session.Id, next.Session.Id);
+        Assert.Equal(first.Session.Authentication, next.Session.Authentication);
+        Assert.NotEqual(first.AccessToken, next.AccessToken);
+        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
+        await f.Sessions.LogoutAsync(next.RefreshToken, client);
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(next.AccessToken, client)
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                next.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+        await f.Sessions.LogoutAsync(next.RefreshToken, client);
+    }
+
+    [Fact]
+    public async Task LostLoginResponseReplaysExactlyOneCommittedSession()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionClient before = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(before);
+        string id = InteractiveSessionService.NewRequestId();
+        SessionGrant first = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            id,
+            before
+        );
+        Assert.Equal(
+            first,
+            await f.Sessions.LoginAsync(f.Base.Subject, proof.Token, id, before)
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Single(await db.Set<InteractiveSessionRecord>().ToListAsync());
+        Assert.Empty(
+            (await f.Base.Store.ReadAsync(f.Base.Subject, default))!.Completions
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.LoginAsync(
+                f.Base.Subject,
+                proof.Token,
+                InteractiveSessionService.NewRequestId(),
+                before
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ParallelSameRequestRefreshesReturnExactlyOneSuccessor()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        string id = InteractiveSessionService.NewRequestId();
+        SessionGrant[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(_ =>
+                    Task.Run(() =>
+                        f.Sessions.RefreshAsync(first.RefreshToken, id, client)
+                    )
+                )
+        );
+        Assert.All(results, result => Assert.Equal(results[0], result));
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            2,
+            await db.Set<InteractiveSessionTokenRecord>()
+                .CountAsync(value => value.Kind == 1)
+        );
+        Assert.Equal(
+            1,
+            await db.Set<InteractiveSessionTokenRecord>()
+                .CountAsync(value =>
+                    value.Kind == 1 && value.UsedUtcTicks != null
+                )
+        );
+    }
+
+    [Fact]
+    public async Task CompetingIdsAndSupersededResponsesDoNotKillTheWinner()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient client = f.Client(first);
+        string id = InteractiveSessionService.NewRequestId();
+        SessionGrant second = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            id,
+            client
+        );
+        Assert.Equal(
+            "Authentication.RefreshConflict",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Sessions.RefreshAsync(
+                        first.RefreshToken,
+                        InteractiveSessionService.NewRequestId(),
+                        client
+                    )
+                )
+            ).Code
+        );
+        SessionGrant third = await f.Sessions.RefreshAsync(
+            second.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        Assert.Equal(
+            "Authentication.RefreshSuperseded",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Sessions.RefreshAsync(first.RefreshToken, id, client)
+                )
+            ).Code
+        );
+        await f.Sessions.AuthenticateAsync(third.AccessToken, client);
+    }
+
+    [Fact]
+    public async Task ReplayAfterWindowCommitsFamilyRevocationAndLeavesOtherDevicesAlive()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync(SessionProfile.Native);
+        SessionClient client = f.Client(first);
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(31));
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                first.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(next.AccessToken, client)
+        );
+        await f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other));
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.Single(
+            await db.Set<AuthenticationAuditRecord>()
+                .Where(value =>
+                    value.EventCode == "Authentication.SessionReplayRevoked"
+                )
+                .ToListAsync()
+        );
+        Assert.Equal(
+            0,
+            (
+                await f.Base.Store.ReadAsync(f.Base.Subject, default)
+            )!.SessionVersion
+        );
+    }
+
+    [Fact]
+    public async Task WrongBindingApplicationOrTransportCannotReadRefreshOrRevoke()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionClient good = f.Client(first);
+        foreach (
+            SessionClient bad in new[]
+            {
+                good with
+                {
+                    Binding = AuthenticationRules.Token(),
+                },
+                good with
+                {
+                    Profile = SessionProfile.Native,
+                },
+                good with
+                {
+                    ClientId = "other-client",
+                },
+            }
+        )
+        {
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.AuthenticateAsync(first.AccessToken, bad)
+            );
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.RefreshAsync(
+                    first.RefreshToken,
+                    InteractiveSessionService.NewRequestId(),
+                    bad
+                )
+            );
+        }
+        var otherApp = new InteractiveSessionService(
+            f.Base.Store,
+            f.Principals,
+            Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "other-app",
+                }
+            ),
+            f.Base.Clock
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            otherApp.AuthenticateAsync(first.AccessToken, good)
+        );
+        await f.Sessions.AuthenticateAsync(first.AccessToken, good);
+    }
+
+    [Fact]
+    public async Task AuditFailureRollsBackProofConsumptionAndTheEntireRefresh()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionClient before = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(before);
+        string id = InteractiveSessionService.NewRequestId();
+        f.Base.Failure.Enabled = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            f.Sessions.LoginAsync(f.Base.Subject, proof.Token, id, before)
+        );
+        Assert.Single(
+            (await f.Base.Store.ReadAsync(f.Base.Subject, default))!.Completions
+        );
+        await using (
+            StrongAuthenticationTests.AuthenticationContext db =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            Assert.Empty(
+                await db.Set<InteractiveSessionRecord>().ToListAsync()
+            );
+            Assert.Empty(
+                await db.Set<InteractiveSessionTokenRecord>().ToListAsync()
+            );
+        }
+        f.Base.Failure.Enabled = false;
+        SessionGrant grant = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            id,
+            before
+        );
+        f.Base.Failure.Enabled = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            f.Sessions.RefreshAsync(grant.RefreshToken, id, f.Client(grant))
+        );
+        f.Base.Failure.Enabled = false;
+        await f.Sessions.RefreshAsync(grant.RefreshToken, id, f.Client(grant));
+    }
+
+    [Fact]
+    public async Task CurrentRolesDisabledUsersAndPolicyChangesAreAuthoritative()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync();
+        SessionClient client = f.Client(grant);
+        f.Principals.Roles = ["changed-role"];
+        Assert.Equal(
+            "changed-role",
+            Assert.Single(
+                (
+                    await f.Sessions.AuthenticateAsync(
+                        grant.AccessToken,
+                        client
+                    )
+                ).Roles
+            )
+        );
+        f.Principals.Enabled = false;
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(grant.AccessToken, client)
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                grant.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+        f.Principals.Enabled = true;
+        f.Principals.Policy = f.Principals.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.MultiFactor,
+        };
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(grant.AccessToken, client)
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                grant.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                client
+            )
+        );
+    }
+
+    [Fact]
+    public async Task GlobalLogoutFencesPendingLoginAndFactorChangesRevokeExistingSessions()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant first = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync(SessionProfile.Native);
+        SessionClient pending = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(pending);
+        await f.Sessions.RevokeAsync(
+            first.AccessToken,
+            f.Client(first),
+            all: true
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.LoginAsync(
+                f.Base.Subject,
+                proof.Token,
+                InteractiveSessionService.NewRequestId(),
+                pending
+            )
+        );
+        SessionGrant fresh = await f.LoginAsync();
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            SessionBinding = f.Client(fresh).Binding,
+        };
+        await f.Base.EnrollTotpAsync();
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(fresh.AccessToken, f.Client(fresh))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                fresh.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(fresh)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task RefreshPreservesMfaTimeEpochAndAbsoluteExpiry()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionClient client = f.NewClient();
+        TotpEnrollment enrollment = await f.Base.EnrollTotpAsync();
+        f.Base.Clock.Advance();
+        AuthenticationOptions challenge =
+            await f.Base.Service.BeginVerificationAsync(
+                StrongAuthenticationMethods.Totp,
+                AuthenticationPurpose.Login
+            );
+        AuthenticationTicket proof =
+            await f.Base.Service.CompleteVerificationAsync(
+                challenge.ChallengeId,
+                f.Base.Code(enrollment.SharedSecret),
+                AuthenticationPurpose.Login
+            );
+        f.Principals.Policy = f.Principals.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.MultiFactor,
+        };
+        SessionGrant first = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            InteractiveSessionService.NewRequestId(),
+            client
+        );
+        f.Base.Clock.Advance(TimeSpan.FromDays(10));
+        SessionGrant next = await f.Sessions.RefreshAsync(
+            first.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(first)
+        );
+        Assert.Equal(first.Session.Authentication, next.Session.Authentication);
+        Assert.Equal(
+            first.Session.AbsoluteExpiresAt,
+            next.Session.AbsoluteExpiresAt
+        );
+        SessionIdentity identity = await f.Sessions.AuthenticateAsync(
+            next.AccessToken,
+            f.Client(next)
+        );
+        Assert.Throws<StrongAuthenticationException>(() =>
+            identity.RequireAssurance(
+                AuthenticationAssurance.MultiFactor,
+                TimeSpan.FromMinutes(10),
+                f.Base.Clock.GetUtcNow()
+            )
+        );
+        f.Base.Clock.Advance(TimeSpan.FromDays(21));
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                next.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(next)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TrustedPrimaryCannotBypassMfaOrLaunderAuthenticationTime()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionClient before = f.NewClient();
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.MultiFactor,
+        };
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Primary.CompletePrimaryLoginAsync()
+        );
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Primary,
+        };
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            AuthenticatedAt = f.Base.Clock.GetUtcNow().AddMinutes(-9),
+        };
+        AuthenticationTicket proof =
+            await f.Primary.CompletePrimaryLoginAsync();
+        SessionGrant grant = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            proof.Token,
+            InteractiveSessionService.NewRequestId(),
+            before
+        );
+        Assert.Equal(
+            f.Base.Authority.Actor.AuthenticatedAt,
+            grant.Session.Authentication.AuthenticatedAt
+        );
+        await using StrongAuthenticationTests.AuthenticationContext db =
+            f.Base.Factory.CreateDbContext();
+        Assert.All(
+            await db.Set<InteractiveSessionTokenRecord>().ToArrayAsync(),
+            value =>
+            {
+                Assert.DoesNotContain(grant.AccessToken, value.Hash);
+                Assert.DoesNotContain(
+                    grant.RefreshToken,
+                    value.ProtectedResponse ?? ""
+                );
+            }
+        );
+    }
+}

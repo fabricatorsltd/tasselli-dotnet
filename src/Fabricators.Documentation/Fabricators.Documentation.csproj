@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Headless, versioned documentation content contracts and deterministic bundle compilation.</Description>
+  </PropertyGroup>
+</Project>

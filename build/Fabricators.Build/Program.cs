@@ -20,6 +20,9 @@ internal static class Program
                 case "format":
                     await SourceChecks.FormatAsync();
                     break;
+                case "postgres":
+                    await PostgresChecks.VerifyAsync();
+                    break;
                 case "packages":
                     await PackageChecks.VerifyAsync(
                         args.Length > 1
@@ -29,7 +32,7 @@ internal static class Program
                     break;
                 default:
                     await Console.Error.WriteLineAsync(
-                        "Usage: verify|format|packages [feed]"
+                        "Usage: verify|format|postgres|packages [feed]"
                     );
                     return 2;
             }

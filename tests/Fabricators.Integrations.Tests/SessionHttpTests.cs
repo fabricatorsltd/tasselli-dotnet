@@ -1,0 +1,858 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class SessionHttpTests
+{
+    [Fact]
+    public async Task BrowserPasskeyProofBecomesAnAuthenticatedCookieSession()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        JsonElement registration = await browser.JsonAsync(
+            "/fixture/browser/enroll/options",
+            new { }
+        );
+        await browser.JsonAsync(
+            "/fixture/browser/enroll/complete",
+            new
+            {
+                challengeId = registration
+                    .GetProperty("challengeId")
+                    .GetString(),
+                credential = device.Register(
+                    registration.GetProperty("publicKeyJson").GetString()!
+                ),
+            }
+        );
+        JsonElement options = await browser.JsonAsync(
+            "/fixture/browser/login/options",
+            new { }
+        );
+        JsonElement proof = await browser.JsonAsync(
+            "/fixture/browser/login/complete",
+            new
+            {
+                challengeId = options.GetProperty("challengeId").GetString(),
+                credential = device.Assert(
+                    options.GetProperty("publicKeyJson").GetString()!
+                ),
+            }
+        );
+        JsonElement grant = await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof = proof.GetProperty("token").GetString(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        Assert.Equal(
+            (int)AuthenticationAssurance.PhishingResistant,
+            grant.GetProperty("session").GetProperty("assurance").GetInt32()
+        );
+        using HttpResponseMessage protectedWrite = await browser.SendAsync(
+            "/protected-write",
+            new { }
+        );
+        protectedWrite.EnsureSuccessStatusCode();
+    }
+
+    [Theory]
+    [InlineData("https://example.test")]
+    [InlineData(
+        "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    )]
+    public async Task AndroidProfileRejectsUnpinnedCredentialOrigins(
+        string origin
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        string binding = await host.NativeContextAsync("android");
+        JsonElement registration = await host.JsonAsync(
+            "/fixture/native/enroll/options",
+            new { },
+            binding
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(origin);
+        using HttpResponseMessage rejected = await host.SendAsync(
+            "/fixture/native/enroll/complete",
+            new
+            {
+                challengeId = registration
+                    .GetProperty("challengeId")
+                    .GetString(),
+                credential = device.Register(
+                    registration.GetProperty("publicKeyJson").GetString()!
+                ),
+            },
+            binding
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+    }
+
+    [Fact]
+    public async Task CorsPreflightUsesExplicitNativeOriginsWithoutCookieCredentials()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        foreach (
+            string origin in new[]
+            {
+                "capacitor://localhost",
+                "https://evil.test",
+            }
+        )
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Options,
+                "/auth/session/native/login"
+            );
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", "POST");
+            request.Headers.Add(
+                "Access-Control-Request-Headers",
+                "content-type,x-session-binding"
+            );
+            using HttpResponseMessage response = await host.Client.SendAsync(
+                request
+            );
+            if (origin == "capacitor://localhost")
+            {
+                Assert.Equal(
+                    origin,
+                    response
+                        .Headers.GetValues("Access-Control-Allow-Origin")
+                        .Single()
+                );
+            }
+            else
+            {
+                Assert.False(
+                    response.Headers.Contains("Access-Control-Allow-Origin")
+                );
+            }
+            Assert.False(
+                response.Headers.Contains("Access-Control-Allow-Credentials")
+            );
+        }
+    }
+
+    [Fact]
+    public async Task BrowserCookiesProtectedWritesExpiredAccessRefreshAndLogoutWorkOverHttp()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        string proof = await browser.PrimaryProofAsync();
+        using HttpResponseMessage login = await browser.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = host.State.Base.Subject.UserId,
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        login.EnsureSuccessStatusCode();
+        string response = await login.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("accessToken", response);
+        Assert.DoesNotContain("refreshToken", response);
+        Assert.All(
+            login.Headers.GetValues("Set-Cookie"),
+            cookie =>
+            {
+                Assert.Contains(
+                    "secure",
+                    cookie,
+                    StringComparison.OrdinalIgnoreCase
+                );
+                Assert.Contains(
+                    "httponly",
+                    cookie,
+                    StringComparison.OrdinalIgnoreCase
+                );
+                Assert.DoesNotContain(
+                    "domain=",
+                    cookie,
+                    StringComparison.OrdinalIgnoreCase
+                );
+                Assert.Contains(
+                    "path=/",
+                    cookie,
+                    StringComparison.OrdinalIgnoreCase
+                );
+            }
+        );
+        browser.Csrf = JsonDocument
+            .Parse(response)
+            .RootElement.GetProperty("csrfToken")
+            .GetString()!;
+        using HttpResponseMessage me = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        me.EnsureSuccessStatusCode();
+        using HttpResponseMessage denied = await browser.SendAsync(
+            "/protected-write",
+            new { },
+            csrf: false
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal(0, host.Writes);
+        using HttpResponseMessage allowed = await browser.SendAsync(
+            "/protected-write",
+            new { }
+        );
+        allowed.EnsureSuccessStatusCode();
+        Assert.Equal(1, host.Writes);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
+        using HttpResponseMessage expired = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+        using HttpResponseMessage refresh = await browser.SendAsync(
+            "/auth/session/browser/refresh",
+            new { requestId = InteractiveSessionService.NewRequestId() }
+        );
+        refresh.EnsureSuccessStatusCode();
+        using HttpResponseMessage restored = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        restored.EnsureSuccessStatusCode();
+        using HttpResponseMessage logout = await browser.SendAsync(
+            "/auth/session/browser/logout",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        using HttpResponseMessage after = await browser.SendAsync(
+            "/auth/session/me"
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("ios", "https://example.test")]
+    [InlineData(
+        "android",
+        "android:apk-key-hash:ERERERERERERERERERERERERERERERERERERERERERE"
+    )]
+    public async Task NativePasskeyToBearerRefreshAndRevocationIsComplete(
+        string clientId,
+        string credentialOrigin
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        string binding = await host.NativeContextAsync(clientId);
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            credentialOrigin
+        );
+        JsonElement registration = await host.JsonAsync(
+            "/fixture/native/enroll/options",
+            new { },
+            binding
+        );
+        await host.JsonAsync(
+            "/fixture/native/enroll/complete",
+            new
+            {
+                challengeId = registration
+                    .GetProperty("challengeId")
+                    .GetString(),
+                credential = device.Register(
+                    registration.GetProperty("publicKeyJson").GetString()!
+                ),
+            },
+            binding
+        );
+        JsonElement options = await host.JsonAsync(
+            "/fixture/native/login/options",
+            new { },
+            binding
+        );
+        JsonElement proof = await host.JsonAsync(
+            "/fixture/native/login/complete",
+            new
+            {
+                challengeId = options.GetProperty("challengeId").GetString(),
+                credential = device.Assert(
+                    options.GetProperty("publicKeyJson").GetString()!
+                ),
+            },
+            binding
+        );
+        JsonElement login = await host.JsonAsync(
+            "/auth/session/native/login",
+            new
+            {
+                userId = host.State.Base.Subject.UserId,
+                proof = proof.GetProperty("token").GetString(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            },
+            binding
+        );
+        binding = login.GetProperty("binding").GetString()!;
+        string access = login.GetProperty("accessToken").GetString()!;
+        using HttpResponseMessage me = await host.SendAsync(
+            "/auth/session/me",
+            binding: binding,
+            access: access
+        );
+        me.EnsureSuccessStatusCode();
+        using var meJson = JsonDocument.Parse(
+            await me.Content.ReadAsStringAsync()
+        );
+        Assert.Equal(
+            (int)AuthenticationAssurance.PhishingResistant,
+            meJson.RootElement.GetProperty("assurance").GetInt32()
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(6));
+        JsonElement refreshed = await host.JsonAsync(
+            "/auth/session/native/refresh",
+            new
+            {
+                refreshToken = login.GetProperty("refreshToken").GetString(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            },
+            binding
+        );
+        string next = refreshed.GetProperty("accessToken").GetString()!;
+        using HttpResponseMessage revoke = await host.SendAsync(
+            "/auth/session/native/revoke-all",
+            new { },
+            binding,
+            next
+        );
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using HttpResponseMessage denied = await host.SendAsync(
+            "/auth/session/me",
+            binding: binding,
+            access: next
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task NativeCookieMixingWrongAppOriginsAndInsecureHttpFailClosed()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        string binding = await host.NativeContextAsync("ios");
+        foreach (
+            (string? cookie, string? origin, bool insecure) in new (
+                string?,
+                string?,
+                bool
+            )[]
+            {
+                ("anything=value", null, false),
+                (null, "https://evil.test", false),
+                (null, null, true),
+            }
+        )
+        {
+            using HttpResponseMessage denied = await host.SendAsync(
+                "/auth/session/native/login",
+                new
+                {
+                    userId = "user-1",
+                    proof = AuthenticationRules.Token(),
+                    requestId = AuthenticationRules.Token(),
+                },
+                binding,
+                cookie: cookie,
+                origin: origin,
+                insecure: insecure
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        using HttpResponseMessage unknown = await host.SendAsync(
+            "/auth/session/native/unapproved/context",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task BrowserCsrfIsBoundToClientAndRotatedOnLogin()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var first = new Browser(host);
+        var second = new Browser(host);
+        await first.BeginAsync();
+        await second.BeginAsync();
+        string good = first.Csrf;
+        first.Csrf = second.Csrf;
+        using HttpResponseMessage denied = await first.SendAsync(
+            "/auth/session/browser/login",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        first.Csrf = good;
+        string proof = await first.PrimaryProofAsync();
+        using HttpResponseMessage login = await first.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof,
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        login.EnsureSuccessStatusCode();
+        using HttpResponseMessage staleCsrf = await first.SendAsync(
+            "/protected-write",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, staleCsrf.StatusCode);
+        Assert.Equal(0, host.Writes);
+    }
+
+    [Fact]
+    public async Task AssociationDocumentsContainOnlyConfiguredAppsAndCertificatePins()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        using HttpResponseMessage apple = await host.SendAsync(
+            "/.well-known/apple-app-site-association"
+        );
+        apple.EnsureSuccessStatusCode();
+        Assert.Contains(
+            "TEAM123456.com.example.ios",
+            await apple.Content.ReadAsStringAsync()
+        );
+        using HttpResponseMessage android = await host.SendAsync(
+            "/.well-known/assetlinks.json"
+        );
+        android.EnsureSuccessStatusCode();
+        string json = await android.Content.ReadAsStringAsync();
+        Assert.Contains("com.example.android", json);
+        Assert.Contains("delegate_permission/common.get_login_creds", json);
+        Assert.DoesNotContain("handle_all_urls", json);
+    }
+
+    private sealed class Browser(HttpFixture host)
+    {
+        private readonly Dictionary<string, string> _cookies = new(
+            StringComparer.Ordinal
+        );
+        public string Csrf { get; set; } = "";
+
+        public async Task BeginAsync()
+        {
+            using HttpResponseMessage response = await SendAsync(
+                "/auth/session/browser/context"
+            );
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            Csrf = json.RootElement.GetProperty("csrfToken").GetString()!;
+        }
+
+        public async Task<string> PrimaryProofAsync()
+        {
+            using HttpResponseMessage response = await SendAsync(
+                "/fixture/browser/primary",
+                new { }
+            );
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            return json.RootElement.GetProperty("token").GetString()!;
+        }
+
+        public async Task<JsonElement> JsonAsync(string path, object body)
+        {
+            using HttpResponseMessage response = await SendAsync(path, body);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            if (
+                json.RootElement.TryGetProperty(
+                    "csrfToken",
+                    out JsonElement csrf
+                )
+            )
+            {
+                Csrf = csrf.GetString()!;
+            }
+            return json.RootElement.Clone();
+        }
+
+        public async Task<HttpResponseMessage> SendAsync(
+            string path,
+            object? body = null,
+            bool csrf = true
+        )
+        {
+            HttpResponseMessage response = await host.SendAsync(
+                path,
+                body,
+                cookie: _cookies.Count == 0
+                    ? null
+                    : string.Join(
+                        "; ",
+                        _cookies.Select(value => value.Key + "=" + value.Value)
+                    ),
+                origin: "https://example.test",
+                csrf: csrf ? Csrf : null
+            );
+            if (
+                response.Headers.TryGetValues(
+                    "Set-Cookie",
+                    out IEnumerable<string>? values
+                )
+            )
+            {
+                foreach (string value in values)
+                {
+                    string[] pair = value.Split(';')[0].Split('=', 2);
+                    if (pair[1].Length == 0)
+                    {
+                        _cookies.Remove(pair[0]);
+                    }
+                    else
+                    {
+                        _cookies[pair[0]] = pair[1];
+                    }
+                }
+            }
+            return response;
+        }
+    }
+
+    private sealed class HttpFixture : IAsyncDisposable
+    {
+        public SessionFixture State { get; } = new();
+        public WebApplication App { get; private set; } = null!;
+        public HttpClient Client { get; private set; } = null!;
+        public int Writes { get; private set; }
+
+        public async Task StartAsync()
+        {
+            await State.InitializeAsync();
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Services.AddSingleton<TimeProvider>(State.Base.Clock);
+            builder.Services.AddSingleton<IStrongAuthenticationStore>(
+                State.Base.Store
+            );
+            builder.Services.AddSingleton<IInteractiveSessionStore>(
+                State.Base.Store
+            );
+            builder.Services.AddSingleton<ISessionPrincipalSource>(
+                State.Principals
+            );
+            builder.Services.AddSingleton<IStrongAuthenticationAuthority>(
+                State.Base.Authority
+            );
+            builder.Services.AddStrongAuthentication(options =>
+            {
+                options.Authority = "cloud";
+                options.Issuer = "Test";
+                options.Methods =
+                    StrongAuthenticationMethods.Passkey
+                    | StrongAuthenticationMethods.Primary;
+            });
+            builder.Services.AddInteractiveSessions(options =>
+            {
+                options.Authority = "cloud";
+                options.ApplicationId = "test-product";
+            });
+            builder.Services.AddNativePasskeys(options =>
+            {
+                options.RelyingPartyId = "example.test";
+                options.Origins =
+                [
+                    "https://example.test",
+                    "https://login.example.test",
+                ];
+            });
+            builder.Services.AddAuthentication(
+                InteractiveSessionDefaults.Scheme
+            );
+            builder.Services.AddAuthorization();
+            builder.Services.AddFoundationSessionHttp(options =>
+            {
+                options.BrowserOrigins = ["https://example.test"];
+                options.NativeClients =
+                [
+                    new(
+                        "ios",
+                        NativePlatform.Ios,
+                        "TEAM123456.com.example.ios",
+                        [],
+                        ["capacitor://localhost"]
+                    ),
+                    new(
+                        "android",
+                        NativePlatform.Android,
+                        "com.example.android",
+                        [string.Join(':', Enumerable.Repeat("11", 32))],
+                        ["https://localhost"]
+                    ),
+                ];
+            });
+            builder.Services.AddSingleton<IAuthenticationStateProtector>(
+                new DataProtectionAuthenticationStateProtector(
+                    new EphemeralDataProtectionProvider()
+                )
+            );
+            App = builder.Build();
+            App.UseRouting();
+            App.Use(
+                async (http, next) =>
+                {
+                    try
+                    {
+                        await next(http);
+                    }
+                    catch (StrongAuthenticationException error)
+                    {
+                        http.Response.StatusCode = 401;
+                        await http.Response.WriteAsJsonAsync(
+                            new { code = error.Code }
+                        );
+                    }
+                }
+            );
+            App.UseCors();
+            App.UseAuthentication();
+            App.UseAuthorization();
+            App.MapFoundationSessions();
+            App.MapFoundationAppAssociations();
+            App.MapPost(
+                    "/protected-write",
+                    () =>
+                    {
+                        Writes++;
+                        return Results.Ok();
+                    }
+                )
+                .RequireAuthorization();
+            // These fixture endpoints simulate a separately verified primary identity.
+            // Production hosts must bind their real directory/OIDC/password authority.
+            App.MapPost(
+                    "/fixture/{profile}/primary",
+                    async (
+                        HttpContext http,
+                        string profile,
+                        SessionHttpTransport transport,
+                        StrongAuthenticationService authentication
+                    ) =>
+                    {
+                        SessionClient client = transport.ReadClient(
+                            http,
+                            profile == "native"
+                                ? SessionProfile.Native
+                                : SessionProfile.Browser
+                        );
+                        if (client.Profile == SessionProfile.Browser)
+                        {
+                            transport.ValidateBrowserWrite(http, client);
+                        }
+                        SetActor(client, primary: true);
+                        return Results.Ok(
+                            await authentication.CompletePrimaryLoginAsync()
+                        );
+                    }
+                )
+                .AllowAnonymous();
+            foreach (bool enroll in new[] { true, false })
+            {
+                string route = enroll ? "enroll" : "login";
+                App.MapPost(
+                        "/fixture/{profile}/" + route + "/options",
+                        async (
+                            HttpContext http,
+                            string profile,
+                            SessionHttpTransport transport,
+                            StrongAuthenticationService authentication
+                        ) =>
+                        {
+                            SessionClient client = transport.ReadClient(
+                                http,
+                                profile == "native"
+                                    ? SessionProfile.Native
+                                    : SessionProfile.Browser
+                            );
+                            if (client.Profile == SessionProfile.Browser)
+                            {
+                                transport.ValidateBrowserWrite(http, client);
+                            }
+                            SetActor(client, enroll);
+                            return Results.Ok(
+                                enroll
+                                    ? await authentication.BeginPasskeyEnrollmentAsync()
+                                    : await authentication.BeginPasskeyLoginAsync()
+                            );
+                        }
+                    )
+                    .AllowAnonymous();
+                App.MapPost(
+                        "/fixture/{profile}/" + route + "/complete",
+                        async (
+                            HttpContext http,
+                            string profile,
+                            SessionHttpTransport transport,
+                            StrongAuthenticationService authentication
+                        ) =>
+                        {
+                            SessionClient client = transport.ReadClient(
+                                http,
+                                profile == "native"
+                                    ? SessionProfile.Native
+                                    : SessionProfile.Browser
+                            );
+                            if (client.Profile == SessionProfile.Browser)
+                            {
+                                transport.ValidateBrowserWrite(http, client);
+                            }
+                            SetActor(client, enroll);
+                            JsonElement json =
+                                await http.Request.ReadFromJsonAsync<JsonElement>();
+                            string id = json.GetProperty("challengeId")
+                                .GetString()!;
+                            string credential = json.GetProperty("credential")
+                                .GetString()!;
+                            if (enroll)
+                            {
+                                await authentication.CompletePasskeyEnrollmentAsync(
+                                    id,
+                                    credential,
+                                    "Native key"
+                                );
+                                return Results.Ok(new { enrolled = true });
+                            }
+                            return Results.Ok(
+                                await authentication.CompletePasskeyLoginAsync(
+                                    id,
+                                    credential
+                                )
+                            );
+                        }
+                    )
+                    .AllowAnonymous();
+            }
+            await App.StartAsync();
+            Client = App.GetTestClient();
+            Client.BaseAddress = new Uri("https://example.test");
+        }
+
+        public async Task<string> NativeContextAsync(string id)
+        {
+            JsonElement json = await JsonAsync(
+                "/auth/session/native/" + id + "/context",
+                new { }
+            );
+            return json.GetProperty("binding").GetString()!;
+        }
+
+        public async Task<JsonElement> JsonAsync(
+            string path,
+            object body,
+            string? binding = null
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                path,
+                body,
+                binding
+            );
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            return json.RootElement.Clone();
+        }
+
+        public async Task<HttpResponseMessage> SendAsync(
+            string path,
+            object? body = null,
+            string? binding = null,
+            string? access = null,
+            string? cookie = null,
+            string? origin = null,
+            string? csrf = null,
+            bool insecure = false
+        )
+        {
+            using var request = new HttpRequestMessage(
+                body is null ? HttpMethod.Get : HttpMethod.Post,
+                (insecure ? "http://example.test" : "https://example.test")
+                    + path
+            );
+            if (body is not null)
+            {
+                request.Content = JsonContent.Create(body);
+            }
+            if (binding is not null)
+            {
+                request.Headers.Add(
+                    SessionHttpTransport.BindingHeader,
+                    binding
+                );
+            }
+            if (access is not null)
+            {
+                request.Headers.Authorization = new("Bearer", access);
+            }
+            if (cookie is not null)
+            {
+                request.Headers.Add("Cookie", cookie);
+            }
+            if (origin is not null)
+            {
+                request.Headers.Add("Origin", origin);
+            }
+            if (csrf is not null && csrf.Length > 0)
+            {
+                request.Headers.Add(SessionHttpTransport.CsrfHeader, csrf);
+            }
+            return await Client.SendAsync(request);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Client?.Dispose();
+            if (App is not null)
+            {
+                await App.DisposeAsync();
+            }
+            await State.DisposeAsync();
+        }
+
+        private void SetActor(SessionClient client, bool primary) =>
+            State.Base.Authority.Actor = new(
+                primary ? State.Base.Subject : null,
+                client.Binding,
+                primary ? State.Base.Clock.GetUtcNow() : null,
+                primary
+                    ? AuthenticationAssurance.Primary
+                    : AuthenticationAssurance.None,
+                primary ? 0 : null
+            );
+    }
+}

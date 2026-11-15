@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Threading.Channels;
 using Fabricators.Application.Notifications;
 using Fabricators.Mcp;

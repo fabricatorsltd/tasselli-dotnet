@@ -1,8 +1,8 @@
 # Passkeys and multi-factor authentication
 
-Status: confirmed requirements, planned for an increment after 0.6.0. This document
+Status: implementation in progress for 0.7.0. This document
 does not claim that the released 0.6.0 packages implement these methods. No package
-version is assigned until the implementation scope and dependencies are verified.
+release is authorized until its implementation and conformance gates pass.
 
 ## Methods and consuming applications
 
@@ -29,9 +29,12 @@ or prove whether Touch ID, Face ID or a PIN unlocked a credential. TOTP is not
 phishing-resistant assurance. Authenticator push approvals and proprietary YubiOTP
 protocols are separate integrations, not implied by TOTP or FIDO2 support.
 
-The consumer owns its user directory, issuer, session/token issuance, tenant/role
-policy, supported client UI and deployment domains. Foundation owns reusable
-contracts, ceremony verification adapters, secure defaults and conformance tests.
+The consumer owns its user directory, identity authority, tenant/role policy,
+supported client UI and deployment domains. Foundation owns reusable contracts,
+ceremony verification adapters, secure defaults and conformance tests. The shared
+session lifecycle and transport integration are implemented in the current local
+preview. Hosts select/configure the adapter and bind
+their user/policy model rather than inventing the security choreography.
 Use established framework/library implementations; do not implement WebAuthn
 cryptography from scratch or add a provider dependency before it is approved.
 
@@ -104,6 +107,12 @@ platform association and mobile-client claims require their own supported profil
 and acceptance; a backend adapter alone does not implement native app UX.
 
 ## Development order and acceptance
+
+Browser/PWA and **Capacitor iOS/Android** are confirmed target clients. See the
+[mobile and session contract](mobile-authentication.md) for the implemented
+opaque-token lifecycle, native association/origin configuration, transactions
+and HTTP routes. Physical devices and Capacitor bridges still require product
+acceptance. This preview is not a released Face ID login product.
 
 1. Finalize challenge/credential/policy/assurance contracts against the existing
    human-session ports, including recovery and revocation semantics.

@@ -41,10 +41,35 @@ See [integration usage, boundaries and status](docs/platform-integrations.md).
 Application ports remain free of provider types. Existing Infrastructure cache
 callers retain their public facade; new cache-only consumers avoid EF entirely.
 
-Passkey/biometric login, FIDO2 security keys, TOTP MFA, recovery and step-up are
-confirmed requirements for a following increment. Their ownership, policy and
-acceptance are defined in [advanced authentication](docs/advanced-authentication.md);
-these capabilities are not implemented by release 0.6.0.
+The **0.7.0-preview.1** source increment adds optional strong-authentication
+and headless documentation packages, including a shared opaque-token session
+lifecycle for browser/PWA and Capacitor. It is unreleased; the published baseline
+remains **0.6.0**. See [advanced authentication](docs/advanced-authentication.md)
+and the [capability status register](docs/feature-status.md).
+
+## Developer documentation
+
+The first documentation product is foundation itself. Start with the
+[overview](docs/content/overview.md), [installation guide](docs/content/getting-started.md)
+and [package guide](docs/content/packages.md). These are source pages: their doc:
+links resolve in the generated bundle. The preview contains authored guides and
+metadata-derived .NET API reference pages, with explicit missing-summary coverage.
+
+`Fabricators.Documentation` defines the portable Markdown/JSON contract and
+validation. `Fabricators.Documentation.Tool` exports versioned navigation, page
+headings, search data, API signatures, source examples/hashes, authoring schema
+and an agent index. No documentation UI or product frontend is included.
+
+After a Release build, generate into a **new** destination:
+
+```text
+dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation-preview
+```
+
+See the [content/renderer contract](docs/content/documentation.md). Cloudflare is
+the primary documentation reference, alongside Stripe and rfw. Visual design and
+the renderer belong to a later frontend task. Generated content is verified by
+the shared runner, including an installed NuGet tool and deterministic exports.
 
 The current source targets **.NET 10** and requires the SDK selected by `global.json`.
 Consumers must target .NET 10 or later. The 0.4.0 source version is a breaking upgrade from
@@ -146,6 +171,12 @@ are administrative operations; do not expose them from an unauthenticated API.
 
 ## Human sessions
 
+The 0.7 preview adds a complete opt-in opaque-token session adapter with cookie
+and native bearer transports, atomic proof exchange/refresh, authoritative request
+validation and revocation. See [browser and Capacitor sessions](docs/mobile-authentication.md)
+for composition, routes and product acceptance. The storage API below is the
+separate legacy stack; its sessions/counter are not automatically migrated.
+
 Beside the machine-consumer path, the foundation ships the storage side of a
 human login: Argon2id password hashing, opaque rotating refresh-token families,
 and the session counter that makes revocation bite inside an access token's TTL.
@@ -172,7 +203,7 @@ Consumed rows are retained until they expire, because a row that is present and
 used is the replay signal. Pruning is the service's own maintenance job and must
 not run inside that window.
 
-`IAccessTokenIssuer` is deliberately not implemented here. Signing a JWT needs a
+In that legacy stack, `IAccessTokenIssuer` is deliberately not implemented. Signing a JWT needs a
 token-handler dependency this package does not take, so the product supplies the
 issuer and stamps `FabricatorsClaimTypes.SessionVersion` from
 `GetSessionVersionAsync`. Comparing that claim on the request path is not shipped
@@ -196,7 +227,8 @@ dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
 
 Verification includes locked restore, source formatting/analyzers, member layout,
 Release build/tests, packaging and consumers created outside the checkout. It also
-installs both packed tools and checks positive/negative authoring examples.
+installs the packed tools and checks positive/negative authoring examples and
+documentation exports.
 Set `DOTNET_HOST_PATH` when selecting a specific SDK executable.
 
 Publishing is automated: push a `v*` tag (matching the `Directory.Build.props` version) and

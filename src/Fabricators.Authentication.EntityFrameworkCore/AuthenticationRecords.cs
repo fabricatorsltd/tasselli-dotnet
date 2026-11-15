@@ -1,0 +1,119 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace Fabricators.Authentication.EntityFrameworkCore;
+
+public sealed class AuthenticationAccountRecord
+{
+    public string Key { get; set; } = "";
+    public long Version { get; set; }
+    public long SecurityVersion { get; set; }
+    public long SessionVersion { get; set; }
+    public string ProtectedPayload { get; set; } = "";
+}
+
+public sealed class AuthenticationCredentialRecord
+{
+    public string AuthorityHash { get; set; } = "";
+    public string CredentialHash { get; set; } = "";
+    public string AccountKey { get; set; } = "";
+}
+
+public sealed class AuthenticationChallengeRecord
+{
+    public string Key { get; set; } = "";
+    public long Version { get; set; }
+    public long CreatedUtcTicks { get; set; }
+    public long ExpiresUtcTicks { get; set; }
+    public long? ConsumedUtcTicks { get; set; }
+    public int Attempts { get; set; }
+    public string? ClaimHash { get; set; }
+    public string ProtectedPayload { get; set; } = "";
+}
+
+public sealed class AuthenticationAuditRecord
+{
+    public Guid Id { get; set; }
+    public string AuthorityHash { get; set; } = "";
+    public string? AccountKey { get; set; }
+    public string EventCode { get; set; } = "";
+    public long OccurredUtcTicks { get; set; }
+}
+
+public sealed class AuthenticationAccountConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<AuthenticationAccountRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationAccountRecord> builder
+    )
+    {
+        builder.ToTable("authentication_accounts", schema);
+        builder.HasKey(row => row.Key);
+        builder.Property(row => row.Key).HasMaxLength(64);
+        builder.Property(row => row.Version).IsConcurrencyToken();
+        builder.Property(row => row.SessionVersion).HasDefaultValue(0L);
+        builder
+            .Property(row => row.ProtectedPayload)
+            .IsRequired()
+            .HasMaxLength(1_048_576);
+    }
+}
+
+public sealed class AuthenticationCredentialConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<AuthenticationCredentialRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationCredentialRecord> builder
+    )
+    {
+        builder.ToTable("authentication_credentials", schema);
+        builder.HasKey(row => new { row.AuthorityHash, row.CredentialHash });
+        builder.Property(row => row.AuthorityHash).HasMaxLength(64);
+        builder.Property(row => row.CredentialHash).HasMaxLength(64);
+        builder.Property(row => row.AccountKey).IsRequired().HasMaxLength(64);
+        builder.HasIndex(row => row.AccountKey);
+        builder
+            .HasOne<AuthenticationAccountRecord>()
+            .WithMany()
+            .HasForeignKey(row => row.AccountKey)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public sealed class AuthenticationChallengeConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<AuthenticationChallengeRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationChallengeRecord> builder
+    )
+    {
+        builder.ToTable("authentication_challenges", schema);
+        builder.HasKey(row => row.Key);
+        builder.Property(row => row.Key).HasMaxLength(64);
+        builder.Property(row => row.Version).IsConcurrencyToken();
+        builder
+            .Property(row => row.ProtectedPayload)
+            .IsRequired()
+            .HasMaxLength(1_048_576);
+        builder.HasIndex(row => row.ExpiresUtcTicks);
+        builder.Property(row => row.ClaimHash).HasMaxLength(64);
+    }
+}
+
+public sealed class AuthenticationAuditConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<AuthenticationAuditRecord>
+{
+    public void Configure(EntityTypeBuilder<AuthenticationAuditRecord> builder)
+    {
+        builder.ToTable("authentication_audit", schema);
+        builder.HasKey(row => row.Id);
+        builder.Property(row => row.Id).ValueGeneratedNever();
+        builder
+            .Property(row => row.AuthorityHash)
+            .IsRequired()
+            .HasMaxLength(64);
+        builder.Property(row => row.AccountKey).HasMaxLength(64);
+        builder.Property(row => row.EventCode).IsRequired().HasMaxLength(100);
+        builder.HasIndex(row => new { row.AccountKey, row.OccurredUtcTicks });
+    }
+}

@@ -1,6 +1,7 @@
 # Deliberately selected StyleCop rules; .NET diagnostics are untouched.
 is_global = true
 global_level = 100
+dotnet_diagnostic.IDE0005.severity = suggestion
 
 dotnet_diagnostic.SA0001.severity = none
 dotnet_diagnostic.SA0002.severity = error

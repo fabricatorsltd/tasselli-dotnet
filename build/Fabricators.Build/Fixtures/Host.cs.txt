@@ -11,6 +11,10 @@ using Fabricators.Realtime.SignalR;
 using Fabricators.Scheduling.Cronos;
 using Fabricators.Templating.Scriban;
 using Fabricators.Validation;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Documentation;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR;
@@ -18,6 +22,29 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 
 var builder = WebApplication.CreateBuilder();
+builder.Services.AddProtectedAuthenticationState();
+builder.Services.AddNativePasskeys(x =>
+{
+    x.RelyingPartyId = "example.test";
+    x.Origins = ["https://login.example.test"];
+});
+builder.Services.AddInteractiveSessions(x =>
+{
+    x.Authority = "cloud";
+    x.ApplicationId = "package-consumer";
+});
+builder.Services.AddFoundationSessionHttp(x =>
+{
+    x.BrowserOrigins = ["https://login.example.test"];
+});
+if (!new StrongAuthenticationOptions { Authority = "cloud", Issuer = "Consumer" }.IsValid())
+    throw new Exception();
+if (Totp.Compute("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1, 8) != "94287082")
+    throw new Exception();
+_ = new AuthenticationAccountConfiguration();
+_ = new InteractiveSessionConfiguration();
+_ = new InteractiveSessionTokenConfiguration();
+_ = typeof(DocumentationManifest);
 builder.AddFabricatorsObservability(x => x.ServiceName = "package-consumer");
 builder.Services.AddFabricatorsCache();
 builder.Services.AddFabricatorsScheduling();

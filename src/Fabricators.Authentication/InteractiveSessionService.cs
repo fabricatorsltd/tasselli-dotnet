@@ -1,0 +1,331 @@
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+public sealed class InteractiveSessionOptions
+{
+    public string Authority { get; set; } = "";
+    public string ApplicationId { get; set; } = "";
+    public TimeSpan AccessLifetime { get; set; } = TimeSpan.FromMinutes(5);
+    public TimeSpan RefreshLifetime { get; set; } = TimeSpan.FromDays(14);
+    public TimeSpan AbsoluteLifetime { get; set; } = TimeSpan.FromDays(30);
+    public TimeSpan RetryWindow { get; set; } = TimeSpan.FromSeconds(30);
+    public int MaximumSessions { get; set; } = 10;
+
+    public bool IsValid() =>
+        !string.IsNullOrWhiteSpace(Authority)
+        && Authority.Length <= 128
+        && !Authority.Any(char.IsControl)
+        && !string.IsNullOrWhiteSpace(ApplicationId)
+        && ApplicationId.Length <= 128
+        && !ApplicationId.Any(char.IsControl)
+        && AccessLifetime >= TimeSpan.FromSeconds(30)
+        && AccessLifetime <= TimeSpan.FromMinutes(15)
+        && RefreshLifetime >= AccessLifetime
+        && RefreshLifetime <= AbsoluteLifetime
+        && AbsoluteLifetime >= TimeSpan.FromMinutes(1)
+        && AbsoluteLifetime <= TimeSpan.FromDays(90)
+        && RetryWindow >= TimeSpan.FromSeconds(1)
+        && RetryWindow <= TimeSpan.FromMinutes(1)
+        && MaximumSessions is >= 1 and <= 100;
+}
+
+public sealed class InteractiveSessionService(
+    IInteractiveSessionStore store,
+    ISessionPrincipalSource principals,
+    IOptions<InteractiveSessionOptions> configured,
+    TimeProvider clock
+)
+{
+    private readonly InteractiveSessionOptions _options =
+        configured.Value.IsValid()
+            ? configured.Value
+            : throw new OptionsValidationException(
+                nameof(InteractiveSessionOptions),
+                typeof(InteractiveSessionOptions),
+                ["Invalid session configuration."]
+            );
+
+    public async Task<SessionGrant> LoginAsync(
+        AuthenticationSubject subject,
+        string proof,
+        string requestId,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ValidateClient(client);
+        SessionPrincipal principal = await PrincipalAsync(
+            subject,
+            cancellationToken
+        );
+        return await store.StartSessionAsync(
+            new(
+                subject,
+                _options.ApplicationId,
+                client,
+                SecretHash(proof),
+                SecretHash(requestId),
+                NewCredentials(),
+                principal.Policy,
+                clock.GetUtcNow(),
+                _options.AccessLifetime,
+                _options.RefreshLifetime,
+                _options.AbsoluteLifetime,
+                _options.RetryWindow,
+                _options.MaximumSessions
+            ),
+            cancellationToken
+        );
+    }
+
+    public async Task<SessionGrant> RefreshAsync(
+        string token,
+        string requestId,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ValidateClient(client);
+        string hash = SecretHash(token);
+        SessionState state =
+            await store.ReadSessionAsync(
+                hash,
+                true,
+                _options.ApplicationId,
+                client,
+                clock.GetUtcNow(),
+                cancellationToken
+            ) ?? throw Invalid();
+        SessionPrincipal principal = await PrincipalAsync(
+            state.Authentication.Subject,
+            cancellationToken
+        );
+        return await store.RefreshSessionAsync(
+                new(
+                    hash,
+                    SecretHash(requestId),
+                    _options.ApplicationId,
+                    client,
+                    NewCredentials(),
+                    principal.Policy,
+                    clock.GetUtcNow(),
+                    _options.AccessLifetime,
+                    _options.RefreshLifetime,
+                    _options.RetryWindow
+                ),
+                cancellationToken
+            ) ?? throw Invalid();
+    }
+
+    public async Task<SessionIdentity> AuthenticateAsync(
+        string token,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ValidateClient(client);
+        SessionState state =
+            await store.ReadSessionAsync(
+                SecretHash(token),
+                false,
+                _options.ApplicationId,
+                client,
+                clock.GetUtcNow(),
+                cancellationToken
+            ) ?? throw Invalid();
+        SessionPrincipal principal = await PrincipalAsync(
+            state.Authentication.Subject,
+            cancellationToken
+        );
+        SessionRules.RequirePolicy(
+            state.Authentication,
+            principal.Policy,
+            clock.GetUtcNow()
+        );
+        return new(state, principal.Roles);
+    }
+
+    public async Task LogoutAsync(
+        string refreshToken,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ValidateClient(client);
+        SessionState? state = await store.ReadSessionAsync(
+            SecretHash(refreshToken),
+            true,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+        if (state is not null)
+        {
+            await store.RevokeSessionAsync(
+                state,
+                state.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+        }
+    }
+
+    public async Task RevokeAsync(
+        string accessToken,
+        SessionClient client,
+        Guid? target = null,
+        bool all = false,
+        CancellationToken cancellationToken = default
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        await store.RevokeSessionAsync(
+            identity.Session,
+            target ?? identity.Session.Id,
+            clock.GetUtcNow(),
+            all,
+            cancellationToken
+        );
+    }
+
+    public static string NewRequestId() => AuthenticationRules.Token();
+
+    private async Task<SessionPrincipal> PrincipalAsync(
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        if (subject.Authority != _options.Authority)
+        {
+            throw Invalid();
+        }
+        SessionPrincipal? value = await principals.ResolveAsync(
+            subject,
+            _options.ApplicationId,
+            token
+        );
+        if (
+            value is null
+            || value.Subject != subject
+            || value.Roles.IsDefault
+            || value.Roles.Length > 100
+            || value.Roles.Any(role =>
+                string.IsNullOrWhiteSpace(role) || role.Length > 128
+            )
+        )
+        {
+            throw Invalid();
+        }
+        SessionRules.ValidatePolicy(value.Policy);
+        return value;
+    }
+
+    private static void ValidateClient(SessionClient client)
+    {
+        if (!Enum.IsDefined(client.Profile))
+        {
+            throw Invalid();
+        }
+        AuthenticationRules.Text(client.ClientId, 128);
+        SecretHash(client.Binding);
+    }
+
+    private static SessionCredentials NewCredentials() =>
+        new(
+            AuthenticationRules.Token(),
+            AuthenticationRules.Token(),
+            AuthenticationRules.Token()
+        );
+
+    private static string SecretHash(string token)
+    {
+        if (
+            token is null
+            || token.Length != 43
+            || token.Any(value =>
+                !char.IsAsciiLetterOrDigit(value) && value is not ('-' or '_')
+            )
+        )
+        {
+            throw Invalid();
+        }
+        return AuthenticationRules.Hash(token);
+    }
+
+    private static StrongAuthenticationException Invalid() =>
+        new("Authentication.InvalidSession");
+}
+
+public static class SessionRules
+{
+    public static void ValidatePolicy(SessionPolicy policy)
+    {
+        if (
+            !Enum.IsDefined(policy.RequiredAssurance)
+            || policy.MaximumAuthenticationAge <= TimeSpan.Zero
+            || policy.MaximumAuthenticationAge > TimeSpan.FromDays(90)
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidPolicy"
+            );
+        }
+    }
+
+    public static void RequirePolicy(
+        SessionAuthentication proof,
+        SessionPolicy policy,
+        DateTimeOffset now
+    )
+    {
+        ValidatePolicy(policy);
+        if (
+            !AuthenticationRules.Meets(
+                proof.Assurance,
+                policy.RequiredAssurance
+            )
+            || proof.Method == StrongAuthenticationMethods.None
+            || (policy.Methods & proof.Method) != proof.Method
+            || proof.AuthenticatedAt > now
+            || now - proof.AuthenticatedAt > policy.MaximumAuthenticationAge
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ReauthenticationRequired"
+            );
+        }
+    }
+}
+
+public static class InteractiveSessionRegistration
+{
+    public static IServiceCollection AddInteractiveSessions(
+        this IServiceCollection services,
+        Action<InteractiveSessionOptions> configure
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services.TryAddSingleton(TimeProvider.System);
+        services
+            .AddOptions<InteractiveSessionOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Configure session authority and lifetimes."
+            )
+            .ValidateOnStart();
+        services.AddScoped<InteractiveSessionService>();
+        return services;
+    }
+}

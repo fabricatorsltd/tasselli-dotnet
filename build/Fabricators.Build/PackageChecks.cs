@@ -10,10 +10,22 @@ internal static class PackageChecks
     {
         string feed = Path.GetFullPath(feedPath);
         string version = SourceChecks.Version();
-        if (Directory.GetFiles(feed, $"*.{version}.nupkg").Length != 20)
+        int expected = Directory
+            .EnumerateFiles(
+                Program.Root,
+                "*.csproj",
+                SearchOption.AllDirectories
+            )
+            .Count(path =>
+                XDocument
+                    .Load(path)
+                    .Descendants("IsPackable")
+                    .Any(element => element.Value == "true")
+            );
+        if (Directory.GetFiles(feed, $"*.{version}.nupkg").Length != expected)
         {
             throw new InvalidOperationException(
-                "Expected 20 package archives."
+                $"Expected {expected} package archives."
             );
         }
         await using (
@@ -62,7 +74,7 @@ internal static class PackageChecks
             Directory.Delete(temporary, recursive: true);
         }
         await Console.Out.WriteLineAsync(
-            "20 packages: external consumers, installed tools and "
+            $"{expected} packages: external consumers, installed tools and "
                 + "negative authoring checks passed."
         );
     }
@@ -141,6 +153,7 @@ internal static class PackageChecks
             {
                 "Fabricators.DeveloperMcp",
                 "Fabricators.Authoring.Tool",
+                "Fabricators.Documentation.Tool",
             }
         )
         {
@@ -175,6 +188,9 @@ internal static class PackageChecks
                 "Fabricators.Templating.Scriban",
                 "Fabricators.Validation",
                 "Fabricators.Mcp.AspNetCore",
+                "Fabricators.Authentication.AspNetCore",
+                "Fabricators.Authentication.EntityFrameworkCore",
+                "Fabricators.Documentation",
             ],
             "Host.cs.txt",
             executable: true,
@@ -190,6 +206,11 @@ internal static class PackageChecks
                 Tool(toolPath, "fabricators-foundation-mcp"),
             ],
             host,
+            environment
+        );
+        await DocumentationChecks.VerifyAsync(
+            Tool(toolPath, "fabricators-docs"),
+            temporary,
             environment
         );
         string quality = CreateProject(
@@ -224,6 +245,36 @@ internal static class PackageChecks
             environment,
             expectedCode: 1,
             requiredText: "SA1401"
+        );
+        CopyFixture("Good.cs.txt", source);
+        string goodSource = await File.ReadAllTextAsync(source);
+        await File.WriteAllTextAsync(
+            source,
+            "using System.Text;\n" + goodSource
+        );
+        var usingEnvironment = new Dictionary<string, string>(
+            environment,
+            StringComparer.Ordinal
+        )
+        {
+            ["GenerateDocumentationFile"] = "true",
+        };
+        await Program.RunAsync(
+            Program.Dotnet,
+            [
+                "format",
+                "style",
+                "--no-restore",
+                "--diagnostics",
+                "IDE0005",
+                "--severity",
+                "info",
+                "--verify-no-changes",
+            ],
+            quality,
+            usingEnvironment,
+            expectedCode: 2,
+            requiredText: "IDE0005"
         );
     }
 

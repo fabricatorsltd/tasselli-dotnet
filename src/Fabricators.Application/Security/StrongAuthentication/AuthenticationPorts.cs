@@ -1,0 +1,95 @@
+namespace Fabricators.Application.Security.StrongAuthentication;
+
+public interface IStrongAuthenticationAuthority
+{
+    Task<AuthenticationActor> GetActorAsync(
+        CancellationToken cancellationToken
+    );
+
+    Task<AuthenticationPolicy> AuthorizeAsync(
+        AuthenticationActor actor,
+        AuthenticationSubject? subject,
+        AuthenticationOperation operation,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface IStrongAuthenticationStore
+{
+    Task<AuthenticationAccount?> ReadAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+
+    Task<AuthenticationAccount?> FindByPasskeyAsync(
+        string authority,
+        string credentialId,
+        CancellationToken cancellationToken
+    );
+
+    Task CreateChallengeAsync(
+        AuthenticationChallenge challenge,
+        CancellationToken cancellationToken
+    );
+
+    Task<AuthenticationChallenge?> ReadChallengeAsync(
+        string challengeId,
+        CancellationToken cancellationToken
+    );
+
+    Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+        AuthenticationChallenge challenge,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    );
+
+    // Account CAS, challenge consumption, unique credential ownership and audit
+    // are one transaction. False is a stale/concurrent decision, not success.
+    Task<bool> TryCommitAsync(
+        AuthenticationCommit commit,
+        CancellationToken cancellationToken
+    );
+
+    Task RegisterFailureAsync(
+        AuthenticationChallenge challenge,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface IAuthenticationStateProtector
+{
+    string Protect(string purpose, string plaintext);
+    string Unprotect(string purpose, string protectedValue);
+}
+
+public interface IPasskeyVerifier
+{
+    Task<PasskeyOptions> CreateRegistrationAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    );
+
+    Task<PasskeyCredential> VerifyRegistrationAsync(
+        AuthenticationAccount account,
+        string state,
+        string credentialJson,
+        CancellationToken cancellationToken
+    );
+
+    Task<PasskeyOptions> CreateAssertionAsync(
+        string authority,
+        AuthenticationAccount? account,
+        CancellationToken cancellationToken
+    );
+
+    Task<VerifiedPasskey> VerifyAssertionAsync(
+        string authority,
+        AuthenticationAccount? account,
+        string state,
+        string credentialJson,
+        CancellationToken cancellationToken
+    );
+}

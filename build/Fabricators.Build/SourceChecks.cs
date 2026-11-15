@@ -4,6 +4,7 @@ namespace Fabricators.Build;
 
 internal static class SourceChecks
 {
+    private static readonly string[] VerifyOnly = ["--verify-no-changes"];
     private static readonly string[] Baseline =
     [
         "Fabricators.Kernel",
@@ -23,6 +24,7 @@ internal static class SourceChecks
         "Mailing",
         "Notifications",
         "Scheduling",
+        "Security/StrongAuthentication",
     ];
     private static readonly string[] CompatibilitySources =
     [
@@ -35,6 +37,7 @@ internal static class SourceChecks
         string[] files = OwnedFiles();
         await RunAsync("tool", "restore");
         await RunAsync("restore", "--locked-mode");
+        await UnusedUsingsAsync(verify: true);
         foreach (string category in new[] { "style", "analyzers" })
         {
             await RunAsync([
@@ -106,6 +109,7 @@ internal static class SourceChecks
     {
         await RunAsync("tool", "restore");
         await RunAsync("restore", "--locked-mode");
+        await UnusedUsingsAsync(verify: false);
         foreach (string category in new[] { "style", "analyzers" })
         {
             await RunAsync([
@@ -135,6 +139,39 @@ internal static class SourceChecks
             .Descendants("Version")
             .Single()
             .Value;
+
+    private static async Task UnusedUsingsAsync(bool verify)
+    {
+        foreach (
+            string workspace in new[]
+            {
+                "Fabricators.Foundation.slnx",
+                "build/Fabricators.Build",
+            }
+        )
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "format",
+                    "style",
+                    workspace,
+                    "--no-restore",
+                    "--diagnostics",
+                    "IDE0005",
+                    "--severity",
+                    "info",
+                    .. verify ? VerifyOnly : [],
+                ],
+                environment: new Dictionary<string, string>(
+                    StringComparer.Ordinal
+                )
+                {
+                    ["GenerateDocumentationFile"] = "true",
+                }
+            );
+        }
+    }
 
     private static Task<string> RunAsync(params string[] args) =>
         Program.RunAsync(Program.Dotnet, args);

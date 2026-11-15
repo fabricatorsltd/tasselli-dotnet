@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0-preview.1 (unreleased)
+
+- Add optional strong-authentication orchestration, native ASP.NET Core WebAuthn,
+  TOTP, recovery codes, assurance and separate EF persistence configurations.
+- Keep authority, policy, admission limits, key management and migrations explicit
+  host responsibilities. No method is enabled by default.
+- Add opaque interactive sessions for browser/PWA and Capacitor iOS/Android,
+  atomic proof exchange and refresh, bounded retry recovery, current policy/epoch
+  validation, per-device/global revocation and idempotent security-event invalidation.
+- Add protected cookie/CSRF and native bearer/binding transports, explicit CORS
+  and app-association metadata with approved Android signing-certificate origins.
+- Verify real SQLite/PostgreSQL concurrency, audit rollback and populated-schema
+  upgrades; add a PostgreSQL CI service job and SDK-only test orchestration.
+- Clean unused imports and enforce IDE0005 in source and installed authoring
+  consumer checks without requiring XML documentation on every public symbol.
+- Add headless documentation contracts and a .NET export tool. Prepare foundation's
+  own authored guides, compiled public API reference, navigation/search, source
+  examples, JSON authoring schema and agent discovery index before any frontend.
+- Use Cloudflare, Stripe and rfw as content/experience references; defer the visual
+  renderer, example product app composition and OpenAPI imports to separate integrations.
+- Extend verification with transactional authentication/replay tests, native
+  software WebAuthn fixtures and independently installed documentation tooling.
+
 ## 0.6.0 (2026-11-15)
 
 - Add optional cache, observability, HTTP/EF timing, OpenAPI, realtime, cron,

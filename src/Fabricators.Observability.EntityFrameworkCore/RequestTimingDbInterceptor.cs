@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Fabricators.Observability;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Fabricators.Observability.EntityFrameworkCore;

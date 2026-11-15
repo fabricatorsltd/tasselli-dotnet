@@ -1,0 +1,299 @@
+{
+  "schemaVersion": 1,
+  "product": "dotnet-foundation",
+  "title": "fabricators .NET foundation",
+  "version": "0.7.0-preview.1",
+  "channel": "preview",
+  "locale": "en",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Build a product with foundation",
+      "summary": "Start from your goal and understand the ownership boundaries.",
+      "group": "Start here",
+      "kind": "concept",
+      "status": "released",
+      "source": "docs/content/overview.md",
+      "keywords": [
+        "architecture",
+        "overview"
+      ]
+    },
+    {
+      "id": "getting-started",
+      "title": "Install your first foundation packages",
+      "summary": "Restore and execute an independently verified package consumer.",
+      "group": "Start here",
+      "kind": "tutorial",
+      "status": "released",
+      "source": "docs/content/getting-started.md",
+      "keywords": [
+        "quickstart",
+        "NuGet",
+        "install"
+      ]
+    },
+    {
+      "id": "packages",
+      "title": "Choose packages by responsibility",
+      "summary": "Select provider-neutral ports and optional host adapters.",
+      "group": "Start here",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/packages.md",
+      "keywords": [
+        "dependencies",
+        "packages"
+      ]
+    },
+    {
+      "id": "request-security",
+      "title": "Protect browser and machine requests",
+      "summary": "Enforce antiforgery, trusted forwarding, key scopes and session revocation.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/request-security.md",
+      "keywords": [
+        "API keys",
+        "sessions",
+        "antiforgery"
+      ]
+    },
+    {
+      "id": "strong-authentication",
+      "title": "Integrate strong authentication",
+      "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities.",
+      "group": "Security",
+      "kind": "concept",
+      "status": "preview",
+      "source": "docs/content/strong-authentication.md",
+      "keywords": [
+        "passkey",
+        "MFA",
+        "WebAuthn",
+        "biometric"
+      ]
+    },
+    {
+      "id": "mobile-authentication",
+      "title": "Integrate browser and Capacitor sessions",
+      "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "preview",
+      "source": "docs/mobile-authentication.md",
+      "keywords": ["sessions", "Capacitor", "CSRF", "refresh", "revocation"]
+    },
+    {
+      "id": "caching",
+      "title": "Cache without weakening data guarantees",
+      "summary": "Use trusted scopes and define cross-replica invalidation.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/caching.md",
+      "keywords": [
+        "cache",
+        "FusionCache"
+      ]
+    },
+    {
+      "id": "observability",
+      "title": "Explain backend request time",
+      "summary": "Compose structured logs, telemetry and controlled server timing.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/observability.md",
+      "keywords": [
+        "OpenTelemetry",
+        "Serilog",
+        "Server-Timing"
+      ]
+    },
+    {
+      "id": "background-work",
+      "title": "Schedule work and submit mail reliably",
+      "summary": "Separate cron calculation, durable jobs, templates and SMTP acceptance.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/background-work.md",
+      "keywords": [
+        "Cronos",
+        "Scriban",
+        "MailKit",
+        "outbox"
+      ]
+    },
+    {
+      "id": "mcp",
+      "title": "Expose capabilities through MCP",
+      "summary": "Separate developer documentation from authorized application operations.",
+      "group": "Extensibility",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/mcp.md",
+      "keywords": [
+        "MCP",
+        "discovery",
+        "tools"
+      ]
+    },
+    {
+      "id": "authoring",
+      "title": "Apply the same rules to every app",
+      "summary": "Use source conventions, analyzers and package-consumer verification.",
+      "group": "Extensibility",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/authoring.md",
+      "keywords": [
+        "SDK",
+        "StyleCop",
+        "formatting"
+      ]
+    },
+    {
+      "id": "documentation",
+      "title": "Consume and contribute documentation",
+      "summary": "Generate the headless Markdown and JSON contract for a future renderer.",
+      "group": "Extensibility",
+      "kind": "reference",
+      "status": "preview",
+      "source": "docs/content/documentation.md",
+      "keywords": [
+        "docs",
+        "Cloudflare",
+        "Stripe",
+        "frontend"
+      ]
+    },
+    {
+      "id": "troubleshooting",
+      "title": "Diagnose an integration failure",
+      "summary": "Resolve restore, SDK, documentation, security and scheduling failures.",
+      "group": "Operate",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/troubleshooting.md",
+      "keywords": [
+        "troubleshooting",
+        "upgrade",
+        "migration"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "id": "Fabricators.Kernel",
+      "project": "src/Fabricators.Kernel/Fabricators.Kernel.csproj"
+    },
+    {
+      "id": "Fabricators.Kernel.AspNetCore",
+      "project": "src/Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Application",
+      "project": "src/Fabricators.Application/Fabricators.Application.csproj"
+    },
+    {
+      "id": "Fabricators.Infrastructure",
+      "project": "src/Fabricators.Infrastructure/Fabricators.Infrastructure.csproj"
+    },
+    {
+      "id": "Fabricators.Caching.FusionCache",
+      "project": "src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj"
+    },
+    {
+      "id": "Fabricators.Observability",
+      "project": "src/Fabricators.Observability/Fabricators.Observability.csproj"
+    },
+    {
+      "id": "Fabricators.Observability.AspNetCore",
+      "project": "src/Fabricators.Observability.AspNetCore/Fabricators.Observability.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Observability.EntityFrameworkCore",
+      "project": "src/Fabricators.Observability.EntityFrameworkCore/Fabricators.Observability.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Fabricators.OpenApi",
+      "project": "src/Fabricators.OpenApi/Fabricators.OpenApi.csproj"
+    },
+    {
+      "id": "Fabricators.Realtime.SignalR",
+      "project": "src/Fabricators.Realtime.SignalR/Fabricators.Realtime.SignalR.csproj"
+    },
+    {
+      "id": "Fabricators.Scheduling.Cronos",
+      "project": "src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj"
+    },
+    {
+      "id": "Fabricators.Mailing.MailKit",
+      "project": "src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj"
+    },
+    {
+      "id": "Fabricators.Templating.Scriban",
+      "project": "src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj"
+    },
+    {
+      "id": "Fabricators.Validation",
+      "project": "src/Fabricators.Validation/Fabricators.Validation.csproj"
+    },
+    {
+      "id": "Fabricators.Mcp.Contracts",
+      "project": "src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj"
+    },
+    {
+      "id": "Fabricators.Mcp",
+      "project": "src/Fabricators.Mcp/Fabricators.Mcp.csproj"
+    },
+    {
+      "id": "Fabricators.Mcp.AspNetCore",
+      "project": "src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Authoring",
+      "project": "src/Fabricators.Authoring/Fabricators.Authoring.csproj"
+    },
+    {
+      "id": "Fabricators.Authentication",
+      "project": "src/Fabricators.Authentication/Fabricators.Authentication.csproj"
+    },
+    {
+      "id": "Fabricators.Authentication.AspNetCore",
+      "project": "src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Authentication.EntityFrameworkCore",
+      "project": "src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Fabricators.Documentation",
+      "project": "src/Fabricators.Documentation/Fabricators.Documentation.csproj"
+    },
+    {
+      "id": "Fabricators.DeveloperMcp",
+      "project": "samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj"
+    },
+    {
+      "id": "Fabricators.Authoring.Tool",
+      "project": "tools/Fabricators.Authoring.Tool/Fabricators.Authoring.Tool.csproj"
+    },
+    {
+      "id": "Fabricators.Documentation.Tool",
+      "project": "tools/Fabricators.Documentation.Tool/Fabricators.Documentation.Tool.csproj"
+    }
+  ],
+  "examples": [
+    {
+      "id": "cache-consumer",
+      "title": "Independent NuGet cache consumer",
+      "language": "csharp",
+      "source": "build/Fabricators.Build/Fixtures/Pure.cs.txt",
+      "verification": "verify-runner"
+    }
+  ]
+}

@@ -1,0 +1,204 @@
+using System.Collections.Immutable;
+
+namespace Fabricators.Application.Security.StrongAuthentication;
+
+public enum SessionProfile
+{
+    Browser,
+    Native,
+}
+
+public sealed record SessionClient(
+    SessionProfile Profile,
+    string ClientId,
+    string Binding
+)
+{
+    public override string ToString() => "[session client]";
+}
+
+public sealed record SessionPolicy(
+    AuthenticationAssurance RequiredAssurance,
+    StrongAuthenticationMethods Methods,
+    TimeSpan MaximumAuthenticationAge
+);
+
+public sealed record SessionPrincipal(
+    AuthenticationSubject Subject,
+    ImmutableArray<string> Roles,
+    SessionPolicy Policy
+);
+
+/// <summary>Product-owned current user/role/policy lookup. Null denies admission.</summary>
+public interface ISessionPrincipalSource
+{
+    Task<SessionPrincipal?> ResolveAsync(
+        AuthenticationSubject subject,
+        string applicationId,
+        CancellationToken cancellationToken
+    );
+}
+
+public sealed record SessionAuthentication(
+    AuthenticationSubject Subject,
+    StrongAuthenticationMethods Method,
+    AuthenticationAssurance Assurance,
+    DateTimeOffset AuthenticatedAt,
+    long SecurityVersion,
+    long SessionVersion
+);
+
+public sealed record SessionState(
+    Guid Id,
+    string ApplicationId,
+    SessionProfile Profile,
+    string ClientId,
+    string BindingHash,
+    SessionAuthentication Authentication,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset AbsoluteExpiresAt,
+    DateTimeOffset RefreshExpiresAt,
+    DateTimeOffset? RevokedAt
+);
+
+public sealed record SessionGrant(
+    string AccessToken,
+    string RefreshToken,
+    string Binding,
+    DateTimeOffset AccessExpiresAt,
+    DateTimeOffset RefreshExpiresAt,
+    SessionState Session
+)
+{
+    public override string ToString() => "[session grant]";
+}
+
+public sealed record SessionCredentials(
+    string AccessToken,
+    string RefreshToken,
+    string Binding
+)
+{
+    public override string ToString() => "[session credentials]";
+}
+
+public sealed record SessionStart(
+    AuthenticationSubject Subject,
+    string ApplicationId,
+    SessionClient Client,
+    string ProofHash,
+    string RequestHash,
+    SessionCredentials Credentials,
+    SessionPolicy Policy,
+    DateTimeOffset Now,
+    TimeSpan AccessLifetime,
+    TimeSpan RefreshLifetime,
+    TimeSpan AbsoluteLifetime,
+    TimeSpan RetryWindow,
+    int MaximumSessions
+);
+
+public sealed record SessionRefresh(
+    string TokenHash,
+    string RequestHash,
+    string ApplicationId,
+    SessionClient Client,
+    SessionCredentials Credentials,
+    SessionPolicy Policy,
+    DateTimeOffset Now,
+    TimeSpan AccessLifetime,
+    TimeSpan RefreshLifetime,
+    TimeSpan RetryWindow
+);
+
+public sealed record SessionIdentity(
+    SessionState Session,
+    ImmutableArray<string> Roles
+)
+{
+    public void RequireAssurance(
+        AuthenticationAssurance required,
+        TimeSpan maximumAge,
+        DateTimeOffset now
+    )
+    {
+        SessionAuthentication proof = Session.Authentication;
+        if (
+            maximumAge <= TimeSpan.Zero
+            || proof.AuthenticatedAt > now
+            || now - proof.AuthenticatedAt > maximumAge
+            || !AssuranceMeets(proof.Assurance, required)
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.StepUpRequired"
+            );
+        }
+    }
+
+    private static bool AssuranceMeets(
+        AuthenticationAssurance actual,
+        AuthenticationAssurance required
+    ) =>
+        required switch
+        {
+            AuthenticationAssurance.None => true,
+            AuthenticationAssurance.Primary => actual
+                is AuthenticationAssurance.Primary
+                    or AuthenticationAssurance.MultiFactor
+                    or AuthenticationAssurance.PhishingResistant,
+            AuthenticationAssurance.MultiFactor => actual
+                is AuthenticationAssurance.MultiFactor
+                    or AuthenticationAssurance.PhishingResistant,
+            AuthenticationAssurance.PhishingResistant => actual == required,
+            AuthenticationAssurance.Recovery => actual
+                is AuthenticationAssurance.Recovery
+                    or AuthenticationAssurance.MultiFactor
+                    or AuthenticationAssurance.PhishingResistant,
+            _ => false,
+        };
+}
+
+public interface IInteractiveSessionStore
+{
+    /// <summary>Trusted directory/security-event hook; never bind this operation to anonymous input.</summary>
+    Task InvalidateSubjectAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    );
+
+    Task<SessionGrant> StartSessionAsync(
+        SessionStart request,
+        CancellationToken cancellationToken
+    );
+
+    Task<SessionGrant?> RefreshSessionAsync(
+        SessionRefresh request,
+        CancellationToken cancellationToken
+    );
+
+    Task<SessionState?> ReadSessionAsync(
+        string tokenHash,
+        bool refresh,
+        string applicationId,
+        SessionClient client,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    );
+
+    Task RevokeSessionAsync(
+        SessionState initiator,
+        Guid targetSessionId,
+        DateTimeOffset now,
+        bool all,
+        CancellationToken cancellationToken
+    );
+
+    Task<int> PruneSessionsAsync(
+        DateTimeOffset now,
+        int batchSize,
+        CancellationToken cancellationToken
+    );
+}

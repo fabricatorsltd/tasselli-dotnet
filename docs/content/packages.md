@@ -1,0 +1,53 @@
+# Choose packages by responsibility
+
+Start with the smallest dependency surface your code needs. Domain code should
+not reference a transport or database provider just to return an error or publish
+a domain event.
+
+## Core layers
+
+| Package | Use it for | Boundary |
+| --- | --- | --- |
+| Fabricators.Kernel | Results, errors, value objects, domain events and identity primitives | No DI, EF or ASP.NET dependency |
+| Fabricators.Application | CQRS, repository and provider-neutral service ports | Product orchestration contracts |
+| Fabricators.Kernel.AspNetCore | HTTP errors, antiforgery, authenticated forwarded IP, API-key scheme and scopes | Explicit middleware and policies |
+| Fabricators.Infrastructure | EF repositories/upserts, API-key and refresh-session persistence | Consumer context and migrations |
+
+## Released optional adapters
+
+| Responsibility | Package |
+| --- | --- |
+| EF-free cache implementation | Fabricators.Caching.FusionCache |
+| Worker logs and telemetry | Fabricators.Observability |
+| HTTP diagnostics | Fabricators.Observability.AspNetCore |
+| Database command duration | Fabricators.Observability.EntityFrameworkCore |
+| OpenAPI and Scalar | Fabricators.OpenApi |
+| Notification transport | Fabricators.Realtime.SignalR |
+| Cron next-occurrence calculation | Fabricators.Scheduling.Cronos |
+| SMTP submission | Fabricators.Mailing.MailKit |
+| Reviewed JSON-data templates | Fabricators.Templating.Scriban |
+| Selected validator registration | Fabricators.Validation |
+| MCP contribution ports | Fabricators.Mcp.Contracts |
+| Progressive MCP dispatch | Fabricators.Mcp |
+| Protected Streamable HTTP | Fabricators.Mcp.AspNetCore |
+| Developer documentation server | Fabricators.DeveloperMcp |
+| Analyzer profile | Fabricators.Authoring |
+| Layout-checking tool | Fabricators.Authoring.Tool |
+
+## Preview work
+
+Fabricators.Authentication, its ASP.NET Core and EF adapters implement the next
+strong-authentication increment. Fabricators.Documentation and
+Fabricators.Documentation.Tool provide this headless documentation pipeline.
+They are not part of published 0.6.0 packages.
+
+## Ownership stays explicit
+
+Keep Company, Party, licenses and accounting rules in the product. Keep generic
+provider integration and security primitives in foundation. Product apps contribute
+through reviewed contracts; they do not scan arbitrary assemblies, install
+process-global providers or invent their own identity authority.
+
+See [generated Kernel API](doc:api.fabricators.kernel),
+[Application API](doc:api.fabricators.application) and
+[cache API](doc:api.fabricators.caching.fusioncache).

@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Fabricators.Documentation/Fabricators.Documentation.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Authentication/Fabricators.Authentication.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="xunit" />
@@ -15,6 +19,7 @@
 
     <ProjectReference Include="../../samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
     <ProjectReference Include="../../src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />
     <ProjectReference Include="../../src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj" />

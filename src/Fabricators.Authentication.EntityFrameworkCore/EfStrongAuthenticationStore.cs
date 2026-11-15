@@ -1,0 +1,580 @@
+using System.Text.Json;
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Fabricators.Authentication.EntityFrameworkCore;
+
+public sealed partial class EfStrongAuthenticationStore<TContext>(
+    IDbContextFactory<TContext> factory,
+    IAuthenticationStateProtector protector
+) : IStrongAuthenticationStore, IInteractiveSessionStore
+    where TContext : DbContext
+{
+    public async Task<AuthenticationAccount?> ReadAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        AuthenticationAccountRecord? row = await context
+            .Set<AuthenticationAccountRecord>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                value => value.Key == AuthenticationRules.SubjectKey(subject),
+                cancellationToken
+            );
+        if (row is null)
+        {
+            return null;
+        }
+
+        AuthenticationAccount account = DecodeAccount(row);
+        if (account.Subject != subject)
+        {
+            throw InvalidState();
+        }
+
+        return account;
+    }
+
+    public async Task<AuthenticationAccount?> FindByPasskeyAsync(
+        string authority,
+        string credentialId,
+        CancellationToken cancellationToken
+    )
+    {
+        string realm = AuthenticationRules.Hash(
+            AuthenticationRules.Text(authority, 128)
+        );
+        string credential = AuthenticationRules.Hash(
+            AuthenticationRules.Text(credentialId, 2048)
+        );
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        string? key = await context
+            .Set<AuthenticationCredentialRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.AuthorityHash == realm && row.CredentialHash == credential
+            )
+            .Select(row => row.AccountKey)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (key is null)
+        {
+            return null;
+        }
+
+        AuthenticationAccountRecord row = await context
+            .Set<AuthenticationAccountRecord>()
+            .AsNoTracking()
+            .SingleAsync(account => account.Key == key, cancellationToken);
+        AuthenticationAccount account = DecodeAccount(row);
+        if (
+            account.Subject.Authority != authority
+            || !account.Passkeys.Any(passkey => passkey.Id == credentialId)
+        )
+        {
+            throw InvalidState();
+        }
+
+        return account;
+    }
+
+    public async Task CreateChallengeAsync(
+        AuthenticationChallenge challenge,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.Hash(
+            AuthenticationRules.Text(challenge.Id, 128)
+        );
+        if (
+            challenge.Version != 0
+            || challenge.Attempts != 0
+            || challenge.ExpiresAt <= challenge.CreatedAt
+        )
+        {
+            throw InvalidState();
+        }
+
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(
+            new AuthenticationChallengeRecord
+            {
+                Key = key,
+                Version = 0,
+                Attempts = 0,
+                CreatedUtcTicks = challenge.CreatedAt.UtcTicks,
+                ExpiresUtcTicks = challenge.ExpiresAt.UtcTicks,
+                ProtectedPayload = Protect("challenge:" + key, challenge),
+            }
+        );
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<AuthenticationChallenge?> ReadChallengeAsync(
+        string challengeId,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.Hash(
+            AuthenticationRules.Text(challengeId, 128)
+        );
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        AuthenticationChallengeRecord? row = await context
+            .Set<AuthenticationChallengeRecord>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                value =>
+                    value.Key == key
+                    && value.ConsumedUtcTicks == null
+                    && value.ClaimHash == null,
+                cancellationToken
+            );
+        if (row is null)
+        {
+            return null;
+        }
+
+        AuthenticationChallenge challenge = Unprotect<AuthenticationChallenge>(
+            "challenge:" + key,
+            row.ProtectedPayload
+        );
+        if (
+            challenge.Id != challengeId
+            || challenge.CreatedAt.UtcTicks != row.CreatedUtcTicks
+            || challenge.ExpiresAt.UtcTicks != row.ExpiresUtcTicks
+        )
+        {
+            throw InvalidState();
+        }
+
+        return challenge with
+        {
+            Version = row.Version,
+            Attempts = row.Attempts,
+        };
+    }
+
+    public async Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+        AuthenticationChallenge challenge,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.Hash(challenge.Id);
+        string claim = AuthenticationRules.Token();
+        string hash = AuthenticationRules.Hash(claim);
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        int changed = await context
+            .Set<AuthenticationChallengeRecord>()
+            .Where(row =>
+                row.Key == key
+                && row.Version == challenge.Version
+                && row.ConsumedUtcTicks == null
+                && row.ClaimHash == null
+                && row.CreatedUtcTicks <= ticks
+                && row.ExpiresUtcTicks > ticks
+                && row.Attempts < maximumAttempts
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(
+                            row => row.Attempts,
+                            row => row.Attempts + 1
+                        )
+                        .SetProperty(row => row.Version, row => row.Version + 1)
+                        .SetProperty(row => row.ClaimHash, hash),
+                cancellationToken
+            );
+        return changed == 1
+            ? challenge with
+            {
+                Version = checked(challenge.Version + 1),
+                Attempts = challenge.Attempts + 1,
+                ClaimToken = claim,
+            }
+            : null;
+    }
+
+    public async Task<bool> TryCommitAsync(
+        AuthenticationCommit commit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() => TryCommitCoreAsync(commit, cancellationToken));
+    }
+
+    public async Task RegisterFailureAsync(
+        AuthenticationChallenge challenge,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await context
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(() =>
+                RegisterFailureCoreAsync(
+                    challenge,
+                    now,
+                    maximumAttempts,
+                    cancellationToken
+                )
+            );
+    }
+
+    private async Task<bool> TryCommitCoreAsync(
+        AuthenticationCommit commit,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(commit);
+        AuthenticationRules.Text(commit.EventCode, 100);
+        string key = AuthenticationRules.SubjectKey(commit.Account.Subject);
+        AuthenticationAccount changed = commit.Account with
+        {
+            Version = checked(commit.ExpectedAccountVersion + 1),
+        };
+        string payload = Protect("account:" + key, changed);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            if (commit.ExpectedAccountVersion == -1)
+            {
+                context.Add(
+                    new AuthenticationAccountRecord
+                    {
+                        Key = key,
+                        Version = 0,
+                        SecurityVersion = changed.SecurityVersion,
+                        SessionVersion = changed.SessionVersion,
+                        ProtectedPayload = payload,
+                    }
+                );
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                int claimed = await context
+                    .Set<AuthenticationAccountRecord>()
+                    .Where(row =>
+                        row.Key == key
+                        && row.Version == commit.ExpectedAccountVersion
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    row => row.Version,
+                                    changed.Version
+                                )
+                                .SetProperty(
+                                    row => row.SecurityVersion,
+                                    changed.SecurityVersion
+                                )
+                                .SetProperty(
+                                    row => row.SessionVersion,
+                                    changed.SessionVersion
+                                )
+                                .SetProperty(
+                                    row => row.ProtectedPayload,
+                                    payload
+                                ),
+                        cancellationToken
+                    );
+                if (claimed == 0)
+                {
+                    return false;
+                }
+            }
+            if (commit.Challenge is { } challenge)
+            {
+                if (
+                    challenge.Authority != changed.Subject.Authority
+                    || challenge.Subject is not null
+                        && challenge.Subject != changed.Subject
+                )
+                {
+                    throw InvalidState();
+                }
+
+                string challengeKey = AuthenticationRules.Hash(challenge.Id);
+                string claimHash = AuthenticationRules.Hash(
+                    challenge.ClaimToken ?? ""
+                );
+                long now = commit.Now.UtcTicks;
+                int consumed = await context
+                    .Set<AuthenticationChallengeRecord>()
+                    .Where(row =>
+                        row.Key == challengeKey
+                        && row.Version == challenge.Version
+                        && row.ConsumedUtcTicks == null
+                        && row.CreatedUtcTicks <= now
+                        && row.ExpiresUtcTicks > now
+                        && row.Attempts <= commit.MaximumAttempts
+                        && row.ClaimHash == claimHash
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(row => row.ConsumedUtcTicks, now)
+                                .SetProperty(
+                                    row => row.Version,
+                                    row => row.Version + 1
+                                )
+                                .SetProperty(
+                                    row => row.ClaimHash,
+                                    (string?)null
+                                ),
+                        cancellationToken
+                    );
+                if (consumed == 0)
+                {
+                    return false;
+                }
+            }
+            await SynchronizeIndexAsync(
+                context,
+                key,
+                changed,
+                cancellationToken
+            );
+            context.Add(
+                Audit(
+                    changed.Subject.Authority,
+                    key,
+                    commit.EventCode,
+                    commit.Now
+                )
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            // Distinguish an actual competing owner/insert from storage failures.
+            await using TContext read = await factory.CreateDbContextAsync(
+                cancellationToken
+            );
+            bool competingInsert =
+                commit.ExpectedAccountVersion == -1
+                && await read.Set<AuthenticationAccountRecord>()
+                    .AnyAsync(row => row.Key == key, cancellationToken);
+            string realm = AuthenticationRules.Hash(changed.Subject.Authority);
+            string[] credentials =
+            [
+                .. changed.Passkeys.Select(passkey =>
+                    AuthenticationRules.Hash(passkey.Id)
+                ),
+            ];
+            bool competingCredential =
+                await read.Set<AuthenticationCredentialRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.AuthorityHash == realm
+                            && row.AccountKey != key
+                            && credentials.Contains(row.CredentialHash),
+                        cancellationToken
+                    );
+            if (competingInsert || competingCredential)
+            {
+                return false;
+            }
+
+            throw;
+        }
+    }
+
+    private async Task RegisterFailureCoreAsync(
+        AuthenticationChallenge challenge,
+        DateTimeOffset now,
+        int maximumAttempts,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.Hash(challenge.Id);
+        string claimHash = AuthenticationRules.Hash(challenge.ClaimToken ?? "");
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+        int changed = await context
+            .Set<AuthenticationChallengeRecord>()
+            .Where(row =>
+                row.Key == key
+                && row.Version == challenge.Version
+                && row.ConsumedUtcTicks == null
+                && row.CreatedUtcTicks <= ticks
+                && row.ExpiresUtcTicks > ticks
+                && row.Attempts <= maximumAttempts
+                && row.ClaimHash == claimHash
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(row => row.ClaimHash, (string?)null)
+                        .SetProperty(
+                            row => row.Version,
+                            row => row.Version + 1
+                        ),
+                cancellationToken
+            );
+        if (changed > 0)
+        {
+            context.Add(
+                Audit(
+                    challenge.Authority,
+                    challenge.Subject is null
+                        ? null
+                        : AuthenticationRules.SubjectKey(challenge.Subject),
+                    "Authentication.VerificationRejected",
+                    now
+                )
+            );
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private async Task SynchronizeIndexAsync(
+        TContext context,
+        string key,
+        AuthenticationAccount account,
+        CancellationToken token
+    )
+    {
+        string realm = AuthenticationRules.Hash(account.Subject.Authority);
+        string[] hashes =
+        [
+            .. account.Passkeys.Select(passkey =>
+                AuthenticationRules.Hash(passkey.Id)
+            ),
+        ];
+        await context
+            .Set<AuthenticationCredentialRecord>()
+            .Where(row =>
+                row.AccountKey == key && !hashes.Contains(row.CredentialHash)
+            )
+            .ExecuteDeleteAsync(token);
+        string[] existing = await context
+            .Set<AuthenticationCredentialRecord>()
+            .Where(row => row.AccountKey == key)
+            .Select(row => row.CredentialHash)
+            .ToArrayAsync(token);
+        foreach (string hash in hashes.Except(existing, StringComparer.Ordinal))
+        {
+            context.Add(
+                new AuthenticationCredentialRecord
+                {
+                    AuthorityHash = realm,
+                    CredentialHash = hash,
+                    AccountKey = key,
+                }
+            );
+        }
+    }
+
+    private AuthenticationAccount DecodeAccount(AuthenticationAccountRecord row)
+    {
+        AuthenticationAccount account = Unprotect<AuthenticationAccount>(
+            "account:" + row.Key,
+            row.ProtectedPayload
+        );
+        if (
+            AuthenticationRules.SubjectKey(account.Subject) != row.Key
+            || account.SecurityVersion != row.SecurityVersion
+            || account.SessionVersion != row.SessionVersion
+            || account.Version != row.Version
+        )
+        {
+            throw InvalidState();
+        }
+
+        return account;
+    }
+
+    private string Protect<T>(string purpose, T value)
+    {
+        string json = JsonSerializer.Serialize(value);
+        if (json.Length > 524288)
+        {
+            throw InvalidState();
+        }
+
+        return protector.Protect(purpose, json);
+    }
+
+    private T Unprotect<T>(string purpose, string value) =>
+        JsonSerializer.Deserialize<T>(protector.Unprotect(purpose, value))
+        ?? throw InvalidState();
+
+    private static AuthenticationAuditRecord Audit(
+        string authority,
+        string? key,
+        string code,
+        DateTimeOffset now
+    ) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            AuthorityHash = AuthenticationRules.Hash(authority),
+            AccountKey = key,
+            EventCode = code,
+            OccurredUtcTicks = now.UtcTicks,
+        };
+
+    private static InvalidOperationException InvalidState() =>
+        new("Authentication state is invalid.");
+}
+
+public static class AuthenticationStoreRegistration
+{
+    public static IServiceCollection AddStrongAuthenticationStore<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<
+            IStrongAuthenticationStore,
+            EfStrongAuthenticationStore<TContext>
+        >();
+        services.TryAddScoped<
+            IInteractiveSessionStore,
+            EfStrongAuthenticationStore<TContext>
+        >();
+        return services;
+    }
+}

@@ -1,0 +1,1198 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+public sealed class StrongAuthenticationService(
+    IStrongAuthenticationStore store,
+    IStrongAuthenticationAuthority authority,
+    IOptions<StrongAuthenticationOptions> options,
+    TimeProvider clock,
+    IPasskeyVerifier? passkeys = null
+)
+{
+    private readonly StrongAuthenticationOptions _options =
+        options.Value.IsValid()
+            ? options.Value
+            : throw new OptionsValidationException(
+                nameof(StrongAuthenticationOptions),
+                typeof(StrongAuthenticationOptions),
+                ["Invalid strong authentication configuration."]
+            );
+
+    /// <summary>Creates a login proof from a primary identity verified by the trusted host.</summary>
+    public async Task<AuthenticationTicket> CompletePrimaryLoginAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            cancellationToken
+        );
+        RequirePrimary(actor, policy);
+        RequireMethod(policy, StrongAuthenticationMethods.Primary);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        if (
+            !AuthenticationRules.Meets(
+                actor.Assurance,
+                policy.RequiredAssurance
+            )
+            || actor.Assurance != AuthenticationAssurance.Primary
+                && actor.SecurityVersion != account.SecurityVersion
+        )
+        {
+            throw Error("Authentication.StepUpRequired");
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.Primary,
+            account.SecurityVersion,
+            "",
+            _options.CompletionLifetime
+        );
+        return await TicketAsync(
+            account,
+            account.Version,
+            actor,
+            policy,
+            challenge,
+            actor.Assurance,
+            cancellationToken,
+            consumeChallenge: false,
+            authenticatedAt: actor.AuthenticatedAt
+        );
+    }
+
+    public async Task<ImmutableArray<AuthenticationFactor>> ListFactorsAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        return
+        [
+            .. account.Passkeys.Select(key => new AuthenticationFactor(
+                key.Id,
+                key.Name,
+                StrongAuthenticationMethods.Passkey,
+                key.CreatedAt
+            )),
+            .. account.Totp is { } totp
+                ? new[]
+                {
+                    new AuthenticationFactor(
+                        totp.Id,
+                        totp.Name,
+                        StrongAuthenticationMethods.Totp,
+                        totp.CreatedAt
+                    ),
+                }
+                : [],
+        ];
+    }
+
+    public async Task<TotpEnrollment> BeginTotpEnrollmentAsync(
+        string name,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        RequireMethod(context.Policy, StrongAuthenticationMethods.Totp);
+        if (context.Account.Totp is not null)
+        {
+            throw Error("Authentication.FactorAlreadyExists");
+        }
+        string secret = Totp.CreateSecret();
+        string state = JsonSerializer.Serialize(
+            new TotpSetup(AuthenticationRules.Text(name, 80), secret)
+        );
+        AuthenticationChallenge challenge = Challenge(
+            context.Actor,
+            context.Policy,
+            context.Account.Subject,
+            AuthenticationPurpose.TotpEnrollment,
+            StrongAuthenticationMethods.Totp,
+            context.Account.SecurityVersion,
+            state,
+            _options.EnrollmentLifetime
+        );
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        string label = Uri.EscapeDataString(
+            _options.Issuer + ":" + context.Account.Subject.UserId
+        );
+        string uri =
+            $"otpauth://totp/{label}?secret={secret}&issuer="
+            + Uri.EscapeDataString(_options.Issuer)
+            + "&algorithm=SHA1&digits=6&period=30";
+        return new(challenge.Id, secret, new Uri(uri), challenge.ExpiresAt);
+    }
+
+    public async Task CompleteTotpEnrollmentAsync(
+        string challengeId,
+        string code,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            context.Actor,
+            context.Policy,
+            AuthenticationPurpose.TotpEnrollment,
+            StrongAuthenticationMethods.Totp,
+            cancellationToken
+        );
+        CheckEpoch(challenge, context.Account);
+        if (context.Account.Totp is not null)
+        {
+            throw Error("Authentication.FactorAlreadyExists");
+        }
+        TotpSetup setup = JsonSerializer.Deserialize<TotpSetup>(
+            challenge.VerifierState
+        )!;
+        long? step = Totp.Verify(setup.Secret, code, clock.GetUtcNow(), -1);
+        if (step is null)
+        {
+            await FailedAsync(challenge, cancellationToken);
+        }
+        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        {
+            Totp = new(
+                AuthenticationRules.Token(),
+                setup.Name,
+                setup.Secret,
+                step!.Value,
+                clock.GetUtcNow()
+            ),
+        };
+        await CommitAsync(
+            changed,
+            context.Account.Version,
+            challenge,
+            "Authentication.TotpEnrolled",
+            cancellationToken
+        );
+    }
+
+    public async Task<AuthenticationOptions> BeginPasskeyEnrollmentAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        RequireMethod(context.Policy, StrongAuthenticationMethods.Passkey);
+        if (context.Account.Passkeys.Length >= _options.MaximumPasskeys)
+        {
+            throw Error("Authentication.FactorLimit");
+        }
+        PasskeyOptions generated = await Verifier()
+            .CreateRegistrationAsync(context.Account, cancellationToken);
+        AuthenticationChallenge challenge = Challenge(
+            context.Actor,
+            context.Policy,
+            context.Account.Subject,
+            AuthenticationPurpose.PasskeyEnrollment,
+            StrongAuthenticationMethods.Passkey,
+            context.Account.SecurityVersion,
+            generated.State,
+            _options.EnrollmentLifetime
+        );
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(challenge.Id, generated.PublicKeyJson, challenge.ExpiresAt);
+    }
+
+    public async Task CompletePasskeyEnrollmentAsync(
+        string challengeId,
+        string credentialJson,
+        string name,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.EnrollFactor,
+            cancellationToken
+        );
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            context.Actor,
+            context.Policy,
+            AuthenticationPurpose.PasskeyEnrollment,
+            StrongAuthenticationMethods.Passkey,
+            cancellationToken
+        );
+        CheckEpoch(challenge, context.Account);
+        AuthenticationRules.Text(name, 80);
+        CheckJson(credentialJson);
+        if (context.Account.Passkeys.Length >= _options.MaximumPasskeys)
+        {
+            throw Error("Authentication.FactorLimit");
+        }
+        PasskeyCredential credential;
+        try
+        {
+            credential = await Verifier()
+                .VerifyRegistrationAsync(
+                    context.Account,
+                    challenge.VerifierState,
+                    credentialJson,
+                    cancellationToken
+                );
+        }
+        catch (StrongAuthenticationException)
+        {
+            await FailedAsync(challenge, cancellationToken);
+            throw;
+        }
+        if (context.Account.Passkeys.Any(key => key.Id == credential.Id))
+        {
+            throw Error("Authentication.FactorAlreadyExists");
+        }
+        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        {
+            Passkeys = context.Account.Passkeys.Add(
+                credential with
+                {
+                    Name = name,
+                }
+            ),
+        };
+        await CommitAsync(
+            changed,
+            context.Account.Version,
+            challenge,
+            "Authentication.PasskeyEnrolled",
+            cancellationToken
+        );
+    }
+
+    public async Task<AuthenticationOptions> BeginPasskeyLoginAsync(
+        AuthenticationSubject? subject = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        CheckSubject(subject);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            cancellationToken
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.Passkey);
+        AuthenticationAccount? account = subject is null
+            ? null
+            : await AccountAsync(subject, cancellationToken);
+        PasskeyOptions generated = await Verifier()
+            .CreateAssertionAsync(
+                _options.Authority,
+                account,
+                cancellationToken
+            );
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.Passkey,
+            account?.SecurityVersion,
+            generated.State,
+            _options.VerificationLifetime
+        );
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(challenge.Id, generated.PublicKeyJson, challenge.ExpiresAt);
+    }
+
+    public async Task<AuthenticationTicket> CompletePasskeyLoginAsync(
+        string challengeId,
+        string credentialJson,
+        CancellationToken cancellationToken = default
+    ) =>
+        await CompletePasskeyAsync(
+            challengeId,
+            credentialJson,
+            AuthenticationPurpose.Login,
+            cancellationToken
+        );
+
+    public async Task<AuthenticationOptions> BeginVerificationAsync(
+        StrongAuthenticationMethods method,
+        AuthenticationPurpose purpose = AuthenticationPurpose.StepUp,
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        CheckVerificationPurpose(purpose);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            Operation(purpose),
+            cancellationToken
+        );
+        RequirePrimary(actor, policy);
+        RequireMethod(policy, method);
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        string state = "",
+            json = "{}";
+        switch (method)
+        {
+            case StrongAuthenticationMethods.Passkey:
+                if (account.Passkeys.IsEmpty)
+                {
+                    throw Error("Authentication.MethodUnavailable");
+                }
+
+                PasskeyOptions generated = await Verifier()
+                    .CreateAssertionAsync(
+                        _options.Authority,
+                        account,
+                        cancellationToken
+                    );
+                state = generated.State;
+                json = generated.PublicKeyJson;
+                break;
+            case StrongAuthenticationMethods.Totp:
+                if (account.Totp is null)
+                {
+                    throw Error("Authentication.MethodUnavailable");
+                }
+
+                break;
+            case StrongAuthenticationMethods.Recovery:
+                if (account.RecoveryHashes.IsEmpty)
+                {
+                    throw Error("Authentication.MethodUnavailable");
+                }
+
+                break;
+            default:
+                throw Error("Authentication.MethodUnavailable");
+        }
+        AuthenticationChallenge challenge = Challenge(
+            actor,
+            policy,
+            subject,
+            purpose,
+            method,
+            account.SecurityVersion,
+            state,
+            _options.VerificationLifetime
+        );
+        await store.CreateChallengeAsync(challenge, cancellationToken);
+        return new(challenge.Id, json, challenge.ExpiresAt);
+    }
+
+    public async Task<AuthenticationTicket> CompleteVerificationAsync(
+        string challengeId,
+        string code,
+        AuthenticationPurpose purpose = AuthenticationPurpose.StepUp,
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        CheckVerificationPurpose(purpose);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            Operation(purpose),
+            cancellationToken
+        );
+        RequirePrimary(actor, policy);
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            actor,
+            policy,
+            purpose,
+            null,
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        CheckEpoch(challenge, account);
+        AuthenticationAssurance achieved;
+        AuthenticationAccount changed;
+        switch (challenge.Method)
+        {
+            case StrongAuthenticationMethods.Totp when account.Totp is { } totp:
+                long? step = Totp.Verify(
+                    totp.Secret,
+                    code,
+                    clock.GetUtcNow(),
+                    totp.LastAcceptedStep
+                );
+                if (step is null)
+                {
+                    await FailedAsync(challenge, cancellationToken);
+                }
+
+                changed = account with
+                {
+                    Totp = totp with { LastAcceptedStep = step!.Value },
+                };
+                achieved = AuthenticationAssurance.MultiFactor;
+                break;
+            case StrongAuthenticationMethods.Recovery:
+                string hash = AuthenticationRules.Hash(
+                    NormalizeRecoveryCode(code)
+                );
+                string? found = account.RecoveryHashes.FirstOrDefault(
+                    candidate =>
+                        CryptographicOperations.FixedTimeEquals(
+                            Convert.FromHexString(candidate),
+                            Convert.FromHexString(hash)
+                        )
+                );
+                if (found is null)
+                {
+                    await FailedAsync(challenge, cancellationToken);
+                }
+
+                changed = account with
+                {
+                    RecoveryHashes = account.RecoveryHashes.Remove(found!),
+                };
+                achieved = AuthenticationAssurance.Recovery;
+                break;
+            default:
+                throw Error("Authentication.MethodUnavailable");
+        }
+        RequireAssurance(achieved, policy, challenge);
+        return await TicketAsync(
+            changed,
+            account.Version,
+            actor,
+            policy,
+            challenge,
+            achieved,
+            cancellationToken
+        );
+    }
+
+    public async Task<AuthenticationTicket> CompletePasskeyStepUpAsync(
+        string challengeId,
+        string credentialJson,
+        CancellationToken cancellationToken = default
+    ) =>
+        await CompletePasskeyAsync(
+            challengeId,
+            credentialJson,
+            AuthenticationPurpose.StepUp,
+            cancellationToken
+        );
+
+    public async Task<ImmutableArray<string>> RegenerateRecoveryCodesAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.RegenerateRecovery,
+            cancellationToken
+        );
+        RequireMethod(context.Policy, StrongAuthenticationMethods.Recovery);
+        if (context.Account.Totp is null && context.Account.Passkeys.IsEmpty)
+        {
+            throw Error("Authentication.FactorRequired");
+        }
+        ImmutableArray<string> codes =
+        [
+            .. Enumerable
+                .Range(0, _options.RecoveryCodeCount)
+                .Select(_ =>
+                    Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
+                ),
+        ];
+        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        {
+            RecoveryHashes = [.. codes.Select(AuthenticationRules.Hash)],
+        };
+        await CommitAsync(
+            changed,
+            context.Account.Version,
+            null,
+            "Authentication.RecoveryRegenerated",
+            cancellationToken
+        );
+        return codes;
+    }
+
+    public async Task RemoveFactorAsync(
+        string factorId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ManagementContext context = await ManagementAsync(
+            AuthenticationOperation.RemoveFactor,
+            cancellationToken
+        );
+        AuthenticationRules.Text(factorId, 2048);
+        bool totp = context.Account.Totp?.Id == factorId;
+        ImmutableArray<PasskeyCredential> keys =
+        [
+            .. context.Account.Passkeys.Where(key => key.Id != factorId),
+        ];
+        if (!totp && keys.Length == context.Account.Passkeys.Length)
+        {
+            throw Error("Authentication.FactorUnavailable");
+        }
+        AuthenticationAccount changed = ChangedCredentials(context.Account) with
+        {
+            Passkeys = keys,
+            Totp = totp ? null : context.Account.Totp,
+        };
+        if (changed.Totp is null && changed.Passkeys.IsEmpty)
+        {
+            if (context.Policy.RequireEnrolledFactor)
+            {
+                throw Error("Authentication.FactorRequired");
+            }
+
+            changed = changed with { RecoveryHashes = [] };
+        }
+        await CommitAsync(
+            changed,
+            context.Account.Version,
+            null,
+            "Authentication.FactorRemoved",
+            cancellationToken
+        );
+    }
+
+    public async Task<VerifiedAuthentication> RedeemAsync(
+        string token,
+        AuthenticationSubject subject,
+        AuthenticationPurpose purpose,
+        CancellationToken cancellationToken = default
+    )
+    {
+        CheckVerificationPurpose(purpose);
+        AuthenticationRules.Text(token, 128);
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            Operation(purpose),
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        string hash = AuthenticationRules.Hash(token);
+        AuthenticationCompletion? completion =
+            account.Completions.FirstOrDefault(item =>
+                item.TokenHash == hash
+                && item.ApplicationId == policy.ApplicationId
+                && item.SessionBinding == actor.SessionBinding
+                && item.Purpose == purpose
+                && item.AuthenticatedAt <= now
+                && item.ExpiresAt > now
+                && item.SecurityVersion == account.SecurityVersion
+                && item.SessionVersion == account.SessionVersion
+            );
+        if (
+            completion is null
+            || !AuthenticationRules.Meets(
+                completion.Assurance,
+                policy.RequiredAssurance
+            )
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+
+        RequireMethod(policy, completion.Method);
+        await CommitAsync(
+            account with
+            {
+                Completions = account.Completions.Remove(completion),
+            },
+            account.Version,
+            null,
+            "Authentication.ProofRedeemed",
+            cancellationToken
+        );
+        return new(
+            subject,
+            completion.Assurance,
+            completion.AuthenticatedAt,
+            completion.SecurityVersion
+        );
+    }
+
+    public async Task RequireCurrentAssuranceAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(cancellationToken);
+        AuthenticationSubject subject = RequireSubject(actor);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            AuthenticationOperation.StepUp,
+            cancellationToken
+        );
+        AuthenticationAccount account = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        RequireFresh(actor, policy);
+        if (
+            actor.SecurityVersion != account.SecurityVersion
+            || !AuthenticationRules.Meets(
+                actor.Assurance,
+                policy.RequiredAssurance
+            )
+        )
+        {
+            throw Error("Authentication.StepUpRequired");
+        }
+    }
+
+    private async Task<AuthenticationTicket> CompletePasskeyAsync(
+        string challengeId,
+        string json,
+        AuthenticationPurpose purpose,
+        CancellationToken token
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(token);
+        AuthenticationChallenge? read = await store.ReadChallengeAsync(
+            AuthenticationRules.Text(challengeId, 128),
+            token
+        );
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            read?.Subject,
+            Operation(purpose),
+            token
+        );
+        AuthenticationChallenge challenge = await BoundChallengeAsync(
+            challengeId,
+            actor,
+            policy,
+            purpose,
+            StrongAuthenticationMethods.Passkey,
+            token
+        );
+        CheckJson(json);
+        AuthenticationAccount? expected = challenge.Subject is null
+            ? null
+            : await AccountAsync(challenge.Subject, token);
+        VerifiedPasskey verified;
+        try
+        {
+            verified = await Verifier()
+                .VerifyAssertionAsync(
+                    _options.Authority,
+                    expected,
+                    challenge.VerifierState,
+                    json,
+                    token
+                );
+        }
+        catch (StrongAuthenticationException)
+        {
+            await FailedAsync(challenge, token);
+            throw;
+        }
+        CheckSubject(verified.Account.Subject);
+        policy = await PolicyAsync(
+            actor,
+            verified.Account.Subject,
+            Operation(purpose),
+            token
+        );
+        RequireMethod(policy, StrongAuthenticationMethods.Passkey);
+        CheckEpoch(challenge, verified.Account);
+        if (
+            challenge.Subject is not null
+            && challenge.Subject != verified.Account.Subject
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+
+        AuthenticationAssurance achieved = verified.Credential.IsUserVerified
+            ? AuthenticationAssurance.PhishingResistant
+            : AuthenticationAssurance.Primary;
+        RequireAssurance(achieved, policy, challenge);
+        AuthenticationAccount changed = verified.Account with
+        {
+            Passkeys =
+            [
+                .. verified.Account.Passkeys.Select(key =>
+                    key.Id == verified.Credential.Id ? verified.Credential : key
+                ),
+            ],
+        };
+        return await TicketAsync(
+            changed,
+            verified.Account.Version,
+            actor,
+            policy,
+            challenge,
+            achieved,
+            token
+        );
+    }
+
+    private async Task<AuthenticationTicket> TicketAsync(
+        AuthenticationAccount account,
+        long expectedVersion,
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationChallenge challenge,
+        AuthenticationAssurance assurance,
+        CancellationToken cancellationToken,
+        bool consumeChallenge = true,
+        DateTimeOffset? authenticatedAt = null
+    )
+    {
+        string token = AuthenticationRules.Token();
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset expiry = now + _options.CompletionLifetime;
+        AuthenticationCompletion completion = new(
+            AuthenticationRules.Hash(token),
+            challenge.Method,
+            policy.ApplicationId,
+            actor.SessionBinding,
+            challenge.Purpose,
+            assurance,
+            authenticatedAt ?? now,
+            expiry,
+            account.SecurityVersion,
+            account.SessionVersion
+        );
+        ImmutableArray<AuthenticationCompletion> current =
+        [
+            .. account.Completions.Where(item =>
+                item.ExpiresAt > now
+                && item.SecurityVersion == account.SecurityVersion
+                && item.SessionVersion == account.SessionVersion
+            ),
+        ];
+        if (current.Length >= 20)
+        {
+            throw Error("Authentication.CompletionLimit");
+        }
+
+        await CommitAsync(
+            account with
+            {
+                Completions = current.Add(completion),
+            },
+            expectedVersion,
+            consumeChallenge ? challenge : null,
+            "Authentication.Verified",
+            cancellationToken
+        );
+        return new(token, account.Subject, assurance, expiry);
+    }
+
+    private async Task<ManagementContext> ManagementAsync(
+        AuthenticationOperation operation,
+        CancellationToken token
+    )
+    {
+        AuthenticationActor actor = await ActorAsync(token);
+        AuthenticationSubject subject = RequireSubject(actor);
+        AuthenticationPolicy policy = await PolicyAsync(
+            actor,
+            subject,
+            operation,
+            token
+        );
+        RequireFresh(actor, policy);
+        AuthenticationAccount account = await AccountAsync(subject, token);
+        bool bootstrap =
+            account.Totp is null
+            && account.Passkeys.IsEmpty
+            && policy.AllowBootstrapEnrollment;
+        AuthenticationAssurance required =
+            bootstrap ? AuthenticationAssurance.Primary
+            : policy.RequiredAssurance
+                is AuthenticationAssurance.Recovery
+                    or AuthenticationAssurance.PhishingResistant
+                ? policy.RequiredAssurance
+            : AuthenticationAssurance.MultiFactor;
+        if (
+            !AuthenticationRules.Meets(actor.Assurance, required)
+            || !bootstrap && actor.SecurityVersion != account.SecurityVersion
+        )
+        {
+            throw Error("Authentication.StepUpRequired");
+        }
+
+        return new(actor, policy, account);
+    }
+
+    private async Task<AuthenticationActor> ActorAsync(CancellationToken token)
+    {
+        AuthenticationActor actor = await authority.GetActorAsync(token);
+        AuthenticationRules.Text(actor.SessionBinding, 256);
+        CheckSubject(actor.Subject);
+        return actor;
+    }
+
+    private async Task<AuthenticationPolicy> PolicyAsync(
+        AuthenticationActor actor,
+        AuthenticationSubject? subject,
+        AuthenticationOperation operation,
+        CancellationToken token
+    )
+    {
+        CheckSubject(subject);
+        if (
+            actor.Subject is not null
+            && subject is not null
+            && actor.Subject != subject
+        )
+        {
+            throw Error("Authentication.AccessDenied");
+        }
+
+        AuthenticationPolicy policy = await authority.AuthorizeAsync(
+            actor,
+            subject,
+            operation,
+            token
+        );
+        AuthenticationRules.Text(policy.ApplicationId, 128);
+        if (
+            policy.MaximumAuthenticationAge <= TimeSpan.Zero
+            || policy.MaximumAuthenticationAge > TimeSpan.FromDays(1)
+            || !Enum.IsDefined(policy.RequiredAssurance)
+        )
+        {
+            throw Error("Authentication.InvalidPolicy");
+        }
+
+        return policy;
+    }
+
+    private async Task<AuthenticationAccount> AccountAsync(
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        CheckSubject(subject);
+        return await store.ReadAsync(subject, token)
+            ?? AuthenticationRules.Empty(subject);
+    }
+
+    private AuthenticationChallenge Challenge(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationSubject? subject,
+        AuthenticationPurpose purpose,
+        StrongAuthenticationMethods method,
+        long? securityVersion,
+        string state,
+        TimeSpan lifetime
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        return new(
+            AuthenticationRules.Token(),
+            _options.Authority,
+            subject,
+            policy.ApplicationId,
+            actor.SessionBinding,
+            purpose,
+            method,
+            policy.RequiredAssurance,
+            securityVersion,
+            state,
+            now,
+            now + lifetime,
+            0,
+            0
+        );
+    }
+
+    private async Task<AuthenticationChallenge> BoundChallengeAsync(
+        string id,
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationPurpose purpose,
+        StrongAuthenticationMethods? method,
+        CancellationToken token
+    )
+    {
+        AuthenticationChallenge? challenge = await store.ReadChallengeAsync(
+            AuthenticationRules.Text(id, 128),
+            token
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        if (
+            challenge is null
+            || challenge.Authority != _options.Authority
+            || challenge.ApplicationId != policy.ApplicationId
+            || challenge.SessionBinding != actor.SessionBinding
+            || challenge.Purpose != purpose
+            || method is not null && challenge.Method != method
+            || challenge.CreatedAt > now
+            || challenge.ExpiresAt <= now
+            || challenge.Attempts >= _options.MaximumAttempts
+            || actor.Subject is not null && challenge.Subject != actor.Subject
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+
+        RequireMethod(policy, challenge.Method);
+        return await store.TryReserveAttemptAsync(
+                challenge,
+                now,
+                _options.MaximumAttempts,
+                token
+            ) ?? throw Error("Authentication.InvalidProof");
+    }
+
+    private async Task CommitAsync(
+        AuthenticationAccount account,
+        long expectedVersion,
+        AuthenticationChallenge? challenge,
+        string eventCode,
+        CancellationToken token
+    )
+    {
+        if (
+            !await store.TryCommitAsync(
+                new(
+                    account,
+                    expectedVersion,
+                    challenge,
+                    clock.GetUtcNow(),
+                    _options.MaximumAttempts,
+                    eventCode
+                ),
+                token
+            )
+        )
+        {
+            throw Error("Authentication.Conflict");
+        }
+    }
+
+    private async Task FailedAsync(
+        AuthenticationChallenge challenge,
+        CancellationToken token
+    )
+    {
+        await store.RegisterFailureAsync(
+            challenge,
+            clock.GetUtcNow(),
+            _options.MaximumAttempts,
+            token
+        );
+        throw Error("Authentication.InvalidProof");
+    }
+
+    private void RequireMethod(
+        AuthenticationPolicy policy,
+        StrongAuthenticationMethods method
+    )
+    {
+        if (
+            method
+                is not (
+                    StrongAuthenticationMethods.Passkey
+                    or StrongAuthenticationMethods.Totp
+                    or StrongAuthenticationMethods.Recovery
+                    or StrongAuthenticationMethods.Primary
+                )
+            || (_options.Methods & policy.Methods & method) != method
+        )
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+    }
+
+    private void RequireFresh(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        if (
+            actor.AuthenticatedAt is not { } at
+            || at > now
+            || now - at > policy.MaximumAuthenticationAge
+        )
+        {
+            throw Error("Authentication.ReauthenticationRequired");
+        }
+    }
+
+    private void RequirePrimary(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy
+    )
+    {
+        RequireFresh(actor, policy);
+        if (
+            !AuthenticationRules.Meets(
+                actor.Assurance,
+                AuthenticationAssurance.Primary
+            )
+        )
+        {
+            throw Error("Authentication.PrimaryRequired");
+        }
+    }
+
+    private void CheckSubject(AuthenticationSubject? subject)
+    {
+        if (
+            subject is not null
+            && (
+                subject.Authority != _options.Authority
+                || string.IsNullOrWhiteSpace(subject.UserId)
+                || subject.UserId.Length > 256
+                || subject.UserId.Any(char.IsControl)
+            )
+        )
+        {
+            throw Error("Authentication.AccessDenied");
+        }
+    }
+
+    private static AuthenticationSubject RequireSubject(
+        AuthenticationActor actor
+    ) => actor.Subject ?? throw Error("Authentication.AccessDenied");
+
+    private IPasskeyVerifier Verifier() =>
+        passkeys
+        ?? throw new InvalidOperationException(
+            "A passkey verifier is required."
+        );
+
+    private static AuthenticationAccount ChangedCredentials(
+        AuthenticationAccount account
+    ) =>
+        account with
+        {
+            SecurityVersion = checked(account.SecurityVersion + 1),
+            Completions = [],
+        };
+
+    private static void CheckEpoch(
+        AuthenticationChallenge challenge,
+        AuthenticationAccount account
+    )
+    {
+        if (
+            challenge.SecurityVersion is { } expected
+            && expected != account.SecurityVersion
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+    }
+
+    private static void RequireAssurance(
+        AuthenticationAssurance actual,
+        AuthenticationPolicy policy,
+        AuthenticationChallenge challenge
+    )
+    {
+        if (
+            !AuthenticationRules.Meets(actual, policy.RequiredAssurance)
+            || !AuthenticationRules.Meets(actual, challenge.RequiredAssurance)
+        )
+        {
+            throw Error("Authentication.AssuranceInsufficient");
+        }
+    }
+
+    private static AuthenticationOperation Operation(
+        AuthenticationPurpose purpose
+    ) =>
+        purpose == AuthenticationPurpose.Login
+            ? AuthenticationOperation.Login
+            : AuthenticationOperation.StepUp;
+
+    private static void CheckVerificationPurpose(AuthenticationPurpose purpose)
+    {
+        if (
+            purpose
+            is not (AuthenticationPurpose.Login or AuthenticationPurpose.StepUp)
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+    }
+
+    private static void CheckJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 65536)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+    }
+
+    private static string NormalizeRecoveryCode(string value)
+    {
+        AuthenticationRules.Text(value, 128);
+        string normalized = value
+            .Replace("-", "", StringComparison.Ordinal)
+            .Replace(" ", "", StringComparison.Ordinal)
+            .ToUpperInvariant();
+        if (normalized.Length != 32 || normalized.Any(c => !Uri.IsHexDigit(c)))
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+
+        return normalized;
+    }
+
+    private static StrongAuthenticationException Error(string code) =>
+        new(code);
+
+    private sealed record ManagementContext(
+        AuthenticationActor Actor,
+        AuthenticationPolicy Policy,
+        AuthenticationAccount Account
+    );
+
+    private sealed record TotpSetup(string Name, string Secret);
+}
