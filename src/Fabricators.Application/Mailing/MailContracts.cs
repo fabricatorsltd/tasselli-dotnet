@@ -1,0 +1,43 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Fabricators.Application.Mailing;
+
+public sealed record OutgoingMail(
+    string MessageId,
+    string From,
+    ImmutableArray<string> To,
+    string Subject,
+    string TextBody,
+    string? HtmlBody = null
+);
+
+// Acceptance by an SMTP server is not a delivery receipt.
+public sealed record MailSubmission(
+    string MessageId,
+    DateTimeOffset AcceptedAt
+);
+
+public interface IMailTransport
+{
+    Task<MailSubmission> SubmitAsync(
+        OutgoingMail message,
+        CancellationToken cancellationToken = default
+    );
+}
+
+public enum TemplateOutputKind
+{
+    Text,
+    Html,
+}
+
+public interface ITemplateRenderer
+{
+    Task<string> RenderAsync(
+        string source,
+        JsonElement data,
+        TemplateOutputKind kind,
+        CancellationToken cancellationToken = default
+    );
+}

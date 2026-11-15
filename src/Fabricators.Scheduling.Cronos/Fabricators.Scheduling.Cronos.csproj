@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Timezone-aware cron occurrence calculation; durable execution remains host-owned.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fabricators.Application/Fabricators.Application.csproj" />
+    <PackageReference Include="Cronos" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+</Project>

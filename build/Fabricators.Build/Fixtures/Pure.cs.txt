@@ -1,0 +1,11 @@
+using Fabricators.Application.Services;
+using Fabricators.Caching.FusionCache;
+using Fabricators.Mcp.Contracts;
+using Microsoft.Extensions.Options;
+using ZiggyCreatures.Caching.Fusion;
+using var fusion = new FusionCache(Options.Create(new FusionCacheOptions()));
+ICacheService cache = new FusionCacheService(fusion);
+var key = new CacheScope("tenant", "company", "maker.app").Key("probe");
+await cache.SetAsync(key, "ok", TimeSpan.FromSeconds(30));
+if (await cache.GetOrDefaultAsync<string>(key) != "ok") throw new Exception();
+Console.WriteLine(typeof(IMcpToolContribution).FullName);

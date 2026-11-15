@@ -1,6 +1,5 @@
 <Project>
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
 
@@ -10,9 +9,10 @@
         <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 
-        <!-- Foundation version. Single source of truth for all four packages while
+        <!-- Foundation version. Single source of truth for the package family while
              MAJOR is 0 (ADR-003). Bump here, tag the repo to match, then publish. -->
-        <Version>0.5.0</Version>
+        <Version>0.6.0</Version>
+        <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <Authors>fabricators</Authors>
         <Company>FABRICATORS S.R.L.</Company>
         <Copyright>fabricators 2026</Copyright>

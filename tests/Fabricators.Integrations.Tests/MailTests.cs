@@ -1,0 +1,162 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Fabricators.Application.Mailing;
+using Fabricators.Mailing.MailKit;
+using MailKit.Net.Smtp;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class MailTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RealSmtpSubmissionPreservesIdentityAndPropagatesFailure(
+        bool reject
+    )
+    {
+        await using var server = new SmtpFixture(reject);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var transport = new SmtpMailTransport(
+            Options.Create(
+                new SmtpOptions
+                {
+                    Host = "127.0.0.1",
+                    Port = server.Port,
+                    Security = SmtpSecurity.UnencryptedLoopback,
+                }
+            ),
+            TimeProvider.System
+        );
+        var message = new OutgoingMail(
+            "stable-id@example.test",
+            "sender@example.test",
+            ["recipient@example.test"],
+            "Fixture",
+            "Body"
+        );
+        if (reject)
+        {
+            await Assert.ThrowsAsync<SmtpCommandException>(() =>
+                transport.SubmitAsync(message, stop.Token)
+            );
+        }
+        else
+        {
+            MailSubmission submission = await transport.SubmitAsync(
+                message,
+                stop.Token
+            );
+            Assert.Equal(message.MessageId, submission.MessageId);
+            string accepted = await server.Body.Task.WaitAsync(stop.Token);
+            Assert.Contains("Message-Id: <stable-id@example.test>", accepted);
+            Assert.Contains("Body", accepted);
+        }
+        await server.Completion.WaitAsync(stop.Token);
+    }
+
+    private static async Task ServeAsync(
+        TcpListener listener,
+        TaskCompletionSource<string> body,
+        bool reject,
+        CancellationToken token
+    )
+    {
+        using TcpClient client = await listener.AcceptTcpClientAsync(token);
+        await using NetworkStream stream = client.GetStream();
+        using var reader = new StreamReader(
+            stream,
+            Encoding.ASCII,
+            leaveOpen: true
+        );
+        await using var writer = new StreamWriter(
+            stream,
+            Encoding.ASCII,
+            leaveOpen: true
+        )
+        {
+            AutoFlush = true,
+            NewLine = "\r\n",
+        };
+        await writer.WriteLineAsync("220 fixture ESMTP".AsMemory(), token);
+        while (await reader.ReadLineAsync(token) is { } command)
+        {
+            if (command.StartsWith("EHLO", StringComparison.Ordinal))
+            {
+                await writer.WriteLineAsync(
+                    "250-fixture\r\n250 SIZE 1048576".AsMemory(),
+                    token
+                );
+            }
+            else if (
+                command.StartsWith("RCPT", StringComparison.Ordinal) && reject
+            )
+            {
+                await writer.WriteLineAsync(
+                    "550 recipient rejected".AsMemory(),
+                    token
+                );
+            }
+            else if (command == "DATA")
+            {
+                await writer.WriteLineAsync("354 send data".AsMemory(), token);
+                var content = new StringBuilder();
+                while (
+                    await reader.ReadLineAsync(token) is { } line && line != "."
+                )
+                {
+                    content.AppendLine(line);
+                }
+                body.TrySetResult(content.ToString());
+                await writer.WriteLineAsync("250 accepted".AsMemory(), token);
+            }
+            else if (command == "QUIT")
+            {
+                await writer.WriteLineAsync("221 bye".AsMemory(), token);
+                break;
+            }
+            else
+            {
+                await writer.WriteLineAsync("250 ok".AsMemory(), token);
+            }
+        }
+    }
+
+    private sealed class SmtpFixture : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new(
+            TimeSpan.FromSeconds(10)
+        );
+
+        public TaskCompletionSource<string> Body { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public Task Completion { get; }
+
+        public SmtpFixture(bool reject)
+        {
+            _listener.Start();
+            Completion = ServeAsync(_listener, Body, reject, _stop.Token);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+            try
+            {
+                await Completion;
+            }
+            catch (OperationCanceledException)
+                when (_stop.IsCancellationRequested)
+            {
+                // The listener task is observed before its resources are disposed.
+            }
+            _stop.Dispose();
+            _listener.Dispose();
+        }
+    }
+}

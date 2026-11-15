@@ -13,7 +13,33 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 | `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts | `Fabricators.Kernel` |
 | `Fabricators.Infrastructure` | EF repositories/upserts, domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
 
-All four version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
+Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
+
+Version **0.6.0** adds optional adapters as separate packages, selected by
+the trusted product host. Installing one does not configure an example product deployment.
+
+| Optional package | Responsibility |
+| --- | --- |
+| `Fabricators.Caching.FusionCache` | Existing cache port without an EF dependency; trusted scoped keys |
+| `Fabricators.Observability` | Serilog JSON logs, trace correlation and optional OTLP; works in workers |
+| `Fabricators.Observability.AspNetCore` | HTTP instrumentation and policy-controlled response timing |
+| `Fabricators.Observability.EntityFrameworkCore` | Request-local command timing without collecting SQL/parameters |
+| `Fabricators.OpenApi` | Swashbuckle generation and Scalar UI with production policy gates |
+| `Fabricators.Realtime.SignalR` | Optional authenticated transport for product-owned notifications |
+| `Fabricators.Scheduling.Cronos` | Explicit timezone/UTC next-occurrence calculation |
+| `Fabricators.Mailing.MailKit` | Validated SMTP submission with required TLS by default |
+| `Fabricators.Templating.Scriban` | Bounded JSON-only template rendering and HTML input escaping |
+| `Fabricators.Validation` | FluentValidation and explicit approved-assembly Scrutor registration |
+| `Fabricators.Mcp.Contracts` | Provider-free capability, contribution and mandatory authority contracts |
+| `Fabricators.Mcp` | Typed progressive discovery/dispatch over the official MCP SDK |
+| `Fabricators.Mcp.AspNetCore` | Authenticated stateless Streamable HTTP transport |
+| `Fabricators.DeveloperMcp` | Separate readonly documentation server, packaged as a stdio .NET tool |
+| `Fabricators.Authoring` | Selected StyleCop rules and copied formatter templates |
+| `Fabricators.Authoring.Tool` | Roslyn source-layout checker, packaged as a .NET tool |
+
+See [integration usage, boundaries and status](docs/platform-integrations.md).
+Application ports remain free of provider types. Existing Infrastructure cache
+callers retain their public facade; new cache-only consumers avoid EF entirely.
 
 The current source targets **.NET 10** and requires the SDK selected by `global.json`.
 Consumers must target .NET 10 or later. The 0.4.0 source version is a breaking upgrade from
@@ -154,11 +180,19 @@ configuration; SQLite is the known case.
 
 ## Build
 
+The only required runtime is the .NET SDK selected by `global.json`.
+Use `scripts\verify.cmd` on Windows or `./scripts/verify.sh` on Linux/macOS.
+Both launch the same C# verification runner; no Python, Node or PowerShell install
+is required. The direct cross-platform command is:
+
+```text
+dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
 ```
-dotnet build -c Release
-dotnet test  -c Release
-dotnet pack  -c Release --no-build -o artifacts
-```
+
+Verification includes locked restore, source formatting/analyzers, member layout,
+Release build/tests, packaging and consumers created outside the checkout. It also
+installs both packed tools and checks positive/negative authoring examples.
+Set `DOTNET_HOST_PATH` when selecting a specific SDK executable.
 
 Publishing is automated: push a `v*` tag (matching the `Directory.Build.props` version) and
 the `Publish` workflow builds, tests, packs, and pushes to the `fabricatorsltd` feed.

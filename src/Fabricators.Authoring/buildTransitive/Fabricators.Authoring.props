@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup>
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)fabricators.globalconfig" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)stylecop.json" />
+  </ItemGroup>
+</Project>

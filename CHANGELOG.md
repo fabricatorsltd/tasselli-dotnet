@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0 (2026-11-15)
+
+- Add optional cache, observability, HTTP/EF timing, OpenAPI, realtime, cron,
+  SMTP, templating and validation adapters with provider-neutral application ports.
+- Preserve the Infrastructure cache facade and move its implementation into an
+  EF-free adapter. Keep existing Kernel/Application dependency boundaries.
+- Add progressive typed MCP discovery/calling, mandatory host authority contracts
+  and authenticated stateless HTTP. Package a separate readonly developer-docs MCP.
+- Add a selected StyleCop authoring profile, formatter templates and a reusable
+  Roslyn layout-check tool for first-party and third-party app developers.
+- Centralize the target framework, enable transitive version pinning, lock restores
+  and verify actual NuGet consumers/tools in the shared CI/release gate.
+- Pin the SMTP dependency's PKCS transitive package to patched 10.0.14.
+
+
 ## 0.5.0 (2026-11-05)
 
 - Add `FieldValidationError`, `RetryAfterError`, `LimitExceededError` and `ImpersonationRefusedError` as kernel

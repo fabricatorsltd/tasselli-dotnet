@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Explicit-assembly FluentValidation and Scrutor composition.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fabricators.Application/Fabricators.Application.csproj" />
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Scrutor" />
+  </ItemGroup>
+</Project>

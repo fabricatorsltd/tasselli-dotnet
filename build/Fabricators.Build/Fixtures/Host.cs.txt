@@ -1,0 +1,75 @@
+using System.Text.Json;
+using Fabricators.Application.Mailing;
+using Fabricators.Application.Scheduling;
+using Fabricators.Caching.FusionCache;
+using Fabricators.Mailing.MailKit;
+using Fabricators.Observability;
+using Fabricators.Observability.AspNetCore;
+using Fabricators.Observability.EntityFrameworkCore;
+using Fabricators.OpenApi;
+using Fabricators.Realtime.SignalR;
+using Fabricators.Scheduling.Cronos;
+using Fabricators.Templating.Scriban;
+using Fabricators.Validation;
+using FluentValidation;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+
+var builder = WebApplication.CreateBuilder();
+builder.AddFabricatorsObservability(x => x.ServiceName = "package-consumer");
+builder.Services.AddFabricatorsCache();
+builder.Services.AddFabricatorsScheduling();
+builder.Services.AddFabricatorsMail(x => x.Host = "smtp.example.test");
+builder.Services.AddFabricatorsTemplates();
+builder.Services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
+builder.Services.AddFabricatorsHttpDiagnostics();
+builder.Services.AddFabricatorsOpenApi("consumer");
+builder.Services.AddFabricatorsRealtime<ConsumerHub>();
+builder.Services.AddAuthorization();
+await using var app = builder.Build();
+app.UseFabricatorsRequestDiagnostics();
+app.MapFabricatorsOpenApi();
+_ = new RequestTimingDbInterceptor();
+_ = app.Services.GetRequiredService<IMailTransport>();
+var renderer = app.Services.GetRequiredService<ITemplateRenderer>();
+if (await renderer.RenderAsync("Hello {{ name }}",
+    JsonSerializer.SerializeToElement(new { name = "<world>" }),
+    TemplateOutputKind.Html) != "Hello &lt;world&gt;") throw new Exception();
+var calculator = app.Services.GetRequiredService<IScheduleCalculator>();
+if (calculator.Next(new("0 9 * * *", "UTC"), DateTimeOffset.UtcNow) is null)
+    throw new Exception();
+using (var scope = app.Services.CreateScope())
+{
+    var validation = scope.ServiceProvider.GetRequiredService<RequestValidation<Payload>>();
+    if (!(await validation.ValidateAsync(new("valid"))).IsSuccess) throw new Exception();
+}
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+var transport = new StdioClientTransport(new()
+{
+    Name = "installed-developer-tool", Command = args[0]
+});
+await using var client = await McpClient.CreateAsync(transport,
+    cancellationToken: timeout.Token);
+var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
+if (tools.Count != 2 || tools.Any(x => x.ProtocolTool.Annotations?.ReadOnlyHint != true))
+    throw new Exception("Developer MCP must expose exactly two readonly tools.");
+var search = await client.CallToolAsync("search_tools", cancellationToken: timeout.Token);
+var descriptor = search.StructuredContent!.Value.GetProperty("tools")
+    .EnumerateArray().Single(x => x.GetProperty("id").GetString()!.EndsWith("docs.read"));
+var read = await client.CallToolAsync("call_tool", new Dictionary<string, object?>
+{
+    ["toolId"] = descriptor.GetProperty("id").GetString(),
+    ["version"] = descriptor.GetProperty("version").GetString(),
+    ["contractHash"] = descriptor.GetProperty("contractHash").GetString(),
+    ["arguments"] = new { id = "integrations", offset = 0, limit = 100 }
+}, cancellationToken: timeout.Token);
+if (read.IsError == true) throw new Exception(JsonSerializer.Serialize(read));
+Console.WriteLine("Independent adapters and installed MCP tool passed.");
+public sealed record Payload(string Name);
+public sealed class PayloadValidator : AbstractValidator<Payload>
+{
+    public PayloadValidator() => RuleFor(x => x.Name).NotEmpty();
+}
+public sealed class ConsumerHub : Hub;

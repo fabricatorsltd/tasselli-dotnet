@@ -1,0 +1,276 @@
+# Optional platform integrations — 0.6.0
+
+Release line: `0.6.0`, adding optional integrations to the 0.5.0 baseline.
+These are reusable adapters, not an example product installation or a production identity,
+licensing, durable-job or fiscal implementation. No frontend is included.
+
+## Capability register
+
+| Capability | Source state | Evidence / remaining boundary |
+| --- | --- | --- |
+| Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |
+| EF-free FusionCache adapter and compatibility facade | Implemented | Cache behavior and independently restored cache-only package consumer |
+| Serilog JSON, W3C correlation and configurable OpenTelemetry | Implemented | Host composition and log canary tests; real remote collector deployment remains product-owned |
+| HTTP response-start and EF/cache child measurements | Implemented | HTTP/SQLite integration, parallel isolation and production disclosure-policy tests |
+| Swashbuckle and Scalar | Implemented | Real document/UI responses; production routes absent without an explicit policy |
+| SignalR notification port/transport | Implemented | Real protocol clients and company-scoped groups; real product subscription policy remains required |
+| Cronos next occurrence | Implemented | UTC, explicit timezone and DST checks; durable scheduling is not implemented |
+| MailKit SMTP and Scriban rendering | Implemented | Loopback SMTP acceptance/rejection, strict inputs, HTML escaping, cancellation and output limits |
+| FluentValidation and Scrutor | Implemented | Explicit approved assembly registration and Foundation error mapping |
+| Progressive typed MCP and HTTP transport | Implemented | Official SDK client, two-tool surface, revocation, strict JSON and bounded discovery tests |
+| Separate developer documentation MCP | Implemented | Real stdio client and installed NuGet tool; only embedded docs are accessible |
+| Authoring analyzer/formatter/layout kit | Implemented | Positive/negative package consumers and installed layout tool |
+| Durable cron execution, mail retries, distributed backplanes | Product integration required | No lease, delivery or exactly-once guarantee is inferred from an adapter |
+| Publication and downstream adoption | Versioned release workflow | The `v0.6.0` tag publishes verified packages; products upgrade their pinned references explicitly |
+
+Run `dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify` from the repository root. The gate checks the new
+and modified source, runs all existing and new tests, packs every package, and
+restores consumers in a temporary directory without ProjectReferences. It installs
+the developer MCP and source checker from those archives. No real recipient or
+external telemetry collector is contacted by the acceptance suite.
+
+Verified locally on macOS, 2026-11-15: the complete runner passed locked restore,
+info-level analyzers, formatting/layout, a zero-warning Release build, **226
+existing + 32 integration tests**, all **20 packages** and the independent
+consumer/installed-tool checks. Windows and Linux use the same runner in the
+CI matrix. Workflow results record remote platform verification and publication.
+
+## Host composition
+
+Application ports contain no FusionCache, MailKit, Scriban, Cronos, SignalR or MCP
+SDK types. Select optional packages in the trusted host; a logging worker does not
+need the HTTP, OpenAPI, realtime or EF adapters. The original Infrastructure cache
+type and four methods remain a facade delegating to the EF-free implementation.
+
+```csharp
+using Fabricators.Caching.FusionCache;
+using Fabricators.Mailing.MailKit;
+using Fabricators.Observability;
+using Fabricators.Observability.AspNetCore;
+using Fabricators.OpenApi;
+using Fabricators.Scheduling.Cronos;
+using Fabricators.Templating.Scriban;
+
+builder.AddFabricatorsObservability(options =>
+{
+    options.ServiceName = "product-api";
+    options.ServiceVersion = "1.0.0";
+    // Set OtlpEndpoint explicitly to enable remote exporters.
+});
+builder.Services.AddFabricatorsHttpDiagnostics();
+builder.Services.AddFabricatorsCache();
+builder.Services.AddFabricatorsScheduling();
+builder.Services.AddFabricatorsTemplates();
+builder.Services.AddFabricatorsMail(options =>
+{
+    options.Host = "smtp.example.test";
+    // Bind username/password from the product's runtime secret provider.
+});
+builder.Services.AddFabricatorsOpenApi("Product API");
+
+var app = builder.Build();
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseFabricatorsRequestDiagnostics();
+app.MapFabricatorsOpenApi(); // Development only unless a policy is supplied.
+```
+
+Register authentication/authorization and their policies in the product before
+mapping protected surfaces. Configure additional trusted Serilog sinks with the
+optional `configureLogger` callback. Default output is compact JSON to console;
+there is no process-global logger mutation or implicit collector endpoint.
+
+## Cache, schedules, mail and validation
+
+`CacheScope(tenant, company, app).Key(resource, revision)` produces unambiguous,
+escaped scope segments. The host supplies trusted scope. Cache is never the
+authority for authorization, licenses, quota consumption or ledger balances.
+The default adapter uses FusionCache's local cache. Distributed storage/backplane,
+serialization, invalidation and replica-convergence policy are explicit deployment
+work. Do not distribute compiled Scriban template objects or per-render context.
+
+`CronScheduleCalculator.Next(ScheduleDefinition, after)` accepts standard five-field
+cron with an explicit system timezone ID and returns the next UTC instant,
+exclusively after the input instant. It is a calculator, not a durable scheduler.
+Products own persisted occurrences, leases, retries, timezone-data updates and
+business recurrence: alternate months, month-end handling and invoice draft lead
+time cannot be inferred from a timer. Recheck app/license/workload rights when a
+job executes, rather than trusting the rights present when it was scheduled.
+
+`IMailTransport.SubmitAsync` returns SMTP acceptance, not delivery. Required
+STARTTLS is the default; implicit TLS is explicit. Unencrypted transport is allowed
+only for numeric loopback test addresses. Certificate validation is not bypassed.
+Use a stable MessageId and the product's durable outbox; transport failures
+propagate. SMTP submission cannot join the product's database transaction and
+MessageId is not an exactly-once/deduplication guarantee. Bodies and credentials
+are not logged by the transport.
+
+`ITemplateRenderer` accepts reviewed Scriban text and explicit JSON data only.
+Unknown variables fail; filesystem includes and arbitrary CLR/service objects are
+not exposed. HTML mode encodes string data; templates still contain trusted HTML.
+Input/depth/loop/recursion/output bounds and cancellation apply per render. This is
+not a hostile-code sandbox or hard CPU isolation. Product templates, recipients,
+consent, localization and secret configuration stay outside Foundation.
+
+`AddFabricatorsValidation(typeof(MyValidator).Assembly)` scans only selected
+approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an
+application entry point and await its result. This is explicit validation, not an
+automatically installed mediator pipeline. Domain constraints and transactional
+invariants must still be enforced at their owning boundary.
+
+## Observability and the future load-time widget
+
+`UseFabricatorsRequestDiagnostics` records backend time up to response start.
+It emits `Server-Timing` only in Development or after an explicitly configured
+`DisclosurePolicy` succeeds; trace correlation follows the same disclosure rule.
+There is no blanket `Timing-Allow-Origin` header. Cross-origin/BFF exposure is a
+product decision, including authorized propagation of the original trace.
+
+Register `RequestTimingDbInterceptor` explicitly on each consuming EF context.
+It measures command execution duration/count without collecting SQL or parameters.
+Instrument cache operations explicitly with
+`RequestMeasurements.Current?.Measure(TimingComponent.Cache)`; absent components
+are omitted, rather than represented as measured zero. Async flow scopes are
+isolated; parallel child measurements are aggregated atomically.
+
+DB/cache durations are children of backend wall time and can overlap. Never add
+them to backend duration to invent a total. Response-start timing does not measure
+complete streaming/body delivery. The future frontend measures its navigation,
+fetch/BFF and rendering separately; W3C trace correlation connects observations
+without assuming synchronized clocks.
+
+Default request logs contain normalized method, route template, status or error
+class, rather than raw path/query or exception payloads. The default Serilog filter
+excludes framework Hosting.Diagnostics and EF Database.Command events because
+those can contain raw URLs/SQL; durations and failures remain available through
+the safe instrumentation. This is not automatic redaction of arbitrary product,
+third-party logger or custom trace attributes: consumers must review their data.
+Default HTTP spans remove full URLs and query tags; server paths use route
+templates and client paths are omitted. Real loopback client/server span tests
+check those defaults. Review custom exported attributes before enabling a
+collector. Do not add bodies, identity values, credentials or unbounded business
+identifiers as trace attributes or metric labels.
+
+## Realtime and OpenAPI
+
+`AddFabricatorsRealtime<THub>` configures bounded SignalR messages and disables
+detailed errors. `MapFabricatorsRealtime<THub>(route, policy)` requires a named
+policy. The product authorizes subscriptions and derives `NotificationAudience`
+from trusted tenant/company/app/channel context. `IRealtimePublisher` sends a
+small change notice to its hashed scoped group; it is not a business event store.
+Publish through the product outbox after commit, and let clients refresh currently
+authorized state after reconnect. A group hash is routing, not authorization.
+Scale-out and revocation of established subscriptions need product acceptance.
+
+OpenAPI composes Swashbuckle with Scalar at `/openapi/v1.json` and `/scalar/v1`.
+In production the mappings require an explicit named authorization policy;
+without one, the routes are absent. Actual business schemas and authentication
+schemes remain product-owned.
+
+## Progressive application MCP
+
+The common MCP adapter uses the official C# SDK and advertises exactly two tools:
+
+- `search_tools(query?, owner?, offset?, limit?, catalogRevision?)` returns bounded,
+  authorized descriptors and typed JSON schemas. Query filtering is optional.
+- `call_tool(toolId, version, contractHash, arguments, operationKey?)` dispatches
+  one discovered operation after rebinding the caller and checking policy again.
+
+The host must register both `IMcpCallerBinder` and `IMcpToolAuthorization`; no
+runtime allow-all policy is supplied. Bind current tenant/company/workload identity
+server-side. App arguments, a prior search and an operation key never grant rights.
+Unknown and denied operations share one unavailable error; malformed input and
+internal failures return stable error codes without raw exception messages.
+
+`TypedMcpTool<TInput,TOutput>` builds versioned contracts with strict JSON names,
+missing/null/unknown/duplicate member checks and bounded input/output. Catalog
+registration snapshots metadata and rejects duplicate IDs. IDs are owner-qualified,
+for example `fabricators.accounting.journal.read`. Contract hashes detect drift,
+not publisher authenticity. Authorization controls every contribution and is
+rechecked at call time, including after license/app/membership changes.
+
+The runtime gateway advertises conservative write/destructive hints because its
+single dispatch tool can execute writes. Readonly gateways are a separate mode
+that rejects write descriptors. Descriptors provide the actual per-capability
+classification, required scopes and schemas.
+
+```csharp
+// Register product implementations, not values supplied by tool arguments.
+services.AddScoped<IMcpCallerBinder, ProductCallerBinder>();
+services.AddScoped<IMcpToolAuthorization, ProductToolPolicy>();
+services.AddFabricatorsMcpHttp(approvedCatalog);
+// After the product's authentication and authorization middleware:
+app.MapFabricatorsMcp("/mcp", "McpAccess");
+```
+
+HTTP uses stateless Streamable HTTP and a named transport policy; descriptor policy
+is a second gate. Writes require an operation key forwarded to the owning
+transaction/idempotency coordinator. This adapter does not create a second ledger
+transaction, deduplicate SMTP delivery or guarantee exactly-once effects. Products
+own audit, approval, quotas, denial freshness and idempotency recovery.
+
+This is typed discovery/dispatch, not arbitrary JavaScript/C# execution. Cloudflare's
+[search-and-execute portal mode](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/)
+provides the same useful bounded-discovery principle. Its separate
+[Code Mode](https://blog.cloudflare.com/code-mode-mcp/) executes scripts in a
+sandbox; that extra execution facility is not included here, nor is an identical
+token-saving percentage claimed.
+
+## Separate developer MCP
+
+`Fabricators.DeveloperMcp` is a readonly stdio .NET tool with embedded versioned
+Foundation documentation, contracts and examples. It exposes the same two-tool
+protocol, with readonly annotations and a catalog that rejects writes. Its actual
+capabilities are documentation search and bounded reads by discovered document ID.
+It has no customer database, runtime administration, arbitrary path reader or
+business operations. Application MCP is a separate endpoint/client registration,
+using product identities and its own policy; do not mix these two authorities.
+
+Install the released developer tool from the configured package feed:
+
+```bash
+dotnet tool install Fabricators.DeveloperMcp --version 0.6.0
+fabricators-foundation-mcp
+```
+
+Configure the package feed and local tool manifest for the consuming environment.
+The verification gate tests installation from locally packed archives without
+publication. During source development use:
+
+```bash
+dotnet run --project samples/Fabricators.DeveloperMcp -c Release
+```
+
+Stdout is reserved for MCP; diagnostic logs go to stderr. Like any local process,
+the tool inherits its host environment; the absence of a credentials/filesystem
+capability is not an OS sandbox claim.
+
+## Authoring contract
+
+`Fabricators.Authoring` is development-only: analyzer DLLs, a versioned global
+configuration and formatter templates, with no runtime library. Reference it with
+`PrivateAssets="all"`. Copy and merge its editor/formatter templates into a consumer;
+do not import another repository's live files or discard generated-code exceptions.
+CSharpier 1.3.0 supplies wrapping/blank lines with an 80-column target. Long atomic
+strings/identifiers may need a deliberate source edit; the target is not a claim
+that a formatter can split every token.
+
+The selected StyleCop profile enforces accessibility ordering, explicit modifiers
+and private fields, plus valid settings loading. Other StyleCop rules are deliberately
+unselected; .NET diagnostics remain untouched. Standard SA1201 is not enabled:
+its constructor-before-property convention conflicts with this product's requested
+layout. `Fabricators.Authoring.Tool` supplies the Roslyn check `FAB0001` instead:
+state/properties, constructors, public behavior, private helpers, then nested types.
+It skips build/generated sources and migrations. The same profile and tool check
+new Foundation adapters themselves; existing 0.5 source is not reformatted wholesale.
+
+```bash
+dotnet tool install Fabricators.Authoring.Tool --version 0.6.0
+fabricators-source-check src tests
+dotnet csharpier check src tests
+```
+
+Both packages and the formatter manifest belong in the future example product app SDK's
+conformance workflow. Static checks do not sandbox native third-party code or
+certify marketplace security.

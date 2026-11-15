@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsPackable>true</IsPackable>
+    <Description>Provider-free MCP tool, caller and authorization contracts.</Description></PropertyGroup>
+</Project>

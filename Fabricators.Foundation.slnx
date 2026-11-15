@@ -1,11 +1,34 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Fabricators.Observability/Fabricators.Observability.csproj" />
+    <Project Path="src/Fabricators.Observability.AspNetCore/Fabricators.Observability.AspNetCore.csproj" />
+    <Project Path="src/Fabricators.Observability.EntityFrameworkCore/Fabricators.Observability.EntityFrameworkCore.csproj" />
+    <Project Path="src/Fabricators.OpenApi/Fabricators.OpenApi.csproj" />
+    <Project Path="src/Fabricators.Realtime.SignalR/Fabricators.Realtime.SignalR.csproj" />
+
+    <Project Path="src/Fabricators.Authoring/Fabricators.Authoring.csproj" />
+    <Project Path="src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj" />
+    <Project Path="src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />
+    <Project Path="src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj" />
+    <Project Path="src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj" />
+    <Project Path="src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj" />
+    <Project Path="src/Fabricators.Validation/Fabricators.Validation.csproj" />
+    <Project Path="src/Fabricators.Mcp/Fabricators.Mcp.csproj" />
+    <Project Path="src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj" />
+
     <Project Path="src/Fabricators.Application/Fabricators.Application.csproj" />
     <Project Path="src/Fabricators.Infrastructure/Fabricators.Infrastructure.csproj" />
     <Project Path="src/Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj" />
     <Project Path="src/Fabricators.Kernel/Fabricators.Kernel.csproj" />
   </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj" />
+  </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Fabricators.Integrations.Tests/Fabricators.Integrations.Tests.csproj" />
     <Project Path="tests/Fabricators.Foundation.Tests/Fabricators.Foundation.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Fabricators.Authoring.Tool/Fabricators.Authoring.Tool.csproj" />
   </Folder>
 </Solution>

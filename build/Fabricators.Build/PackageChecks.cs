@@ -1,0 +1,306 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Xml.Linq;
+
+namespace Fabricators.Build;
+
+internal static class PackageChecks
+{
+    public static async Task VerifyAsync(string feedPath)
+    {
+        string feed = Path.GetFullPath(feedPath);
+        string version = SourceChecks.Version();
+        if (Directory.GetFiles(feed, $"*.{version}.nupkg").Length != 20)
+        {
+            throw new InvalidOperationException(
+                "Expected 20 package archives."
+            );
+        }
+        await using (
+            ZipArchive package = await ZipFile.OpenReadAsync(
+                Path.Combine(
+                    feed,
+                    $"Fabricators.Mailing.MailKit.{version}.nupkg"
+                )
+            )
+        )
+        {
+            await using Stream nuspec = await package
+                .GetEntry("Fabricators.Mailing.MailKit.nuspec")!
+                .OpenAsync();
+            XDocument metadata = await XDocument.LoadAsync(
+                nuspec,
+                LoadOptions.None,
+                CancellationToken.None
+            );
+            bool patched = metadata
+                .Descendants()
+                .Any(element =>
+                    element.Name.LocalName == "dependency"
+                    && (string?)element.Attribute("id")
+                        == "System.Security.Cryptography.Pkcs"
+                    && (string?)element.Attribute("version") == "10.0.14"
+                );
+            if (!patched)
+            {
+                throw new InvalidOperationException(
+                    "Missing promoted PKCS security pin."
+                );
+            }
+        }
+        string temporary = Path.Combine(
+            Path.GetTempPath(),
+            "foundation-packages-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(temporary);
+        try
+        {
+            await VerifyConsumersAsync(temporary, feed);
+        }
+        finally
+        {
+            Directory.Delete(temporary, recursive: true);
+        }
+        await Console.Out.WriteLineAsync(
+            "20 packages: external consumers, installed tools and "
+                + "negative authoring checks passed."
+        );
+    }
+
+    private static async Task VerifyConsumersAsync(
+        string temporary,
+        string feed
+    )
+    {
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["NUGET_PACKAGES"] = Path.Combine(temporary, "packages"),
+        };
+        string config = Path.Combine(temporary, "NuGet.Config");
+        new XDocument(
+            new XElement(
+                "configuration",
+                new XElement(
+                    "packageSources",
+                    new XElement("clear"),
+                    Source("local", feed),
+                    Source("public", "https://api.nuget.org/v3/index.json")
+                ),
+                new XElement(
+                    "packageSourceMapping",
+                    Mapping("local", "Fabricators.*"),
+                    Mapping("public", "*")
+                )
+            )
+        ).Save(config);
+        string pure = CreateProject(
+            temporary,
+            "pure",
+            ["Fabricators.Caching.FusionCache", "Fabricators.Mcp.Contracts"],
+            "Pure.cs.txt",
+            executable: true
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["run", "-c", "Release"],
+            pure,
+            environment
+        );
+        using (
+            var assets = JsonDocument.Parse(
+                await File.ReadAllTextAsync(
+                    Path.Combine(pure, "obj", "project.assets.json")
+                )
+            )
+        )
+        {
+            if (
+                assets
+                    .RootElement.GetProperty("libraries")
+                    .EnumerateObject()
+                    .Any(item =>
+                        item.Name.StartsWith(
+                            "Microsoft.EntityFrameworkCore",
+                            StringComparison.Ordinal
+                        )
+                        || item.Name.StartsWith(
+                            "Microsoft.AspNetCore",
+                            StringComparison.Ordinal
+                        )
+                    )
+            )
+            {
+                throw new InvalidOperationException(
+                    "Pure consumer acquired EF/ASP.NET."
+                );
+            }
+        }
+        string toolPath = Path.Combine(temporary, "tools");
+        foreach (
+            string package in new[]
+            {
+                "Fabricators.DeveloperMcp",
+                "Fabricators.Authoring.Tool",
+            }
+        )
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "tool",
+                    "install",
+                    package,
+                    "--version",
+                    SourceChecks.Version(),
+                    "--tool-path",
+                    toolPath,
+                    "--configfile",
+                    config,
+                ],
+                temporary,
+                environment
+            );
+        }
+        string host = CreateProject(
+            temporary,
+            "host",
+            [
+                "Fabricators.Caching.FusionCache",
+                "Fabricators.Mailing.MailKit",
+                "Fabricators.Observability.AspNetCore",
+                "Fabricators.Observability.EntityFrameworkCore",
+                "Fabricators.OpenApi",
+                "Fabricators.Realtime.SignalR",
+                "Fabricators.Scheduling.Cronos",
+                "Fabricators.Templating.Scriban",
+                "Fabricators.Validation",
+                "Fabricators.Mcp.AspNetCore",
+            ],
+            "Host.cs.txt",
+            executable: true,
+            web: true
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            [
+                "run",
+                "-c",
+                "Release",
+                "--",
+                Tool(toolPath, "fabricators-foundation-mcp"),
+            ],
+            host,
+            environment
+        );
+        string quality = CreateProject(
+            temporary,
+            "quality",
+            ["Fabricators.Authoring"],
+            "Good.cs.txt"
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["build", "-c", "Release"],
+            quality,
+            environment
+        );
+        string checker = Tool(toolPath, "fabricators-source-check");
+        string source = Path.Combine(quality, "Program.cs");
+        await Program.RunAsync(checker, [source], temporary, environment);
+        CopyFixture("BadLayout.cs.txt", source);
+        await Program.RunAsync(
+            checker,
+            [source],
+            temporary,
+            environment,
+            expectedCode: 1,
+            requiredText: "FAB0001"
+        );
+        CopyFixture("BadField.cs.txt", source);
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["build", "-c", "Release", "--no-restore", "--no-incremental"],
+            quality,
+            environment,
+            expectedCode: 1,
+            requiredText: "SA1401"
+        );
+    }
+
+    private static XElement Source(string key, string value) =>
+        new("add", new XAttribute("key", key), new XAttribute("value", value));
+
+    private static XElement Mapping(string key, string pattern) =>
+        new(
+            "packageSource",
+            new XAttribute("key", key),
+            new XElement("package", new XAttribute("pattern", pattern))
+        );
+
+    private static string Tool(string directory, string name) =>
+        Path.Combine(
+            directory,
+            name + (OperatingSystem.IsWindows() ? ".exe" : "")
+        );
+
+    private static string CreateProject(
+        string parent,
+        string name,
+        IEnumerable<string> packages,
+        string fixture,
+        bool executable = false,
+        bool web = false
+    )
+    {
+        string directory = Path.Combine(parent, name);
+        Directory.CreateDirectory(directory);
+        var references = new XElement(
+            "ItemGroup",
+            packages.Select(package => new XElement(
+                "PackageReference",
+                new XAttribute("Include", package),
+                new XAttribute("Version", SourceChecks.Version())
+            ))
+        );
+        if (web)
+        {
+            references.Add(
+                new XElement(
+                    "FrameworkReference",
+                    new XAttribute("Include", "Microsoft.AspNetCore.App")
+                )
+            );
+        }
+        new XDocument(
+            new XElement(
+                "Project",
+                new XAttribute("Sdk", "Microsoft.NET.Sdk"),
+                new XElement(
+                    "PropertyGroup",
+                    new XElement("TargetFramework", "net10.0"),
+                    new XElement("Nullable", "enable"),
+                    new XElement("ImplicitUsings", "enable"),
+                    new XElement("TreatWarningsAsErrors", "true"),
+                    new XElement("UseSharedCompilation", "false"),
+                    new XElement("OutputType", executable ? "Exe" : "Library")
+                ),
+                references
+            )
+        ).Save(Path.Combine(directory, "Consumer.csproj"));
+        CopyFixture(fixture, Path.Combine(directory, "Program.cs"));
+        return directory;
+    }
+
+    private static void CopyFixture(string name, string target) =>
+        File.Copy(
+            Path.Combine(
+                Program.Root,
+                "build",
+                "Fabricators.Build",
+                "Fixtures",
+                name
+            ),
+            target,
+            overwrite: true
+        );
+}

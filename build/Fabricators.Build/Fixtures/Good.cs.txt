@@ -1,0 +1,6 @@
+public sealed class Good
+{
+    public int Value { get; }
+
+    public void Run() { }
+}

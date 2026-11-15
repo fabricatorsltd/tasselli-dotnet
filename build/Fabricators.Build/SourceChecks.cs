@@ -1,0 +1,192 @@
+using System.Xml.Linq;
+
+namespace Fabricators.Build;
+
+internal static class SourceChecks
+{
+    private static readonly string[] Baseline =
+    [
+        "Fabricators.Kernel",
+        "Fabricators.Kernel.AspNetCore",
+        "Fabricators.Application",
+        "Fabricators.Infrastructure",
+    ];
+    private static readonly string[] ExtraFolders =
+    [
+        "tests/Fabricators.Integrations.Tests",
+        "samples",
+        "tools",
+        "build",
+    ];
+    private static readonly string[] PortFolders =
+    [
+        "Mailing",
+        "Notifications",
+        "Scheduling",
+    ];
+    private static readonly string[] CompatibilitySources =
+    [
+        "src/Fabricators.Application/Services/CacheScope.cs",
+        "src/Fabricators.Infrastructure/Caching/FusionCacheService.cs",
+    ];
+
+    public static async Task VerifyAsync()
+    {
+        string[] files = OwnedFiles();
+        await RunAsync("tool", "restore");
+        await RunAsync("restore", "--locked-mode");
+        foreach (string category in new[] { "style", "analyzers" })
+        {
+            await RunAsync([
+                "format",
+                category,
+                "--no-restore",
+                "--severity",
+                "info",
+                "--verify-no-changes",
+                "--include",
+                .. files,
+            ]);
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "format",
+                    category,
+                    "build/Fabricators.Build",
+                    "--no-restore",
+                    "--severity",
+                    "info",
+                    "--verify-no-changes",
+                ]
+            );
+        }
+        await RunAsync(["csharpier", "check", .. files]);
+        await RunAsync("build", "-c", "Release", "--no-restore");
+        await RunAsync([
+            "run",
+            "--project",
+            "tools/Fabricators.Authoring.Tool",
+            "-c",
+            "Release",
+            "--no-build",
+            "--",
+            .. files,
+        ]);
+        await RunAsync("test", "-c", "Release", "--no-build", "--no-restore");
+        string feed = Path.Combine(Program.Root, "artifacts", "platform-feed");
+        Directory.CreateDirectory(feed);
+        foreach (string suffix in new[] { "nupkg", "snupkg" })
+        {
+            foreach (
+                string file in Directory.EnumerateFiles(
+                    feed,
+                    $"*.{Version()}.{suffix}"
+                )
+            )
+            {
+                File.Delete(file);
+            }
+        }
+        await RunAsync(
+            "pack",
+            "-c",
+            "Release",
+            "--no-build",
+            "--no-restore",
+            "-o",
+            feed
+        );
+        await PackageChecks.VerifyAsync(feed);
+        await Console.Out.WriteLineAsync(
+            "Source, tests and independent package checks passed."
+        );
+    }
+
+    public static async Task FormatAsync()
+    {
+        await RunAsync("tool", "restore");
+        await RunAsync("restore", "--locked-mode");
+        foreach (string category in new[] { "style", "analyzers" })
+        {
+            await RunAsync([
+                "format",
+                category,
+                "--no-restore",
+                "--severity",
+                "info",
+                "--include",
+                .. OwnedFiles(),
+            ]);
+            await RunAsync(
+                "format",
+                category,
+                "build/Fabricators.Build",
+                "--no-restore",
+                "--severity",
+                "info"
+            );
+        }
+        await RunAsync(["csharpier", "format", .. OwnedFiles()]);
+    }
+
+    public static string Version() =>
+        XDocument
+            .Load(Path.Combine(Program.Root, "Directory.Build.props"))
+            .Descendants("Version")
+            .Single()
+            .Value;
+
+    private static Task<string> RunAsync(params string[] args) =>
+        Program.RunAsync(Program.Dotnet, args);
+
+    private static string[] OwnedFiles()
+    {
+        var folders = Directory
+            .EnumerateDirectories(Path.Combine(Program.Root, "src"))
+            .Where(path =>
+                !Baseline.Contains(
+                    Path.GetFileName(path),
+                    StringComparer.Ordinal
+                )
+            )
+            .ToList();
+        folders.AddRange(
+            ExtraFolders.Select(path => Path.Combine(Program.Root, path))
+        );
+        folders.AddRange(
+            PortFolders.Select(path =>
+                Path.Combine(
+                    Program.Root,
+                    "src",
+                    "Fabricators.Application",
+                    path
+                )
+            )
+        );
+        IEnumerable<string> files = folders
+            .SelectMany(folder =>
+                Directory.EnumerateFiles(
+                    folder,
+                    "*.cs",
+                    SearchOption.AllDirectories
+                )
+            )
+            .Where(path =>
+                !Path.GetRelativePath(Program.Root, path)
+                    .Split(Path.DirectorySeparatorChar)
+                    .Any(part => part is "bin" or "obj")
+            );
+        return
+        [
+            .. files
+                .Concat(
+                    CompatibilitySources.Select(path =>
+                        Path.Combine(Program.Root, path)
+                    )
+                )
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .Select(path => Path.GetRelativePath(Program.Root, path)),
+        ];
+    }
+}

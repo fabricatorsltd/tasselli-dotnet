@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Fabricators.Observability/Fabricators.Observability.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Observability.AspNetCore/Fabricators.Observability.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Observability.EntityFrameworkCore/Fabricators.Observability.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Fabricators.OpenApi/Fabricators.OpenApi.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Realtime.SignalR/Fabricators.Realtime.SignalR.csproj" />
+
+    <ProjectReference Include="../../samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <ProjectReference Include="../../src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Validation/Fabricators.Validation.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Mcp/Fabricators.Mcp.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>
