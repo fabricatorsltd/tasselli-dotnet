@@ -11,7 +11,7 @@
 
         <!-- Foundation version. Single source of truth for the package family while
              MAJOR is 0 (ADR-003). Bump here, tag the repo to match, then publish. -->
-        <Version>0.7.0-preview.1</Version>
+        <Version>0.7.0</Version>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <Authors>fabricators</Authors>
         <Company>FABRICATORS S.R.L.</Company>

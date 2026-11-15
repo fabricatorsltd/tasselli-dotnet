@@ -1,6 +1,6 @@
 # Consume and contribute documentation
 
-Status: headless content pipeline in the unreleased source increment. The first
+Status: headless content pipeline supplied in **0.7.0**. The first
 consumer is dotnet-foundation itself. The future example product app SDK will reuse this
 contract after its contribution/visibility policy is defined.
 
@@ -22,7 +22,7 @@ replace authored tutorials or invent explanations for undocumented members.
 Build Release, then run from the checkout root:
 
 ```text
-dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation-preview
+dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.0
 ```
 
 The destination must be new. The exporter validates all content first, writes a

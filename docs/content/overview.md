@@ -14,16 +14,14 @@ your customer directory, tenant membership, database migrations or frontend.
 - App developer: [use the authoring contract](doc:authoring).
 - Documentation frontend author: [consume the content bundle](doc:documentation).
 
-## Release and preview
+## Release and scope
 
-The latest published baseline is **0.6.0**. This documentation bundle describes
-the **0.7.0-preview.1 source increment**, which is unreleased. The bundle
-version must match compiled assemblies; a source version is never proof of a
-published package. Page status distinguishes released capabilities, preview work
-and planned integrations.
+This documentation bundle describes **0.7.0**. Its version must match compiled
+assemblies; consumers select an explicit package version from the feed. Page
+status distinguishes released capabilities from future integrations.
 
-Strong authentication is being implemented and verified separately from the
-released baseline. [Read its integration boundaries](doc:strong-authentication)
+Strong authentication supplies backend integrations, while client bridges and
+physical-device acceptance remain product-owned. [Read its boundaries](doc:strong-authentication)
 before exposing any method in a product.
 
 ## What you get

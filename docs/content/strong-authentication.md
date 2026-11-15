@@ -1,6 +1,6 @@
 # Integrate strong authentication and sessions
 
-Status: **local preview, unreleased**. Published 0.6.0 does not contain this stack.
+Status: backend integration supplied in **0.7.0**. Earlier packages do not contain this stack.
 Products own their directory, trusted actor resolution, policy, deployment and
 client integration; foundation supplies the reusable backend lifecycle.
 

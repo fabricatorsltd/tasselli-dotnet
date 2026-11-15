@@ -23,7 +23,7 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.6.0-preview.1, )"
+          "Fabricators.Kernel": "[0.7.0, )"
         }
       },
       "fabricators.kernel": {

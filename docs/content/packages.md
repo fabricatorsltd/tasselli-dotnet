@@ -34,12 +34,12 @@ a domain event.
 | Analyzer profile | Fabricators.Authoring |
 | Layout-checking tool | Fabricators.Authoring.Tool |
 
-## Preview work
+## Authentication and documentation in 0.7.0
 
-Fabricators.Authentication, its ASP.NET Core and EF adapters implement the next
-strong-authentication increment. Fabricators.Documentation and
+Fabricators.Authentication and its ASP.NET Core and EF adapters implement
+strong authentication and the shared session lifecycle. Fabricators.Documentation and
 Fabricators.Documentation.Tool provide this headless documentation pipeline.
-They are not part of published 0.6.0 packages.
+These optional packages are supplied together in 0.7.0; they were absent in 0.6.0.
 
 ## Ownership stays explicit
 

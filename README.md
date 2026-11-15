@@ -41,10 +41,9 @@ See [integration usage, boundaries and status](docs/platform-integrations.md).
 Application ports remain free of provider types. Existing Infrastructure cache
 callers retain their public facade; new cache-only consumers avoid EF entirely.
 
-The **0.7.0-preview.1** source increment adds optional strong-authentication
+Version **0.7.0** adds optional strong-authentication
 and headless documentation packages, including a shared opaque-token session
-lifecycle for browser/PWA and Capacitor. It is unreleased; the published baseline
-remains **0.6.0**. See [advanced authentication](docs/advanced-authentication.md)
+lifecycle for browser/PWA and Capacitor. See [advanced authentication](docs/advanced-authentication.md)
 and the [capability status register](docs/feature-status.md).
 
 ## Developer documentation
@@ -52,7 +51,7 @@ and the [capability status register](docs/feature-status.md).
 The first documentation product is foundation itself. Start with the
 [overview](docs/content/overview.md), [installation guide](docs/content/getting-started.md)
 and [package guide](docs/content/packages.md). These are source pages: their doc:
-links resolve in the generated bundle. The preview contains authored guides and
+links resolve in the generated bundle. The bundle contains authored guides and
 metadata-derived .NET API reference pages, with explicit missing-summary coverage.
 
 `Fabricators.Documentation` defines the portable Markdown/JSON contract and
@@ -63,7 +62,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```text
-dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation-preview
+dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). Cloudflare is
@@ -171,7 +170,7 @@ are administrative operations; do not expose them from an unauthenticated API.
 
 ## Human sessions
 
-The 0.7 preview adds a complete opt-in opaque-token session adapter with cookie
+Version 0.7.0 adds a complete opt-in opaque-token session adapter with cookie
 and native bearer transports, atomic proof exchange/refresh, authoritative request
 validation and revocation. See [browser and Capacitor sessions](docs/mobile-authentication.md)
 for composition, routes and product acceptance. The storage API below is the

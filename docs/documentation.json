@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.7.0-preview.1",
-  "channel": "preview",
+  "version": "0.7.0",
+  "channel": "stable",
   "locale": "en",
   "pages": [
     {
@@ -66,7 +66,7 @@
       "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities.",
       "group": "Security",
       "kind": "concept",
-      "status": "preview",
+      "status": "released",
       "source": "docs/content/strong-authentication.md",
       "keywords": [
         "passkey",
@@ -81,7 +81,7 @@
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
       "group": "Security",
       "kind": "guide",
-      "status": "preview",
+      "status": "released",
       "source": "docs/mobile-authentication.md",
       "keywords": ["sessions", "Capacitor", "CSRF", "refresh", "revocation"]
     },
@@ -161,7 +161,7 @@
       "summary": "Generate the headless Markdown and JSON contract for a future renderer.",
       "group": "Extensibility",
       "kind": "reference",
-      "status": "preview",
+      "status": "released",
       "source": "docs/content/documentation.md",
       "keywords": [
         "docs",

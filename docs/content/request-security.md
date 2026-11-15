@@ -40,7 +40,7 @@ updates them transactionally. IUserSessionStore is the counter's sole owner.
 Products implement IAccessTokenIssuer and enforce the counter on protected
 requests. Refresh-token replay evidence must remain until expiry.
 
-The local 0.7 preview adds a separate complete opaque-token session adapter with
+Version 0.7.0 adds a separate complete opaque-token session adapter with
 cookie/CSRF and native bearer/binding profiles, atomic rotation and authoritative
 request validation. Its counter has one writer in the authentication/session
 store. It does not automatically adopt legacy sessions. Its X-Session-CSRF proof
@@ -54,5 +54,5 @@ Exercise missing tokens, stale snapshots, forged forwarded headers, revoked keys
 insufficient scopes and cross-tenant access through the actual host pipeline.
 These checks belong beside the product's authorization integration tests.
 
-Next: [strong-authentication preview](doc:strong-authentication) and
+Next: [strong authentication](doc:strong-authentication) and
 [Kernel HTTP API](doc:api.fabricators.kernel.aspnetcore).

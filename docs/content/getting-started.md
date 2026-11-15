@@ -36,8 +36,8 @@ must match your configuration. Never interpolate a token into a command argument
 
 ```text
 dotnet new console --framework net10.0
-dotnet add package Fabricators.Caching.FusionCache --version 0.6.0
-dotnet add package Fabricators.Mcp.Contracts --version 0.6.0
+dotnet add package Fabricators.Caching.FusionCache --version 0.7.0
+dotnet add package Fabricators.Mcp.Contracts --version 0.7.0
 ```
 
 The following example is the repository's independent package-consumer fixture.

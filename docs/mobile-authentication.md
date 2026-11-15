@@ -1,6 +1,6 @@
 # Browser and Capacitor authentication
 
-Status: implemented in the **local, unreleased 0.7.0-preview.1** source. The
+Status: backend integration supplied in **0.7.0**. The
 backend lifecycle is tested over HTTP and real databases. Physical devices,
 Capacitor bridges and frontend acceptance remain product integration work.
 

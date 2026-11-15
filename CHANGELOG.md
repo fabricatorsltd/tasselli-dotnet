@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0-preview.1 (unreleased)
+## 0.7.0 (2026-11-15)
 
 - Add optional strong-authentication orchestration, native ASP.NET Core WebAuthn,
   TOTP, recovery codes, assurance and separate EF persistence configurations.
