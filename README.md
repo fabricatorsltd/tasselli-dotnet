@@ -41,6 +41,11 @@ See [integration usage, boundaries and status](docs/platform-integrations.md).
 Application ports remain free of provider types. Existing Infrastructure cache
 callers retain their public facade; new cache-only consumers avoid EF entirely.
 
+Passkey/biometric login, FIDO2 security keys, TOTP MFA, recovery and step-up are
+confirmed requirements for a following increment. Their ownership, policy and
+acceptance are defined in [advanced authentication](docs/advanced-authentication.md);
+these capabilities are not implemented by release 0.6.0.
+
 The current source targets **.NET 10** and requires the SDK selected by `global.json`.
 Consumers must target .NET 10 or later. The 0.4.0 source version is a breaking upgrade from
 0.3.x: it also removes implicit trust in raw Cloudflare IP headers, including the retained
