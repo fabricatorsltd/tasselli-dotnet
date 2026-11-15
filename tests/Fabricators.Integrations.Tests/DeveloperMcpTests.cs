@@ -6,8 +6,12 @@ namespace Fabricators.Integrations.Tests;
 
 public sealed class DeveloperMcpTests
 {
-    [Fact]
-    public async Task StdioDeveloperServerHasTwoReadonlyToolsAndBoundedEmbeddedDocs()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("2025-11-25")]
+    public async Task StdioDeveloperServerHasTwoReadonlyToolsAndBoundedEmbeddedDocs(
+        string? protocolVersion
+    )
     {
         string root = FindRoot();
         string server = Path.Combine(
@@ -37,6 +41,12 @@ public sealed class DeveloperMcpTests
         );
         await using McpClient client = await McpClient.CreateAsync(
             transport,
+            new McpClientOptions
+            {
+                ProtocolVersion = protocolVersion,
+                // Bound cold startup with the outer timeout.
+                DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
+            },
             cancellationToken: timeout.Token
         );
         IList<McpClientTool> tools = await client.ListToolsAsync(

@@ -31,7 +31,7 @@ external telemetry collector is contacted by the acceptance suite.
 
 Verified locally on macOS, 2026-11-15: the complete runner passed locked restore,
 info-level analyzers, formatting/layout, a zero-warning Release build, **226
-existing + 32 integration tests**, all **20 packages** and the independent
+existing + 33 integration tests**, all **20 packages** and the independent
 consumer/installed-tool checks. Windows and Linux use the same runner in the
 CI matrix. Workflow results record remote platform verification and publication.
 
@@ -245,6 +245,11 @@ dotnet run --project samples/Fabricators.DeveloperMcp -c Release
 Stdout is reserved for MCP; diagnostic logs go to stderr. Like any local process,
 the tool inherits its host environment; the absence of a credentials/filesystem
 capability is not an OS sandbox claim.
+
+The stdio acceptance tests cover both current discovery and the `2025-11-25`
+initialization handshake. Their discovery probe spans cold process startup, with
+a separate bounded overall timeout, so a slow runner does not trigger premature
+fallback to the legacy handshake.
 
 ## Authoring contract
 

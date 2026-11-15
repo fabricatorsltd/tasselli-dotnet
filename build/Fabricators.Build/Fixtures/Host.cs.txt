@@ -51,6 +51,7 @@ var transport = new StdioClientTransport(new()
     Name = "installed-developer-tool", Command = args[0]
 });
 await using var client = await McpClient.CreateAsync(transport,
+    new McpClientOptions { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan },
     cancellationToken: timeout.Token);
 var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
 if (tools.Count != 2 || tools.Any(x => x.ProtocolTool.Annotations?.ReadOnlyHint != true))
