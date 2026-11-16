@@ -26,7 +26,7 @@ a domain event.
 | Cron next-occurrence calculation | Fabricators.Scheduling.Cronos |
 | SMTP submission | Fabricators.Mailing.MailKit |
 | Reviewed JSON-data templates | Fabricators.Templating.Scriban |
-| Selected validator registration | Fabricators.Validation |
+| Selected validator and handler registration | Fabricators.Validation |
 | MCP contribution ports | Fabricators.Mcp.Contracts |
 | Progressive MCP dispatch | Fabricators.Mcp |
 | Protected Streamable HTTP | Fabricators.Mcp.AspNetCore |

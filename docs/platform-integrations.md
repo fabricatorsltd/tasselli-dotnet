@@ -16,7 +16,7 @@ licensing, durable-job or fiscal implementation. No frontend is included.
 | SignalR notification port/transport | Implemented | Real protocol clients and company-scoped groups; real product subscription policy remains required |
 | Cronos next occurrence | Implemented | UTC, explicit timezone and DST checks; durable scheduling is not implemented |
 | MailKit SMTP and Scriban rendering | Implemented | Loopback SMTP acceptance/rejection, strict inputs, HTML escaping, cancellation and output limits |
-| FluentValidation and Scrutor | Implemented | Explicit approved assembly registration and Foundation error mapping |
+| FluentValidation and Scrutor | Implemented | Explicit approved assembly registration, handler decorators and Foundation error mapping |
 | Progressive typed MCP and HTTP transport | Implemented | Official SDK client, two-tool surface, revocation, strict JSON and bounded discovery tests |
 | Separate developer documentation MCP | Implemented | Real stdio client and installed NuGet tool; only embedded docs are accessible |
 | Authoring analyzer/formatter/layout kit | Implemented | Positive/negative package consumers and installed layout tool |
@@ -118,6 +118,19 @@ approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an
 application entry point and await its result. This is explicit validation, not an
 automatically installed mediator pipeline. Domain constraints and transactional
 invariants must still be enforced at their owning boundary.
+
+`AddFabricatorsHandlers(decorators, typeof(MyHandler).Assembly)` registers every
+concrete `ICommandHandler<>`, `ICommandHandler<,>` and `IQueryHandler<,>` of the
+selected assemblies, public or internal, as scoped services. The opt-in
+`HandlerDecorators.Validation` runs `RequestValidation<T>` before the handler and
+returns its `ValidationError` without calling it; register validators with
+`AddFabricatorsValidation`. `HandlerDecorators.Logging` wraps validation and logs
+start/completion at Information, NotFound at Debug, Failure/Problem at Error and
+other errors at Warning, with error code and type only; a thrown exception is
+logged at Error and rethrown. A closed handler interface that is already
+registered is skipped, so per-module calls and host overrides never wrap a handler
+twice, and the first registration fixes its decorators. Open generic handlers are
+not scanned.
 
 ## Observability and the future load-time widget
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add `AddFabricatorsHandlers` for command and query handlers from approved
+  assemblies, with optional validation and logging decorators for all three
+  handler shapes. Validation failures are `ValidationError` entries of
+  `ErrorType.Validation`. Repeated calls never decorate a handler twice.
+
 ## 0.11.0 (2026-11-16)
 
 - Separate fresh-session admission (`LoginRequiredAssurance`) from ongoing session

@@ -64,6 +64,9 @@ if (!new GraphMailOptions().IsValid()) throw new Exception();
 _ = new MailboxReadRequest("connection", "inbox");
 builder.Services.AddFabricatorsTemplates();
 builder.Services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
+builder.Services.AddFabricatorsHandlers(
+    HandlerDecorators.Validation | HandlerDecorators.Logging,
+    typeof(PayloadHandler).Assembly);
 builder.Services.AddFabricatorsHttpDiagnostics();
 builder.Services.AddFabricatorsOpenApi("consumer");
 builder.Services.AddFabricatorsRealtime<ConsumerHub>();
@@ -84,6 +87,10 @@ using (var scope = app.Services.CreateScope())
 {
     var validation = scope.ServiceProvider.GetRequiredService<RequestValidation<Payload>>();
     if (!(await validation.ValidateAsync(new("valid"))).IsSuccess) throw new Exception();
+    var handler = scope.ServiceProvider.GetRequiredService<
+        Fabricators.Application.Messaging.ICommandHandler<Payload, string>>();
+    if ((await handler.Handle(new(""), default)).Error
+        is not Fabricators.Kernel.Common.ValidationError) throw new Exception();
 }
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var transport = new StdioClientTransport(new()
@@ -108,7 +115,15 @@ var read = await client.CallToolAsync("call_tool", new Dictionary<string, object
 }, cancellationToken: timeout.Token);
 if (read.IsError == true) throw new Exception(JsonSerializer.Serialize(read));
 Console.WriteLine("Independent adapters and installed MCP tool passed.");
-public sealed record Payload(string Name);
+public sealed record Payload(string Name)
+    : Fabricators.Application.Messaging.ICommand<string>;
+internal sealed class PayloadHandler
+    : Fabricators.Application.Messaging.ICommandHandler<Payload, string>
+{
+    public Task<Fabricators.Kernel.Common.Result<string>> Handle(
+        Payload command, CancellationToken cancellationToken) =>
+        Task.FromResult(Fabricators.Kernel.Common.Result.Success(command.Name));
+}
 public sealed class PayloadValidator : AbstractValidator<Payload>
 {
     public PayloadValidator() => RuleFor(x => x.Name).NotEmpty();
