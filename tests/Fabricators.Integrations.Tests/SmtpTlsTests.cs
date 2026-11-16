@@ -7,7 +7,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Fabricators.Application.Mailing;
 using Fabricators.Mailing.MailKit;
-using MailKit.Security;
 using Microsoft.Extensions.Options;
 
 namespace Fabricators.Integrations.Tests;
@@ -35,9 +34,12 @@ public sealed class SmtpTlsTests
             Options.Create(Settings(server, security, validation)),
             TimeProvider.System
         );
-        await Assert.ThrowsAsync<SslHandshakeException>(() =>
-            transport.SubmitAsync(Message())
-        );
+        MailSubmissionException failure =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.Unavailable, failure.Failure);
+        Assert.Null(failure.InnerException);
         Assert.False(server.Body.Task.IsCompleted);
         Assert.False(server.Authentication.Task.IsCompleted);
         Assert.Equal(
@@ -86,14 +88,21 @@ public sealed class SmtpTlsTests
         Assert.True(server.Authentication.Task.IsCompletedSuccessfully);
         // A separate connection retains strict defaults after the opt-in connection.
         await using var strict = new TlsFixture(security);
-        await Assert.ThrowsAsync<SslHandshakeException>(() =>
-            new SmtpMailTransport(
-                Options.Create(
-                    Settings(strict, security, SmtpCertificateValidation.Strict)
-                ),
-                TimeProvider.System
-            ).SubmitAsync(Message())
-        );
+        MailSubmissionException failure =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                new SmtpMailTransport(
+                    Options.Create(
+                        Settings(
+                            strict,
+                            security,
+                            SmtpCertificateValidation.Strict
+                        )
+                    ),
+                    TimeProvider.System
+                ).SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.Unavailable, failure.Failure);
+        Assert.Null(failure.InnerException);
     }
 
     [Fact]
@@ -110,9 +119,12 @@ public sealed class SmtpTlsTests
             Options.Create(options),
             TimeProvider.System
         );
-        await Assert.ThrowsAsync<NotSupportedException>(() =>
-            transport.SubmitAsync(Message())
-        );
+        MailSubmissionException failure =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(Message())
+            );
+        Assert.Equal(MailFailure.InvalidConfiguration, failure.Failure);
+        Assert.Null(failure.InnerException);
         Assert.False(server.Body.Task.IsCompleted);
         Assert.False(server.Authentication.Task.IsCompleted);
     }
@@ -150,7 +162,7 @@ public sealed class SmtpTlsTests
             "Body"
         );
 
-    private sealed class TlsFixture : IAsyncDisposable
+    internal sealed class TlsFixture : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new(

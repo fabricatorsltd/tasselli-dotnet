@@ -71,16 +71,9 @@ public static class MailMessageComposer
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(message);
+        RequireConnectionSnapshot(connection, provider, MailCapability.Send);
         if (
-            connection.Provider != provider
-            || connection.Revision < 0
-            || string.IsNullOrWhiteSpace(connection.Id)
-            || connection.Id.Length > 200
-            || connection.Id.Any(char.IsControl)
-            || !Enum.IsDefined(connection.Ownership)
-            || !Enum.IsDefined(connection.Authentication)
-            || !connection.Capabilities.HasFlag(MailCapability.Send)
-            || connection.AllowedSenders.IsDefaultOrEmpty
+            connection.AllowedSenders.IsDefaultOrEmpty
             || connection.AllowedSenders.Length > 50
         )
         {
@@ -91,6 +84,38 @@ public static class MailMessageComposer
             !connection.AllowedSenders.Any(allowed =>
                 Address(allowed).Address == sender
             )
+        )
+        {
+            throw new MailSubmissionException(MailFailure.AccessDenied);
+        }
+    }
+
+    public static void RequireConnectionSnapshot(
+        MailConnection connection,
+        MailProvider provider,
+        MailCapability capability
+    )
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (
+            connection.Provider != provider
+            || !Enum.IsDefined(provider)
+            || capability == MailCapability.None
+            || (
+                capability
+                & ~(
+                    MailCapability.Send
+                    | MailCapability.Read
+                    | MailCapability.VerifyConnection
+                )
+            ) != 0
+            || connection.Revision < 0
+            || string.IsNullOrWhiteSpace(connection.Id)
+            || connection.Id.Length > 200
+            || connection.Id.Any(char.IsControl)
+            || !Enum.IsDefined(connection.Ownership)
+            || !Enum.IsDefined(connection.Authentication)
+            || !connection.Capabilities.HasFlag(capability)
         )
         {
             throw new MailSubmissionException(MailFailure.AccessDenied);

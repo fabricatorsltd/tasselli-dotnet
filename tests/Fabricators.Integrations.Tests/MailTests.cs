@@ -4,7 +4,6 @@ using System.Net.Sockets;
 using System.Text;
 using Fabricators.Application.Mailing;
 using Fabricators.Mailing.MailKit;
-using MailKit.Net.Smtp;
 using Microsoft.Extensions.Options;
 
 namespace Fabricators.Integrations.Tests;
@@ -40,9 +39,13 @@ public sealed class MailTests
         );
         if (reject)
         {
-            await Assert.ThrowsAsync<SmtpCommandException>(() =>
-                transport.SubmitAsync(message, stop.Token)
-            );
+            MailSubmissionException failure =
+                await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                    transport.SubmitAsync(message, stop.Token)
+                );
+            Assert.Equal(MailFailure.Rejected, failure.Failure);
+            Assert.Null(failure.InnerException);
+            Assert.DoesNotContain("recipient rejected", failure.ToString());
         }
         else
         {
@@ -66,7 +69,9 @@ public sealed class MailTests
         bool reject,
         bool abort,
         CancellationToken token,
-        bool sendGreeting = true
+        bool sendGreeting = true,
+        string? requiredAuthentication = null,
+        ConcurrentQueue<string>? commands = null
     )
     {
         using var reader = new StreamReader(
@@ -89,6 +94,7 @@ public sealed class MailTests
         }
         while (await reader.ReadLineAsync(token) is { } command)
         {
+            commands?.Enqueue(command);
             if (command.StartsWith("EHLO", StringComparison.Ordinal))
             {
                 await writer.WriteLineAsync(
@@ -100,7 +106,12 @@ public sealed class MailTests
             {
                 authentication.TrySetResult(command);
                 await writer.WriteLineAsync(
-                    "235 authenticated".AsMemory(),
+                    (
+                        requiredAuthentication is null
+                        || command == requiredAuthentication
+                            ? "235 authenticated"
+                            : "535 sensitive-auth-failure-canary"
+                    ).AsMemory(),
                     token
                 );
             }
@@ -153,6 +164,8 @@ public sealed class MailTests
         ConcurrentQueue<string> recipients,
         bool reject,
         bool abort,
+        string? requiredAuthentication,
+        ConcurrentQueue<string> commands,
         CancellationToken token
     )
     {
@@ -165,7 +178,9 @@ public sealed class MailTests
             recipients,
             reject,
             abort,
-            token
+            token,
+            requiredAuthentication: requiredAuthentication,
+            commands: commands
         );
     }
 
@@ -183,8 +198,13 @@ public sealed class MailTests
         public TaskCompletionSource<string> Authentication { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<string> Recipients { get; } = new();
+        public ConcurrentQueue<string> Commands { get; } = new();
 
-        public SmtpFixture(bool reject, bool abort = false)
+        public SmtpFixture(
+            bool reject,
+            bool abort = false,
+            string? requiredAuthentication = null
+        )
         {
             _listener.Start();
             Completion = ServeAsync(
@@ -194,6 +214,8 @@ public sealed class MailTests
                 Recipients,
                 reject,
                 abort,
+                requiredAuthentication,
+                Commands,
                 _stop.Token
             );
         }

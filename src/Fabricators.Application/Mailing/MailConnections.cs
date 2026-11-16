@@ -29,6 +29,7 @@ public enum MailCapability
     None = 0,
     Send = 1,
     Read = 2,
+    VerifyConnection = 4,
 }
 
 /// <summary>A server-resolved snapshot, not proof supplied by an API caller.</summary>

@@ -19,6 +19,7 @@ public sealed class ObservabilityOptions
     public string ServiceVersion { get; set; } = "";
     public Uri? OtlpEndpoint { get; set; }
     public double TraceSamplingRatio { get; set; } = 1;
+    public bool EnableConsoleSink { get; set; } = true;
 }
 
 public static class ObservabilityRegistration
@@ -29,12 +30,48 @@ public static class ObservabilityRegistration
         this IHostApplicationBuilder builder,
         Action<ObservabilityOptions> configure,
         Action<LoggerConfiguration>? configureLogger = null
+    ) => builder.AddFoundationObservability(configure, configureLogger);
+
+    public static IHostApplicationBuilder AddFoundationObservability(
+        this IHostApplicationBuilder builder,
+        Action<ObservabilityOptions> configure,
+        Action<LoggerConfiguration>? configureLogger = null
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(configure);
         var options = new ObservabilityOptions();
         configure(options);
+        Register(builder.Services, options, configureLogger);
+        return builder;
+    }
+
+    public static IHostBuilder AddFoundationObservability(
+        this IHostBuilder builder,
+        Action<HostBuilderContext, ObservabilityOptions> configure,
+        Action<HostBuilderContext, LoggerConfiguration>? configureLogger = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(configure);
+        return builder.ConfigureServices(
+            (context, services) =>
+            {
+                var options = new ObservabilityOptions();
+                configure(context, options);
+                Register(services, options, logger =>
+                    configureLogger?.Invoke(context, logger)
+                );
+            }
+        );
+    }
+
+    private static void Register(
+        IServiceCollection services,
+        ObservabilityOptions options,
+        Action<LoggerConfiguration>? configureLogger
+    )
+    {
         if (
             string.IsNullOrWhiteSpace(options.ServiceName)
             || options.ServiceName.Length > 100
@@ -50,21 +87,24 @@ public static class ObservabilityRegistration
         {
             throw new ArgumentException("Invalid observability configuration.");
         }
-        builder.Logging.ClearProviders();
-        builder.Services.AddSerilog(
+        services.AddLogging(logging => logging.ClearProviders());
+        services.AddSerilog(
             (_, logger) =>
             {
                 logger
                     .Enrich.FromLogContext()
                     .Enrich.With<TraceCorrelationEnricher>()
-                    .Filter.ByExcluding(IsSensitiveFrameworkLog)
-                    .WriteTo.Console(new CompactJsonFormatter());
+                    .Filter.ByExcluding(IsSensitiveFrameworkLog);
+                if (options.EnableConsoleSink)
+                {
+                    logger.WriteTo.Console(new CompactJsonFormatter());
+                }
                 configureLogger?.Invoke(logger);
             },
             writeToProviders: options.OtlpEndpoint is not null
         );
-        builder
-            .Services.AddOpenTelemetry()
+        services
+            .AddOpenTelemetry()
             .ConfigureResource(resource =>
                 resource.AddService(
                     options.ServiceName,
@@ -111,22 +151,25 @@ public static class ObservabilityRegistration
             });
         if (options.OtlpEndpoint is not null)
         {
-            builder.Logging.AddOpenTelemetry(logging =>
-            {
-                logging.SetResourceBuilder(
-                    ResourceBuilder
-                        .CreateDefault()
-                        .AddService(
-                            options.ServiceName,
-                            serviceVersion: options.ServiceVersion
-                        )
-                );
-                logging.IncludeFormattedMessage = false;
-                logging.IncludeScopes = false;
-                logging.AddOtlpExporter(x => x.Endpoint = options.OtlpEndpoint);
-            });
+            services.AddLogging(builder =>
+                builder.AddOpenTelemetry(logging =>
+                {
+                    logging.SetResourceBuilder(
+                        ResourceBuilder
+                            .CreateDefault()
+                            .AddService(
+                                options.ServiceName,
+                                serviceVersion: options.ServiceVersion
+                            )
+                    );
+                    logging.IncludeFormattedMessage = false;
+                    logging.IncludeScopes = false;
+                    logging.AddOtlpExporter(x =>
+                        x.Endpoint = options.OtlpEndpoint
+                    );
+                })
+            );
         }
-        return builder;
     }
 
     private static void RemoveUrl(Activity activity)

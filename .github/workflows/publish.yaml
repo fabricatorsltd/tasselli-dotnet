@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
 
       - name: Verify the tag matches the package version
         if: github.event_name == 'push'

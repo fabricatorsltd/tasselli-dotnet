@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0 (2026-11-16)
+
+- Capture response-start timing totals and phases from one monotonic instant
+  before asynchronous disclosure checks. Require a separate opt-in for passwords
+  or OAuth credentials on every unencrypted SMTP connection, including loopback.
+- Add explicit trusted-relay plaintext SMTP, while keeping mandatory TLS defaults,
+  and classify standalone SMTP failures without exposing raw MailKit replies.
+- Add template-owned HTML escaping as an explicit rendering mode, named timing
+  phases with policy-gated JSON adaptation, configurable OpenAPI routes/filter
+  registration, classic worker observability and a configurable console sink.
+- Keep legacy encrypted-record and template migrations product-owned; Foundation
+  does not add legacy cryptographic profiles or decryption fallback.
+- Add provider-neutral scoped secret protection and optional Data Protection/EF
+  key-ring adapters. Require explicit persistence and certificate-protected keys
+  by default, with retained certificates for planned rotation.
+- Add SMTP connection verification without submitting mail, including a separate
+  verification capability, runtime settings resolution and shared TLS/auth logic.
+  Recheck connection authority before credential resolution and before network I/O.
+- Enable NuGet package caching in Foundation CI and Publish; independent package
+  consumers keep their isolated package caches and local freshly packed feed.
+
 ## 0.12.0 (2026-11-16)
 
 - Add per-SMTP-connection strict, revocation-only relaxation and explicit insecure

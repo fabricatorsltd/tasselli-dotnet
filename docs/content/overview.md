@@ -16,7 +16,9 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.12.0**, including reviewed host composition, bounded\ntemplate/metadata caches, SMTP certificate policies, personal API credentials and machine clients,
+This bundle describes **0.13.0**, adding secret protection and SMTP verification
+to reviewed host composition, bounded template/metadata caches, SMTP certificate
+policies, personal API credentials and machine clients,
 trusted IP allowlists, the OIDC bridge and connected SMTP/Graph mail. Consumers retain their explicitly selected release line.
 Its version must match compiled
 assemblies; consumers select an explicit package version from the feed. Page

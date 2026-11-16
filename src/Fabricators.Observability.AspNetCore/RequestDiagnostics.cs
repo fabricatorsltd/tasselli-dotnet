@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,7 +19,16 @@ public sealed class RequestDiagnosticsOptions
 {
     public bool ExposeInDevelopment { get; set; } = true;
     public string? DisclosurePolicy { get; set; }
+    public string? JsonHeaderName { get; set; }
+    public Func<RequestTimingReport, object>? JsonPayloadFactory { get; set; }
 }
+
+public sealed record RequestTimingReport(
+    double BackendMilliseconds,
+    TimingSnapshot Measurements,
+    int HttpStatus,
+    string? TraceId
+);
 
 public static class RequestDiagnostics
 {
@@ -39,17 +49,28 @@ public static class RequestDiagnostics
         ArgumentNullException.ThrowIfNull(app);
         var options = new RequestDiagnosticsOptions();
         configure?.Invoke(options);
+        if (
+            options.JsonHeaderName is { } name
+            && (
+                name.Length is < 3 or > 64
+                || !name.StartsWith("X-", StringComparison.OrdinalIgnoreCase)
+                || name.Any(character =>
+                    !char.IsAsciiLetterOrDigit(character) && character != '-'
+                )
+            )
+        )
+        {
+            throw new ArgumentException("Invalid timing JSON header name.");
+        }
         return app.Use(
             async (context, next) =>
             {
-                long start = Stopwatch.GetTimestamp();
                 var measurements = new RequestMeasurements();
                 using IDisposable scope = measurements.Activate();
                 context.Response.OnStarting(async () =>
                 {
-                    double elapsed = Stopwatch
-                        .GetElapsedTime(start)
-                        .TotalMilliseconds;
+                    TimingSnapshot snapshot = measurements.Snapshot;
+                    double elapsed = snapshot.TotalMilliseconds;
                     ResponseStart.Record(
                         elapsed,
                         new KeyValuePair<string, object?>(
@@ -82,11 +103,17 @@ public static class RequestDiagnostics
                     {
                         return;
                     }
-                    TimingSnapshot snapshot = measurements.Snapshot;
                     string header = string.Create(
                         CultureInfo.InvariantCulture,
-                        $"backend;dur={elapsed:F3}"
+                        $"backend;dur={elapsed:F3}, total;dur={elapsed:F3}, endpoint;dur={snapshot.EndpointMilliseconds:F3}"
                     );
+                    foreach (TimingPhase phase in snapshot.Phases)
+                    {
+                        header += string.Create(
+                            CultureInfo.InvariantCulture,
+                            $", {phase.Name};dur={phase.Milliseconds:F3}"
+                        );
+                    }
                     if (snapshot.DatabaseCount > 0)
                     {
                         header += string.Create(
@@ -106,6 +133,25 @@ public static class RequestDiagnostics
                     {
                         context.Response.Headers["X-Fabricators-TraceId"] =
                             activity.TraceId.ToString();
+                    }
+                    if (options.JsonHeaderName is not null)
+                    {
+                        var report = new RequestTimingReport(
+                            elapsed,
+                            snapshot,
+                            context.Response.StatusCode,
+                            Activity.Current?.TraceId.ToString()
+                        );
+                        string json = JsonSerializer.Serialize(
+                            options.JsonPayloadFactory?.Invoke(report)
+                                ?? report,
+                            JsonSerializerOptions.Web
+                        );
+                        if (json.Length <= 8192)
+                        {
+                            context.Response.Headers[options.JsonHeaderName] =
+                                json;
+                        }
                     }
                 });
                 ILogger logger = context
@@ -160,6 +206,23 @@ public static class RequestDiagnostics
             )
             .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation());
         return services;
+    }
+
+    /// <summary>Place after the middleware whose forward phase has completed.</summary>
+    public static IApplicationBuilder StampFoundationTimingPhase(
+        this IApplicationBuilder app,
+        string name
+    )
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        RequestMeasurements.ValidatePhaseName(name);
+        return app.Use(
+            (context, next) =>
+            {
+                RequestMeasurements.Current?.CompletePhase(name);
+                return next(context);
+            }
+        );
     }
 
     private static void SanitizeUrl(Activity activity, string route)

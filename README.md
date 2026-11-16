@@ -15,6 +15,12 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.13.0** adds shared secret protection, an EF-backed Data Protection key ring,
+SMTP verification/runtime credential updates, and host compatibility controls for
+templates, timing, OpenAPI and worker logging. See [secret protection](docs/secret-protection.md)
+and [host compatibility](docs/host-compatibility.md). Existing encrypted-record
+migrations remain product-owned; Foundation has no legacy decryption fallback.
+
 Version **0.12.0** integrates reviewed handler/endpoint/module composition,
 stable dependency updates on the .NET/EF 10 line, default parsed-template and
 metadata caches, and explicit per-connection SMTP certificate policies. See the

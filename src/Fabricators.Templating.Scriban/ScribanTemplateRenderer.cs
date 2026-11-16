@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fabricators.Application.Mailing;
 using Microsoft.Extensions.Caching.Memory;
@@ -106,7 +107,19 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
             ObjectRecursionLimit = 16,
             CancellationToken = cancellationToken,
         };
-        context.PushGlobal((ScriptObject)Convert(data, kind, 0)!);
+        var globals = (ScriptObject)Convert(data, kind, 0)!;
+        if (kind == TemplateOutputKind.HtmlExplicitEscaping)
+        {
+            var html = new ScriptObject();
+            html.Import(
+                "escape",
+                new Func<string?, string>(value =>
+                    HtmlEncoder.Default.Encode(value ?? string.Empty)
+                )
+            );
+            globals.SetValue("html", html, true);
+        }
+        context.PushGlobal(globals);
         using var writer = new BoundedWriter();
         context.PushOutput(new TextWriterOutput(writer));
         await template.Page.EvaluateAsync(context);

@@ -1,5 +1,4 @@
 using Fabricators.Application.Mailing;
-using MailKit.Net.Smtp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
@@ -28,8 +27,15 @@ public sealed class ConnectedSmtpTransport(
     IMailConnectionAuthority authority,
     TimeProvider clock,
     IMailAccessTokenSource? tokens = null
-) : IMailConnectionTransport
+) : IMailConnectionTransport, IMailConnectionVerifier
 {
+    private readonly SmtpConnectionAccess _access = new(
+        settings,
+        authority,
+        clock,
+        tokens
+    );
+
     public MailProvider Provider => MailProvider.Smtp;
 
     public async Task<MailSubmission> SubmitAsync(
@@ -40,124 +46,65 @@ public sealed class ConnectedSmtpTransport(
     {
         MailMessageComposer.RequireConnection(connection, Provider, message);
         using MimeMessage mime = MailMessageComposer.Create(message);
-        SmtpConnectionSettings profile = await settings.ResolveAsync(
-            connection,
-            cancellationToken
-        );
-        SmtpOptions source = profile.Options;
-        var options = new SmtpOptions
-        {
-            Host = source.Host,
-            Port = source.Port,
-            Security = source.Security,
-            CertificateValidation = source.CertificateValidation,
-            Username = source.Username,
-            Password = source.Password,
-            TimeoutMilliseconds = source.TimeoutMilliseconds,
-        };
-        bool oauth =
-            connection.Authentication
-            is MailAuthentication.DelegatedOAuth
-                or MailAuthentication.ApplicationOAuth;
-        if (
-            !options.IsValid()
-            || connection.Authentication == MailAuthentication.Password
-                && options.Username is null
-            || connection.Authentication == MailAuthentication.Anonymous
-                && options.Username is not null
-            || oauth
-                && (
-                    options.Username is not null
-                    || string.IsNullOrWhiteSpace(profile.OAuthUsername)
-                    || profile.OAuthUsername.Length > 320
-                    || profile.OAuthUsername.Any(char.IsControl)
-                )
-        )
-        {
-            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
-        }
-        MailAccessToken? access = null;
-        if (oauth)
-        {
-            if (tokens is null)
-            {
-                throw new MailSubmissionException(
-                    MailFailure.AuthenticationRequired
-                );
-            }
-            access = await tokens.GetAsync(
-                connection,
-                MailTokenAudience.Smtp,
-                cancellationToken
-            );
-            MailMessageComposer.RequireToken(
-                access,
-                connection,
-                MailTokenAudience.Smtp,
-                clock.GetUtcNow()
-            );
-        }
-        await authority.EnsureCurrentAsync(
+        ResolvedSmtpConnection profile = await _access.ResolveAsync(
             connection,
             MailCapability.Send,
             cancellationToken
         );
-        cancellationToken.ThrowIfCancellationRequested();
-        bool submitting = false;
+        var transport = new SmtpMailTransport(
+            Options.Create(profile.Options),
+            clock
+        );
+        return await SmtpOperation.RunAsync(
+            submitting =>
+                transport.SubmitMimeAsync(
+                    mime,
+                    profile.OAuthUsername,
+                    profile.AccessToken?.Reveal(),
+                    submitting,
+                    cancellationToken
+                ),
+            cancellationToken
+        );
+    }
+
+    public async Task<MailConnectionVerification> VerifyAsync(
+        MailConnection connection,
+        CancellationToken cancellationToken = default
+    )
+    {
         try
         {
-            return await new SmtpMailTransport(
-                Options.Create(options),
+            ResolvedSmtpConnection profile = await _access.ResolveAsync(
+                connection,
+                MailCapability.VerifyConnection,
+                cancellationToken
+            );
+            var transport = new SmtpMailTransport(
+                Options.Create(profile.Options),
                 clock
-            ).SubmitMimeAsync(
-                mime,
-                profile.OAuthUsername,
-                access?.Reveal(),
-                () => submitting = true,
+            );
+            return await SmtpOperation.RunAsync(
+                async _ =>
+                {
+                    await transport.VerifyConnectionAsync(
+                        profile.OAuthUsername,
+                        profile.AccessToken?.Reveal(),
+                        cancellationToken
+                    );
+                    return new MailConnectionVerification(
+                        connection.Id,
+                        connection.Revision,
+                        Provider,
+                        clock.GetUtcNow()
+                    );
+                },
                 cancellationToken
             );
         }
-        catch (SmtpCommandException error)
+        catch (MailSubmissionException error)
         {
-            int status = (int)error.StatusCode;
-            throw new MailSubmissionException(
-                status is 530 or 535 ? MailFailure.AuthenticationRequired
-                    : status >= 500 ? MailFailure.Rejected
-                    : MailFailure.Throttled,
-                statusCode: status
-            );
-        }
-        catch (global::MailKit.Security.AuthenticationException)
-        {
-            throw new MailSubmissionException(
-                MailFailure.AuthenticationRequired
-            );
-        }
-        catch (NotSupportedException)
-        {
-            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
-        }
-        catch (OperationCanceledException)
-            when (!submitting && cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception error)
-            when (error
-                    is IOException
-                        or System.Net.Sockets.SocketException
-                        or SmtpProtocolException
-                        or global::MailKit.ServiceNotConnectedException
-                        or global::MailKit.ServiceNotAuthenticatedException
-                        or global::MailKit.Security.SslHandshakeException
-                        or OperationCanceledException
-            )
-        {
-            throw new MailSubmissionException(
-                submitting
-                    ? MailFailure.UnknownOutcome
-                    : MailFailure.Unavailable
-            );
+            throw new MailConnectionVerificationException(error.Failure);
         }
     }
 }
@@ -171,6 +118,10 @@ public static class ConnectedSmtpRegistration
         services.AddFabricatorsConnectedMail();
         services.AddTransient<
             IMailConnectionTransport,
+            ConnectedSmtpTransport
+        >();
+        services.AddTransient<
+            IMailConnectionVerifier,
             ConnectedSmtpTransport
         >();
         return services;

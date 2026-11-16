@@ -22,6 +22,8 @@ using FluentValidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Serilog;
 using ModelContextProtocol.Client;
 
 var builder = WebApplication.CreateBuilder();
@@ -55,7 +57,12 @@ _ = new AuthenticationAccountConfiguration();
 _ = new InteractiveSessionConfiguration();
 _ = new InteractiveSessionTokenConfiguration();
 _ = typeof(DocumentationManifest);
-builder.AddFabricatorsObservability(x => x.ServiceName = "package-consumer");
+_ = typeof(Fabricators.Security.DataProtection.EntityFrameworkCore.KeyRingRegistration);
+builder.AddFoundationObservability(options =>
+{
+    options.ServiceName = "package-consumer";
+    options.EnableConsoleSink = false;
+}, logger => logger.WriteTo.Console(new Serilog.Formatting.Compact.CompactJsonFormatter()));
 builder.Services.AddFabricatorsCache();
 builder.Services.AddFabricatorsScheduling();
 builder.Services.AddFabricatorsMail(x => x.Host = "smtp.example.test");
@@ -72,6 +79,8 @@ builder.Services.AddFabricatorsOpenApi("consumer");
 builder.Services.AddFabricatorsRealtime<ConsumerHub>();
 builder.Services.AddAuthorization();
 await using var app = builder.Build();
+app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
+    .LogInformation("sole-console-marker");
 app.UseFabricatorsRequestDiagnostics();
 app.MapFabricatorsOpenApi();
 _ = new RequestTimingDbInterceptor();

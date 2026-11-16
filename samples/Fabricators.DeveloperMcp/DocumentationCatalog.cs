@@ -146,6 +146,8 @@ internal static class DocumentationCatalog
                 "overview",
                 "request-security",
                 "integrations",
+                "secret-protection",
+                "host-compatibility",
             }
         )
         {

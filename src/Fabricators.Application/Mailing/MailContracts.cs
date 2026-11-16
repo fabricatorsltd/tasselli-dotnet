@@ -39,6 +39,9 @@ public enum TemplateOutputKind
 {
     Text,
     Html,
+
+    /// <summary>Trusted templates explicitly encode untrusted values with html.escape.</summary>
+    HtmlExplicitEscaping,
 }
 
 public interface ITemplateRenderer

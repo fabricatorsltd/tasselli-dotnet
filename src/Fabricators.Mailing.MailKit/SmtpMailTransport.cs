@@ -14,6 +14,9 @@ public enum SmtpSecurity
     StartTls,
     Tls,
     UnencryptedLoopback,
+
+    /// <summary>Explicit plaintext opt-in for a host-authorized relay, including DNS names.</summary>
+    UnencryptedTrustedRelay,
 }
 
 public enum SmtpCertificateValidation
@@ -32,7 +35,14 @@ public sealed class SmtpOptions
         SmtpCertificateValidation.Strict;
     public string? Username { get; set; }
     public string? Password { get; set; }
+
+    /// <summary>Separate opt-in to transmit password/OAuth credentials without TLS.</summary>
+    public bool AllowCredentialsOverUnencryptedConnection { get; set; }
     public int TimeoutMilliseconds { get; set; } = 10_000;
+
+    internal bool CanTransmitCredentials =>
+        Security is SmtpSecurity.StartTls or SmtpSecurity.Tls
+        || AllowCredentialsOverUnencryptedConnection;
 
     public bool IsValid() =>
         !string.IsNullOrWhiteSpace(Host)
@@ -51,7 +61,22 @@ public sealed class SmtpOptions
             Security != SmtpSecurity.UnencryptedLoopback
             || IPAddress.TryParse(Host, out IPAddress? ip)
                 && IPAddress.IsLoopback(ip)
-        );
+        )
+        && (Username is null || CanTransmitCredentials);
+
+    internal SmtpOptions Snapshot() =>
+        new()
+        {
+            Host = Host,
+            Port = Port,
+            Security = Security,
+            CertificateValidation = CertificateValidation,
+            Username = Username,
+            Password = Password,
+            AllowCredentialsOverUnencryptedConnection =
+                AllowCredentialsOverUnencryptedConnection,
+            TimeoutMilliseconds = TimeoutMilliseconds,
+        };
 }
 
 public sealed class SmtpMailTransport(
@@ -59,13 +84,7 @@ public sealed class SmtpMailTransport(
     TimeProvider clock
 ) : IMailTransport
 {
-    private readonly SmtpOptions _options = options.Value.IsValid()
-        ? options.Value
-        : throw new OptionsValidationException(
-            nameof(SmtpOptions),
-            typeof(SmtpOptions),
-            ["Invalid SMTP configuration."]
-        );
+    private readonly SmtpOptions _options = RequireOptions(options);
 
     public async Task<MailSubmission> SubmitAsync(
         OutgoingMail message,
@@ -73,13 +92,39 @@ public sealed class SmtpMailTransport(
     )
     {
         using MimeMessage mime = MailMessageComposer.Create(message);
-        return await SubmitMimeAsync(
-            mime,
-            null,
-            null,
-            static () => { },
+        return await SmtpOperation.RunAsync(
+            submitting =>
+                SubmitMimeAsync(
+                    mime,
+                    null,
+                    null,
+                    submitting,
+                    cancellationToken
+                ),
             cancellationToken
         );
+    }
+
+    /// <summary>Checks configured TLS/authentication and disconnects without sending mail.</summary>
+    public async Task VerifyConnectionAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        try
+        {
+            await SmtpOperation.RunAsync(
+                async _ =>
+                {
+                    await VerifyConnectionAsync(null, null, cancellationToken);
+                    return true;
+                },
+                cancellationToken
+            );
+        }
+        catch (MailSubmissionException error)
+        {
+            throw new MailConnectionVerificationException(error.Failure);
+        }
     }
 
     internal async Task<MailSubmission> SubmitMimeAsync(
@@ -92,7 +137,50 @@ public sealed class SmtpMailTransport(
     {
         string messageId = mime.MessageId
             ?? throw new ArgumentException("Missing mail identity.");
-        using var client = new SmtpClient
+        using SmtpClient client = CreateClient();
+        await ConnectAsync(
+            client,
+            oauthUsername,
+            accessToken,
+            cancellationToken
+        );
+        submitting();
+        await client.SendAsync(new SmtpSendRequest(mime), cancellationToken);
+        return new(messageId, clock.GetUtcNow());
+    }
+
+    internal async Task VerifyConnectionAsync(
+        string? oauthUsername,
+        string? accessToken,
+        CancellationToken cancellationToken
+    )
+    {
+        using SmtpClient client = CreateClient();
+        await ConnectAsync(
+            client,
+            oauthUsername,
+            accessToken,
+            cancellationToken
+        );
+        await client.DisconnectAsync(true, cancellationToken);
+    }
+
+    private static SmtpOptions RequireOptions(IOptions<SmtpOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        SmtpOptions snapshot = options.Value.Snapshot();
+        return snapshot.IsValid()
+            ? snapshot
+            : throw new OptionsValidationException(
+                nameof(SmtpOptions),
+                typeof(SmtpOptions),
+                ["Invalid SMTP configuration."]
+            );
+    }
+
+    private SmtpClient CreateClient()
+    {
+        var client = new SmtpClient
         {
             Timeout = _options.TimeoutMilliseconds,
             CheckCertificateRevocation =
@@ -110,6 +198,23 @@ public sealed class SmtpMailTransport(
                 _,
                 _
             ) => certificate is not null;
+        }
+        return client;
+    }
+
+    private async Task ConnectAsync(
+        SmtpClient client,
+        string? oauthUsername,
+        string? accessToken,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            (_options.Username is not null || accessToken is not null)
+            && !_options.CanTransmitCredentials
+        )
+        {
+            throw new MailSubmissionException(MailFailure.InvalidConfiguration);
         }
         SecureSocketOptions security = _options.Security switch
         {
@@ -138,9 +243,6 @@ public sealed class SmtpMailTransport(
                 cancellationToken
             );
         }
-        submitting();
-        await client.SendAsync(new SmtpSendRequest(mime), cancellationToken);
-        return new(messageId, clock.GetUtcNow());
     }
 }
 

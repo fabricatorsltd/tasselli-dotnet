@@ -1,0 +1,503 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Fabricators.Application.Security.Secrets;
+using Fabricators.Security.DataProtection;
+using Fabricators.Security.DataProtection.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class SecretProtectionTests
+{
+    [Fact]
+    public Task SqlitePersistsEncryptedKeysAndSecretsAcrossHostRestarts() =>
+        RestartAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresPersistsEncryptedKeysAndSecretsAcrossHostRestarts() =>
+        RestartAsync(true);
+
+    [Fact]
+    public Task SqliteCertificateRotationKeepsExistingSecretsReadable() =>
+        RotateAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresCertificateRotationKeepsExistingSecretsReadable() =>
+        RotateAsync(true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresReplicasCanReadEachOthersNewKeys()
+    {
+        await using var database = new KeyRingDatabase(true);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        using ServiceProvider first = database.Provider(certificate);
+        using ServiceProvider second = database.Provider(certificate);
+        ISecretProtector one = first.GetRequiredService<ISecretProtector>();
+        ISecretProtector two = second.GetRequiredService<ISecretProtector>();
+        Task<string> left = Task.Run(() => one.Protect(Scope(), "first"));
+        Task<string> right = Task.Run(() => two.Protect(Scope(), "second"));
+        await Task.WhenAll(left, right);
+        Assert.Equal("first", two.Unprotect(Scope(), await left));
+        Assert.Equal("second", one.Unprotect(Scope(), await right));
+    }
+
+    [Fact]
+    public async Task PurposesApplicationNamesTamperingAndMissingKeysFailClosed()
+    {
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        string ciphertext;
+        using (ServiceProvider first = database.Provider(certificate))
+        {
+            ISecretProtector protector =
+                first.GetRequiredService<ISecretProtector>();
+            ciphertext = protector.Protect(Scope(), "private-secret-canary");
+            foreach (
+                SecretProtectionScope wrong in new[]
+                {
+                    new SecretProtectionScope(
+                        "another-authority",
+                        Scope().Purposes
+                    ),
+                    new SecretProtectionScope(
+                        "cloud",
+                        ["tenant-b", "mailbox-a", "smtp-password.v1"]
+                    ),
+                    new SecretProtectionScope(
+                        "cloud",
+                        ["tenant-a", "mailbox-b", "smtp-password.v1"]
+                    ),
+                    new SecretProtectionScope(
+                        "cloud",
+                        ["tenant-a", "mailbox-a", "oauth-token.v1"]
+                    ),
+                    new SecretProtectionScope(
+                        "cloud",
+                        ["tenant-a/mailbox-a", "smtp-password.v1"]
+                    ),
+                }
+            )
+            {
+                Assert.ThrowsAny<CryptographicException>(() =>
+                    protector.Unprotect(wrong, ciphertext)
+                );
+            }
+            char[] altered = ciphertext.ToCharArray();
+            altered[altered.Length / 2] =
+                altered[altered.Length / 2] == 'A' ? 'B' : 'A';
+            Assert.ThrowsAny<CryptographicException>(() =>
+                protector.Unprotect(Scope(), new string(altered))
+            );
+            Assert.ThrowsAny<CryptographicException>(() =>
+                protector.Unprotect(Scope(), "plaintext-is-not-a-fallback")
+            );
+        }
+        using (
+            ServiceProvider other = database.Provider(
+                certificate,
+                application: "different-product"
+            )
+        )
+        {
+            Assert.ThrowsAny<CryptographicException>(() =>
+                other
+                    .GetRequiredService<ISecretProtector>()
+                    .Unprotect(Scope(), ciphertext)
+            );
+        }
+        await using (KeyRingContext context = database.Context())
+        {
+            await context.DataProtectionKeys.ExecuteDeleteAsync();
+        }
+        using ServiceProvider restarted = database.Provider(certificate);
+        Assert.ThrowsAny<CryptographicException>(() =>
+            restarted
+                .GetRequiredService<ISecretProtector>()
+                .Unprotect(Scope(), ciphertext)
+        );
+    }
+
+    [Fact]
+    public async Task SecretsPreserveUnicodeWhitespaceAndBoundsWithoutPurposeCollisions()
+    {
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        using ServiceProvider provider = database.Provider(certificate);
+        ISecretProtector protector =
+            provider.GetRequiredService<ISecretProtector>();
+        foreach (
+            string secret in new[]
+            {
+                "",
+                " \r\n password ü 🔑 \t",
+                new string('界', 262144),
+            }
+        )
+        {
+            Assert.Equal(
+                secret,
+                protector.Unprotect(Scope(), protector.Protect(Scope(), secret))
+            );
+        }
+        Assert.Throws<ArgumentException>(() =>
+            protector.Protect(Scope(), new string('x', 262145))
+        );
+        Assert.Throws<ArgumentException>(() =>
+            protector.Protect(Scope(), "\ud800")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            protector.Protect(new("cloud", ["\ud800"]), "secret")
+        );
+        Assert.Throws<ArgumentException>(() =>
+            protector.Protect(new("cloud", []), "secret")
+        );
+    }
+
+    [Theory]
+    [InlineData("Production", false)]
+    [InlineData("Production", true)]
+    [InlineData("Staging", true)]
+    [InlineData("Development", false)]
+    public void CertificateIsRequiredByDefaultAndOutsideDevelopment(
+        string environment,
+        bool allow
+    )
+    {
+        var services = new ServiceCollection();
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFoundationDataProtection(
+                new EnvironmentInfo(environment),
+                options =>
+                {
+                    options.ApplicationName = "product";
+                    options.AllowUnencryptedKeysInDevelopment = allow;
+                }
+            )
+        );
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public async Task DevelopmentPlaintextKeyOptInStillRequiresExplicitStorageAndAppNameIsStable()
+    {
+        var services = new ServiceCollection();
+        services.AddFoundationDataProtection(
+            new EnvironmentInfo("Development"),
+            options =>
+            {
+                options.ApplicationName = "product";
+                options.AllowUnencryptedKeysInDevelopment = true;
+            }
+        );
+        using (ServiceProvider missingStorage = services.BuildServiceProvider())
+        {
+            Assert.Throws<OptionsValidationException>(() =>
+                missingStorage
+                    .GetRequiredService<ISecretProtector>()
+                    .Protect(Scope(), "secret")
+            );
+        }
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        ServiceCollection overwritten = database.Services(certificate);
+        overwritten.AddDataProtection().SetApplicationName("silent-override");
+        using ServiceProvider conflicting = overwritten.BuildServiceProvider();
+        Assert.Throws<OptionsValidationException>(() =>
+            conflicting
+                .GetRequiredService<ISecretProtector>()
+                .Protect(Scope(), "secret")
+        );
+    }
+
+    [Fact]
+    public void PublicOnlyCertificateIsRejectedBeforeRegistration()
+    {
+        using X509Certificate2 privateCertificate = Certificate();
+        using X509Certificate2 publicOnly =
+            X509CertificateLoader.LoadCertificate(
+                privateCertificate.Export(X509ContentType.Cert)
+            );
+        var services = new ServiceCollection();
+        Assert.Throws<ArgumentException>(() =>
+            services.AddFoundationDataProtection(
+                new EnvironmentInfo("Production"),
+                options =>
+                {
+                    options.ApplicationName = "product";
+                    options.KeyEncryptionCertificate = publicOnly;
+                }
+            )
+        );
+        Assert.Empty(services);
+    }
+
+    [Fact]
+    public async Task MissingKeyTableDoesNotCreateSchemaOrFallBackToAnotherRepository()
+    {
+        await using var database = new KeyRingDatabase(false);
+        using X509Certificate2 certificate = Certificate();
+        using ServiceProvider provider = database.Provider(certificate);
+        Assert.ThrowsAny<CryptographicException>(() =>
+            provider
+                .GetRequiredService<ISecretProtector>()
+                .Protect(Scope(), "secret")
+        );
+        await using KeyRingContext context = database.Context();
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+            context.DataProtectionKeys.AnyAsync()
+        );
+    }
+
+    [Fact]
+    public async Task DevelopmentCanExplicitlyOptIntoAnUnencryptedPersistedKeyRing()
+    {
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => database.Context());
+        services.AddFoundationDataProtectionEf<KeyRingContext>(
+            new EnvironmentInfo("Development"),
+            options =>
+            {
+                options.ApplicationName = "development-fixture";
+                options.AllowUnencryptedKeysInDevelopment = true;
+            }
+        );
+        using ServiceProvider provider = services.BuildServiceProvider();
+        ISecretProtector protector =
+            provider.GetRequiredService<ISecretProtector>();
+        Assert.Equal(
+            "secret",
+            protector.Unprotect(Scope(), protector.Protect(Scope(), "secret"))
+        );
+    }
+
+    internal static X509Certificate2 Certificate()
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(
+            "CN=foundation-key-ring-fixture",
+            key,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1
+        );
+        using X509Certificate2 certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(30)
+        );
+        return X509CertificateLoader.LoadPkcs12(
+            certificate.Export(X509ContentType.Pkcs12),
+            null
+        );
+    }
+
+    private static async Task RestartAsync(bool postgres)
+    {
+        await using var database = new KeyRingDatabase(postgres);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        const string secret = "smtp-runtime-password-canary";
+        using (ServiceProvider first = database.Provider(certificate))
+        {
+            string protectedValue = first
+                .GetRequiredService<ISecretProtector>()
+                .Protect(Scope(), secret);
+            await using KeyRingContext context = database.Context();
+            context.Secrets.Add(
+                new StoredSecret { ProtectedValue = protectedValue }
+            );
+            await context.SaveChangesAsync();
+            string xml = (await context.DataProtectionKeys.SingleAsync()).Xml!;
+            Assert.Contains("encryptedSecret", xml);
+            Assert.DoesNotContain("<masterKey", xml);
+            Assert.DoesNotContain(secret, xml);
+            Assert.DoesNotContain(secret, protectedValue);
+        }
+        using ServiceProvider restarted = database.Provider(certificate);
+        await using KeyRingContext read = database.Context();
+        string stored = (await read.Secrets.SingleAsync()).ProtectedValue;
+        Assert.Equal(
+            secret,
+            restarted
+                .GetRequiredService<ISecretProtector>()
+                .Unprotect(Scope(), stored)
+        );
+    }
+
+    private static async Task RotateAsync(bool postgres)
+    {
+        await using var database = new KeyRingDatabase(postgres);
+        await database.CreateAsync();
+        using X509Certificate2 oldCertificate = Certificate();
+        using X509Certificate2 newCertificate = Certificate();
+        string oldValue;
+        using (ServiceProvider original = database.Provider(oldCertificate))
+        {
+            oldValue = original
+                .GetRequiredService<ISecretProtector>()
+                .Protect(Scope(), "old-secret");
+        }
+        string newValue;
+        using (
+            ServiceProvider rotated = database.Provider(
+                newCertificate,
+                oldCertificate
+            )
+        )
+        {
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            rotated
+                .GetRequiredService<IKeyManager>()
+                .CreateNewKey(now, now.AddDays(90));
+            newValue = rotated
+                .GetRequiredService<ISecretProtector>()
+                .Protect(Scope(), "new-secret");
+        }
+        using (
+            ServiceProvider restarted = database.Provider(
+                newCertificate,
+                oldCertificate
+            )
+        )
+        {
+            ISecretProtector protector =
+                restarted.GetRequiredService<ISecretProtector>();
+            Assert.Equal("old-secret", protector.Unprotect(Scope(), oldValue));
+            Assert.Equal("new-secret", protector.Unprotect(Scope(), newValue));
+        }
+        using ServiceProvider withoutOldKeyCertificate = database.Provider(
+            newCertificate
+        );
+        ISecretProtector current =
+            withoutOldKeyCertificate.GetRequiredService<ISecretProtector>();
+        Assert.Equal("new-secret", current.Unprotect(Scope(), newValue));
+        Assert.ThrowsAny<CryptographicException>(() =>
+            current.Unprotect(Scope(), oldValue)
+        );
+    }
+
+    private static SecretProtectionScope Scope() =>
+        new("cloud", ["tenant-a", "mailbox-a", "smtp-password.v1"]);
+
+    internal sealed class KeyRingContext(
+        DbContextOptions<KeyRingContext> options
+    ) : DbContext(options), IDataProtectionKeyContext
+    {
+        public DbSet<DataProtectionKey> DataProtectionKeys =>
+            Set<DataProtectionKey>();
+        public DbSet<StoredSecret> Secrets => Set<StoredSecret>();
+    }
+
+    internal sealed class StoredSecret
+    {
+        public int Id { get; set; }
+        public string ProtectedValue { get; set; } = "";
+    }
+
+    internal sealed class KeyRingDatabase : IAsyncDisposable
+    {
+        private readonly DbContextOptions<KeyRingContext> _options;
+
+        public KeyRingDatabase(bool postgres)
+        {
+            var options = new DbContextOptionsBuilder<KeyRingContext>();
+            if (postgres)
+            {
+                var connection = new Npgsql.NpgsqlConnectionStringBuilder(
+                    Environment.GetEnvironmentVariable(
+                        "FOUNDATION_TEST_POSTGRES"
+                    )
+                        ?? throw new InvalidOperationException(
+                            "A disposable PostgreSQL server is required."
+                        )
+                )
+                {
+                    Database =
+                        "foundation_keys_" + Guid.NewGuid().ToString("N"),
+                    Pooling = false,
+                };
+                options.UseNpgsql(connection.ConnectionString);
+            }
+            else
+            {
+                string path = System.IO.Path.Combine(
+                    System.IO.Path.GetTempPath(),
+                    "foundation-keys-" + Guid.NewGuid().ToString("N") + ".db"
+                );
+                options.UseSqlite("Data Source=" + path + ";Pooling=False");
+            }
+            _options = options.Options;
+        }
+
+        public KeyRingContext Context() => new(_options);
+
+        public async Task CreateAsync()
+        {
+            await using KeyRingContext context = Context();
+            await context.Database.EnsureCreatedAsync();
+        }
+
+        public ServiceCollection Services(
+            X509Certificate2 certificate,
+            X509Certificate2? old = null,
+            string application = "foundation-secret-fixture"
+        )
+        {
+            var services = new ServiceCollection();
+            services.AddDbContext<KeyRingContext>(options =>
+            {
+                using KeyRingContext source = Context();
+                if (source.Database.IsNpgsql())
+                {
+                    options.UseNpgsql(source.Database.GetConnectionString());
+                }
+                else
+                {
+                    options.UseSqlite(source.Database.GetConnectionString());
+                }
+            });
+            services.AddFoundationDataProtectionEf<KeyRingContext>(
+                new EnvironmentInfo("Production"),
+                options =>
+                {
+                    options.ApplicationName = application;
+                    options.KeyEncryptionCertificate = certificate;
+                    options.DecryptionCertificates = old is null ? [] : [old];
+                }
+            );
+            return services;
+        }
+
+        public ServiceProvider Provider(
+            X509Certificate2 certificate,
+            X509Certificate2? old = null,
+            string application = "foundation-secret-fixture"
+        ) => Services(certificate, old, application).BuildServiceProvider();
+
+        public async ValueTask DisposeAsync()
+        {
+            await using KeyRingContext context = Context();
+            await context.Database.EnsureDeletedAsync();
+        }
+    }
+
+    private sealed class EnvironmentInfo(string name) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+        public string ApplicationName { get; set; } = "foundation-tests";
+        public string ContentRootPath { get; set; } = "";
+        public IFileProvider ContentRootFileProvider { get; set; } =
+            new NullFileProvider();
+    }
+}

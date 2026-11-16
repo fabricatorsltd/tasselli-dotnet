@@ -15,6 +15,11 @@ a domain event.
 
 ## Released optional adapters
 
+Release 0.13.0 also provides `Fabricators.Security.DataProtection` and
+`Fabricators.Security.DataProtection.EntityFrameworkCore`; see
+[secret protection and runtime SMTP](doc:secret-protection). These adapters are
+not included in the published 0.12.0 feed.
+
 | Responsibility | Package |
 | --- | --- |
 | EF-free cache implementation | Fabricators.Caching.FusionCache |

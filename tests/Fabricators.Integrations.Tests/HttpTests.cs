@@ -25,9 +25,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using OpenTelemetry.Trace;
+using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -388,6 +390,219 @@ public sealed class HttpTests
         Assert.True(allowed.Headers.Contains("Server-Timing"));
     }
 
+    [Fact]
+    public async Task CustomOpenApiRoutesAndFiltersKeepBothEndpointsProtected()
+    {
+        WebApplicationBuilder builder = Builder(Environments.Production);
+        Authenticate(builder);
+        builder.Services.AddFoundationOpenApi(
+            "consumer-fixture",
+            configure: options =>
+                options.OperationFilter<ConsumerOperationFilter>()
+        );
+        await using WebApplication app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapGet("/probe", () => "ok");
+        app.MapFoundationOpenApi(options =>
+        {
+            options.DocumentRoutePattern =
+                "/swagger/{documentName}/swagger.json";
+            options.UiRoutePrefix = "/reference";
+            options.AuthorizationPolicy = "trusted";
+        });
+        await app.StartAsync();
+        using HttpClient client = app.GetTestClient();
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/swagger/v1/swagger.json")).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/reference/v1")).StatusCode
+        );
+        client.DefaultRequestHeaders.Add("X-Fixture-User", "a");
+        string document = await client.GetStringAsync(
+            "/swagger/v1/swagger.json"
+        );
+        Assert.Contains("consumer-filter", document);
+        string ui = await client.GetStringAsync("/reference/v1");
+        Assert.Contains("\"url\":\"swagger/v1/swagger.json\"", ui);
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await client.GetAsync("/openapi/v1.json")).StatusCode
+        );
+    }
+
+    [Fact]
+    public async Task NamedTimingAndConsumerJsonUseTheSameDisclosurePolicy()
+    {
+        WebApplicationBuilder builder = Builder(Environments.Production);
+        Authenticate(builder);
+        await using WebApplication app = builder.Build();
+        app.UseRouting();
+        app.UseFabricatorsRequestDiagnostics(options =>
+        {
+            options.DisclosurePolicy = "trusted";
+            options.JsonHeaderName = "x-qa-timing";
+            options.JsonPayloadFactory = report => new
+            {
+                totalMs = report.BackendMilliseconds,
+                authMs = report
+                    .Measurements.Phases.Single(phase => phase.Name == "auth")
+                    .Milliseconds,
+                scopeMs = report
+                    .Measurements.Phases.Single(phase => phase.Name == "scope")
+                    .Milliseconds,
+                endpointMs = report.Measurements.EndpointMilliseconds,
+                dbMs = report.Measurements.DatabaseMilliseconds,
+                dbCount = report.Measurements.DatabaseCount,
+                httpStatus = report.HttpStatus,
+            };
+        });
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.StampFoundationTimingPhase("auth");
+        app.StampFoundationTimingPhase("scope");
+        app.MapGet("/timed/{id}", (string id) => "ok");
+        await app.StartAsync();
+        using HttpClient client = app.GetTestClient();
+        using HttpResponseMessage anonymous = await client.GetAsync(
+            "/timed/private-canary"
+        );
+        Assert.False(anonymous.Headers.Contains("x-qa-timing"));
+        Assert.False(anonymous.Headers.Contains("Server-Timing"));
+        client.DefaultRequestHeaders.Add("X-Fixture-User", "a");
+        using HttpResponseMessage authorized = await client.GetAsync(
+            "/timed/private-canary"
+        );
+        string timing = string.Join(
+            ",",
+            authorized.Headers.GetValues("Server-Timing")
+        );
+        foreach (
+            string metric in new[] { "total", "auth", "scope", "endpoint" }
+        )
+        {
+            Assert.Contains(metric + ";dur=", timing);
+        }
+        string json = authorized.Headers.GetValues("x-qa-timing").Single();
+        Assert.DoesNotContain("private-canary", json);
+        using var payload = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(
+            200,
+            payload.RootElement.GetProperty("httpStatus").GetInt32()
+        );
+        Assert.True(payload.RootElement.GetProperty("authMs").GetDouble() >= 0);
+        Assert.True(
+            payload.RootElement.GetProperty("scopeMs").GetDouble() >= 0
+        );
+    }
+
+    [Theory]
+    [InlineData("/swagger/{wrong}/swagger.json", "/docs")]
+    [InlineData("/swagger/{documentName?}", "/docs")]
+    [InlineData("https://external.test/{documentName}", "/docs")]
+    [InlineData("/openapi/{documentName}.json", "/docs/{user}")]
+    public async Task InvalidDocumentationPathsAreRejectedBeforeMapping(
+        string document,
+        string ui
+    )
+    {
+        WebApplicationBuilder builder = Builder(Environments.Development);
+        await using WebApplication app = builder.Build();
+        Assert.Throws<ArgumentException>(() =>
+            app.MapFoundationOpenApi(options =>
+            {
+                options.DocumentRoutePattern = document;
+                options.UiRoutePrefix = ui;
+            })
+        );
+    }
+
+    [Fact]
+    public async Task TimingJsonRejectsHeaderInjectionAndOmitsOversizedPayloads()
+    {
+        WebApplicationBuilder builder = Builder(Environments.Development);
+        await using WebApplication app = builder.Build();
+        Assert.Throws<ArgumentException>(() =>
+            app.UseFabricatorsRequestDiagnostics(options =>
+                options.JsonHeaderName = "X-Timing\r\nInjected"
+            )
+        );
+        app.UseFabricatorsRequestDiagnostics(options =>
+        {
+            options.JsonHeaderName = "X-Timing";
+            options.JsonPayloadFactory = _ => new
+            {
+                value = new string('x', 8193),
+            };
+        });
+        app.MapGet("/probe", () => "ok");
+        await app.StartAsync();
+        using HttpClient client = app.GetTestClient();
+        using HttpResponseMessage response = await client.GetAsync("/probe");
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.Contains("Server-Timing"));
+        Assert.False(response.Headers.Contains("X-Timing"));
+    }
+
+    [Fact]
+    public async Task TimingFreezesBeforeSlowDisclosureAndUsesOneSnapshot()
+    {
+        WebApplicationBuilder builder = Builder(Environments.Production);
+        Authenticate(builder);
+        builder
+            .Services.AddAuthorizationBuilder()
+            .AddPolicy("slow-disclosure", policy => policy.RequireAssertion(
+                    async _ =>
+                    {
+                        await Task.Delay(75);
+                        RequestMeasurements.Current!.CompletePhase(
+                            "disclosure"
+                        );
+                        return true;
+                    }
+                ));
+        await using WebApplication app = builder.Build();
+        app.UseRouting();
+        app.UseFabricatorsRequestDiagnostics(options =>
+        {
+            options.DisclosurePolicy = "slow-disclosure";
+            options.JsonHeaderName = "X-Timing";
+        });
+        app.UseAuthentication();
+        app.MapGet("/probe", () => "ok");
+        await app.StartAsync();
+        using HttpClient client = app.GetTestClient();
+        using HttpResponseMessage response = await client.GetAsync("/probe");
+        response.EnsureSuccessStatusCode();
+        string json = response.Headers.GetValues("X-Timing").Single();
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        System.Text.Json.JsonElement root = document.RootElement;
+        double total = root.GetProperty("backendMilliseconds").GetDouble();
+        System.Text.Json.JsonElement snapshot = root.GetProperty(
+            "measurements"
+        );
+        Assert.Equal(
+            total,
+            snapshot.GetProperty("totalMilliseconds").GetDouble()
+        );
+        Assert.Equal(
+            total,
+            snapshot.GetProperty("endpointMilliseconds").GetDouble()
+        );
+        Assert.Empty(snapshot.GetProperty("phases").EnumerateArray());
+        string header = response.Headers.GetValues("Server-Timing").Single();
+        string expected = total.ToString(
+            "F3",
+            System.Globalization.CultureInfo.InvariantCulture
+        );
+        Assert.Contains("total;dur=" + expected, header);
+        Assert.Contains("endpoint;dur=" + expected, header);
+        Assert.DoesNotContain("disclosure", header);
+    }
+
     private static WebApplicationBuilder Builder(string environment)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(
@@ -505,6 +720,14 @@ public sealed class HttpTests
             Task.FromResult(
                 !Deny && caller.User.Identity?.IsAuthenticated == true
             );
+    }
+
+    private sealed class ConsumerOperationFilter : IOperationFilter
+    {
+        public void Apply(
+            OpenApiOperation operation,
+            OperationFilterContext context
+        ) => operation.Summary = "consumer-filter";
     }
 
     private sealed class CaptureSink : Serilog.Core.ILogEventSink

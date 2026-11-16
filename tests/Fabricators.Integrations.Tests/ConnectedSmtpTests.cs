@@ -82,7 +82,7 @@ public sealed class ConnectedSmtpTests
         Assert.Contains(server.Recipients, command =>
             command.Contains("private@example.test", StringComparison.Ordinal)
         );
-        Assert.Equal(1, authority.Rechecks);
+        Assert.Equal(2, authority.Rechecks);
         if (
             mode
             is MailAuthentication.DelegatedOAuth
@@ -214,6 +214,7 @@ public sealed class ConnectedSmtpTests
             Host = "127.0.0.1",
             Port = port,
             Security = SmtpSecurity.UnencryptedLoopback,
+            AllowCredentialsOverUnencryptedConnection = true,
             Username =
                 mode == MailAuthentication.Password
                     ? "sender@example.test"

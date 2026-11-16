@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Fabricators.Security.DataProtection/Fabricators.Security.DataProtection.csproj" />
+    <Project Path="src/Fabricators.Security.DataProtection.EntityFrameworkCore/Fabricators.Security.DataProtection.EntityFrameworkCore.csproj" />
     <Project Path="src/Fabricators.Documentation/Fabricators.Documentation.csproj" />
     <Project Path="src/Fabricators.Observability/Fabricators.Observability.csproj" />
     <Project Path="src/Fabricators.Observability.AspNetCore/Fabricators.Observability.AspNetCore.csproj" />

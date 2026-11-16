@@ -10,6 +10,60 @@ namespace Fabricators.Integrations.Tests;
 public sealed class TemplateCacheTests
 {
     [Fact]
+    public async Task ExplicitEscapingPreservesExistingTemplateOwnershipAndCacheIsolation()
+    {
+        using var renderer = new ScribanTemplateRenderer();
+        const string value = "<script>\"a&b\"</script> &amp;";
+        JsonElement data = JsonSerializer.SerializeToElement(new { value });
+        const string source = "{{ value | html.escape }}";
+        Assert.Equal(
+            System.Text.Encodings.Web.HtmlEncoder.Default.Encode(value),
+            await renderer.RenderAsync(
+                source,
+                data,
+                TemplateOutputKind.HtmlExplicitEscaping
+            )
+        );
+        Assert.Equal(
+            System.Net.WebUtility.HtmlEncode(value),
+            await renderer.RenderAsync(
+                "{{ value }}",
+                data,
+                TemplateOutputKind.Html
+            )
+        );
+        Assert.Equal(
+            value,
+            await renderer.RenderAsync(
+                "{{ value }}",
+                data,
+                TemplateOutputKind.Text
+            )
+        );
+        Assert.Equal(2, renderer.CacheStatistics.ParseCount);
+        JsonElement other = JsonSerializer.SerializeToElement(
+            new { value = "a&b" }
+        );
+        Assert.Equal(
+            "a&amp;b",
+            await renderer.RenderAsync(
+                source,
+                other,
+                TemplateOutputKind.HtmlExplicitEscaping
+            )
+        );
+        Assert.Equal(2, renderer.CacheStatistics.ParseCount);
+        Assert.Equal(
+            value,
+            await renderer.RenderAsync(
+                "{{ value }}",
+                data,
+                TemplateOutputKind.HtmlExplicitEscaping
+            )
+        );
+    }
+
+    [Fact]
     public async Task ExpiredSyntaxIsParsedAgain()
     {
         using var renderer = new ScribanTemplateRenderer(

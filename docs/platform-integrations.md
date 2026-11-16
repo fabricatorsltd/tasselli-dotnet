@@ -13,6 +13,8 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 
 | Capability | Source state | Evidence / remaining boundary |
 | --- | --- | --- |
+| Runtime secret protection and EF key-ring registration | Implemented in 0.13.0 | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
+| Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no the consumer migration or rollout is implied |
 | `AddFoundationHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
 | Default bounded Scriban syntax and approved-assembly metadata caches | Implemented in 0.12.0 | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
 | Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |

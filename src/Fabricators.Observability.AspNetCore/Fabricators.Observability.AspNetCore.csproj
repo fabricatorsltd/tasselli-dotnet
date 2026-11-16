@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><IsPackable>true</IsPackable>
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <Description>Optional Observability.AspNetCore integration for fabricators hosts.</Description>
   </PropertyGroup>
   <ItemGroup>

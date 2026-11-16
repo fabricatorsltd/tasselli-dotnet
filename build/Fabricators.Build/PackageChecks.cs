@@ -93,6 +93,10 @@ internal static class PackageChecks
         string feed
     )
     {
+        File.Copy(
+            Path.Combine(Program.Root, "global.json"),
+            Path.Combine(temporary, "global.json")
+        );
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["NUGET_PACKAGES"] = Path.Combine(temporary, "packages"),
@@ -161,6 +165,82 @@ internal static class PackageChecks
             }
         }
         string toolPath = Path.Combine(temporary, "tools");
+        string secrets = CreateProject(
+            temporary,
+            "secrets",
+            ["Fabricators.Security.DataProtection"],
+            "Secrets.cs.txt",
+            executable: true
+        );
+        string hostingVersion = XDocument
+            .Load(Path.Combine(Program.Root, "Directory.Packages.props"))
+            .Descendants("PackageVersion")
+            .Single(element =>
+                (string?)element.Attribute("Include")
+                == "Microsoft.Extensions.Hosting"
+            )
+            .Attribute("Version")!
+            .Value;
+        string secretsProjectPath = Path.Combine(secrets, "Consumer.csproj");
+        var secretsProject = XDocument.Load(secretsProjectPath);
+        secretsProject
+            .Root!.Element("ItemGroup")!
+            .Add(
+                new XElement(
+                    "PackageReference",
+                    new XAttribute("Include", "Microsoft.Extensions.Hosting"),
+                    new XAttribute("Version", hostingVersion)
+                )
+            );
+        secretsProject.Save(secretsProjectPath);
+        foreach (string mode in new[] { "write", "read" })
+        {
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "run",
+                    "-c",
+                    "Release",
+                    "--",
+                    mode,
+                    Path.Combine(temporary, "secrets-state"),
+                ],
+                secrets,
+                environment
+            );
+        }
+        using (
+            var assets = JsonDocument.Parse(
+                await File.ReadAllTextAsync(
+                    Path.Combine(secrets, "obj", "project.assets.json")
+                )
+            )
+        )
+        {
+            if (
+                assets
+                    .RootElement.GetProperty("libraries")
+                    .EnumerateObject()
+                    .Any(item =>
+                        item.Name.StartsWith(
+                            "Microsoft.EntityFrameworkCore",
+                            StringComparison.Ordinal
+                        )
+                    )
+                || assets
+                    .RootElement.GetProperty("project")
+                    .GetProperty("frameworks")
+                    .GetProperty("net10.0")
+                    .GetProperty("frameworkReferences")
+                    .EnumerateObject()
+                    .Any(item => item.Name != "Microsoft.NETCore.App")
+            )
+            {
+                throw new InvalidOperationException(
+                    "Secret-protection worker acquired EF or an HTTP framework reference."
+                );
+            }
+        }
         foreach (
             string package in new[]
             {
@@ -206,12 +286,13 @@ internal static class PackageChecks
                 "Fabricators.Authentication.OpenIdConnect",
                 "Fabricators.Authentication.EntityFrameworkCore",
                 "Fabricators.Documentation",
+                "Fabricators.Security.DataProtection.EntityFrameworkCore",
             ],
             "Host.cs.txt",
             executable: true,
             web: true
         );
-        await Program.RunAsync(
+        string hostOutput = await Program.RunAsync(
             Program.Dotnet,
             [
                 "run",
@@ -223,6 +304,16 @@ internal static class PackageChecks
             host,
             environment
         );
+        if (
+            hostOutput
+                .Split("sole-console-marker", StringSplitOptions.None)
+                .Length != 2
+        )
+        {
+            throw new InvalidOperationException(
+                "The consumer console sink must emit exactly once."
+            );
+        }
         await DocumentationChecks.VerifyAsync(
             Tool(toolPath, "fabricators-docs"),
             temporary,

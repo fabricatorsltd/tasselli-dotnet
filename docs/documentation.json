@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -83,7 +83,13 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/mobile-authentication.md",
-      "keywords": ["sessions", "Capacitor", "CSRF", "refresh", "revocation"]
+      "keywords": [
+        "sessions",
+        "Capacitor",
+        "CSRF",
+        "refresh",
+        "revocation"
+      ]
     },
     {
       "id": "connected-mail",
@@ -93,16 +99,32 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/connected-mail.md",
-      "keywords": ["SMTP", "Graph", "OAuth", "mail", "mailboxes", "outbox"]
+      "keywords": [
+        "SMTP",
+        "Graph",
+        "OAuth",
+        "mail",
+        "mailboxes",
+        "outbox"
+      ]
     },
-{
-  "id": "api-credentials",
-  "title": "Authorize personal tokens and machine clients",
-  "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",
-  "group": "Security", "kind": "guide", "status": "released",
-  "source": "docs/api-credentials.md",
-  "keywords": ["PAT", "M2M", "OAuth", "CIDR", "IP", "credentials"]
-},
+    {
+      "id": "api-credentials",
+      "title": "Authorize personal tokens and machine clients",
+      "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/api-credentials.md",
+      "keywords": [
+        "PAT",
+        "M2M",
+        "OAuth",
+        "CIDR",
+        "IP",
+        "credentials"
+      ]
+    },
     {
       "id": "oidc-login",
       "title": "Validate external login before product admission",
@@ -111,7 +133,14 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/oidc-login.md",
-      "keywords": ["OIDC", "Google", "Apple", "Microsoft", "login", "PKCE"]
+      "keywords": [
+        "OIDC",
+        "Google",
+        "Apple",
+        "Microsoft",
+        "login",
+        "PKCE"
+      ]
     },
     {
       "id": "identity-mailing-roadmap",
@@ -121,7 +150,15 @@
       "kind": "concept",
       "status": "planned",
       "source": "docs/identity-mailing-roadmap.md",
-      "keywords": ["OIDC", "Google", "Apple", "Microsoft", "Graph", "SMTP", "mailboxes"]
+      "keywords": [
+        "OIDC",
+        "Google",
+        "Apple",
+        "Microsoft",
+        "Graph",
+        "SMTP",
+        "mailboxes"
+      ]
     },
     {
       "id": "caching",
@@ -220,6 +257,33 @@
         "troubleshooting",
         "upgrade",
         "migration"
+      ]
+    },
+    {
+      "id": "host-compatibility",
+      "title": "Adapt existing API and worker hosts",
+      "summary": "Make relay trust, template encoding, timing disclosure and product migration explicit.",
+      "group": "Guides",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/host-compatibility.md",
+      "keywords": ["SMTP", "templates", "timing", "OpenAPI", "logging", "migration"]
+    },
+    {
+      "id": "secret-protection",
+      "title": "Protect persisted secrets and verify SMTP connections",
+      "summary": "Share an encrypted key ring and resolve mailbox settings at runtime without restarting.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/secret-protection.md",
+      "keywords": [
+        "Data Protection",
+        "key ring",
+        "PostgreSQL",
+        "SMTP",
+        "secrets",
+        "rotation"
       ]
     }
   ],
@@ -335,6 +399,14 @@
     {
       "id": "Fabricators.Documentation.Tool",
       "project": "tools/Fabricators.Documentation.Tool/Fabricators.Documentation.Tool.csproj"
+    },
+    {
+      "id": "Fabricators.Security.DataProtection",
+      "project": "src/Fabricators.Security.DataProtection/Fabricators.Security.DataProtection.csproj"
+    },
+    {
+      "id": "Fabricators.Security.DataProtection.EntityFrameworkCore",
+      "project": "src/Fabricators.Security.DataProtection.EntityFrameworkCore/Fabricators.Security.DataProtection.EntityFrameworkCore.csproj"
     }
   ],
   "examples": [

@@ -9,6 +9,8 @@
     <ProjectReference Include="../../src/Fabricators.Mcp/Fabricators.Mcp.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <EmbeddedResource Include="../../README.md" LogicalName="foundation.overview" />
+    <EmbeddedResource Include="../../docs/secret-protection.md" LogicalName="foundation.secret-protection" />
+    <EmbeddedResource Include="../../docs/host-compatibility.md" LogicalName="foundation.host-compatibility" />
     <EmbeddedResource Include="../../docs/request-security.md" LogicalName="foundation.request-security" />
     <EmbeddedResource Include="../../docs/platform-integrations.md" LogicalName="foundation.integrations" />
   </ItemGroup>

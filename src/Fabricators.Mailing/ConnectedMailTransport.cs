@@ -62,6 +62,10 @@ public static class ConnectedMailRegistration
             ConnectedMailTransport
         >();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddTransient<
+            IConnectedMailConnectionVerifier,
+            ConnectedMailConnectionVerifier
+        >();
         return services;
     }
 }

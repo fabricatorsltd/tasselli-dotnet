@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/Fabricators.Security.DataProtection.EntityFrameworkCore/Fabricators.Security.DataProtection.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Fabricators.Documentation/Fabricators.Documentation.csproj" />
     <ProjectReference Include="../../src/Fabricators.Authentication/Fabricators.Authentication.csproj" />
     <ProjectReference Include="../../src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj" />
