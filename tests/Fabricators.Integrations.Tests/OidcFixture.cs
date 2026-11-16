@@ -46,6 +46,7 @@ internal sealed class OidcFixture : IAsyncDisposable
     public string? LastVerifier { get; private set; }
     public string? LastSecret { get; private set; }
     public string? Failure { get; private set; }
+    public string? StartFailure { get; private set; }
     public OidcLoginContext Context { get; set; } =
         new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
 
@@ -60,16 +61,7 @@ internal sealed class OidcFixture : IAsyncDisposable
                 ? OidcProvider.MicrosoftConsumerTenant
                 : null
         );
-        var certificateRequest = new CertificateRequest(
-            "CN=localhost",
-            _signing,
-            HashAlgorithmName.SHA256,
-            RSASignaturePadding.Pkcs1
-        );
-        _certificate = certificateRequest.CreateSelfSigned(
-            DateTimeOffset.UtcNow.AddMinutes(-1),
-            DateTimeOffset.UtcNow.AddHours(1)
-        );
+        _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
         {
             AllowAutoRedirect = false,
@@ -183,8 +175,9 @@ internal sealed class OidcFixture : IAsyncDisposable
                 {
                     await bridge.BeginAsync(http, Provider, Context);
                 }
-                catch (InvalidOperationException)
+                catch (InvalidOperationException error)
                 {
+                    StartFailure = error.ToString();
                     http.Response.StatusCode = StatusCodes.Status403Forbidden;
                 }
             }
@@ -215,7 +208,10 @@ internal sealed class OidcFixture : IAsyncDisposable
     public async Task<OidcBrowserStart> BeginAsync()
     {
         using HttpResponseMessage response = await RequestStartAsync();
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.True(
+            response.StatusCode == HttpStatusCode.Redirect,
+            StartFailure
+        );
         foreach (string cookie in response.Headers.GetValues("Set-Cookie"))
         {
             _cookies.SetCookies(Provider.PublicOrigin, cookie);
@@ -314,6 +310,37 @@ internal sealed class OidcFixture : IAsyncDisposable
         using (request)
         {
             return await Browser.SendAsync(request);
+        }
+    }
+
+    private static X509Certificate2 CreateTlsCertificate(RSA signingKey)
+    {
+        var request = new CertificateRequest(
+            "CN=localhost",
+            signingKey,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1
+        );
+        X509Certificate2 certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-1),
+            DateTimeOffset.UtcNow.AddHours(1)
+        );
+        if (!OperatingSystem.IsWindows())
+        {
+            return certificate;
+        }
+        // Schannel requires a persisted key handle, as in Kestrel's PEM loader.
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12(
+                certificate.Export(X509ContentType.Pkcs12),
+                null,
+                X509KeyStorageFlags.DefaultKeySet
+            );
+        }
+        finally
+        {
+            certificate.Dispose();
         }
     }
 

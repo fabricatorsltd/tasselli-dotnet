@@ -240,6 +240,7 @@ public sealed class ApiKeyInfrastructureTests
     public async Task Hosted_lifecycle_keeps_running_after_a_refresh_failure()
     {
         MaintenanceStore store = new();
+        LifecycleTimeProvider cacheTime = new(DateTimeOffset.UtcNow);
         ApiKeyProviderOptions options = new()
         {
             RefreshInterval = TimeSpan.FromMilliseconds(20),
@@ -253,23 +254,26 @@ public sealed class ApiKeyInfrastructureTests
             new Sha256ApiKeyHasher(),
             sink,
             options,
-            TimeProvider.System);
+            cacheTime);
         using ApiKeyHostedService service = new(
             new ApiKeyMaintenance(cache, sink, store, options),
             options,
             TimeProvider.System,
             NullLogger<ApiKeyHostedService>.Instance);
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(2));
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
         await service.StartAsync(timeout.Token);
         store.LoadException = new InvalidOperationException("refresh unavailable");
 
-        while (store.LoadCount < 2)
+        while (cache.LastRefreshError is null)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
         }
 
         Assert.False(service.ExecuteTask?.IsCompleted ?? true);
+        Assert.True(store.LoadCount >= 2);
         Assert.True(cache.IsUsable);
+        cacheTime.Advance(options.MaximumStaleAge + TimeSpan.FromTicks(1));
+        Assert.False(cache.IsUsable);
         await service.StopAsync(CancellationToken.None);
     }
 
@@ -305,6 +309,13 @@ public sealed class ApiKeyInfrastructureTests
         DateTimeOffset now,
         Sha256ApiKeyHasher hasher) =>
         new(id, "mirror", hasher.Hash(plaintext), $"fab_mirror_{id}", now, now.AddDays(30));
+
+    private sealed class LifecycleTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public void Advance(TimeSpan duration) => now += duration;
+    }
 
     private sealed class RegistrationContext : DbContext
     {
