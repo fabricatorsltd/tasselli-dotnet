@@ -1,10 +1,12 @@
 # Foundation capability status
 
-Updated 2026-11-16. Release version: **0.9.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-16. Release version: **0.14.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 | Capability | State | Evidence / remaining boundary |
 | --- | --- | --- |
+| Public permission catalog, trusted binding and live authorization port | Supplied in 0.14.0 | [Public authorization](content/authorization.md); no product role/store or implicit claim grants |
+| Permission/environment-gated diagnostic timing | Supplied in 0.14.0 | Disabled defaults, exact environment, missing-adapter/anonymous/revocation and independent-assurance HTTP tests; consumer adoption pending |
 | Kernel/Application, HTTP security, machine keys and refresh-session storage | Released | Existing suite retained |
 | Cache, observability, timing, OpenAPI, SignalR, cron calculation, SMTP/templates, validation | Released in 0.6.0 | [Release register](platform-integrations.md); product composition remains explicit |
 | Progressive MCP and separate readonly developer server | Released in 0.6.0 | Installed-tool protocol tests; embedded reviewed catalog |

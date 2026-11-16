@@ -25,6 +25,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using ModelContextProtocol.Client;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Security.Authorization;
 
 var builder = WebApplication.CreateBuilder();
 builder.Services.AddProtectedAuthenticationState();
@@ -78,10 +80,19 @@ builder.Services.AddFabricatorsHttpDiagnostics();
 builder.Services.AddFabricatorsOpenApi("consumer");
 builder.Services.AddFabricatorsRealtime<ConsumerHub>();
 builder.Services.AddAuthorization();
+builder.Services.AddFoundationAuthorization();
+builder.Services.AddFoundationDiagnosticDisclosure();
 await using var app = builder.Build();
+using (var permissionScope = app.Services.CreateScope())
+{
+    var checker = permissionScope.ServiceProvider.GetRequiredService<PermissionChecker>();
+    if (await checker.IsGrantedAsync(new PermissionActor("cloud", "subject", PermissionActorKind.Human), FoundationPermissions.DiagnosticsRead))
+        throw new Exception("Missing permission adapters must deny.");
+}
+app.MapGet("/capability", () => "protected").RequireFoundationPermission(FoundationPermissions.DiagnosticsRead);
 app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
     .LogInformation("sole-console-marker");
-app.UseFabricatorsRequestDiagnostics();
+app.UseFoundationRequestDiagnostics();
 app.MapFabricatorsOpenApi();
 _ = new RequestTimingDbInterceptor();
 _ = app.Services.GetRequiredService<IMailTransport>();

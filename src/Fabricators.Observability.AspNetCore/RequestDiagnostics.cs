@@ -17,7 +17,11 @@ namespace Fabricators.Observability.AspNetCore;
 
 public sealed class RequestDiagnosticsOptions
 {
-    public bool ExposeInDevelopment { get; set; } = true;
+    /// <summary>
+    /// Low-level compatibility opt-in; prefer the permission-gated Foundation
+    /// middleware.
+    /// </summary>
+    public bool ExposeInDevelopment { get; set; }
     public string? DisclosurePolicy { get; set; }
     public string? JsonHeaderName { get; set; }
     public Func<RequestTimingReport, object>? JsonPayloadFactory { get; set; }
@@ -128,6 +132,7 @@ public static class RequestDiagnostics
                             $", cache;dur={snapshot.CacheMilliseconds:F3};desc=\"count={snapshot.CacheCount}\""
                         );
                     }
+                    context.Response.Headers.CacheControl = "no-store";
                     context.Response.Headers["Server-Timing"] = header;
                     if (Activity.Current is { } activity)
                     {
@@ -208,7 +213,9 @@ public static class RequestDiagnostics
         return services;
     }
 
-    /// <summary>Place after the middleware whose forward phase has completed.</summary>
+    /// <summary>
+    /// Place after the middleware whose forward phase has completed.
+    /// </summary>
     public static IApplicationBuilder StampFoundationTimingPhase(
         this IApplicationBuilder app,
         string name

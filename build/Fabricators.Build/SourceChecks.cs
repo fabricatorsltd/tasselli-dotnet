@@ -40,6 +40,7 @@ internal static class SourceChecks
         "src/Fabricators.Kernel.AspNetCore/EndpointCatalog.cs",
         "src/Fabricators.Kernel.AspNetCore/ModuleExtensions.cs",
         "src/Fabricators.Kernel.AspNetCore/ModuleOrder.cs",
+        "src/Fabricators.Kernel.AspNetCore/FoundationPermissionAuthorization.cs",
         "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",
         "tests/Fabricators.Foundation.Tests/ModuleCompositionTests.cs",
         "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",
@@ -204,6 +205,15 @@ internal static class SourceChecks
             .ToList();
         folders.AddRange(
             ExtraFolders.Select(path => Path.Combine(Program.Root, path))
+        );
+        folders.Add(
+            Path.Combine(
+                Program.Root,
+                "src",
+                "Fabricators.Kernel",
+                "Security",
+                "Authorization"
+            )
         );
         folders.AddRange(
             PortFolders.Select(path =>

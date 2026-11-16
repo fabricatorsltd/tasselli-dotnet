@@ -59,6 +59,15 @@
         "resolved": "11.0.0",
         "contentHash": "+boRR9uSKiIPtFeRLGwO5xylhDF80xpwM+dmk5jgIqqeUKLbujGkGICMTKqQrBzKO6fIp8BU8DV6YZkQukqo3A=="
       },
+      "fabricators.kernel": {
+        "type": "Project"
+      },
+      "fabricators.kernel.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Kernel": "[0.14.0, )"
+        }
+      },
       "fabricators.observability": {
         "type": "Project",
         "dependencies": {

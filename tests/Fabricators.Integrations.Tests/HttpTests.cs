@@ -132,7 +132,9 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics();
+        app.UseFabricatorsRequestDiagnostics(options =>
+            options.ExposeInDevelopment = true
+        );
         app.MapGet("/probe/{id}", async (string id) =>
         {
             await using var connection = new SqliteConnection(
@@ -532,6 +534,7 @@ public sealed class HttpTests
         );
         app.UseFabricatorsRequestDiagnostics(options =>
         {
+            options.ExposeInDevelopment = true;
             options.JsonHeaderName = "X-Timing";
             options.JsonPayloadFactory = _ => new
             {

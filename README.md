@@ -15,6 +15,12 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.14.0** adds [public capability authorization](docs/content/authorization.md)
+and permission/environment-gated diagnostic disclosure. Roles and assignments
+remain product-owned. Version **0.13.0** does not include these APIs; consumer
+upgrades remain explicit. Implicit Development timing is disabled starting in
+0.14.0; use the public gate or an explicit existing product policy.
+
 Version **0.13.0** adds shared secret protection, an EF-backed Data Protection key ring,
 SMTP verification/runtime credential updates, and host compatibility controls for
 templates, timing, OpenAPI and worker logging. See [secret protection](docs/secret-protection.md)

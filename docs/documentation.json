@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -58,6 +58,21 @@
         "API keys",
         "sessions",
         "antiforgery"
+      ]
+    },
+    {
+      "id": "authorization",
+      "title": "Authorize product capabilities",
+      "summary": "Compose current actor/resource authorization and explicitly gated diagnostic timing.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/authorization.md",
+      "keywords": [
+        "permissions",
+        "authorization",
+        "diagnostics",
+        "roles"
       ]
     },
     {

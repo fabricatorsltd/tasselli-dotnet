@@ -131,7 +131,9 @@ The callback runs only after disclosure is authorized. Do not include secrets,
 identifiers or raw request paths in that callback.
 
 Production disclosure still requires an authorization policy. It was already
-supported in 0.12.0; Development is the default convenience, not the only mode.
+supported in 0.12.0. Development was the default convenience in 0.13.0; the
+0.14.0 release disables it by default. Prefer the
+[public permission/environment gate](doc:authorization) for new hosts.
 BFF forwarding and any cross-origin header exposure remain consumer decisions.
 
 ## OpenAPI paths and consumer filters

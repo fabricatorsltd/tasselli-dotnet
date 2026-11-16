@@ -13,6 +13,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 
 | Capability | Source state | Evidence / remaining boundary |
 | --- | --- | --- |
+| Public authorization and diagnostic capability gate | Supplied in 0.14.0 | [Authorization](content/authorization.md); products supply current identity/resource/grant adapters; 0.13.0 does not contain this increment |
 | Runtime secret protection and EF key-ring registration | Implemented in 0.13.0 | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
 | Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no the consumer migration or rollout is implied |
 | `AddFoundationHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
@@ -151,8 +152,13 @@ assembly-keyed immutable metadata; see [default caches](content/caching.md).
 ## Observability and the future load-time widget
 
 `UseFabricatorsRequestDiagnostics` records backend time up to response start.
-It emits `Server-Timing` only in Development or after an explicitly configured
-`DisclosurePolicy` succeeds; trace correlation follows the same disclosure rule.
+Starting in 0.14.0, default response disclosure is off, including in
+Development. Prefer the [public authorization gate](content/authorization.md):
+`UseFoundationRequestDiagnostics` requires both explicit environment enablement
+and current permission. The low-level API retains explicit
+`ExposeInDevelopment = true` or a product-owned `DisclosurePolicy` for
+compatibility; 0.13.0 originally enabled Development exposure by default.
+Trace correlation follows the same disclosure rule.
 There is no blanket `Timing-Allow-Origin` header. Cross-origin/BFF exposure is a
 product decision, including authorized propagation of the original trace.
 

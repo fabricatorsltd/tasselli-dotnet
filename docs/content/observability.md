@@ -27,9 +27,14 @@ Timing-Allow-Origin and propagation through a BFF require explicit product polic
 
 ## Disclosure is intentional
 
-Timing and trace identifiers are emitted in Development or after DisclosurePolicy
-approves the request. Production endpoints must not expose internal diagnostics
-just because the caller sets a header. Keep policy checks on the server.
+Starting in 0.14.0, timing and trace disclosure defaults to disabled,
+including in Development. Use the [public authorization gate](doc:authorization)
+to require both explicit environment enablement and current diagnostic permission.
+The low-level API retains an explicit Development bypass or a product-owned
+`DisclosurePolicy` for compatibility. Published 0.13.0 enabled Development by
+default; that default is changed by this source increment. A caller header or
+role alone must never grant diagnostics. Preserve `Cache-Control: no-store` at
+the BFF/proxy and keep internal telemetry independent of response disclosure.
 
 ## Verify your deployment
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.14.0 (2026-11-16)
+
+- Add provider-neutral permission definitions/catalog, trusted actor/resource
+  binding and current authorization ports, with optional ASP.NET requirements.
+  Missing adapters and unknown capabilities deny; roles and assignments remain
+  product-owned. Start with the Foundation diagnostic disclosure capability.
+- Require explicit environment enablement and current permission through
+  `UseFoundationRequestDiagnostics`. Disable implicit Development timing in the
+  low-level middleware and mark disclosed timing responses as non-cacheable.
 - Require successful main CI for the exact tagged commit before publication.
   Publish now restores/builds/packs without repeating formatting, tests or
   independent consumer checks; manual runs also require a matching release tag.
