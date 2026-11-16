@@ -47,7 +47,7 @@ internal static class SourceChecks
         "tests/Fabricators.Foundation.Tests/ModuleCompositionTests.cs",
     ];
 
-    public static async Task VerifyAsync()
+    public static async Task VerifyAsync(bool includeDocumentation = true)
     {
         VerifyChangelog();
         string[] files = OwnedFiles();
@@ -115,7 +115,7 @@ internal static class SourceChecks
             "-o",
             feed
         );
-        await PackageChecks.VerifyAsync(feed);
+        await PackageChecks.VerifyAsync(feed, includeDocumentation);
         await Console.Out.WriteLineAsync(
             "Source, tests and independent package checks passed."
         );

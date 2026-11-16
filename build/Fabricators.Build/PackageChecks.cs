@@ -6,7 +6,10 @@ namespace Fabricators.Build;
 
 internal static class PackageChecks
 {
-    public static async Task VerifyAsync(string feedPath)
+    public static async Task VerifyAsync(
+        string feedPath,
+        bool includeDocumentation = true
+    )
     {
         string feed = Path.GetFullPath(feedPath);
         string version = SourceChecks.Version();
@@ -76,7 +79,7 @@ internal static class PackageChecks
         Directory.CreateDirectory(temporary);
         try
         {
-            await VerifyConsumersAsync(temporary, feed);
+            await VerifyConsumersAsync(temporary, feed, includeDocumentation);
         }
         finally
         {
@@ -90,7 +93,8 @@ internal static class PackageChecks
 
     private static async Task VerifyConsumersAsync(
         string temporary,
-        string feed
+        string feed,
+        bool includeDocumentation
     )
     {
         File.Copy(
@@ -314,11 +318,29 @@ internal static class PackageChecks
                 "The consumer console sink must emit exactly once."
             );
         }
-        await DocumentationChecks.VerifyAsync(
-            Tool(toolPath, "fabricators-docs"),
-            temporary,
-            environment
-        );
+        string documentationTool = Tool(toolPath, "fabricators-docs");
+        if (includeDocumentation)
+        {
+            await DocumentationChecks.VerifyAsync(
+                documentationTool,
+                temporary,
+                environment
+            );
+        }
+        else
+        {
+            await Program.RunAsync(
+                documentationTool,
+                [],
+                temporary,
+                environment,
+                expectedCode: 2,
+                requiredText: "Usage: fabricators-docs"
+            );
+            await Console.Out.WriteLineAsync(
+                "Full documentation export skipped; installed tool verified."
+            );
+        }
         string quality = CreateProject(
             temporary,
             "quality",

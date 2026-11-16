@@ -15,7 +15,18 @@ internal static class Program
             switch (args.FirstOrDefault() ?? "verify")
             {
                 case "verify":
-                    await SourceChecks.VerifyAsync();
+                    if (
+                        args.Length > 2
+                        || args.Length == 2 && args[1] != "--skip-documentation"
+                    )
+                    {
+                        throw new ArgumentException(
+                            "Usage: verify [--skip-documentation]"
+                        );
+                    }
+                    await SourceChecks.VerifyAsync(
+                        includeDocumentation: args.Length < 2
+                    );
                     break;
                 case "format":
                     await SourceChecks.FormatAsync();
@@ -32,7 +43,7 @@ internal static class Program
                     break;
                 default:
                     await Console.Error.WriteLineAsync(
-                        "Usage: verify|format|postgres|packages [feed]"
+                        "Usage: verify [--skip-documentation]|format|postgres|packages [feed]"
                     );
                     return 2;
             }

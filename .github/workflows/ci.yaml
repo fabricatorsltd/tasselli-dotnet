@@ -26,7 +26,16 @@ jobs:
           global-json-file: global.json
           cache: true
           cache-dependency-path: '**/packages.lock.json'
-      - run: dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
+      - name: Verify source, tests and independent packages
+        run: dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify ${{ runner.os != 'macOS' && '--skip-documentation' || '' }}
+      - name: Upload verified documentation
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: foundation-documentation-${{ github.sha }}
+          path: artifacts/documentation/
+          if-no-files-found: error
+          retention-days: 14
   postgres:
     runs-on: ubuntu-latest
     services:

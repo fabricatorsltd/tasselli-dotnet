@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Generate and verify the full documentation bundle only in the macOS CI job,
+  retaining it as a commit-bound workflow artifact. Keep documentation unit tests
+  and installed-tool startup checks on Windows/Linux without repeated full exports.
+
 ## 0.14.0 (2026-11-16)
 
 - Add provider-neutral permission definitions/catalog, trusted actor/resource

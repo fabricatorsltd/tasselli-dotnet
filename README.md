@@ -271,6 +271,12 @@ Verification includes locked restore, source formatting/analyzers, member layout
 Release build/tests, packaging and consumers created outside the checkout. It also
 installs the packed tools and checks positive/negative authoring examples and
 documentation exports.
+CI runs the complete documentation export and determinism checks only on macOS
+and retains the versioned Markdown/JSON bundle as
+`foundation-documentation-<commit SHA>` for 14 days. Download it from that CI
+run's artifacts. Windows/Linux use `verify --skip-documentation`: documentation
+unit tests and installed-tool startup checks remain enabled on every platform.
+Local `verify` still includes the complete export by default.
 Set `DOTNET_HOST_PATH` when selecting a specific SDK executable.
 
 Publishing is automated: push a `v*` tag matching the `Directory.Build.props` version.
