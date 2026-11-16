@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -94,6 +94,16 @@
       "status": "released",
       "source": "docs/connected-mail.md",
       "keywords": ["SMTP", "Graph", "OAuth", "mail", "mailboxes", "outbox"]
+    },
+    {
+      "id": "oidc-login",
+      "title": "Validate external login before product admission",
+      "summary": "Configure Google, Apple and explicit Microsoft directory profiles with durable intent and product completion ports.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/oidc-login.md",
+      "keywords": ["OIDC", "Google", "Apple", "Microsoft", "login", "PKCE"]
     },
     {
       "id": "identity-mailing-roadmap",
@@ -293,6 +303,10 @@
     {
       "id": "Fabricators.Authentication.AspNetCore",
       "project": "src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Authentication.OpenIdConnect",
+      "project": "src/Fabricators.Authentication.OpenIdConnect/Fabricators.Authentication.OpenIdConnect.csproj"
     },
     {
       "id": "Fabricators.Authentication.EntityFrameworkCore",

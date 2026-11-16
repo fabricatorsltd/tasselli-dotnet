@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0 (2026-11-16)
+
+- Add an optional maintained OIDC code-flow bridge and Google, Apple and explicit
+  Microsoft directory profiles, without product users, linking or automatic sessions.
+- Require durable, browser-bound one-use intents and product-owned completion;
+  discard provider tokens and keep OIDC identity separate from local MFA assurance.
+- Add short-lived Apple ES256 client-secret signing from runtime-owned keys.
+- Add controlled HTTPS discovery/token/signature and adversarial callback fixtures.
+
 ## 0.8.0 (2026-11-15)
 
 - Add provider-neutral mail connections, runtime token leases and future mailbox

@@ -1,0 +1,290 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Fabricators.Application.Security.OpenIdConnect;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Http;
+
+namespace Fabricators.Authentication.OpenIdConnect;
+
+public sealed class OidcLoginBridge(
+    IOidcLoginIntentStore intents,
+    IOidcLoginCompletion completion,
+    TimeProvider clock
+)
+{
+    private const string IntentProperty = "foundation.oidc.intent";
+    private const string CookiePrefix = "__Host-foundation.oidc.";
+    private static readonly object IdentityKey = new();
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Call from a CSRF-protected product POST with a trusted, currently authorized
+    /// context. Linking must already require fresh authentication. No endpoint or
+    /// anonymous user/context binding is registered by this package.
+    /// </summary>
+    public async Task BeginAsync(
+        HttpContext http,
+        OidcProvider provider,
+        OidcLoginContext context
+    )
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(context);
+        provider.Validate();
+        RequireOrigin(http, provider);
+        if (
+            !HttpMethods.IsPost(http.Request.Method)
+            || http.Request.Headers.Origin.Count != 1
+            || http.Request.Headers.Origin.ToString()
+                != provider.PublicOrigin.GetLeftPart(UriPartial.Authority)
+            || !http.Request.HasJsonContentType()
+            || !Enum.IsDefined(context.Purpose)
+            || !Text(context.ContextId, 256)
+            || !LocalPath(context.ReturnPath)
+        )
+        {
+            throw Rejected();
+        }
+
+        DateTimeOffset now = clock.GetUtcNow();
+        string id = RandomSecret();
+        string binding = RandomSecret();
+        await intents.CreateAsync(
+            new(id, provider.Id, Hash(binding), context, now, now + Lifetime),
+            http.RequestAborted
+        );
+        SecureResponse(http);
+        http.Response.Cookies.Append(
+            CookiePrefix + id,
+            binding,
+            Cookie(now + Lifetime)
+        );
+        var properties = new AuthenticationProperties();
+        properties.Items[IntentProperty] = id;
+        await http.ChallengeAsync(provider.Scheme, properties);
+    }
+
+    internal static void ValidateCallback(
+        HttpContext http,
+        OidcProvider provider
+    )
+    {
+        SecureResponse(http);
+        RequireOrigin(http, provider);
+        if (http.Request.ContentLength > 32_768)
+        {
+            throw Rejected();
+        }
+        if (
+            provider.Profile == OidcProviderProfile.Apple
+                ? !HttpMethods.IsPost(http.Request.Method)
+                    || !http.Request.HasFormContentType
+                : !HttpMethods.IsGet(http.Request.Method)
+        )
+        {
+            throw Rejected();
+        }
+    }
+
+    internal void ReadIdentity(
+        TokenValidatedContext context,
+        OidcProvider provider
+    )
+    {
+        ClaimsPrincipal principal = context.Principal ?? throw Rejected();
+        string subject = Claim(principal, "sub") ?? throw Rejected();
+        string issuer = context.SecurityToken.Issuer;
+        string? email = Claim(principal, "email");
+        if (
+            !Text(subject, 256)
+            || !Text(issuer, 512)
+            || email is not null && !Text(email, 320)
+        )
+        {
+            throw Rejected();
+        }
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset? authenticatedAt = null;
+        if (Claim(principal, "auth_time") is { } time)
+        {
+            if (
+                !long.TryParse(
+                    time,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out long seconds
+                )
+                || seconds < 0
+                || seconds > now.AddMinutes(1).ToUnixTimeSeconds()
+            )
+            {
+                throw Rejected();
+            }
+            authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        context.HttpContext.Items[IdentityKey] = new OidcExternalIdentity(
+            provider.Id,
+            issuer,
+            subject,
+            email,
+            bool.TryParse(Claim(principal, "email_verified"), out bool verified)
+                && verified,
+            now,
+            authenticatedAt
+        );
+    }
+
+    internal async Task CompleteAsync(
+        TicketReceivedContext context,
+        OidcProvider provider
+    )
+    {
+        HttpContext http = context.HttpContext;
+        ValidateCallback(http, provider);
+        if (
+            context.Properties is null
+            || !context.Properties.Items.TryGetValue(
+                IntentProperty,
+                out string? id
+            )
+            || id is null
+            || !Secret(id)
+            || !http.Request.Cookies.TryGetValue(
+                CookiePrefix + id,
+                out string? binding
+            )
+            || binding is null
+            || !Secret(binding)
+            || http.Items[IdentityKey] is not OidcExternalIdentity identity
+            || identity.ProviderId != provider.Id
+        )
+        {
+            throw Rejected();
+        }
+        DateTimeOffset now = clock.GetUtcNow();
+        OidcLoginIntent intent =
+            await intents.TryConsumeAsync(
+                id,
+                provider.Id,
+                Hash(binding),
+                now,
+                http.RequestAborted
+            ) ?? throw Rejected();
+        http.Response.Cookies.Delete(CookiePrefix + id, Cookie(now));
+        if (
+            intent.Id != id
+            || intent.ProviderId != provider.Id
+            || intent.BrowserBindingHash != Hash(binding)
+            || intent.CreatedAt > now
+            || intent.ExpiresAt <= now
+            || intent.ExpiresAt - intent.CreatedAt > Lifetime
+            || !Enum.IsDefined(intent.Context.Purpose)
+            || !Text(intent.Context.ContextId, 256)
+            || !LocalPath(intent.Context.ReturnPath)
+        )
+        {
+            throw Rejected();
+        }
+
+        // TicketReceived runs after the handler's complete protocol validation.
+        // Never sign a provider principal into the product's application session.
+        await completion.CompleteAsync(
+            new(intent, identity),
+            http.RequestAborted
+        );
+        context.HandleResponse();
+        http.Response.Redirect(intent.Context.ReturnPath);
+    }
+
+    internal static Task FailAsync(HttpContext http)
+    {
+        SecureResponse(http);
+        http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return http.Response.WriteAsJsonAsync(
+            new { code = "Authentication.ExternalRejected" },
+            http.RequestAborted
+        );
+    }
+
+    private static void RequireOrigin(HttpContext http, OidcProvider provider)
+    {
+        if (
+            !http.Request.IsHttps
+            || http.Request.PathBase.HasValue
+            || !string.Equals(
+                http.Request.Host.Value,
+                provider.PublicOrigin.Authority,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            throw Rejected();
+        }
+    }
+
+    private static string? Claim(ClaimsPrincipal principal, string name)
+    {
+        Claim[] claims = [.. principal.FindAll(name)];
+        return claims.Length switch
+        {
+            0 => null,
+            1 => claims[0].Value,
+            _ => throw Rejected(),
+        };
+    }
+
+    private static CookieOptions Cookie(DateTimeOffset expires) =>
+        new()
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.None,
+            Path = "/",
+            Expires = expires,
+            IsEssential = true,
+        };
+
+    private static void SecureResponse(HttpContext http)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.Headers.Pragma = "no-cache";
+        http.Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+
+    private static bool Text(string? value, int maximum) =>
+        !string.IsNullOrWhiteSpace(value)
+        && value.Length <= maximum
+        && !value.Any(char.IsControl);
+
+    private static bool LocalPath(string? path) =>
+        Text(path, 512)
+        && path![0] == '/'
+        && !path.StartsWith("//", StringComparison.Ordinal)
+        && !path.Contains('\\')
+        && !path.Contains('%')
+        && !path.Contains('?')
+        && !path.Contains('#');
+
+    private static string RandomSecret() =>
+        Convert
+            .ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+
+    private static bool Secret(string value) =>
+        value.Length == 43
+        && value.All(character =>
+            char.IsAsciiLetterOrDigit(character) || character is '-' or '_'
+        );
+
+    private static string Hash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    private static InvalidOperationException Rejected() =>
+        new("Authentication.ExternalRejected");
+}

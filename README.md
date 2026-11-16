@@ -15,6 +15,13 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.9.0** adds
+`Fabricators.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
+handler, mandatory durable intent/product-completion ports and Google, Apple and
+explicit Microsoft directory profiles. See [external login](docs/oidc-login.md).
+Microsoft common/organizations aliases remain outside this release. Consumers
+upgrade through explicit package versions and product-owned admission adapters.
+
 Version **0.8.0** adds `Fabricators.Mailing` and
 `Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
 reader contracts. See [connected mail](docs/connected-mail.md) for required authority/

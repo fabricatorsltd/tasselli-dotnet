@@ -11,7 +11,7 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.8.0, )"
+          "Fabricators.Kernel": "[0.9.0, )"
         }
       },
       "fabricators.kernel": {

@@ -1,6 +1,6 @@
 # Foundation capability status
 
-Updated 2026-11-15. Release version: **0.8.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-16. Release version: **0.9.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 | Capability | State | Evidence / remaining boundary |
@@ -20,7 +20,7 @@ explicit operations; a package version alone does not establish either.
 | Revoke every other session and enforce management policy | Supplied in 0.7.1 | Authenticated family is preserved, other users isolated, pending proofs fenced; assurance/freshness/permission and PostgreSQL race/rollback tests |
 | Optional encrypted login information | Supplied in 0.7.1 | Server-observed user agent/IP, client labels and consent-declared unverified GPS; off by default, ownership/validation/rollback and additive 0.7.0 upgrade tests |
 | Product identity endpoints, risk admission, protected key ring and OIDC assurance mapping | Product integration required | Mandatory authority/directory contracts; no permissive fallback; shared session endpoints supplied |
-| Google, Apple and Microsoft OIDC bridge/profiles | Planned | [Identity/mail impact assessment](identity-mailing-roadmap.md); provider fixtures before live configuration, no new implemented login-provider claim |
+| Google, Apple and explicit Microsoft directory OIDC bridge/profiles | Supplied in 0.9.0 | [OIDC guide](oidc-login.md); 22 OIDC/Apple signing tests, official handler, durable-intent/product-completion ports, PKCE/form POST and controlled HTTPS issuer fixtures; no product sessions, generic Microsoft multitenant aliases or live-provider claim |
 | Provider-neutral mail connections and token-source ports | Supplied in 0.8.0 | Current authority, scoped DI, sender/capability/revision/audience checks; product owns OAuth consent, acquisition/cache/protected storage and refresh fencing |
 | Microsoft Graph sending alongside connected SMTP | Supplied in 0.8.0 | [Connected mail](connected-mail.md); MIME, delegated/application modes, SMTP password/XOAUTH2 and explicit acceptance/failure/unknown outcomes; compatibility retained |
 | Incoming Graph/IMAP mailbox reading | Contracts supplied in 0.8.0; adapters planned | Confirmed first increment includes contracts only; no reader, synchronization, attachment fetch or webhook worker is implemented |
@@ -54,3 +54,10 @@ PostgreSQL tests (388 distinct tests)**. The complete gate passes locked restore
 formatting, info-level analyzers/unused imports/layout, a zero-warning Release build,
 all **27 package archives**, independent consumers/installed tools and deterministic
 documentation exports. CI validates the pushed source and tag separately.
+
+Version **0.9.0** local acceptance passes **399 SDK-only tests plus all 11 real
+PostgreSQL tests (410 distinct tests)**, including 22 new OIDC/Apple signing tests.
+Locked restore, info-level style/analyzers/unused imports, formatting/layout,
+zero-warning Release build, all **28 package archives**, independent consumers,
+three installed tools and deterministic documentation export pass. CI verifies each
+pushed source/tag separately; consumer adoption and product integration remain explicit.

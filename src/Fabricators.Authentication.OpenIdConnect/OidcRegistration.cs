@@ -1,0 +1,231 @@
+using System.Text.Encodings.Web;
+using Fabricators.Application.Security.OpenIdConnect;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Fabricators.Authentication.OpenIdConnect;
+
+public static class OidcRegistration
+{
+    private const string BlockedScheme = "foundation.oidc.no-session";
+
+    public static AuthenticationBuilder AddFoundationOidc(
+        this IServiceCollection services,
+        params OidcProvider[] providers
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(providers);
+        if (
+            providers.Length is < 1 or > 32
+            || providers.Any(provider => provider is null)
+            || providers.Select(provider => provider.Id).Distinct().Count()
+                != providers.Length
+        )
+        {
+            throw new ArgumentException("Configure distinct OIDC providers.");
+        }
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<OidcBackchannel>();
+        services.TryAddScoped<OidcLoginBridge>();
+        AuthenticationBuilder authentication = services
+            .AddAuthentication()
+            .AddScheme<AuthenticationSchemeOptions, NoSessionHandler>(
+                BlockedScheme,
+                _ => { }
+            );
+        foreach (OidcProvider provider in providers)
+        {
+            provider.Validate();
+            authentication.AddOpenIdConnect(
+                provider.Scheme,
+                options => Configure(options, provider)
+            );
+            services
+                .AddOptions<OpenIdConnectOptions>(provider.Scheme)
+                .Configure<OidcBackchannel>(
+                    (options, channel) => options.Backchannel = channel.Client
+                );
+        }
+        return authentication;
+    }
+
+    private static void Configure(
+        OpenIdConnectOptions options,
+        OidcProvider provider
+    )
+    {
+        options.Authority = provider.Authority;
+        options.ClientId = provider.ClientId;
+        options.CallbackPath = provider.CallbackPath;
+        options.SignInScheme = BlockedScheme;
+        options.SignOutScheme = BlockedScheme;
+        options.RemoteSignOutPath = "";
+        options.SignedOutCallbackPath = "";
+        options.RequireHttpsMetadata = true;
+        options.ResponseType = OpenIdConnectResponseType.Code;
+        options.ResponseMode =
+            provider.Profile == OidcProviderProfile.Apple
+                ? OpenIdConnectResponseMode.FormPost
+                : OpenIdConnectResponseMode.Query;
+        options.UsePkce = provider.Profile != OidcProviderProfile.Apple;
+        options.PushedAuthorizationBehavior =
+            PushedAuthorizationBehavior.Disable;
+        options.SaveTokens = false;
+        options.GetClaimsFromUserInfoEndpoint = false;
+        options.MapInboundClaims = false;
+        options.UseTokenLifetime = false;
+        options.DisableTelemetry = true;
+        options.RemoteAuthenticationTimeout = TimeSpan.FromMinutes(5);
+        options.ProtocolValidator.NonceLifetime = TimeSpan.FromMinutes(5);
+        options.Scope.Clear();
+        options.Scope.Add("openid");
+        options.Scope.Add("email");
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            ValidateIssuer = true,
+            ValidIssuer = provider.Authority,
+            ValidateAudience = true,
+            ValidAudience = provider.ClientId,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+            NameClaimType = "sub",
+        };
+        options.Events = new OpenIdConnectEvents
+        {
+            OnMessageReceived = context =>
+            {
+                OidcLoginBridge.ValidateCallback(context.HttpContext, provider);
+                if (
+                    context.ProtocolMessage.Code?.Length > 4096
+                    || context.ProtocolMessage.State?.Length > 16_384
+                    || context.ProtocolMessage.IdToken is not null
+                    || context.ProtocolMessage.AccessToken is not null
+                )
+                {
+                    throw new InvalidOperationException(
+                        "Authentication.ExternalRejected"
+                    );
+                }
+                return Task.CompletedTask;
+            },
+            OnRedirectToIdentityProvider = context =>
+            {
+                context.ProtocolMessage.RedirectUri = new Uri(
+                    provider.PublicOrigin,
+                    provider.CallbackPath
+                ).AbsoluteUri;
+                return Task.CompletedTask;
+            },
+            OnAuthorizationCodeReceived = async context =>
+            {
+                string secret = await context
+                    .HttpContext.RequestServices.GetRequiredService<IOidcClientSecretSource>()
+                    .GetAsync(provider.Id, context.HttpContext.RequestAborted);
+                if (
+                    string.IsNullOrWhiteSpace(secret)
+                    || secret.Length > 16_384
+                    || secret.Any(char.IsControl)
+                )
+                {
+                    throw new InvalidOperationException(
+                        "Invalid OIDC client credential."
+                    );
+                }
+                context.TokenEndpointRequest!.ClientSecret = secret;
+                context.TokenEndpointRequest.RedirectUri = new Uri(
+                    provider.PublicOrigin,
+                    provider.CallbackPath
+                ).AbsoluteUri;
+            },
+            OnTokenValidated = context =>
+            {
+                Bridge(context.HttpContext.RequestServices)
+                    .ReadIdentity(context, provider);
+                return Task.CompletedTask;
+            },
+            OnTicketReceived = async context =>
+            {
+                try
+                {
+                    await Bridge(context.HttpContext.RequestServices)
+                        .CompleteAsync(context, provider);
+                }
+                catch (Exception error)
+                    when (error is not OperationCanceledException
+                        && !context.Response.HasStarted
+                    )
+                {
+                    context.HandleResponse();
+                    await OidcLoginBridge.FailAsync(context.HttpContext);
+                }
+            },
+            OnRemoteFailure = context =>
+            {
+                context.HandleResponse();
+                return OidcLoginBridge.FailAsync(context.HttpContext);
+            },
+        };
+    }
+
+    private static OidcLoginBridge Bridge(IServiceProvider services) =>
+        services.GetRequiredService<OidcLoginBridge>();
+}
+
+internal sealed class OidcBackchannel : IDisposable
+{
+    public HttpClient Client { get; } =
+        new(
+            new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                MaxResponseHeadersLength = 32,
+            }
+        )
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+            MaxResponseContentBufferSize = 1_048_576,
+        };
+
+    public void Dispose() => Client.Dispose();
+}
+
+internal sealed class NoSessionHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    ILoggerFactory logger,
+    UrlEncoder encoder
+)
+    : AuthenticationHandler<AuthenticationSchemeOptions>(
+        options,
+        logger,
+        encoder
+    ),
+        IAuthenticationSignInHandler
+{
+    public Task SignInAsync(
+        System.Security.Claims.ClaimsPrincipal user,
+        AuthenticationProperties? properties
+    ) =>
+        throw new InvalidOperationException(
+            "Product login completion required."
+        );
+
+    public Task SignOutAsync(AuthenticationProperties? properties) =>
+        throw new InvalidOperationException(
+            "Product session revocation required."
+        );
+
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
+        Task.FromResult(AuthenticateResult.NoResult());
+}

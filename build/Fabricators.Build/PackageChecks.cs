@@ -194,6 +194,7 @@ internal static class PackageChecks
                 "Fabricators.Validation",
                 "Fabricators.Mcp.AspNetCore",
                 "Fabricators.Authentication.AspNetCore",
+                "Fabricators.Authentication.OpenIdConnect",
                 "Fabricators.Authentication.EntityFrameworkCore",
                 "Fabricators.Documentation",
             ],

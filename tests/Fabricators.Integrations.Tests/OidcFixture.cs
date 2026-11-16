@@ -1,0 +1,489 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Fabricators.Integrations.Tests;
+
+internal sealed class OidcFixture : IAsyncDisposable
+{
+    private static readonly string[] CodeResponses = ["code"];
+    private static readonly string[] PublicSubjects = ["public"];
+    private static readonly string[] RsaAlgorithms = ["RS256"];
+    private readonly WebApplication _issuer;
+    private readonly WebApplication _product;
+    private readonly RSA _signing = RSA.Create(2048);
+    private readonly RSA _wrongSigning = RSA.Create(2048);
+    private readonly X509Certificate2 _certificate;
+    private readonly ConcurrentDictionary<string, IssuerCode> _codes = new();
+    private readonly CookieContainer _cookies = new();
+    private readonly HttpClientHandler _tls;
+    private HttpClient? _browser;
+    public OidcProvider Provider { get; }
+    public Uri Origin { get; private set; } = new("https://127.0.0.1");
+    public HttpClient IssuerClient { get; }
+    public HttpClient Browser =>
+        _browser ?? throw new InvalidOperationException();
+    public OidcMemoryStore Store { get; } = new();
+    public OidcCompletion Completion { get; } = new();
+    public OidcClock Clock { get; } = new();
+    public string TokenFailure { get; set; } = "";
+    public bool RedirectToken { get; set; }
+    public int TokenRequests { get; private set; }
+    public string? LastVerifier { get; private set; }
+    public string? LastSecret { get; private set; }
+    public string? Failure { get; private set; }
+    public OidcLoginContext Context { get; set; } =
+        new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
+
+    private OidcFixture(OidcProviderProfile profile)
+    {
+        Provider = new(
+            "test-provider",
+            profile,
+            "test-client",
+            new("https://login.example.test"),
+            profile == OidcProviderProfile.Microsoft
+                ? OidcProvider.MicrosoftConsumerTenant
+                : null
+        );
+        var certificateRequest = new CertificateRequest(
+            "CN=localhost",
+            _signing,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1
+        );
+        _certificate = certificateRequest.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-1),
+            DateTimeOffset.UtcNow.AddHours(1)
+        );
+        _tls = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = (_, cert, _, _) =>
+                cert?.Thumbprint == _certificate.Thumbprint,
+        };
+        IssuerClient = new(_tls, disposeHandler: false);
+        WebApplicationBuilder issuerBuilder = WebApplication.CreateBuilder();
+        issuerBuilder.Logging.ClearProviders();
+        issuerBuilder.WebHost.ConfigureKestrel(options =>
+            options.Listen(
+                IPAddress.Loopback,
+                0,
+                listen => listen.UseHttps(_certificate)
+            )
+        );
+        _issuer = issuerBuilder.Build();
+        _issuer.MapGet(
+            "/.well-known/openid-configuration",
+            () =>
+                new
+                {
+                    issuer = Origin.AbsoluteUri.TrimEnd('/'),
+                    authorization_endpoint = new Uri(
+                        Origin,
+                        "authorize"
+                    ).AbsoluteUri,
+                    token_endpoint = new Uri(Origin, "token").AbsoluteUri,
+                    jwks_uri = new Uri(Origin, "keys").AbsoluteUri,
+                    response_types_supported = CodeResponses,
+                    subject_types_supported = PublicSubjects,
+                    id_token_signing_alg_values_supported = RsaAlgorithms,
+                }
+        );
+        _issuer.MapGet(
+            "/keys",
+            () =>
+                new
+                {
+                    keys = new[]
+                    {
+                        JsonWebKeyConverter.ConvertFromRSASecurityKey(
+                            new RsaSecurityKey(_signing.ExportParameters(false))
+                            {
+                                KeyId = "fixture-key",
+                            }
+                        ),
+                    },
+                }
+        );
+        _issuer.MapGet(
+            "/authorize",
+            (HttpContext http) =>
+            {
+                IQueryCollection query = http.Request.Query;
+                string code = Guid.NewGuid().ToString("N");
+                _codes[code] = new(
+                    query["nonce"].ToString(),
+                    query["code_challenge"].ToString(),
+                    query["redirect_uri"].ToString()
+                );
+                return Results.Json(
+                    new { code, state = query["state"].ToString() }
+                );
+            }
+        );
+        _issuer.MapPost("/token", (Delegate)TokenAsync);
+
+        WebApplicationBuilder productBuilder = WebApplication.CreateBuilder(
+            new WebApplicationOptions { EnvironmentName = "Development" }
+        );
+        productBuilder.Logging.ClearProviders();
+        productBuilder.WebHost.UseTestServer();
+        productBuilder.Services.AddSingleton<IOidcLoginIntentStore>(Store);
+        productBuilder.Services.AddSingleton<TimeProvider>(Clock);
+        productBuilder.Services.AddSingleton<IOidcLoginCompletion>(Completion);
+        productBuilder.Services.AddSingleton<IOidcClientSecretSource>(
+            new OidcSecrets()
+        );
+        productBuilder.Services.AddFoundationOidc(Provider);
+        productBuilder.Services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
+            Provider.Scheme,
+            options =>
+            {
+                options.Authority = Origin.AbsoluteUri.TrimEnd('/');
+                options.MetadataAddress = new Uri(
+                    Origin,
+                    ".well-known/openid-configuration"
+                ).AbsoluteUri;
+                options.TokenValidationParameters.ValidIssuer =
+                    Origin.AbsoluteUri.TrimEnd('/');
+                options.Backchannel = IssuerClient;
+                Func<
+                    Microsoft.AspNetCore.Authentication.RemoteFailureContext,
+                    Task
+                > failure = options.Events.OnRemoteFailure;
+                options.Events.OnRemoteFailure = context =>
+                {
+                    Failure = context.Failure?.Message;
+                    return failure(context);
+                };
+            }
+        );
+        _product = productBuilder.Build();
+        _product.UseAuthentication();
+        _product.MapPost(
+            "/start",
+            async (HttpContext http, OidcLoginBridge bridge) =>
+            {
+                try
+                {
+                    await bridge.BeginAsync(http, Provider, Context);
+                }
+                catch (InvalidOperationException)
+                {
+                    http.Response.StatusCode = StatusCodes.Status403Forbidden;
+                }
+            }
+        );
+    }
+
+    public static async Task<OidcFixture> StartAsync(
+        OidcProviderProfile profile = OidcProviderProfile.Google
+    )
+    {
+        var fixture = new OidcFixture(profile);
+        try
+        {
+            await fixture._issuer.StartAsync();
+            fixture.Origin = new Uri(fixture._issuer.Urls.Single());
+            await fixture._product.StartAsync();
+            fixture._browser = fixture._product.GetTestClient();
+            fixture.Browser.BaseAddress = fixture.Provider.PublicOrigin;
+            return fixture;
+        }
+        catch
+        {
+            await fixture.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<OidcBrowserStart> BeginAsync()
+    {
+        using HttpResponseMessage response = await RequestStartAsync();
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        foreach (string cookie in response.Headers.GetValues("Set-Cookie"))
+        {
+            _cookies.SetCookies(Provider.PublicOrigin, cookie);
+            Assert.Contains(
+                "secure",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.Contains(
+                "httponly",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+        return new(
+            response.Headers.Location!,
+            _cookies.GetCookieHeader(
+                new Uri(Provider.PublicOrigin, Provider.CallbackPath)
+            )
+        );
+    }
+
+    public async Task<HttpResponseMessage> RequestStartAsync(
+        string origin = "https://login.example.test"
+    )
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/start")
+        {
+            Content = new StringContent(
+                "{}",
+                Encoding.UTF8,
+                "application/json"
+            ),
+        };
+        request.Headers.Add("Origin", origin);
+        return await Browser.SendAsync(request);
+    }
+
+    public async Task<OidcCallback> AuthorizeAsync(OidcBrowserStart start)
+    {
+        using HttpResponseMessage response = await IssuerClient.GetAsync(
+            start.Url
+        );
+        response.EnsureSuccessStatusCode();
+        using var result = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        return new(
+            result.RootElement.GetProperty("code").GetString()!,
+            result.RootElement.GetProperty("state").GetString()!
+        );
+    }
+
+    public Task<HttpResponseMessage> CallbackAsync(
+        OidcBrowserStart start,
+        OidcCallback callback
+    )
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["code"] = callback.Code,
+            ["state"] = callback.State,
+        };
+        var request = new HttpRequestMessage(
+            Provider.Profile == OidcProviderProfile.Apple
+                ? HttpMethod.Post
+                : HttpMethod.Get,
+            Provider.Profile == OidcProviderProfile.Apple
+                ? Provider.CallbackPath
+                : QueryHelpers.AddQueryString(Provider.CallbackPath, values)
+        );
+        if (Provider.Profile == OidcProviderProfile.Apple)
+        {
+            request.Content = new FormUrlEncodedContent(values!);
+        }
+        request.Headers.Add("Cookie", start.Cookies);
+        return SendAndDisposeAsync(request);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _browser?.Dispose();
+        await _product.DisposeAsync();
+        IssuerClient.Dispose();
+        _tls.Dispose();
+        await _issuer.DisposeAsync();
+        _certificate.Dispose();
+        _signing.Dispose();
+        _wrongSigning.Dispose();
+    }
+
+    private async Task<HttpResponseMessage> SendAndDisposeAsync(
+        HttpRequestMessage request
+    )
+    {
+        using (request)
+        {
+            return await Browser.SendAsync(request);
+        }
+    }
+
+    private async Task<IResult> TokenAsync(HttpContext http)
+    {
+        TokenRequests++;
+        if (RedirectToken)
+        {
+            return Results.Redirect("https://untrusted.example.test/collect");
+        }
+        IFormCollection form = await http.Request.ReadFormAsync();
+        LastSecret = form["client_secret"].ToString();
+        LastVerifier = form["code_verifier"].ToString();
+        if (
+            !_codes.TryRemove(form["code"].ToString(), out IssuerCode? code)
+            || form["grant_type"] != "authorization_code"
+            || form["client_id"] != Provider.ClientId
+            || form["redirect_uri"] != code.RedirectUri
+            || LastSecret != "runtime-client-secret-canary"
+            || code.Challenge.Length > 0
+                && Base64UrlEncoder.Encode(
+                    SHA256.HashData(Encoding.ASCII.GetBytes(LastVerifier))
+                ) != code.Challenge
+        )
+        {
+            return Results.BadRequest(new { error = "invalid_grant" });
+        }
+        DateTime now = DateTime.UtcNow;
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = "external-subject",
+            ["nonce"] = TokenFailure == "nonce" ? "wrong-nonce" : code.Nonce,
+            ["email"] = "owner@example.test",
+            ["email_verified"] = true,
+            ["amr"] = new[] { "mfa" },
+            ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        };
+        if (TokenFailure == "subject")
+        {
+            claims.Remove("sub");
+        }
+        if (TokenFailure == "auth_time")
+        {
+            claims["auth_time"] = DateTimeOffset
+                .UtcNow.AddHours(1)
+                .ToUnixTimeSeconds();
+        }
+        string token = new JsonWebTokenHandler().CreateToken(
+            new SecurityTokenDescriptor
+            {
+                Issuer =
+                    TokenFailure == "issuer"
+                        ? "https://wrong.example.test"
+                        : Origin.AbsoluteUri.TrimEnd('/'),
+                Audience =
+                    TokenFailure == "audience"
+                        ? "other-client"
+                        : Provider.ClientId,
+                Claims = claims,
+                IssuedAt = now.AddMinutes(-5),
+                NotBefore = now.AddMinutes(-5),
+                Expires =
+                    TokenFailure == "expired"
+                        ? now.AddMinutes(-2)
+                        : now.AddMinutes(5),
+                SigningCredentials = new SigningCredentials(
+                    new RsaSecurityKey(
+                        TokenFailure == "signature" ? _wrongSigning : _signing
+                    )
+                    {
+                        KeyId = "fixture-key",
+                    },
+                    SecurityAlgorithms.RsaSha256
+                ),
+            }
+        );
+        return Results.Json(
+            new
+            {
+                id_token = token,
+                access_token = "provider-access-token-canary",
+                refresh_token = "provider-refresh-token-canary",
+                token_type = "Bearer",
+                expires_in = 300,
+            }
+        );
+    }
+
+    private sealed record IssuerCode(
+        string Nonce,
+        string Challenge,
+        string RedirectUri
+    );
+}
+
+internal sealed record OidcBrowserStart(Uri Url, string Cookies);
+
+internal sealed record OidcCallback(string Code, string State);
+
+internal sealed class OidcMemoryStore : IOidcLoginIntentStore
+{
+    private readonly ConcurrentDictionary<string, OidcLoginIntent> _intents =
+        new();
+    public int Consumed { get; private set; }
+
+    public Task CreateAsync(
+        OidcLoginIntent intent,
+        CancellationToken cancellationToken
+    )
+    {
+        Assert.True(_intents.TryAdd(intent.Id, intent));
+        return Task.CompletedTask;
+    }
+
+    public Task<OidcLoginIntent?> TryConsumeAsync(
+        string intentId,
+        string providerId,
+        string browserBindingHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            _intents.TryGetValue(intentId, out OidcLoginIntent? intent)
+            && intent.ProviderId == providerId
+            && intent.BrowserBindingHash == browserBindingHash
+            && intent.CreatedAt <= now
+            && intent.ExpiresAt > now
+            && _intents.TryRemove(
+                new KeyValuePair<string, OidcLoginIntent>(intentId, intent)
+            )
+        )
+        {
+            Consumed++;
+            return Task.FromResult<OidcLoginIntent?>(intent);
+        }
+        return Task.FromResult<OidcLoginIntent?>(null);
+    }
+}
+
+internal sealed class OidcCompletion : IOidcLoginCompletion
+{
+    public ConcurrentBag<ValidatedOidcLogin> Logins { get; } = [];
+    public bool Reject { get; set; }
+
+    public Task CompleteAsync(
+        ValidatedOidcLogin login,
+        CancellationToken cancellationToken
+    )
+    {
+        if (Reject)
+        {
+            throw new InvalidOperationException("private-product-detail");
+        }
+        Logins.Add(login);
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class OidcSecrets : IOidcClientSecretSource
+{
+    public Task<string> GetAsync(
+        string providerId,
+        CancellationToken cancellationToken
+    ) => Task.FromResult("runtime-client-secret-canary");
+}
+
+internal sealed class OidcClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+    public override DateTimeOffset GetUtcNow() => Now;
+}

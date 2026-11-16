@@ -1,8 +1,9 @@
 # Identity providers and connected mailboxes
 
-Status: roadmap checked 2026-11-15. Published Foundation 0.7.1 does not implement
-these extensions. Version 0.8.0 supplies [connected sending and reading contracts](doc:connected-mail).
-OIDC profiles, OAuth acquisition/consent/storage and incoming adapters remain planned.
+Status: roadmap checked 2026-11-16. Published Foundation 0.8.0 supplies
+[connected sending and reading contracts](doc:connected-mail). Version 0.9.0 adds
+the [OIDC bridge](doc:oidc-login); product admission,
+OAuth acquisition/consent/storage and incoming adapters remain separate work.
 No real provider or mailbox configuration is performed.
 
 ## Current reusable implementation
@@ -12,16 +13,15 @@ ceremonies, opaque browser/native sessions, transactional EF mappings, MailKit
 submission and Scriban rendering. Product hosts supply the identity directory,
 trusted authority/principal resolution, migrations and real authorization policy.
 
-The current mail port uses one configured SMTP transport. OutgoingMail includes a
-logical message ID, From/To, subject and text/HTML bodies; it has no connection
-selector, mailbox grant lifecycle, reader, Cc/Bcc, attachments or thread metadata.
-Those are deliberate extension requirements, not capabilities inferred from MailKit.
+The legacy mail port retains one configured SMTP transport. Version 0.8.0 also
+supplies connection-bound SMTP/Graph dispatch, Cc/Bcc and reply/thread metadata.
+OAuth grant lifecycle, actual reading and attachments remain separate requirements.
 
 ## Foundation responsibilities
 
 | Area | Reusable extension | Product-owned boundary |
 | --- | --- | --- |
-| OIDC | Optional maintained ASP.NET Core bridge, Google/Apple/Microsoft profiles, validated primary-authentication result, bounded intent/correlation ports | User creation/linking, trusted directory, method and assurance policy, allowed deployments |
+| OIDC | 0.9.0 bridge with maintained ASP.NET Core handler, Google/Apple/explicit Microsoft directory profiles and mandatory bounded intent/completion ports | User creation/linking, trusted directory, primary-proof/MFA mapping, native handoff and allowed deployments; common/organizations issuer policy remains separate |
 | Password hashing | Evaluate EF-free Argon2id registration with an Infrastructure compatibility facade | Normalization, password policy, attempts, reset and account lifecycle |
 | Mail connections | Provider-neutral references, capabilities, grant/token lifecycle and protected-store ports | Ownership, current authorization, credential persistence, consent and disconnect workflow |
 | Sending | Retain SMTP and add a separately selected Microsoft Graph adapter | Sender admission, system versus customer connection selection, durable outbox/retry |

@@ -8,6 +8,7 @@
     <Project Path="src/Fabricators.Realtime.SignalR/Fabricators.Realtime.SignalR.csproj" />
     <Project Path="src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj" />
     <Project Path="src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj" />
+    <Project Path="src/Fabricators.Authentication.OpenIdConnect/Fabricators.Authentication.OpenIdConnect.csproj" />
     <Project Path="src/Fabricators.Authentication/Fabricators.Authentication.csproj" />
 
     <Project Path="src/Fabricators.Authoring/Fabricators.Authoring.csproj" />

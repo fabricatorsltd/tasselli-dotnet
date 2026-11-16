@@ -25,6 +25,7 @@ internal static class SourceChecks
         "Notifications",
         "Scheduling",
         "Security/StrongAuthentication",
+        "Security/OpenIdConnect",
     ];
     private static readonly string[] CompatibilitySources =
     [

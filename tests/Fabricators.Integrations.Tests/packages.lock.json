@@ -89,6 +89,11 @@
         "resolved": "10.0.14",
         "contentHash": "VqJeoJoI2LZrG3hic5p5nBo9FOdt8nwJswKVff+7Zl7L/Bo9YQ5vpuPzyQn3/a0y4eIP7KX7Gq3cb4cXYecbFA=="
       },
+      "Microsoft.Bcl.Cryptography": {
+        "type": "Transitive",
+        "resolved": "10.0.2",
+        "contentHash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw=="
+      },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
         "resolved": "18.11.0",
@@ -137,6 +142,53 @@
         "type": "Transitive",
         "resolved": "10.0.14",
         "contentHash": "N8OcqM0370wSXMJ3ZxO66rSElHrIgxvpfUn0vV7zRj7NvKo0nfwgEoTmC3Yz3860o60IaQ4KIPyeLIGX9EeNWA=="
+      },
+      "Microsoft.IdentityModel.Abstractions": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "HJbo/lnSfNHUfphPRT910poQc4T2/9+8svFLvzuaYHGAOJ2Tu+oEDqpX0BVP3BJ4OuUM1kylEKyaiX2fCAK3Cw=="
+      },
+      "Microsoft.IdentityModel.JsonWebTokens": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "ui3fuBT4fs8kdKfBthI4NzLYIBIneEVS8UrL1JVBzAn80UiKmngBBi0BEByE7n/9c+EElcfFlCMFFTqpkBSLNA==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Logging": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "r5YLDIxGOnkVJHrqXv/iD1FM1CgGrQOdriXuvuWvTPmKbnGANhEysq9XKmN6IHjf2a+9bAGEpnoRBsAQlvJU5w==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Abstractions": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Protocols": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "sGxSsSrZXNmca6D+jHH2rVRyo2nNRd/g4H9CFbPmLLq0xgoH1U0orLWE5minfijw7+zq49tBs7txenbfAErRoQ==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Protocols.OpenIdConnect": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "1XOcyY36cVymzE3qKdzKaUEZ4Pzt7ZpSa14JZoPPK1NLFUkQDs85TCqpV6XDo0YjFXj6nVK00AfOHppjghjhtw==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols": "8.19.2",
+          "System.IdentityModel.Tokens.Jwt": "8.19.2"
+        }
+      },
+      "Microsoft.IdentityModel.Tokens": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "GtPC1S02uH1gOO4fQ+zRysIicKmEXaYFP8PIkdJYXqMyruYhopre4ozVHp0XiDSA0+GJvOZH9prxCPvgBMg4Ww==",
+        "dependencies": {
+          "Microsoft.Bcl.Cryptography": "10.0.2",
+          "Microsoft.IdentityModel.Logging": "8.19.2"
+        }
       },
       "Microsoft.OpenApi": {
         "type": "Transitive",
@@ -250,6 +302,15 @@
         "resolved": "8.1.4",
         "contentHash": "mTn6OwB43ETrN6IgAZd7ojWGhTwBZ98LT3QwbAn6Gg3wJStQV4znU0mWiHaKFlD/+Qhj1uhAUOa52rmd6xmbzg=="
       },
+      "System.IdentityModel.Tokens.Jwt": {
+        "type": "Transitive",
+        "resolved": "8.19.2",
+        "contentHash": "gqhDC/icByKEutygpr+OFgAmjwTVowyzFjWB8K0q1ww8uFj5a1BQNL+QvijUl9uhq4p8OdDwcAIrjVC+eC9FVA==",
+        "dependencies": {
+          "Microsoft.IdentityModel.JsonWebTokens": "8.19.2",
+          "Microsoft.IdentityModel.Tokens": "8.19.2"
+        }
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -293,32 +354,39 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.8.0, )"
+          "Fabricators.Kernel": "[0.9.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )"
+          "Fabricators.Application": "[0.9.0, )"
         }
       },
       "fabricators.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.8.0, )"
+          "Fabricators.Authentication": "[0.9.0, )"
         }
       },
       "fabricators.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.8.0, )",
+          "Fabricators.Authentication": "[0.9.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
+        }
+      },
+      "fabricators.authentication.openidconnect": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Application": "[0.9.0, )",
+          "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.14, )"
         }
       },
       "fabricators.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
@@ -331,35 +399,35 @@
       "fabricators.mailing": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
           "MimeKit": "[4.16.0, )"
         }
       },
       "fabricators.mailing.mailkit": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
-          "Fabricators.Mailing": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
+          "Fabricators.Mailing": "[0.9.0, )",
           "MailKit": "[4.16.0, )"
         }
       },
       "fabricators.mailing.microsoftgraph": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mailing": "[0.8.0, )"
+          "Fabricators.Mailing": "[0.9.0, )"
         }
       },
       "fabricators.mcp": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp.Contracts": "[0.8.0, )",
+          "Fabricators.Mcp.Contracts": "[0.9.0, )",
           "ModelContextProtocol": "[2.3.1, )"
         }
       },
       "fabricators.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp": "[0.8.0, )",
+          "Fabricators.Mcp": "[0.9.0, )",
           "ModelContextProtocol.AspNetCore": "[2.3.1, )"
         }
       },
@@ -380,14 +448,14 @@
       "fabricators.observability.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.8.0, )",
+          "Fabricators.Observability": "[0.9.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.15.2, )"
         }
       },
       "fabricators.observability.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.8.0, )",
+          "Fabricators.Observability": "[0.9.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
@@ -401,27 +469,27 @@
       "fabricators.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )"
+          "Fabricators.Application": "[0.9.0, )"
         }
       },
       "fabricators.scheduling.cronos": {
         "type": "Project",
         "dependencies": {
           "Cronos": "[0.11.0, )",
-          "Fabricators.Application": "[0.8.0, )"
+          "Fabricators.Application": "[0.9.0, )"
         }
       },
       "fabricators.templating.scriban": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
           "Scriban": "[7.2.5, )"
         }
       },
       "fabricators.validation": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
           "FluentValidation": "[12.0.0, )",
           "Scrutor": "[6.1.0, )"
         }
@@ -445,6 +513,15 @@
         "contentHash": "trJ82DOpAmo8i1jO1vNE+dGn4mPRyeYfy4swRcAGgMJhPoI1Kohf4OFJJf0+YIj4iUxgxPn8W+ht7e7KiYzSjg==",
         "dependencies": {
           "MimeKit": "4.16.0"
+        }
+      },
+      "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "W5g9xaWjPudw7GNwxCqP9uLxpwE1+LkRf4f8i0aF6Ga1AY3qU2UvBa4+41Opz15sO5oTCLwYYXcvb477Ry8NZQ==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
         }
       },
       "Microsoft.EntityFrameworkCore": {

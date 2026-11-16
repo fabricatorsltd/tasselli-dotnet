@@ -69,7 +69,7 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.8.0, )"
+          "Fabricators.Kernel": "[0.9.0, )"
         }
       },
       "fabricators.kernel": {
@@ -78,7 +78,7 @@
       "fabricators.mailing": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.8.0, )",
+          "Fabricators.Application": "[0.9.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
           "MimeKit": "[4.16.0, )"
         }
