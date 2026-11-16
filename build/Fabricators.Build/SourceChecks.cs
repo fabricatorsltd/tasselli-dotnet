@@ -36,6 +36,7 @@ internal static class SourceChecks
 
     public static async Task VerifyAsync()
     {
+        VerifyChangelog();
         string[] files = OwnedFiles();
         await RunAsync("tool", "restore");
         await RunAsync("restore", "--locked-mode");
@@ -227,5 +228,19 @@ internal static class SourceChecks
                 .Order(StringComparer.Ordinal)
                 .Select(path => Path.GetRelativePath(Program.Root, path)),
         ];
+    }
+
+    private static void VerifyChangelog()
+    {
+        string prefix = "## " + Version() + " (";
+        if (
+            !File.ReadLines(Path.Combine(Program.Root, "CHANGELOG.md"))
+                .Any(line => line.StartsWith(prefix, StringComparison.Ordinal))
+        )
+        {
+            throw new InvalidOperationException(
+                "Add the current release to CHANGELOG.md before verification/publication."
+            );
+        }
     }
 }

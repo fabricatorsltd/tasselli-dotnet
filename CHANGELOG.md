@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.0 (2026-11-16)
+
+- Separate fresh-session admission (`LoginRequiredAssurance`) from ongoing session
+  and refresh policy, so enabling MFA can require stronger new logins while preserving
+  already established sessions.
+- Add explicit degraded recovery-session admission (`AllowRecoverySessions`), with
+  sensitive-operation restrictions remaining the product's responsibility.
+- Add PostgreSQL and policy tests for stronger new-login requirements, established
+  session/refresh retention and explicitly authorized recovery assurance.
+
+## 0.10.0 (2026-11-16)
+
+- Add personal user API tokens and confidential machine client credentials, distinct
+  from interactive sessions and legacy consumer API keys.
+- Add a bounded client-credentials exchange, scoped bearer authentication and current
+  owner/parent admission, expiry and revocation through product-owned durable stores.
+- Add per-credential IPv4/IPv6/CIDR policies enforced on exchange and every protected
+  request, with explicit direct-socket or authenticated-BFF address provenance.
+- Add credential/network/HTTP conformance and packaged-consumer checks; include
+  cross-platform TLS and lifecycle fixture corrections from the preceding increment.
+
 ## 0.9.0 (2026-11-16)
 
 - Add an optional maintained OIDC code-flow bridge and Google, Apple and explicit
