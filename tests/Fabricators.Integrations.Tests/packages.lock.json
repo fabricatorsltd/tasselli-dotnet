@@ -354,40 +354,40 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.10.0, )"
+          "Fabricators.Kernel": "[0.11.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )"
+          "Fabricators.Application": "[0.11.0, )"
         }
       },
       "fabricators.authentication.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.10.0, )",
-          "Fabricators.Kernel.AspNetCore": "[0.10.0, )"
+          "Fabricators.Authentication": "[0.11.0, )",
+          "Fabricators.Kernel.AspNetCore": "[0.11.0, )"
         }
       },
       "fabricators.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Authentication": "[0.10.0, )",
+          "Fabricators.Authentication": "[0.11.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
       "fabricators.authentication.openidconnect": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
           "Microsoft.AspNetCore.Authentication.OpenIdConnect": "[10.0.14, )"
         }
       },
       "fabricators.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
@@ -400,41 +400,41 @@
       "fabricators.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.10.0, )"
+          "Fabricators.Kernel": "[0.11.0, )"
         }
       },
       "fabricators.mailing": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
           "MimeKit": "[4.16.0, )"
         }
       },
       "fabricators.mailing.mailkit": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
-          "Fabricators.Mailing": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
+          "Fabricators.Mailing": "[0.11.0, )",
           "MailKit": "[4.16.0, )"
         }
       },
       "fabricators.mailing.microsoftgraph": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mailing": "[0.10.0, )"
+          "Fabricators.Mailing": "[0.11.0, )"
         }
       },
       "fabricators.mcp": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp.Contracts": "[0.10.0, )",
+          "Fabricators.Mcp.Contracts": "[0.11.0, )",
           "ModelContextProtocol": "[2.3.1, )"
         }
       },
       "fabricators.mcp.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp": "[0.10.0, )",
+          "Fabricators.Mcp": "[0.11.0, )",
           "ModelContextProtocol.AspNetCore": "[2.3.1, )"
         }
       },
@@ -455,14 +455,14 @@
       "fabricators.observability.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.10.0, )",
+          "Fabricators.Observability": "[0.11.0, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.15.2, )"
         }
       },
       "fabricators.observability.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Observability": "[0.10.0, )",
+          "Fabricators.Observability": "[0.11.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.14, )"
         }
       },
@@ -476,27 +476,27 @@
       "fabricators.realtime.signalr": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )"
+          "Fabricators.Application": "[0.11.0, )"
         }
       },
       "fabricators.scheduling.cronos": {
         "type": "Project",
         "dependencies": {
           "Cronos": "[0.11.0, )",
-          "Fabricators.Application": "[0.10.0, )"
+          "Fabricators.Application": "[0.11.0, )"
         }
       },
       "fabricators.templating.scriban": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
           "Scriban": "[7.2.5, )"
         }
       },
       "fabricators.validation": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.10.0, )",
+          "Fabricators.Application": "[0.11.0, )",
           "FluentValidation": "[12.0.0, )",
           "Scrutor": "[6.1.0, )"
         }

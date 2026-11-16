@@ -76,3 +76,13 @@ not renew authentication freshness or raise server assurance.
 See [browser and Capacitor sessions](doc:mobile-authentication) for exact routes, configuration,
 retry semantics, migration and deployment requirements. Next: [request security](doc:request-security)
 and [documentation contract](doc:documentation).
+
+## New-session admission in 0.11.0
+
+SessionPolicy.LoginRequiredAssurance adds a requirement at fresh proof exchange,
+while RequiredAssurance continues to govern existing sessions and refresh. Raising
+the login requirement alone preserves established sessions; changing ongoing policy
+or explicit revocation remains a separate product action. Factor changes still fence
+pending proofs atomically. AllowRecoverySessions explicitly admits degraded recovery
+proofs; products must deny credential issuance/linking and other sensitive actions
+until appropriate reauthentication. Recovery is never silently promoted to MFA.

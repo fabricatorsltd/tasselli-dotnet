@@ -24,6 +24,12 @@ public sealed record SessionPolicy(
 )
 {
     public SessionRevocationPolicy? Revocation { get; init; }
+
+    /// <summary>Additional admission requirement for new sessions only.</summary>
+    public AuthenticationAssurance? LoginRequiredAssurance { get; init; }
+
+    /// <summary>Explicit degraded recovery sessions; products must restrict sensitive operations.</summary>
+    public bool AllowRecoverySessions { get; init; }
 }
 
 public sealed record SessionRevocationPolicy(

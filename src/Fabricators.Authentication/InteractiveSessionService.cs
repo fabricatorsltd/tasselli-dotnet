@@ -351,6 +351,8 @@ public static class SessionRules
     {
         if (
             !Enum.IsDefined(policy.RequiredAssurance)
+            || policy.LoginRequiredAssurance is { } login
+                && !Enum.IsDefined(login)
             || policy.MaximumAuthenticationAge <= TimeSpan.Zero
             || policy.MaximumAuthenticationAge > TimeSpan.FromDays(90)
             || policy.Revocation is { } revocation
@@ -438,10 +440,14 @@ public static class SessionRules
     {
         ValidatePolicy(policy);
         if (
-            !AuthenticationRules.Meets(
-                proof.Assurance,
-                policy.RequiredAssurance
+            !(
+                proof.Assurance == AuthenticationAssurance.Recovery
+                && policy.AllowRecoverySessions
             )
+                && !AuthenticationRules.Meets(
+                    proof.Assurance,
+                    policy.RequiredAssurance
+                )
             || proof.Method == StrongAuthenticationMethods.None
             || (policy.Methods & proof.Method) != proof.Method
             || proof.AuthenticatedAt > now
@@ -450,6 +456,28 @@ public static class SessionRules
         {
             throw new StrongAuthenticationException(
                 "Authentication.ReauthenticationRequired"
+            );
+        }
+    }
+
+    public static void RequireLoginPolicy(
+        SessionAuthentication proof,
+        SessionPolicy policy,
+        DateTimeOffset now
+    )
+    {
+        RequirePolicy(proof, policy, now);
+        if (
+            policy.LoginRequiredAssurance is { } required
+            && !(
+                proof.Assurance == AuthenticationAssurance.Recovery
+                && policy.AllowRecoverySessions
+            )
+            && !AuthenticationRules.Meets(proof.Assurance, required)
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.StepUpRequired"
             );
         }
     }

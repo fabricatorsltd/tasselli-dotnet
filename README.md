@@ -15,6 +15,10 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.11.0** separates new-session assurance from ongoing session admission,
+so activating MFA can protect subsequent logins while preserving existing sessions.
+Explicit degraded recovery sessions remain subject to product-sensitive-operation gates.
+
 Version **0.10.0** adds personal API tokens, confidential machine client exchange,
 short-lived access tokens, live admission and trusted per-request IPv4/IPv6 allowlists.
 Products own authorized transactional persistence; see [API credentials](docs/api-credentials.md).

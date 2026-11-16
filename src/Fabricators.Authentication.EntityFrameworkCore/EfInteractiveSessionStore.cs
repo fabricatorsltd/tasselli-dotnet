@@ -197,7 +197,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     account.SecurityVersion,
                     account.SessionVersion
                 );
-                SessionRules.RequirePolicy(
+                SessionRules.RequireLoginPolicy(
                     authentication,
                     request.Policy,
                     request.Now
