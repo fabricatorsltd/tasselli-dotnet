@@ -30,5 +30,45 @@ domain changes after their transaction commits.
 Verify isolation with identical resource names under different tenant/company/app
 scopes. Verify invalidation and failure behavior against the selected deployment.
 
+## Default metadata and template caches
+
+`AddFoundationHandlers` and `AddEndpoints` cache immutable discovery results per
+explicitly approved assembly. Weak assembly keys allow collectible assemblies to
+be unloaded. They do not scan all loaded assemblies, cache service instances or
+cache authorization decisions. Module order is snapshotted once per service
+provider composed with `AddModules`; activation changes require a new host.
+EF keeps its own model cache: when the module set varies within one process, the
+host must include that set in its EF model cache key.
+
+`AddFabricatorsTemplates()` enables a private process-local cache of parsed
+Scriban syntax: 128 entries, 30-minute lifetime, with local stampede protection.
+Keys hash the exact source content, so changed content is parsed immediately.
+Parse errors are not cached. Each render creates a fresh context, data object and
+output writer, preserving escaping, cancellation and existing resource limits.
+Neither rendered output nor recipient data is cached. Identical template source
+may share syntax across tenants because no tenant state is attached to the AST.
+
+```csharp
+services.AddFabricatorsTemplates(options =>
+{
+    options.MaximumEntries = 256;
+    options.Duration = TimeSpan.FromMinutes(15);
+    // Set Enabled = false to disable parsed-template reuse.
+});
+```
+
+The allowed bounds are 1–4096 entries and 1 second–1 day. This cache never uses the
+host's shared `IFusionCache`, distributed cache or backplane; syntax trees remain
+inside the renderer process. Disposal releases the private cache.
+`ScribanTemplateRenderer.CacheStatistics` exposes parse/entry counts only, without
+source text, cache keys or input data. These are diagnostic snapshots, not billing
+or exact hit-rate metrics.
+
+Do not add transparent caching to session validation, credential revocation,
+membership/license decisions, quota consumption, balances or write admission.
+Product query caches require explicit freshness and invalidation rules after
+commit. The general FusionCache adapter remains opt-in for those read models;
+it does not guarantee distributed single execution or transaction consistency.
+
 Continue with [the executable example](doc:getting-started) or
 [FusionCache adapter API](doc:api.fabricators.caching.fusioncache).

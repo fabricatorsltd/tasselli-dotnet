@@ -30,12 +30,11 @@ public sealed class CredentialService(
     {
         DateTimeOffset now = time.GetUtcNow();
         ValidateRequest(request, now);
-        CredentialAdmission admission =
-            await authority.AuthorizeCreationAsync(
-                actor,
-                request,
-                cancellationToken
-            ) ?? throw Denied();
+        CredentialAdmission admission = await authority.AuthorizeCreationAsync(
+            actor,
+            request,
+            cancellationToken
+        ) ?? throw Denied();
         if (!request.Scopes.All(admission.Scopes.Contains))
         {
             throw Denied();
@@ -162,19 +161,19 @@ public sealed class CredentialService(
         }
         else if (token.StartsWith("fmat_", StringComparison.Ordinal))
         {
-            MachineAccessRecord access =
-                await store.FindAccessAsync(
-                    AuthenticationRules.Hash(token),
-                    cancellationToken
-                ) ?? throw Denied();
+            MachineAccessRecord access = await store.FindAccessAsync(
+                AuthenticationRules.Hash(token),
+                cancellationToken
+            ) ?? throw Denied();
             DateTimeOffset now = time.GetUtcNow();
             if (access.CreatedAt > now || access.ExpiresAt <= now)
             {
                 throw Denied();
             }
-            record =
-                await store.FindAsync(access.CredentialId, cancellationToken)
-                ?? throw Denied();
+            record = await store.FindAsync(
+                access.CredentialId,
+                cancellationToken
+            ) ?? throw Denied();
             if (record.Kind != CredentialKind.MachineClientSecret)
             {
                 throw Denied();
@@ -241,9 +240,10 @@ public sealed class CredentialService(
         {
             throw Denied();
         }
-        CredentialRecord record =
-            await store.FindAsync(secret.Substring(5, 32), cancellationToken)
-            ?? throw Denied();
+        CredentialRecord record = await store.FindAsync(
+            secret.Substring(5, 32),
+            cancellationToken
+        ) ?? throw Denied();
         if (
             record.Kind != kind
             || record.SecretHash.Length != 64
@@ -285,12 +285,11 @@ public sealed class CredentialService(
         CancellationToken cancellationToken
     )
     {
-        CredentialAdmission admission =
-            await authority.ResolveAsync(
-                record.Owner,
-                record.Audience,
-                cancellationToken
-            ) ?? throw Denied();
+        CredentialAdmission admission = await authority.ResolveAsync(
+            record.Owner,
+            record.Audience,
+            cancellationToken
+        ) ?? throw Denied();
         if (
             admission.Version != record.OwnerVersion
             || admission.Scopes.IsDefault

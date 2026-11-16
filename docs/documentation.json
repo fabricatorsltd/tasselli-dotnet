@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "channel": "stable",
   "locale": "en",
   "pages": [

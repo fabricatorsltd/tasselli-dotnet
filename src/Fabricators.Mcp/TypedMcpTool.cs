@@ -111,8 +111,7 @@ public sealed class TypedMcpTool<TInput, TOutput> : IMcpTool
         TInput request;
         try
         {
-            request =
-                arguments.Deserialize<TInput>(Json)
+            request = arguments.Deserialize<TInput>(Json)
                 ?? throw new JsonException();
         }
         catch (JsonException)

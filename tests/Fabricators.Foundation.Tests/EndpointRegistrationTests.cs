@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -12,13 +13,27 @@ namespace Fabricators.Foundation.Tests;
 public sealed class EndpointRegistrationTests
 {
     [Fact]
+    public void Discovery_metadata_is_reused_between_host_compositions()
+    {
+        var assembly = new CountingAssembly();
+        var first = new ServiceCollection();
+        var second = new ServiceCollection();
+        first.AddEndpoints(assembly);
+        second.AddEndpoints(assembly);
+        Assert.Equal(1, assembly.Reads);
+        Assert.Single(first);
+        Assert.Single(second);
+    }
+
+    [Fact]
     public void Registration_requires_approved_assemblies()
     {
         ServiceCollection services = new();
 
         Assert.Throws<ArgumentException>(() => services.AddEndpoints());
         Assert.Throws<ArgumentException>(() =>
-            services.AddEndpoints(typeof(PingEndpoint).Assembly, null!));
+            services.AddEndpoints(typeof(PingEndpoint).Assembly, null!)
+        );
     }
 
     [Fact]
@@ -27,11 +42,20 @@ public sealed class EndpointRegistrationTests
         ServiceCollection services = new();
 
         services.AddEndpoints(typeof(PingEndpoint).Assembly);
-        services.AddEndpoints(typeof(PingEndpoint).Assembly, typeof(IEndpoint).Assembly);
+        services.AddEndpoints(
+            typeof(PingEndpoint).Assembly,
+            typeof(IEndpoint).Assembly
+        );
 
-        Assert.Single(services, x => x.ImplementationType == typeof(PingEndpoint));
-        Assert.Single(services, x => x.ImplementationType == typeof(InternalEndpoint));
-        Assert.DoesNotContain(services, x => x.ImplementationType == typeof(AbstractEndpoint));
+        Assert.Single(services, x =>
+            x.ImplementationType == typeof(PingEndpoint)
+        );
+        Assert.Single(services, x =>
+            x.ImplementationType == typeof(InternalEndpoint)
+        );
+        Assert.DoesNotContain(services, x =>
+            x.ImplementationType == typeof(AbstractEndpoint)
+        );
     }
 
     [Fact]
@@ -46,9 +70,19 @@ public sealed class EndpointRegistrationTests
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
 
-        Assert.Equal("pong", await client.GetStringAsync(new Uri("/api/ping", UriKind.Relative)));
-        Assert.Equal("internal", await client.GetStringAsync(new Uri("/api/internal", UriKind.Relative)));
-        HttpResponseMessage outside = await client.GetAsync(new Uri("/ping", UriKind.Relative));
+        Assert.Equal(
+            "pong",
+            await client.GetStringAsync(new Uri("/api/ping", UriKind.Relative))
+        );
+        Assert.Equal(
+            "internal",
+            await client.GetStringAsync(
+                new Uri("/api/internal", UriKind.Relative)
+            )
+        );
+        HttpResponseMessage outside = await client.GetAsync(
+            new Uri("/ping", UriKind.Relative)
+        );
         Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
     }
 
@@ -67,5 +101,16 @@ public sealed class EndpointRegistrationTests
     public abstract class AbstractEndpoint : IEndpoint
     {
         public abstract void MapEndpoint(IEndpointRouteBuilder app);
+    }
+
+    private sealed class CountingAssembly : Assembly
+    {
+        public int Reads { get; private set; }
+
+        public override Type[] GetTypes()
+        {
+            Reads++;
+            return [typeof(PingEndpoint)];
+        }
     }
 }

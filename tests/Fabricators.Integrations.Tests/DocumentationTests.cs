@@ -193,9 +193,8 @@ public sealed class DocumentationTests
             1,
             catalog.RootElement.GetProperty("missingApiSummaries").GetInt32()
         );
-        Assert.Contains(
-            bundle.Entries,
-            value => value.Id == "api.example.library"
+        Assert.Contains(bundle.Entries, value =>
+            value.Id == "api.example.library"
         );
     }
 

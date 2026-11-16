@@ -82,33 +82,24 @@ public static partial class DocumentationCompiler
         foreach (string id in texts.Keys.ToArray())
         {
             texts[id] = ExampleToken()
-                .Replace(
-                    texts[id],
-                    match =>
+                .Replace(texts[id], match =>
+                {
+                    DocumentationExampleContent example =
+                        examples.SingleOrDefault(value =>
+                            value.Metadata.Id == match.Groups[1].Value
+                        ) ?? throw Invalid("Unknown documentation example.");
+                    if (example.Code.Contains("```", StringComparison.Ordinal))
                     {
-                        DocumentationExampleContent example =
-                            examples.SingleOrDefault(value =>
-                                value.Metadata.Id == match.Groups[1].Value
-                            )
-                            ?? throw Invalid("Unknown documentation example.");
-                        if (
-                            example.Code.Contains(
-                                "```",
-                                StringComparison.Ordinal
-                            )
-                        )
-                        {
-                            throw Invalid(
-                                "Examples cannot contain Markdown fence delimiters."
-                            );
-                        }
-                        return "```"
-                            + example.Metadata.Language
-                            + "\n"
-                            + example.Code
-                            + "```";
+                        throw Invalid(
+                            "Examples cannot contain Markdown fence delimiters."
+                        );
                     }
-                );
+                    return "```"
+                        + example.Metadata.Language
+                        + "\n"
+                        + example.Code
+                        + "```";
+                });
         }
         foreach (ApiReference reference in api)
         {
@@ -444,45 +435,40 @@ public static partial class DocumentationCompiler
         string prefix
     ) =>
         Link()
-            .Replace(
-                text,
-                match =>
+            .Replace(text, match =>
+            {
+                string target = match.Groups[2].Value;
+                if (
+                    target.StartsWith("https://", StringComparison.Ordinal)
+                    && Uri.TryCreate(target, UriKind.Absolute, out Uri? uri)
+                    && uri.UserInfo.Length == 0
+                )
                 {
-                    string target = match.Groups[2].Value;
-                    if (
-                        target.StartsWith("https://", StringComparison.Ordinal)
-                        && Uri.TryCreate(target, UriKind.Absolute, out Uri? uri)
-                        && uri.UserInfo.Length == 0
-                    )
-                    {
-                        return match.Value;
-                    }
-                    if (!target.StartsWith("doc:", StringComparison.Ordinal))
-                    {
-                        throw Invalid(
-                            "Use doc:page-id links or absolute HTTPS URLs."
-                        );
-                    }
-                    string[] parts = target[4..].Split('#', 2);
-                    if (
-                        !pages.Any(page => page.Id == parts[0])
-                        || parts.Length == 2
-                            && !headings[parts[0]]
-                                .Any(heading => heading.Id == parts[1])
-                    )
-                    {
-                        throw Invalid(
-                            "Unresolved documentation link: " + target
-                        );
-                    }
-                    return "["
-                        + match.Groups[1].Value
-                        + "]("
-                        + prefix
-                        + target[4..]
-                        + ")";
+                    return match.Value;
                 }
-            );
+                if (!target.StartsWith("doc:", StringComparison.Ordinal))
+                {
+                    throw Invalid(
+                        "Use doc:page-id links or absolute HTTPS URLs."
+                    );
+                }
+                string[] parts = target[4..].Split('#', 2);
+                if (
+                    !pages.Any(page => page.Id == parts[0])
+                    || parts.Length == 2
+                        && !headings[parts[0]]
+                            .Any(heading => heading.Id == parts[1])
+                )
+                {
+                    throw Invalid("Unresolved documentation link: " + target);
+                }
+                return "["
+                    + match.Groups[1].Value
+                    + "]("
+                    + prefix
+                    + target[4..]
+                    + ")";
+            });
 
     private static string ReferenceMarkdown(ApiReference reference)
     {
@@ -523,17 +509,13 @@ public static partial class DocumentationCompiler
 
     // URL slugs deliberately use lowercase; identity comparisons remain ordinal.
     private static string LowercaseSlug(string value) =>
-        string.Create(
-            value.Length,
-            value,
-            static (buffer, input) =>
+        string.Create(value.Length, value, static (buffer, input) =>
+        {
+            for (int index = 0; index < input.Length; index++)
             {
-                for (int index = 0; index < input.Length; index++)
-                {
-                    buffer[index] = char.ToLowerInvariant(input[index]);
-                }
+                buffer[index] = char.ToLowerInvariant(input[index]);
             }
-        );
+        });
 
     private static InvalidDataException Invalid(string message) => new(message);
 

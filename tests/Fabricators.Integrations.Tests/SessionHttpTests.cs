@@ -448,32 +448,29 @@ public sealed class SessionHttpTests
         string response = await login.Content.ReadAsStringAsync();
         Assert.DoesNotContain("accessToken", response);
         Assert.DoesNotContain("refreshToken", response);
-        Assert.All(
-            login.Headers.GetValues("Set-Cookie"),
-            cookie =>
-            {
-                Assert.Contains(
-                    "secure",
-                    cookie,
-                    StringComparison.OrdinalIgnoreCase
-                );
-                Assert.Contains(
-                    "httponly",
-                    cookie,
-                    StringComparison.OrdinalIgnoreCase
-                );
-                Assert.DoesNotContain(
-                    "domain=",
-                    cookie,
-                    StringComparison.OrdinalIgnoreCase
-                );
-                Assert.Contains(
-                    "path=/",
-                    cookie,
-                    StringComparison.OrdinalIgnoreCase
-                );
-            }
-        );
+        Assert.All(login.Headers.GetValues("Set-Cookie"), cookie =>
+        {
+            Assert.Contains(
+                "secure",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.Contains(
+                "httponly",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.DoesNotContain(
+                "domain=",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.Contains(
+                "path=/",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+        });
         browser.Csrf = JsonDocument
             .Parse(response)
             .RootElement.GetProperty("csrfToken")
@@ -921,14 +918,11 @@ public sealed class SessionHttpTests
             App.UseAuthorization();
             App.MapFoundationSessions();
             App.MapFoundationAppAssociations();
-            App.MapPost(
-                    "/protected-write",
-                    () =>
-                    {
-                        Writes++;
-                        return Results.Ok();
-                    }
-                )
+            App.MapPost("/protected-write", () =>
+                {
+                    Writes++;
+                    return Results.Ok();
+                })
                 .RequireAuthorization();
             // These fixture endpoints simulate a separately verified primary identity.
             // Production hosts must bind their real directory/OIDC/password authority.

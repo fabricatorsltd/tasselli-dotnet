@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-11-16)
 
-- Add `AddFabricatorsHandlers` for command and query handlers from approved
+- Add per-SMTP-connection strict, revocation-only relaxation and explicit insecure
+  certificate policies for development/internal hosts. Required TLS remains in
+  force; connected mail preserves the trusted profile's selection.
+- Keep the .NET/EF baseline on 10 by product decision: SDK 10.0.404 and Microsoft
+  libraries 10.0.15. Refresh stable dependency pins and lockfiles, including
+  MailKit/MimeKit 5, Swashbuckle 11, OpenTelemetry 1.21 and CSharpier 1.4.
+- Cache bounded parsed Scriban templates privately per process, with configurable
+  capacity/lifetime and local stampede protection; isolate every rendering context.
+- Cache approved-assembly handler/endpoint metadata with weak assembly keys and
+  module ordering per composed host. Reject ambiguous handlers and invalid module
+  names; keep raw exception messages and objects out of handler logs.
+- Add `AddFoundationHandlers` for command and query handlers from approved
   assemblies, with optional validation and logging decorators for all three
   handler shapes. Validation failures are `ValidationError` entries of
   `ErrorType.Validation`. Repeated calls never decorate a handler twice.

@@ -90,7 +90,7 @@ public sealed class ServiceTests
     [Fact]
     public async Task TemplatesHavePerRenderDataHtmlEscapingAndStrictVariables()
     {
-        var renderer = new ScribanTemplateRenderer();
+        using var renderer = new ScribanTemplateRenderer();
         JsonElement data = JsonSerializer.SerializeToElement(
             new { name = "<b>A&B</b>" }
         );
@@ -147,7 +147,7 @@ public sealed class ServiceTests
     [Fact]
     public async Task TemplatesRejectOversizedInputOutputAndCancelledRendering()
     {
-        var renderer = new ScribanTemplateRenderer();
+        using var renderer = new ScribanTemplateRenderer();
         JsonElement data = JsonSerializer.SerializeToElement(
             new { name = "ok" }
         );

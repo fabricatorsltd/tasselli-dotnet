@@ -2,8 +2,8 @@ namespace Fabricators.Kernel.AspNetCore;
 
 /// <summary>
 /// Orders modules so every module follows the modules it depends on. Names
-/// compare case-insensitively. Independent modules keep the order they were
-/// supplied in, so the result is deterministic.
+/// compare case-insensitively. Traverses supplied modules and their dependencies
+/// in order, moving dependencies before dependents for a deterministic result.
 /// </summary>
 public static class ModuleOrder
 {
@@ -15,14 +15,26 @@ public static class ModuleOrder
     {
         ArgumentNullException.ThrowIfNull(modules);
         IModule[] supplied = [.. modules];
-        Dictionary<string, IModule> byName = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, IModule> byName = new(
+            StringComparer.OrdinalIgnoreCase
+        );
         foreach (IModule module in supplied)
         {
             ArgumentNullException.ThrowIfNull(module);
+            if (
+                string.IsNullOrWhiteSpace(module.Name)
+                || module.Name.Any(char.IsControl)
+            )
+            {
+                throw new ArgumentException(
+                    "Modules need nonempty names without control characters."
+                );
+            }
             if (!byName.TryAdd(module.Name, module))
             {
                 throw new InvalidOperationException(
-                    $"Module '{module.Name}' is registered more than once.");
+                    $"Module '{module.Name}' is registered more than once."
+                );
             }
         }
 
@@ -42,7 +54,8 @@ public static class ModuleOrder
         Dictionary<string, IModule> byName,
         List<IModule> sorted,
         HashSet<string> done,
-        List<string> path)
+        List<string> path
+    )
     {
         if (done.Contains(module.Name))
         {
@@ -52,7 +65,8 @@ public static class ModuleOrder
         if (path.Contains(module.Name, StringComparer.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                $"Circular module dependency: {string.Join(" -> ", path)} -> {module.Name}.");
+                $"Circular module dependency: {string.Join(" -> ", path)} -> {module.Name}."
+            );
         }
 
         path.Add(module.Name);
@@ -61,7 +75,8 @@ public static class ModuleOrder
             if (!byName.TryGetValue(dependency, out IModule? required))
             {
                 throw new InvalidOperationException(
-                    $"Module '{module.Name}' depends on unknown module '{dependency}'.");
+                    $"Module '{module.Name}' depends on unknown module '{dependency}'."
+                );
             }
 
             Visit(required, byName, sorted, done, path);

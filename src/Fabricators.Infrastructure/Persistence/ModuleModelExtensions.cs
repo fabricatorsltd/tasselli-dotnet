@@ -16,7 +16,8 @@ public static class ModuleModelExtensions
     /// </summary>
     public static ModelBuilder ApplyModuleModels(
         this ModelBuilder modelBuilder,
-        IEnumerable<IModuleModel> modules)
+        IEnumerable<IModuleModel> modules
+    )
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
         ArgumentNullException.ThrowIfNull(modules);

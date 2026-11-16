@@ -409,8 +409,8 @@ public sealed class SessionHttpTransport(
         try
         {
             return JsonSerializer.Deserialize<T>(
-                    protector.Unprotect("http-session:" + purpose, value)
-                ) ?? throw Denied();
+                protector.Unprotect("http-session:" + purpose, value)
+            ) ?? throw Denied();
         }
         catch (Exception error)
             when (error

@@ -64,7 +64,7 @@ if (!new GraphMailOptions().IsValid()) throw new Exception();
 _ = new MailboxReadRequest("connection", "inbox");
 builder.Services.AddFabricatorsTemplates();
 builder.Services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
-builder.Services.AddFabricatorsHandlers(
+builder.Services.AddFoundationHandlers(
     HandlerDecorators.Validation | HandlerDecorators.Logging,
     typeof(PayloadHandler).Assembly);
 builder.Services.AddFabricatorsHttpDiagnostics();

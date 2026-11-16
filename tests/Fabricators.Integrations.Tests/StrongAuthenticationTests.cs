@@ -266,9 +266,8 @@ public sealed class StrongAuthenticationTests
                     )
                 )
         );
-        AuthenticationChallenge reserved = Assert.Single(
-            reservations,
-            value => value is not null
+        AuthenticationChallenge reserved = Assert.Single(reservations, value =>
+            value is not null
         )!;
         Assert.Null(
             await fixture.Store.ReadChallengeAsync(challenge.Id, default)
@@ -525,10 +524,9 @@ public sealed class StrongAuthenticationTests
             var options = new DbContextOptionsBuilder<AuthenticationContext>();
             if (postgres)
             {
-                string connection =
-                    Environment.GetEnvironmentVariable(
-                        "FOUNDATION_TEST_POSTGRES"
-                    )
+                string connection = Environment.GetEnvironmentVariable(
+                    "FOUNDATION_TEST_POSTGRES"
+                )
                     ?? throw new InvalidOperationException(
                         "A disposable PostgreSQL test server is required."
                     );
@@ -540,9 +538,8 @@ public sealed class StrongAuthenticationTests
                         "foundation_sessions_" + Guid.NewGuid().ToString("N"),
                     IncludeErrorDetail = false,
                 };
-                options.UseNpgsql(
-                    builder.ConnectionString,
-                    provider => provider.EnableRetryOnFailure()
+                options.UseNpgsql(builder.ConnectionString, provider =>
+                    provider.EnableRetryOnFailure()
                 );
             }
             else

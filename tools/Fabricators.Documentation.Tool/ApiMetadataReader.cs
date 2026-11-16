@@ -123,8 +123,9 @@ internal static class ApiMetadataReader
     )
     {
         DocumentationCompiler.ResolveSource(root, package.Project);
-        string folder =
-            Path.GetDirectoryName(package.Project)?.Replace('\\', '/') ?? "";
+        string folder = Path.GetDirectoryName(package.Project)
+            ?.Replace('\\', '/')
+            ?? "";
         string prefix = folder.Length == 0 ? "" : folder + "/";
         string relative =
             $"{prefix}bin/{configuration}/net10.0/{package.Id}.dll";
@@ -352,8 +353,7 @@ internal static class ApiMetadataReader
                 or "typeparamref"
         )
         {
-            string reference =
-                (string?)element.Attribute("cref")
+            string reference = (string?)element.Attribute("cref")
                 ?? (string?)element.Attribute("name")
                 ?? (string?)element.Attribute("langword")
                 ?? "";

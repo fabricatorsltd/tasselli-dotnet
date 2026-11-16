@@ -72,62 +72,51 @@ internal sealed class OidcFixture : IAsyncDisposable
         WebApplicationBuilder issuerBuilder = WebApplication.CreateBuilder();
         issuerBuilder.Logging.ClearProviders();
         issuerBuilder.WebHost.ConfigureKestrel(options =>
-            options.Listen(
-                IPAddress.Loopback,
-                0,
-                listen => listen.UseHttps(_certificate)
+            options.Listen(IPAddress.Loopback, 0, listen =>
+                listen.UseHttps(_certificate)
             )
         );
         _issuer = issuerBuilder.Build();
-        _issuer.MapGet(
-            "/.well-known/openid-configuration",
-            () =>
-                new
-                {
-                    issuer = Origin.AbsoluteUri.TrimEnd('/'),
-                    authorization_endpoint = new Uri(
-                        Origin,
-                        "authorize"
-                    ).AbsoluteUri,
-                    token_endpoint = new Uri(Origin, "token").AbsoluteUri,
-                    jwks_uri = new Uri(Origin, "keys").AbsoluteUri,
-                    response_types_supported = CodeResponses,
-                    subject_types_supported = PublicSubjects,
-                    id_token_signing_alg_values_supported = RsaAlgorithms,
-                }
-        );
-        _issuer.MapGet(
-            "/keys",
-            () =>
-                new
-                {
-                    keys = new[]
-                    {
-                        JsonWebKeyConverter.ConvertFromRSASecurityKey(
-                            new RsaSecurityKey(_signing.ExportParameters(false))
-                            {
-                                KeyId = "fixture-key",
-                            }
-                        ),
-                    },
-                }
-        );
-        _issuer.MapGet(
-            "/authorize",
-            (HttpContext http) =>
+        _issuer.MapGet("/.well-known/openid-configuration", () => new
             {
-                IQueryCollection query = http.Request.Query;
-                string code = Guid.NewGuid().ToString("N");
-                _codes[code] = new(
-                    query["nonce"].ToString(),
-                    query["code_challenge"].ToString(),
-                    query["redirect_uri"].ToString()
-                );
-                return Results.Json(
-                    new { code, state = query["state"].ToString() }
-                );
+                issuer = Origin.AbsoluteUri.TrimEnd('/'),
+                authorization_endpoint = new Uri(
+                    Origin,
+                    "authorize"
+                ).AbsoluteUri,
+                token_endpoint = new Uri(Origin, "token").AbsoluteUri,
+                jwks_uri = new Uri(Origin, "keys").AbsoluteUri,
+                response_types_supported = CodeResponses,
+                subject_types_supported = PublicSubjects,
+                id_token_signing_alg_values_supported = RsaAlgorithms,
+            });
+        _issuer.MapGet("/keys", () =>
+            new
+            {
+                keys = new[]
+                {
+                    JsonWebKeyConverter.ConvertFromRSASecurityKey(
+                        new RsaSecurityKey(_signing.ExportParameters(false))
+                        {
+                            KeyId = "fixture-key",
+                        }
+                    ),
+                },
             }
         );
+        _issuer.MapGet("/authorize", (HttpContext http) =>
+        {
+            IQueryCollection query = http.Request.Query;
+            string code = Guid.NewGuid().ToString("N");
+            _codes[code] = new(
+                query["nonce"].ToString(),
+                query["code_challenge"].ToString(),
+                query["redirect_uri"].ToString()
+            );
+            return Results.Json(
+                new { code, state = query["state"].ToString() }
+            );
+        });
         _issuer.MapPost("/token", (Delegate)TokenAsync);
 
         WebApplicationBuilder productBuilder = WebApplication.CreateBuilder(

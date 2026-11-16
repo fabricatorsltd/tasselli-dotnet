@@ -50,6 +50,7 @@ public sealed class ConnectedSmtpTransport(
             Host = source.Host,
             Port = source.Port,
             Security = source.Security,
+            CertificateValidation = source.CertificateValidation,
             Username = source.Username,
             Password = source.Password,
             TimeoutMilliseconds = source.TimeoutMilliseconds,

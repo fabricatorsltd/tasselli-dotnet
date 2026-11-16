@@ -44,7 +44,7 @@ public static class HandlerRegistration
     /// apply to the handlers this call registers: validation runs inside
     /// logging.
     /// </summary>
-    public static IServiceCollection AddFabricatorsHandlers(
+    public static IServiceCollection AddFoundationHandlers(
         this IServiceCollection services,
         HandlerDecorators decorators,
         params Assembly[] approvedAssemblies
@@ -59,6 +59,38 @@ public static class HandlerRegistration
         {
             throw new ArgumentException("Select approved handler assemblies.");
         }
+        if (
+            (
+                decorators
+                & ~(HandlerDecorators.Validation | HandlerDecorators.Logging)
+            ) != 0
+        )
+        {
+            throw new ArgumentOutOfRangeException(nameof(decorators));
+        }
+        (Type Service, Type Implementation)[] registrations =
+        [
+            .. approvedAssemblies
+                .Distinct()
+                .SelectMany(assembly => HandlerCatalog.For(assembly))
+                .Distinct()
+                .Where(item =>
+                    !services.Any(descriptor =>
+                        !descriptor.IsKeyedService
+                        && descriptor.ServiceType == item.Service
+                    )
+                ),
+        ];
+        if (
+            registrations
+                .GroupBy(item => item.Service)
+                .Any(group => group.Count() > 1)
+        )
+        {
+            throw new InvalidOperationException(
+                "Multiple handlers implement the same contract; register an explicit host override."
+            );
+        }
         if (decorators.HasFlag(HandlerDecorators.Validation))
         {
             services.TryAddScoped(typeof(RequestValidation<>));
@@ -67,44 +99,26 @@ public static class HandlerRegistration
         {
             services.TryAddSingleton<HandlerLog>();
         }
-        foreach (
-            Type implementation in approvedAssemblies
-                .Distinct()
-                .SelectMany(x => x.GetTypes())
-                .Where(x =>
-                    x is { IsClass: true, IsAbstract: false }
-                    && !x.ContainsGenericParameters
-                )
-        )
+        foreach ((Type service, Type implementation) in registrations)
         {
-            foreach (Type service in HandlerInterfaces(implementation))
-            {
-                if (services.Any(x => x.ServiceType == service))
-                {
-                    continue;
-                }
-                services.AddKeyedScoped(service, InnerKey, implementation);
-                Func<IServiceProvider, object> create = Chain(
-                    service,
-                    decorators
-                );
-                services.AddScoped(service, create);
-            }
+            services.AddKeyedScoped(service, InnerKey, implementation);
+            Func<IServiceProvider, object> create = Chain(service, decorators);
+            services.AddScoped(service, create);
         }
         return services;
     }
 
     /// <summary>Registers the handlers without decorators.</summary>
-    public static IServiceCollection AddFabricatorsHandlers(
+    public static IServiceCollection AddFoundationHandlers(
         this IServiceCollection services,
         params Assembly[] approvedAssemblies
     ) =>
-        services.AddFabricatorsHandlers(
+        services.AddFoundationHandlers(
             HandlerDecorators.None,
             approvedAssemblies
         );
 
-    private static IEnumerable<Type> HandlerInterfaces(Type implementation) =>
+    internal static IEnumerable<Type> HandlerInterfaces(Type implementation) =>
         implementation
             .GetInterfaces()
             .Where(x =>

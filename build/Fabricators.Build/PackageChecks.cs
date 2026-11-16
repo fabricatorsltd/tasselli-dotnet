@@ -10,6 +10,15 @@ internal static class PackageChecks
     {
         string feed = Path.GetFullPath(feedPath);
         string version = SourceChecks.Version();
+        string pkcsVersion = XDocument
+            .Load(Path.Combine(Program.Root, "Directory.Packages.props"))
+            .Descendants("PackageVersion")
+            .Single(element =>
+                (string?)element.Attribute("Include")
+                == "System.Security.Cryptography.Pkcs"
+            )
+            .Attribute("Version")!
+            .Value;
         int expected = Directory
             .EnumerateFiles(
                 Program.Root,
@@ -51,7 +60,7 @@ internal static class PackageChecks
                     element.Name.LocalName == "dependency"
                     && (string?)element.Attribute("id")
                         == "System.Security.Cryptography.Pkcs"
-                    && (string?)element.Attribute("version") == "10.0.14"
+                    && (string?)element.Attribute("version") == pkcsVersion
                 );
             if (!patched)
             {

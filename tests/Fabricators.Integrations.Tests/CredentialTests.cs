@@ -408,17 +408,14 @@ public sealed class CredentialTests
             });
         builder
             .Services.AddAuthorizationBuilder()
-            .AddPolicy(
-                "read",
-                policy =>
-                    policy
-                        .AddAuthenticationSchemes(CredentialHttpDefaults.Scheme)
-                        .RequireClaim("scope", "read")
+            .AddPolicy("read", policy =>
+                policy
+                    .AddAuthenticationSchemes(CredentialHttpDefaults.Scheme)
+                    .RequireClaim("scope", "read")
             );
         builder.Services.AddRateLimiter(options =>
-            options.AddPolicy(
-                "FoundationCredentials",
-                _ => RateLimitPartition.GetNoLimiter("test")
+            options.AddPolicy("FoundationCredentials", _ =>
+                RateLimitPartition.GetNoLimiter("test")
             )
         );
         WebApplication app = builder.Build();

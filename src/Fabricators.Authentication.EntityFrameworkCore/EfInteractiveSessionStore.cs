@@ -329,12 +329,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         SessionTransactionAsync<SessionGrant?>(
             async context =>
             {
-                string? key =
-                    await AccountForTokenAsync(
-                        context,
-                        request.TokenHash,
-                        cancellationToken
-                    ) ?? throw InvalidSession();
+                string? key = await AccountForTokenAsync(
+                    context,
+                    request.TokenHash,
+                    cancellationToken
+                ) ?? throw InvalidSession();
                 AuthenticationAccount account = DecodeAccount(
                     await LockAccountAsync(context, key, cancellationToken)
                 );

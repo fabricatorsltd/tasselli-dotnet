@@ -1002,11 +1002,11 @@ public sealed class StrongAuthenticationService(
 
         RequireMethod(policy, challenge.Method);
         return await store.TryReserveAttemptAsync(
-                challenge,
-                now,
-                _options.MaximumAttempts,
-                token
-            ) ?? throw Error("Authentication.InvalidProof");
+            challenge,
+            now,
+            _options.MaximumAttempts,
+            token
+        ) ?? throw Error("Authentication.InvalidProof");
     }
 
     private async Task CommitAsync(

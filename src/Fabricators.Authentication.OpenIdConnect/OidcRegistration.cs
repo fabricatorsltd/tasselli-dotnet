@@ -43,9 +43,8 @@ public static class OidcRegistration
         foreach (OidcProvider provider in providers)
         {
             provider.Validate();
-            authentication.AddOpenIdConnect(
-                provider.Scheme,
-                options => Configure(options, provider)
+            authentication.AddOpenIdConnect(provider.Scheme, options =>
+                Configure(options, provider)
             );
             services
                 .AddOptions<OpenIdConnectOptions>(provider.Scheme)

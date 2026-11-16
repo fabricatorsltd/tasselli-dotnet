@@ -58,18 +58,17 @@ public sealed class MailTests
         await server.Completion.WaitAsync(stop.Token);
     }
 
-    private static async Task ServeAsync(
-        TcpListener listener,
+    internal static async Task ServeSessionAsync(
+        Stream stream,
         TaskCompletionSource<string> body,
         TaskCompletionSource<string> authentication,
         ConcurrentQueue<string> recipients,
         bool reject,
         bool abort,
-        CancellationToken token
+        CancellationToken token,
+        bool sendGreeting = true
     )
     {
-        using TcpClient client = await listener.AcceptTcpClientAsync(token);
-        await using NetworkStream stream = client.GetStream();
         using var reader = new StreamReader(
             stream,
             Encoding.ASCII,
@@ -84,7 +83,10 @@ public sealed class MailTests
             AutoFlush = true,
             NewLine = "\r\n",
         };
-        await writer.WriteLineAsync("220 fixture ESMTP".AsMemory(), token);
+        if (sendGreeting)
+        {
+            await writer.WriteLineAsync("220 fixture ESMTP".AsMemory(), token);
+        }
         while (await reader.ReadLineAsync(token) is { } command)
         {
             if (command.StartsWith("EHLO", StringComparison.Ordinal))
@@ -142,6 +144,29 @@ public sealed class MailTests
                 await writer.WriteLineAsync("250 ok".AsMemory(), token);
             }
         }
+    }
+
+    private static async Task ServeAsync(
+        TcpListener listener,
+        TaskCompletionSource<string> body,
+        TaskCompletionSource<string> authentication,
+        ConcurrentQueue<string> recipients,
+        bool reject,
+        bool abort,
+        CancellationToken token
+    )
+    {
+        using TcpClient client = await listener.AcceptTcpClientAsync(token);
+        await using NetworkStream stream = client.GetStream();
+        await ServeSessionAsync(
+            stream,
+            body,
+            authentication,
+            recipients,
+            reject,
+            abort,
+            token
+        );
     }
 
     internal sealed class SmtpFixture : IAsyncDisposable

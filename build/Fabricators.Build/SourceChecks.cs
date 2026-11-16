@@ -32,6 +32,17 @@ internal static class SourceChecks
     [
         "src/Fabricators.Application/Services/CacheScope.cs",
         "src/Fabricators.Infrastructure/Caching/FusionCacheService.cs",
+        "src/Fabricators.Infrastructure/Persistence/IModuleModel.cs",
+        "src/Fabricators.Infrastructure/Persistence/ModuleModelExtensions.cs",
+        "src/Fabricators.Kernel.AspNetCore/IEndpoint.cs",
+        "src/Fabricators.Kernel.AspNetCore/EndpointExtensions.cs",
+        "src/Fabricators.Kernel.AspNetCore/EndpointCatalog.cs",
+        "src/Fabricators.Kernel.AspNetCore/ModuleExtensions.cs",
+        "src/Fabricators.Kernel.AspNetCore/ModuleOrder.cs",
+        "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",
+        "tests/Fabricators.Foundation.Tests/ModuleCompositionTests.cs",
+        "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",
+        "tests/Fabricators.Foundation.Tests/ModuleCompositionTests.cs",
     ];
 
     public static async Task VerifyAsync()

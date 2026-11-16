@@ -78,9 +78,8 @@ public sealed class OidcTests
         Assert.DoesNotContain("refresh-token", serialized);
         Assert.DoesNotContain("amr", serialized);
         Assert.DoesNotContain("Assurance", serialized);
-        Assert.All(
-            result.Headers.GetValues("Set-Cookie"),
-            cookie => Assert.DoesNotContain("provider-", cookie)
+        Assert.All(result.Headers.GetValues("Set-Cookie"), cookie =>
+            Assert.DoesNotContain("provider-", cookie)
         );
     }
 
@@ -168,13 +167,11 @@ public sealed class OidcTests
         );
         try
         {
-            Assert.Single(
-                responses,
-                response => response.StatusCode == HttpStatusCode.Redirect
+            Assert.Single(responses, response =>
+                response.StatusCode == HttpStatusCode.Redirect
             );
-            Assert.Single(
-                responses,
-                response => response.StatusCode == HttpStatusCode.Unauthorized
+            Assert.Single(responses, response =>
+                response.StatusCode == HttpStatusCode.Unauthorized
             );
             Assert.Equal(1, fixture.Store.Consumed);
             Assert.Single(fixture.Completion.Logins);

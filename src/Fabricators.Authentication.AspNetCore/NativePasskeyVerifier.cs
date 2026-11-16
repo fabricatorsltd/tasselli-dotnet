@@ -111,8 +111,7 @@ public sealed class NativePasskeyVerifier(
         cancellationToken.ThrowIfCancellationRequested();
         // The untrusted credential ID only selects a candidate. The native
         // verifier must still bind its user handle and verify the full proof.
-        AuthenticationAccount candidate =
-            account
+        AuthenticationAccount candidate = account
             ?? await AssertionCandidateAsync(
                 authority,
                 credentialJson,

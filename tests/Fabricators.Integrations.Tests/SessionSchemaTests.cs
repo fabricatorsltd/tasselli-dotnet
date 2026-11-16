@@ -179,15 +179,13 @@ public sealed class SessionSchemaTests
                 before.GetRelationalModel(),
                 after.GetRelationalModel()
             );
-        Assert.Contains(
-            operations,
-            operation =>
-                operation
-                    is AddColumnOperation
-                    {
-                        Name: "SessionVersion",
-                        DefaultValue: 0L
-                    }
+        Assert.Contains(operations, operation =>
+            operation
+                is AddColumnOperation
+                {
+                    Name: "SessionVersion",
+                    DefaultValue: 0L
+                }
         );
         Assert.Equal(2, operations.OfType<CreateTableOperation>().Count());
         IReadOnlyList<MigrationCommand> commands = current

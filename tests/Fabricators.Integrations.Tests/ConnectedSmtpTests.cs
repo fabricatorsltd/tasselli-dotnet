@@ -79,13 +79,8 @@ public sealed class ConnectedSmtpTests
         Assert.Equal("Plain", mime.TextBody?.TrimEnd());
         Assert.Equal("<b>HTML</b>", mime.HtmlBody?.TrimEnd());
         Assert.Equal("parent@example.test", mime.InReplyTo);
-        Assert.Contains(
-            server.Recipients,
-            command =>
-                command.Contains(
-                    "private@example.test",
-                    StringComparison.Ordinal
-                )
+        Assert.Contains(server.Recipients, command =>
+            command.Contains("private@example.test", StringComparison.Ordinal)
         );
         Assert.Equal(1, authority.Rechecks);
         if (

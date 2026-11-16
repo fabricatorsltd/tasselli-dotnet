@@ -108,24 +108,19 @@ public static class SessionEndpoints
             .MapGet(
                 "/browser/context",
                 (HttpContext http, SessionHttpTransport transport) =>
-                    HandleAsync(
-                        http,
-                        () =>
-                        {
-                            SessionClient client = transport.BeginBrowser(http);
-                            return Task.FromResult<IResult>(
-                                Results.Ok(
-                                    new
-                                    {
-                                        csrfToken = transport.CreateCsrf(
-                                            client
-                                        ),
-                                        requestId = InteractiveSessionService.NewRequestId(),
-                                    }
-                                )
-                            );
-                        }
-                    )
+                    HandleAsync(http, () =>
+                    {
+                        SessionClient client = transport.BeginBrowser(http);
+                        return Task.FromResult<IResult>(
+                            Results.Ok(
+                                new
+                                {
+                                    csrfToken = transport.CreateCsrf(client),
+                                    requestId = InteractiveSessionService.NewRequestId(),
+                                }
+                            )
+                        );
+                    })
             )
             .AllowAnonymous()
             .RequireCors(InteractiveSessionDefaults.BrowserCors);
@@ -137,21 +132,19 @@ public static class SessionEndpoints
                     string clientId,
                     SessionHttpTransport transport
                 ) =>
-                    HandleAsync(
-                        http,
-                        () =>
-                            Task.FromResult<IResult>(
-                                Results.Ok(
-                                    new
-                                    {
-                                        binding = transport.BeginNative(
-                                            http,
-                                            clientId
-                                        ),
-                                        requestId = InteractiveSessionService.NewRequestId(),
-                                    }
-                                )
+                    HandleAsync(http, () =>
+                        Task.FromResult<IResult>(
+                            Results.Ok(
+                                new
+                                {
+                                    binding = transport.BeginNative(
+                                        http,
+                                        clientId
+                                    ),
+                                    requestId = InteractiveSessionService.NewRequestId(),
+                                }
                             )
+                        )
                     )
             )
             .AllowAnonymous()
@@ -159,14 +152,12 @@ public static class SessionEndpoints
         MapProfile(group, "browser", SessionProfile.Browser);
         MapProfile(group, "native", SessionProfile.Native);
         group
-            .MapGet(
-                "/me",
-                (HttpContext http) =>
-                    Results.Ok(
-                        Info(
-                            http.Features.Get<SessionHttpIdentityFeature>()!.Identity.Session
-                        )
+            .MapGet("/me", (HttpContext http) =>
+                Results.Ok(
+                    Info(
+                        http.Features.Get<SessionHttpIdentityFeature>()!.Identity.Session
                     )
+                )
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -261,34 +252,28 @@ public static class SessionEndpoints
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport,
                     IOptions<InteractiveSessionOptions> options
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
-                        {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        LoginInput input = await ReadAsync<LoginInput>(http);
+                        SessionGrant grant =
+                            await sessions.LoginWithInformationAsync(
+                                new(options.Value.Authority, input.UserId),
+                                input.Proof,
+                                input.RequestId,
+                                client,
+                                transport.ReadLoginInformation(
+                                    http,
+                                    input.LoginInformation
+                                ),
+                                http.RequestAborted
                             );
-                            LoginInput input = await ReadAsync<LoginInput>(
-                                http
-                            );
-                            SessionGrant grant =
-                                await sessions.LoginWithInformationAsync(
-                                    new(options.Value.Authority, input.UserId),
-                                    input.Proof,
-                                    input.RequestId,
-                                    client,
-                                    transport.ReadLoginInformation(
-                                        http,
-                                        input.LoginInformation
-                                    ),
-                                    http.RequestAborted
-                                );
-                            return Reply(http, transport, grant);
-                        }
-                    )
+                        return Reply(http, transport, grant);
+                    })
             )
             .AllowAnonymous();
         group
@@ -298,41 +283,38 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        string token,
+                            requestId;
+                        if (profile == SessionProfile.Browser)
                         {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
+                            RefreshInput input = await ReadAsync<RefreshInput>(
+                                http
                             );
-                            string token,
-                                requestId;
-                            if (profile == SessionProfile.Browser)
-                            {
-                                RefreshInput input =
-                                    await ReadAsync<RefreshInput>(http);
-                                token = transport.BrowserRefreshToken(http);
-                                requestId = input.RequestId;
-                            }
-                            else
-                            {
-                                NativeRefreshInput input =
-                                    await ReadAsync<NativeRefreshInput>(http);
-                                token = input.RefreshToken;
-                                requestId = input.RequestId;
-                            }
-                            SessionGrant grant = await sessions.RefreshAsync(
-                                token,
-                                requestId,
-                                client,
-                                http.RequestAborted
-                            );
-                            return Reply(http, transport, grant);
+                            token = transport.BrowserRefreshToken(http);
+                            requestId = input.RequestId;
                         }
-                    )
+                        else
+                        {
+                            NativeRefreshInput input =
+                                await ReadAsync<NativeRefreshInput>(http);
+                            token = input.RefreshToken;
+                            requestId = input.RequestId;
+                        }
+                        SessionGrant grant = await sessions.RefreshAsync(
+                            token,
+                            requestId,
+                            client,
+                            http.RequestAborted
+                        );
+                        return Reply(http, transport, grant);
+                    })
             )
             .AllowAnonymous();
         group
@@ -342,34 +324,30 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        string token =
+                            profile == SessionProfile.Browser
+                                ? transport.BrowserRefreshToken(http)
+                                : (
+                                    await ReadAsync<LogoutInput>(http)
+                                ).RefreshToken;
+                        await sessions.LogoutAsync(
+                            token,
+                            client,
+                            http.RequestAborted
+                        );
+                        if (profile == SessionProfile.Browser)
                         {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
-                            );
-                            string token =
-                                profile == SessionProfile.Browser
-                                    ? transport.BrowserRefreshToken(http)
-                                    : (
-                                        await ReadAsync<LogoutInput>(http)
-                                    ).RefreshToken;
-                            await sessions.LogoutAsync(
-                                token,
-                                client,
-                                http.RequestAborted
-                            );
-                            if (profile == SessionProfile.Browser)
-                            {
-                                transport.ClearBrowser(http);
-                            }
-                            return Results.NoContent();
+                            transport.ClearBrowser(http);
                         }
-                    )
+                        return Results.NoContent();
+                    })
             )
             .AllowAnonymous();
         group
@@ -379,29 +357,25 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await sessions.RevokeAsync(
+                            transport.AccessToken(http, client),
+                            client,
+                            all: true,
+                            cancellationToken: http.RequestAborted
+                        );
+                        if (profile == SessionProfile.Browser)
                         {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
-                            );
-                            await sessions.RevokeAsync(
-                                transport.AccessToken(http, client),
-                                client,
-                                all: true,
-                                cancellationToken: http.RequestAborted
-                            );
-                            if (profile == SessionProfile.Browser)
-                            {
-                                transport.ClearBrowser(http);
-                            }
-                            return Results.NoContent();
+                            transport.ClearBrowser(http);
                         }
-                    )
+                        return Results.NoContent();
+                    })
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -416,24 +390,20 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
-                        {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
-                            );
-                            await sessions.RevokeOtherSessionsAsync(
-                                transport.AccessToken(http, client),
-                                client,
-                                http.RequestAborted
-                            );
-                            return Results.NoContent();
-                        }
-                    )
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await sessions.RevokeOtherSessionsAsync(
+                            transport.AccessToken(http, client),
+                            client,
+                            http.RequestAborted
+                        );
+                        return Results.NoContent();
+                    })
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -449,25 +419,21 @@ public static class SessionEndpoints
                     Guid sessionId,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) =>
-                    HandleAsync(
-                        http,
-                        async () =>
-                        {
-                            SessionClient client = ClientForWrite(
-                                http,
-                                transport,
-                                profile
-                            );
-                            await sessions.RevokeAsync(
-                                transport.AccessToken(http, client),
-                                client,
-                                sessionId,
-                                cancellationToken: http.RequestAborted
-                            );
-                            return Results.NoContent();
-                        }
-                    )
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await sessions.RevokeAsync(
+                            transport.AccessToken(http, client),
+                            client,
+                            sessionId,
+                            cancellationToken: http.RequestAborted
+                        );
+                        return Results.NoContent();
+                    })
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute

@@ -166,14 +166,13 @@ public sealed class OidcLoginBridge(
             throw Rejected();
         }
         DateTimeOffset now = clock.GetUtcNow();
-        OidcLoginIntent intent =
-            await intents.TryConsumeAsync(
-                id,
-                provider.Id,
-                Hash(binding),
-                now,
-                http.RequestAborted
-            ) ?? throw Rejected();
+        OidcLoginIntent intent = await intents.TryConsumeAsync(
+            id,
+            provider.Id,
+            Hash(binding),
+            now,
+            http.RequestAborted
+        ) ?? throw Rejected();
         http.Response.Cookies.Delete(CookiePrefix + id, Cookie(now));
         if (
             intent.Id != id

@@ -1,15 +1,68 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Fabricators.Application.Mailing;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Scriban;
 using Scriban.Runtime;
+using ZiggyCreatures.Caching.Fusion;
 
 namespace Fabricators.Templating.Scriban;
 
-public sealed class ScribanTemplateRenderer : ITemplateRenderer
+public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 {
+    private readonly MemoryCache? _memory;
+    private readonly FusionCache? _cache;
+    private long _parseCount;
+    private bool _disposed;
+    public TemplateCacheStatistics CacheStatistics =>
+        new(Interlocked.Read(ref _parseCount), _memory?.Count ?? 0);
+
+    public ScribanTemplateRenderer()
+        : this(Options.Create(new TemplateCacheOptions())) { }
+
+    public ScribanTemplateRenderer(IOptions<TemplateCacheOptions> options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        TemplateCacheOptions settings = options.Value;
+        if (!settings.IsValid())
+        {
+            throw new OptionsValidationException(
+                nameof(TemplateCacheOptions),
+                typeof(TemplateCacheOptions),
+                ["Invalid template cache bounds."]
+            );
+        }
+        if (settings.Enabled)
+        {
+            _memory = new MemoryCache(
+                new MemoryCacheOptions { SizeLimit = settings.MaximumEntries }
+            );
+            _cache = new FusionCache(
+                Options.Create(
+                    new FusionCacheOptions
+                    {
+                        CacheName = "fabricators-template-parsing",
+                        DisableTagging = true,
+                        DefaultEntryOptions = new FusionCacheEntryOptions
+                        {
+                            Duration = settings.Duration,
+                            Size = 1,
+                            IsFailSafeEnabled = false,
+                            SkipDistributedCacheRead = true,
+                            SkipDistributedCacheWrite = true,
+                        },
+                    }
+                ),
+                _memory
+            );
+        }
+    }
+
     public async Task<string> RenderAsync(
         string source,
         JsonElement data,
@@ -17,6 +70,7 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer
         CancellationToken cancellationToken = default
     )
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(source);
         if (
             !Enum.IsDefined(kind)
@@ -28,11 +82,16 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer
             throw new ArgumentException("Template input exceeds its bounds.");
         }
         cancellationToken.ThrowIfCancellationRequested();
-        var template = Template.Parse(source);
-        if (template.HasErrors)
-        {
-            throw new ArgumentException("Invalid template syntax.");
-        }
+        string key = System.Convert.ToHexString(
+            SHA256.HashData(MemoryMarshal.AsBytes(source.AsSpan()))
+        );
+        Template template = _cache is null
+            ? Parse(source)
+            : _cache.GetOrSet<Template>(
+                key,
+                _ => Parse(source),
+                token: cancellationToken
+            );
         if (template.Page is null)
         {
             return string.Empty;
@@ -52,6 +111,28 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer
         context.PushOutput(new TextWriterOutput(writer));
         await template.Page.EvaluateAsync(context);
         return writer.ToString();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        _cache?.Dispose();
+        _memory?.Dispose();
+    }
+
+    private Template Parse(string source)
+    {
+        Interlocked.Increment(ref _parseCount);
+        var template = Template.Parse(source);
+        if (template.HasErrors)
+        {
+            throw new ArgumentException("Invalid template syntax.");
+        }
+        return template;
     }
 
     private static object? Convert(

@@ -16,11 +16,20 @@ public enum SmtpSecurity
     UnencryptedLoopback,
 }
 
+public enum SmtpCertificateValidation
+{
+    Strict,
+    SkipRevocationCheck,
+    InsecureAcceptAny,
+}
+
 public sealed class SmtpOptions
 {
     public string Host { get; set; } = "";
     public int Port { get; set; } = 587;
     public SmtpSecurity Security { get; set; } = SmtpSecurity.StartTls;
+    public SmtpCertificateValidation CertificateValidation { get; set; } =
+        SmtpCertificateValidation.Strict;
     public string? Username { get; set; }
     public string? Password { get; set; }
     public int TimeoutMilliseconds { get; set; } = 10_000;
@@ -32,6 +41,7 @@ public sealed class SmtpOptions
         && Port is > 0 and <= 65535
         && TimeoutMilliseconds is >= 1000 and <= 60_000
         && Enum.IsDefined(Security)
+        && Enum.IsDefined(CertificateValidation)
         && (
             Username is null && Password is null
             || !string.IsNullOrWhiteSpace(Username)
@@ -80,13 +90,27 @@ public sealed class SmtpMailTransport(
         CancellationToken cancellationToken
     )
     {
-        string messageId =
-            mime.MessageId
+        string messageId = mime.MessageId
             ?? throw new ArgumentException("Missing mail identity.");
         using var client = new SmtpClient
         {
             Timeout = _options.TimeoutMilliseconds,
+            CheckCertificateRevocation =
+                _options.CertificateValidation
+                == SmtpCertificateValidation.Strict,
         };
+        if (
+            _options.CertificateValidation
+            == SmtpCertificateValidation.InsecureAcceptAny
+        )
+        {
+            client.ServerCertificateValidationCallback = static (
+                _,
+                certificate,
+                _,
+                _
+            ) => certificate is not null;
+        }
         SecureSocketOptions security = _options.Security switch
         {
             SmtpSecurity.StartTls => SecureSocketOptions.StartTls,
@@ -115,7 +139,7 @@ public sealed class SmtpMailTransport(
             );
         }
         submitting();
-        await client.SendAsync(mime, cancellationToken);
+        await client.SendAsync(new SmtpSendRequest(mime), cancellationToken);
         return new(messageId, clock.GetUtcNow());
     }
 }

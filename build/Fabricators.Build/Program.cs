@@ -78,8 +78,7 @@ internal static class Program
                 start.Environment[item.Key] = item.Value;
             }
         }
-        using Process process =
-            Process.Start(start)
+        using Process process = Process.Start(start)
             ?? throw new InvalidOperationException(
                 "Could not start verification process."
             );

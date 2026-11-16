@@ -16,24 +16,28 @@ public static class EndpointExtensions
     /// </summary>
     public static IServiceCollection AddEndpoints(
         this IServiceCollection services,
-        params Assembly[] approvedAssemblies)
+        params Assembly[] approvedAssemblies
+    )
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(approvedAssemblies);
-        if (approvedAssemblies.Length == 0 || approvedAssemblies.Any(x => x is null))
+        if (
+            approvedAssemblies.Length == 0
+            || approvedAssemblies.Any(x => x is null)
+        )
         {
             throw new ArgumentException(
                 "Select approved endpoint assemblies.",
-                nameof(approvedAssemblies));
+                nameof(approvedAssemblies)
+            );
         }
 
-        services.TryAddEnumerable(approvedAssemblies
-            .Distinct()
-            .SelectMany(x => x.GetTypes())
-            .Where(x => x is { IsClass: true, IsAbstract: false }
-                && !x.ContainsGenericParameters
-                && x.IsAssignableTo(typeof(IEndpoint)))
-            .Select(x => ServiceDescriptor.Transient(typeof(IEndpoint), x)));
+        services.TryAddEnumerable(
+            approvedAssemblies
+                .Distinct()
+                .SelectMany(assembly => EndpointCatalog.For(assembly))
+                .Select(x => ServiceDescriptor.Transient(typeof(IEndpoint), x))
+        );
 
         return services;
     }
@@ -47,7 +51,9 @@ public static class EndpointExtensions
         where TBuilder : IEndpointRouteBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
-        foreach (IEndpoint endpoint in builder.ServiceProvider.GetServices<IEndpoint>())
+        foreach (
+            IEndpoint endpoint in builder.ServiceProvider.GetServices<IEndpoint>()
+        )
         {
             endpoint.MapEndpoint(builder);
         }

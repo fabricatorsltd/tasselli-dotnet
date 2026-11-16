@@ -15,6 +15,12 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.12.0** integrates reviewed handler/endpoint/module composition,
+stable dependency updates on the .NET/EF 10 line, default parsed-template and
+metadata caches, and explicit per-connection SMTP certificate policies. See the
+[dependency baseline](docs/dependency-baseline.md) and
+[cache policies](docs/content/caching.md).
+
 Version **0.11.0** separates new-session assurance from ongoing session admission,
 so activating MFA can protect subsequent logins while preserving existing sessions.
 Explicit degraded recovery sessions remain subject to product-sensitive-operation gates.

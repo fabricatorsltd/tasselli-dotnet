@@ -41,8 +41,9 @@ public static class McpHttpRegistration
             {
                 IAuthorizationPolicyProvider policies =
                     context.RequestServices.GetRequiredService<IAuthorizationPolicyProvider>();
-                AuthorizationPolicy policy =
-                    await policies.GetPolicyAsync(authorizationPolicy)
+                AuthorizationPolicy policy = await policies.GetPolicyAsync(
+                    authorizationPolicy
+                )
                     ?? throw new InvalidOperationException(
                         "The MCP transport policy is not registered."
                     );

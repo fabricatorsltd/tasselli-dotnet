@@ -55,22 +55,17 @@ public sealed class HttpTests
         );
         response.EnsureSuccessStatusCode();
         await app.StopAsync();
-        Assert.Contains(
-            spans.Spans,
-            span => span.Kind == System.Diagnostics.ActivityKind.Server
+        Assert.Contains(spans.Spans, span =>
+            span.Kind == System.Diagnostics.ActivityKind.Server
         );
-        Assert.Contains(
-            spans.Spans,
-            span => span.Kind == System.Diagnostics.ActivityKind.Client
+        Assert.Contains(spans.Spans, span =>
+            span.Kind == System.Diagnostics.ActivityKind.Client
         );
-        Assert.All(
-            spans.Spans,
-            span =>
-            {
-                Assert.DoesNotContain("path-canary", span.Tags);
-                Assert.DoesNotContain("query-canary", span.Tags);
-            }
-        );
+        Assert.All(spans.Spans, span =>
+        {
+            Assert.DoesNotContain("path-canary", span.Tags);
+            Assert.DoesNotContain("query-canary", span.Tags);
+        });
     }
 
     [Fact]
@@ -86,23 +81,20 @@ public sealed class HttpTests
         await using WebApplication app = builder.Build();
         app.UseRouting();
         app.UseFabricatorsRequestDiagnostics();
-        app.MapGet(
-            "/probe/{id}",
-            (string id, ILoggerFactory factory) =>
+        app.MapGet("/probe/{id}", (string id, ILoggerFactory factory) =>
+        {
+            ILogger database = factory.CreateLogger(
+                "Microsoft.EntityFrameworkCore.Database.Command"
+            );
+            if (database.IsEnabled(LogLevel.Information))
             {
-                ILogger database = factory.CreateLogger(
-                    "Microsoft.EntityFrameworkCore.Database.Command"
+                database.LogInformation(
+                    "SQL {Command}",
+                    "sensitive-sql-canary"
                 );
-                if (database.IsEnabled(LogLevel.Information))
-                {
-                    database.LogInformation(
-                        "SQL {Command}",
-                        "sensitive-sql-canary"
-                    );
-                }
-                return "ok";
             }
-        );
+            return "ok";
+        });
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         using HttpResponseMessage response = await client.GetAsync(
@@ -139,30 +131,25 @@ public sealed class HttpTests
         await using WebApplication app = builder.Build();
         app.UseRouting();
         app.UseFabricatorsRequestDiagnostics();
-        app.MapGet(
-            "/probe/{id}",
-            async (string id) =>
+        app.MapGet("/probe/{id}", async (string id) =>
+        {
+            await using var connection = new SqliteConnection(
+                "DataSource=:memory:"
+            );
+            await connection.OpenAsync();
+            DbContextOptions<DbContext> options =
+                new DbContextOptionsBuilder<DbContext>()
+                    .UseSqlite(connection)
+                    .AddInterceptors(new RequestTimingDbInterceptor())
+                    .Options;
+            await using var db = new DbContext(options);
+            await db.Database.ExecuteSqlRawAsync("SELECT 1");
+            using (RequestMeasurements.Current!.Measure(TimingComponent.Cache))
             {
-                await using var connection = new SqliteConnection(
-                    "DataSource=:memory:"
-                );
-                await connection.OpenAsync();
-                DbContextOptions<DbContext> options =
-                    new DbContextOptionsBuilder<DbContext>()
-                        .UseSqlite(connection)
-                        .AddInterceptors(new RequestTimingDbInterceptor())
-                        .Options;
-                await using var db = new DbContext(options);
-                await db.Database.ExecuteSqlRawAsync("SELECT 1");
-                using (
-                    RequestMeasurements.Current!.Measure(TimingComponent.Cache)
-                )
-                {
-                    await Task.Yield();
-                }
-                return Results.Ok();
+                await Task.Yield();
             }
-        );
+            return Results.Ok();
+        });
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         using HttpResponseMessage response = await client.GetAsync(
@@ -427,27 +414,22 @@ public sealed class HttpTests
             );
         builder
             .Services.AddAuthorizationBuilder()
-            .AddPolicy(
-                "trusted",
-                policy =>
-                    policy
-                        .AddAuthenticationSchemes("fixture")
-                        .RequireAuthenticatedUser()
+            .AddPolicy("trusted", policy =>
+                policy
+                    .AddAuthenticationSchemes("fixture")
+                    .RequireAuthenticatedUser()
             );
     }
 
     private static HubConnection Hub(WebApplication app, string company) =>
         new HubConnectionBuilder()
-            .WithUrl(
-                "http://localhost/events",
-                options =>
-                {
-                    options.HttpMessageHandlerFactory = _ =>
-                        app.GetTestServer().CreateHandler();
-                    options.Transports = HttpTransportType.LongPolling;
-                    options.Headers["X-Fixture-User"] = company;
-                }
-            )
+            .WithUrl("http://localhost/events", options =>
+            {
+                options.HttpMessageHandlerFactory = _ =>
+                    app.GetTestServer().CreateHandler();
+                options.Transports = HttpTransportType.LongPolling;
+                options.Headers["X-Fixture-User"] = company;
+            })
             .Build();
 
     public sealed record McpInput(string Name);

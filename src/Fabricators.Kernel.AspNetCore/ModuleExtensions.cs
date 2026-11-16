@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Fabricators.Kernel.AspNetCore;
 
@@ -17,7 +18,8 @@ public static class ModuleExtensions
     public static IServiceCollection AddModules(
         this IServiceCollection services,
         IConfiguration configuration,
-        params IModule[] modules)
+        params IModule[] modules
+    )
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -25,12 +27,19 @@ public static class ModuleExtensions
         IModule[] registered =
         [
             .. services
-                .Where(x => x.ServiceType == typeof(IModule) && !x.IsKeyedService)
+                .Where(x =>
+                    x.ServiceType == typeof(IModule) && !x.IsKeyedService
+                )
                 .Select(x => x.ImplementationInstance)
                 .OfType<IModule>(),
         ];
-        HashSet<IModule> existing = new(registered, ReferenceEqualityComparer.Instance);
-        foreach (IModule module in ModuleOrder.Sort([.. registered, .. modules]))
+        HashSet<IModule> existing = new(
+            registered,
+            ReferenceEqualityComparer.Instance
+        );
+        foreach (
+            IModule module in ModuleOrder.Sort([.. registered, .. modules])
+        )
         {
             if (existing.Contains(module))
             {
@@ -40,6 +49,10 @@ public static class ModuleExtensions
             services.AddSingleton(module);
             module.ConfigureServices(services, configuration);
         }
+
+        services.TryAddSingleton(provider => new ModuleCatalog(
+            provider.GetServices<IModule>()
+        ));
 
         return services;
     }
@@ -52,11 +65,20 @@ public static class ModuleExtensions
         where TBuilder : IEndpointRouteBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
-        foreach (IModule module in ModuleOrder.Sort(builder.ServiceProvider.GetServices<IModule>()))
+        IReadOnlyList<IModule> modules = builder
+            .ServiceProvider.GetService<ModuleCatalog>()
+            ?.Modules
+            ?? ModuleOrder.Sort(builder.ServiceProvider.GetServices<IModule>());
+        foreach (IModule module in modules)
         {
             module.MapEndpoints(builder);
         }
 
         return builder;
     }
+}
+
+internal sealed class ModuleCatalog(IEnumerable<IModule> modules)
+{
+    public IReadOnlyList<IModule> Modules { get; } = ModuleOrder.Sort(modules);
 }

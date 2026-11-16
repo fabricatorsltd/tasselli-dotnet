@@ -1,13 +1,20 @@
-# Optional platform integrations — 0.6.0
+# Optional platform integrations
 
-Release line: `0.6.0`, adding optional integrations to the 0.5.0 baseline.
+Introduced in release `0.6.0`, adding optional integrations to the 0.5.0 baseline.
 These are reusable adapters, not an example product installation or a production identity,
 licensing, durable-job or fiscal implementation. No frontend is included.
+
+Release **0.12.0** adds reviewed the consumer composition helpers,
+default metadata/template caches and the latest stable dependencies compatible
+with the selected .NET/EF 10 baseline. See [dependency pins](dependency-baseline.md)
+and [cache behavior](content/caching.md). Consumers select the release explicitly.
 
 ## Capability register
 
 | Capability | Source state | Evidence / remaining boundary |
 | --- | --- | --- |
+| `AddFoundationHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
+| Default bounded Scriban syntax and approved-assembly metadata caches | Implemented in 0.12.0 | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
 | Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |
 | EF-free FusionCache adapter and compatibility facade | Implemented | Cache behavior and independently restored cache-only package consumer |
 | Serilog JSON, W3C correlation and configurable OpenTelemetry | Implemented | Host composition and log canary tests; real remote collector deployment remains product-owned |
@@ -100,7 +107,10 @@ job executes, rather than trusting the rights present when it was scheduled.
 
 `IMailTransport.SubmitAsync` returns SMTP acceptance, not delivery. Required
 STARTTLS is the default; implicit TLS is explicit. Unencrypted transport is allowed
-only for numeric loopback test addresses. Certificate validation is not bypassed.
+only for numeric loopback test addresses. Certificate validation defaults to
+`SmtpCertificateValidation.Strict`; a trusted SMTP profile may explicitly select
+`SkipRevocationCheck` or `InsecureAcceptAny`. These settings apply to that SMTP
+connection only and never downgrade required TLS. See [SMTP TLS policies](connected-mail.md#smtp-certificate-policy).
 Use a stable MessageId and the product's durable outbox; transport failures
 propagate. SMTP submission cannot join the product's database transaction and
 MessageId is not an exactly-once/deduplication guarantee. Bodies and credentials
@@ -119,7 +129,7 @@ application entry point and await its result. This is explicit validation, not a
 automatically installed mediator pipeline. Domain constraints and transactional
 invariants must still be enforced at their owning boundary.
 
-`AddFabricatorsHandlers(decorators, typeof(MyHandler).Assembly)` registers every
+`AddFoundationHandlers(decorators, typeof(MyHandler).Assembly)` registers every
 concrete `ICommandHandler<>`, `ICommandHandler<,>` and `IQueryHandler<,>` of the
 selected assemblies, public or internal, as scoped services. The opt-in
 `HandlerDecorators.Validation` runs `RequestValidation<T>` before the handler and
@@ -127,10 +137,14 @@ returns its `ValidationError` without calling it; register validators with
 `AddFabricatorsValidation`. `HandlerDecorators.Logging` wraps validation and logs
 start/completion at Information, NotFound at Debug, Failure/Problem at Error and
 other errors at Warning, with error code and type only; a thrown exception is
-logged at Error and rethrown. A closed handler interface that is already
-registered is skipped, so per-module calls and host overrides never wrap a handler
-twice, and the first registration fixes its decorators. Open generic handlers are
-not scanned.
+logged by type at Error and rethrown, without its message or exception object.
+Cancellation is logged at Debug and rethrown. An unkeyed closed handler interface
+that is already registered is skipped, so per-module calls and explicit host
+overrides never wrap a handler twice, and the first registration fixes its
+decorators. Ambiguous implementations fail before DI is modified; register an
+explicit host override to resolve them. Keyed registrations do not suppress the
+default handler. Open generic handlers are not scanned. Discovery uses weak
+assembly-keyed immutable metadata; see [default caches](content/caching.md).
 
 ## Observability and the future load-time widget
 
@@ -270,7 +284,7 @@ fallback to the legacy handshake.
 configuration and formatter templates, with no runtime library. Reference it with
 `PrivateAssets="all"`. Copy and merge its editor/formatter templates into a consumer;
 do not import another repository's live files or discard generated-code exceptions.
-CSharpier 1.3.0 supplies wrapping/blank lines with an 80-column target. Long atomic
+CSharpier 1.4.0 supplies wrapping/blank lines with an 80-column target. Long atomic
 strings/identifiers may need a deliberate source edit; the target is not a claim
 that a formatter can split every token.
 

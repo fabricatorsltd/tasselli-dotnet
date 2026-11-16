@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../Fabricators.Application/Fabricators.Application.csproj" />
     <PackageReference Include="Scriban" />
+    <PackageReference Include="ZiggyCreatures.FusionCache" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
 </Project>

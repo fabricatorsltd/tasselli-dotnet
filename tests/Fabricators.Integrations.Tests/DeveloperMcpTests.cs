@@ -32,8 +32,7 @@ public sealed class DeveloperMcpTests
             new()
             {
                 Name = "foundation-developer-fixture",
-                Command =
-                    Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
+                Command = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
                     ?? "dotnet",
                 Arguments = [server],
                 StandardErrorLines = diagnostics.Enqueue,
@@ -53,9 +52,8 @@ public sealed class DeveloperMcpTests
             cancellationToken: timeout.Token
         );
         Assert.Equal(2, tools.Count);
-        Assert.All(
-            tools,
-            tool => Assert.True(tool.ProtocolTool.Annotations!.ReadOnlyHint)
+        Assert.All(tools, tool =>
+            Assert.True(tool.ProtocolTool.Annotations!.ReadOnlyHint)
         );
         CallToolResult search = await client.CallToolAsync(
             "search_tools",

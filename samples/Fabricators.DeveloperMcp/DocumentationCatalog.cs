@@ -126,14 +126,13 @@ internal static class DocumentationCatalog
         string[] terms
     )
     {
-        string paragraph =
-            document
-                .Value.Split("\n\n")
-                .FirstOrDefault(x =>
-                    terms.All(term =>
-                        x.Contains(term, StringComparison.OrdinalIgnoreCase)
-                    )
+        string paragraph = document
+            .Value.Split("\n\n")
+            .FirstOrDefault(x =>
+                terms.All(term =>
+                    x.Contains(term, StringComparison.OrdinalIgnoreCase)
                 )
+            )
             ?? document.Value;
         return new(document.Key, paragraph[..Math.Min(800, paragraph.Length)]);
     }

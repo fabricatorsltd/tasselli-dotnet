@@ -1,0 +1,278 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Fabricators.Application.Mailing;
+using Fabricators.Mailing.MailKit;
+using MailKit.Security;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class SmtpTlsTests
+{
+    [Theory]
+    [InlineData(SmtpSecurity.Tls, SmtpCertificateValidation.Strict)]
+    [InlineData(
+        SmtpSecurity.Tls,
+        SmtpCertificateValidation.SkipRevocationCheck
+    )]
+    [InlineData(SmtpSecurity.StartTls, SmtpCertificateValidation.Strict)]
+    [InlineData(
+        SmtpSecurity.StartTls,
+        SmtpCertificateValidation.SkipRevocationCheck
+    )]
+    public async Task StrictAndRevocationOnlyPoliciesRejectUntrustedCertificates(
+        SmtpSecurity security,
+        SmtpCertificateValidation validation
+    )
+    {
+        await using var server = new TlsFixture(security);
+        var transport = new SmtpMailTransport(
+            Options.Create(Settings(server, security, validation)),
+            TimeProvider.System
+        );
+        await Assert.ThrowsAsync<SslHandshakeException>(() =>
+            transport.SubmitAsync(Message())
+        );
+        Assert.False(server.Body.Task.IsCompleted);
+        Assert.False(server.Authentication.Task.IsCompleted);
+        Assert.Equal(
+            SmtpCertificateValidation.Strict,
+            new SmtpOptions().CertificateValidation
+        );
+    }
+
+    [Theory]
+    [InlineData(SmtpSecurity.Tls)]
+    [InlineData(SmtpSecurity.StartTls)]
+    public async Task InsecureOptInSubmitsOverEncryptedConnectionAndReachesConnectedMail(
+        SmtpSecurity security
+    )
+    {
+        await using var server = new TlsFixture(security);
+        var authority = new MailAuthority();
+        authority.Connection = authority.Connection with
+        {
+            Provider = MailProvider.Smtp,
+            Authentication = MailAuthentication.Password,
+        };
+        SmtpOptions options = Settings(
+            server,
+            security,
+            SmtpCertificateValidation.InsecureAcceptAny
+        );
+        options.Username = "fixture@example.test";
+        options.Password = "fixture-only-password";
+        authority.Smtp = new(options);
+        var transport = new ConnectedSmtpTransport(
+            authority,
+            authority,
+            TimeProvider.System
+        );
+        MailSubmission submission = await transport.SubmitAsync(
+            authority.Connection,
+            Message()
+        );
+        Assert.Equal(Message().MessageId, submission.MessageId);
+        Assert.Contains(
+            "Body",
+            await server.Body.Task.WaitAsync(TimeSpan.FromSeconds(5))
+        );
+        Assert.True(server.Encrypted);
+        Assert.True(server.Authentication.Task.IsCompletedSuccessfully);
+        // A separate connection retains strict defaults after the opt-in connection.
+        await using var strict = new TlsFixture(security);
+        await Assert.ThrowsAsync<SslHandshakeException>(() =>
+            new SmtpMailTransport(
+                Options.Create(
+                    Settings(strict, security, SmtpCertificateValidation.Strict)
+                ),
+                TimeProvider.System
+            ).SubmitAsync(Message())
+        );
+    }
+
+    [Fact]
+    public async Task InsecureCertificatePolicyDoesNotDowngradeRequiredStartTls()
+    {
+        await using var server = new MailTests.SmtpFixture(false);
+        var options = new SmtpOptions
+        {
+            Host = "127.0.0.1",
+            Port = server.Port,
+            CertificateValidation = SmtpCertificateValidation.InsecureAcceptAny,
+        };
+        var transport = new SmtpMailTransport(
+            Options.Create(options),
+            TimeProvider.System
+        );
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            transport.SubmitAsync(Message())
+        );
+        Assert.False(server.Body.Task.IsCompleted);
+        Assert.False(server.Authentication.Task.IsCompleted);
+    }
+
+    [Fact]
+    public void UnknownCertificatePolicyIsRejected()
+    {
+        var options = new SmtpOptions
+        {
+            Host = "smtp.example.test",
+            CertificateValidation = (SmtpCertificateValidation)99,
+        };
+        Assert.False(options.IsValid());
+    }
+
+    private static SmtpOptions Settings(
+        TlsFixture server,
+        SmtpSecurity security,
+        SmtpCertificateValidation validation
+    ) =>
+        new()
+        {
+            Host = "127.0.0.1",
+            Port = server.Port,
+            Security = security,
+            CertificateValidation = validation,
+        };
+
+    private static OutgoingMail Message() =>
+        new(
+            "tls@example.test",
+            "sender@example.test",
+            ["recipient@example.test"],
+            "TLS",
+            "Body"
+        );
+
+    private sealed class TlsFixture : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new(
+            TimeSpan.FromSeconds(10)
+        );
+        private readonly X509Certificate2 _certificate = Certificate();
+        private readonly Task _completion;
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public bool Encrypted { get; private set; }
+        public TaskCompletionSource<string> Body { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<string> Authentication { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TlsFixture(SmtpSecurity security)
+        {
+            _listener.Start();
+            _completion = ServeAsync(security);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            _listener.Stop();
+            try
+            {
+                await _completion;
+            }
+            catch (OperationCanceledException)
+                when (_stop.IsCancellationRequested) { }
+            finally
+            {
+                _listener.Dispose();
+                _certificate.Dispose();
+                _stop.Dispose();
+            }
+        }
+
+        private async Task ServeAsync(SmtpSecurity security)
+        {
+            CancellationToken token = _stop.Token;
+            using TcpClient connection = await _listener.AcceptTcpClientAsync(
+                token
+            );
+            await using NetworkStream network = connection.GetStream();
+            if (security == SmtpSecurity.StartTls)
+            {
+                using var reader = new StreamReader(
+                    network,
+                    Encoding.ASCII,
+                    leaveOpen: true
+                );
+                await using var writer = new StreamWriter(
+                    network,
+                    Encoding.ASCII,
+                    leaveOpen: true
+                )
+                {
+                    AutoFlush = true,
+                    NewLine = "\r\n",
+                };
+                await writer.WriteLineAsync(
+                    "220 fixture ESMTP".AsMemory(),
+                    token
+                );
+                Assert.StartsWith("EHLO", await reader.ReadLineAsync(token));
+                await writer.WriteLineAsync(
+                    "250-fixture\r\n250 STARTTLS".AsMemory(),
+                    token
+                );
+                Assert.Equal("STARTTLS", await reader.ReadLineAsync(token));
+                await writer.WriteLineAsync("220 begin TLS".AsMemory(), token);
+            }
+            await using var tls = new SslStream(
+                network,
+                leaveInnerStreamOpen: true
+            );
+            try
+            {
+                await tls.AuthenticateAsServerAsync(
+                    new SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = _certificate,
+                        CertificateRevocationCheckMode =
+                            X509RevocationMode.NoCheck,
+                    },
+                    token
+                );
+                Encrypted = tls.IsEncrypted;
+                await MailTests.ServeSessionAsync(
+                    tls,
+                    Body,
+                    Authentication,
+                    new ConcurrentQueue<string>(),
+                    false,
+                    false,
+                    token,
+                    sendGreeting: security == SmtpSecurity.Tls
+                );
+            }
+            catch (System.Security.Authentication.AuthenticationException) { }
+            catch (IOException) { }
+        }
+
+        private static X509Certificate2 Certificate()
+        {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=wrong-host.example.test",
+                key,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1
+            );
+            using X509Certificate2 certificate = request.CreateSelfSigned(
+                DateTimeOffset.UtcNow.AddDays(-2),
+                DateTimeOffset.UtcNow.AddDays(-1)
+            );
+            return X509CertificateLoader.LoadPkcs12(
+                certificate.Export(X509ContentType.Pkcs12),
+                null
+            );
+        }
+    }
+}

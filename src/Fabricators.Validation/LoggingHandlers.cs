@@ -8,7 +8,7 @@ namespace Fabricators.Validation;
 /// Log category and messages shared by the logging decorators. Failure and
 /// Problem are server faults (Error); NotFound is a normal client outcome
 /// (Debug); every other error type is a client error (Warning). A thrown
-/// exception is logged as faulted and rethrown. Only the
+/// exception is logged by type and rethrown. Only the
 /// error code and type are logged, never the request or the description.
 /// </summary>
 internal sealed partial class HandlerLog(ILogger<HandlerLog> logger)
@@ -26,9 +26,14 @@ internal sealed partial class HandlerLog(ILogger<HandlerLog> logger)
         {
             result = await handle();
         }
+        catch (OperationCanceledException)
+        {
+            Cancelled(logger, kind, name);
+            throw;
+        }
         catch (Exception exception)
         {
-            Faulted(logger, exception, kind, name);
+            Faulted(logger, kind, name, exception.GetType().Name);
             throw;
         }
         if (result.IsSuccess)
@@ -72,10 +77,20 @@ internal sealed partial class HandlerLog(ILogger<HandlerLog> logger)
         string name
     );
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Faulted {Kind} {Name}")]
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Faulted {Kind} {Name} ({ErrorType})"
+    )]
     private static partial void Faulted(
         ILogger logger,
-        Exception exception,
+        string kind,
+        string name,
+        string errorType
+    );
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Cancelled {Kind} {Name}")]
+    private static partial void Cancelled(
+        ILogger logger,
         string kind,
         string name
     );
@@ -137,10 +152,8 @@ internal sealed class LoggingCommandHandler<TCommand>(
         TCommand command,
         CancellationToken cancellationToken
     ) =>
-        log.RunAsync(
-            "command",
-            typeof(TCommand).Name,
-            () => inner.Handle(command, cancellationToken)
+        log.RunAsync("command", typeof(TCommand).Name, () =>
+            inner.Handle(command, cancellationToken)
         );
 }
 
@@ -154,10 +167,8 @@ internal sealed class LoggingCommandHandler<TCommand, TResponse>(
         TCommand command,
         CancellationToken cancellationToken
     ) =>
-        log.RunAsync(
-            "command",
-            typeof(TCommand).Name,
-            () => inner.Handle(command, cancellationToken)
+        log.RunAsync("command", typeof(TCommand).Name, () =>
+            inner.Handle(command, cancellationToken)
         );
 }
 
@@ -171,9 +182,7 @@ internal sealed class LoggingQueryHandler<TQuery, TResponse>(
         TQuery query,
         CancellationToken cancellationToken
     ) =>
-        log.RunAsync(
-            "query",
-            typeof(TQuery).Name,
-            () => inner.Handle(query, cancellationToken)
+        log.RunAsync("query", typeof(TQuery).Name, () =>
+            inner.Handle(query, cancellationToken)
         );
 }

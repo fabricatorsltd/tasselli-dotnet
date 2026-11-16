@@ -1,5 +1,43 @@
 # Connected SMTP and Microsoft Graph mail
 
+## SMTP certificate policy
+
+SMTP supports a per-connection certificate policy for development and internal
+servers, including hosts outside loopback. The default remains strict validation.
+
+| `SmtpOptions.CertificateValidation` | Behavior |
+| --- | --- |
+| `Strict` | Validate the certificate, hostname, chain and revocation status |
+| `SkipRevocationCheck` | Disable revocation checking; retain hostname, trust and validity checks |
+| `InsecureAcceptAny` | Accept any presented server certificate, including self-signed, expired or mismatched names |
+
+```csharp
+services.AddFabricatorsMail(options =>
+{
+    options.Host = "smtp.internal.example";
+    options.Port = 587;
+    options.Security = SmtpSecurity.StartTls;
+    options.CertificateValidation = SmtpCertificateValidation.SkipRevocationCheck;
+});
+```
+
+For an untrusted/self-signed certificate, select `InsecureAcceptAny` explicitly
+instead. Encryption is still required by `StartTls`/`Tls`; certificate identity
+checking is what this option relaxes. It does not enable cleartext transport.
+`SkipRevocationCheck` is the narrower setting when only `RevocationStatusUnknown`
+prevents an otherwise valid chain from being accepted.
+
+Connected mail copies this policy from the trusted
+`ISmtpConnectionSettingsSource` snapshot. Products own authorization to configure
+it; it is not an argument supplied by an email sender or an untrusted API caller.
+The setting belongs to one SMTP client and does not change process-global TLS,
+other mail profiles, Graph or OIDC. Unknown enum values fail configuration.
+
+Real loopback TLS acceptance tests cover STARTTLS and implicit TLS with an expired,
+wrong-host, self-signed certificate: strict/revocation-only reject before SMTP
+authentication; explicit insecure mode submits mail; a later strict connection
+still rejects it. An SMTP server without STARTTLS cannot trigger a downgrade.
+
 Status: supplied in **0.8.0**. The published 0.7.1
 packages retain their original APIs. This increment supplies sending and future
 reading contracts; it does not implement incoming synchronization, attachments,
@@ -76,7 +114,7 @@ GraphMailOptions defaults to `https://graph.microsoft.com/v1.0/`, with a bounded
 other paths are rejected. Only an explicit numeric HTTP loopback override supports
 controlled fixtures. National-cloud endpoints are not implemented by this profile.
 Redirects are disabled. Errors never include provider bodies, bearer values or raw
-SMTP replies. Standard TLS certificate validation stays enabled.
+SMTP replies. Standard TLS certificate validation is the default.
 
 SMTP retains required STARTTLS/implicit TLS and numeric-loopback-only plaintext
 options. The product host must reject test-only plaintext overrides in real deployments,

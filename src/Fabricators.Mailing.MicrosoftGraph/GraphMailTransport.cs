@@ -191,8 +191,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
             _ => MailFailure.UnknownOutcome,
         };
         RetryConditionHeaderValue? retry = response.Headers.RetryAfter;
-        TimeSpan? after =
-            retry?.Delta
+        TimeSpan? after = retry?.Delta
             ?? (retry?.Date is { } date ? date - _clock.GetUtcNow() : null);
         if (after is { } duration)
         {

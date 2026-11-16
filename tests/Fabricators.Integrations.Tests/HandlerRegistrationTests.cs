@@ -14,10 +14,10 @@ public sealed class HandlerRegistrationTests
     {
         var services = new ServiceCollection();
         Assert.Throws<ArgumentException>(() =>
-            services.AddFabricatorsHandlers()
+            services.AddFoundationHandlers()
         );
         Assert.Throws<ArgumentException>(() =>
-            services.AddFabricatorsHandlers(
+            services.AddFoundationHandlers(
                 HandlerDecorators.None,
                 [typeof(Ping).Assembly, null!]
             )
@@ -115,17 +115,14 @@ public sealed class HandlerRegistrationTests
         const HandlerDecorators both =
             HandlerDecorators.Validation | HandlerDecorators.Logging;
         services.AddLogging();
-        services.AddFabricatorsHandlers(both, typeof(Ping).Assembly);
-        services.AddFabricatorsHandlers(
+        services.AddFoundationHandlers(both, typeof(Ping).Assembly);
+        services.AddFoundationHandlers(
             both,
             typeof(Ping).Assembly,
             typeof(Result).Assembly
         );
-        Assert.Single(
-            services,
-            x =>
-                x.ServiceType == typeof(ICommandHandler<Ping>)
-                && !x.IsKeyedService
+        Assert.Single(services, x =>
+            x.ServiceType == typeof(ICommandHandler<Ping>) && !x.IsKeyedService
         );
         using ServiceProvider provider = services.BuildServiceProvider(
             new ServiceProviderOptions
@@ -155,7 +152,7 @@ public sealed class HandlerRegistrationTests
             x.SetMinimumLevel(LogLevel.Trace).AddProvider(sink)
         );
         services.AddFabricatorsValidation(typeof(Ping).Assembly);
-        services.AddFabricatorsHandlers(
+        services.AddFoundationHandlers(
             HandlerDecorators.Validation | HandlerDecorators.Logging,
             typeof(Ping).Assembly
         );
@@ -173,31 +170,43 @@ public sealed class HandlerRegistrationTests
             .GetRequiredService<IQueryHandler<Count, int>>()
             .Handle(new("boom"), default);
 
-        Assert.Contains(
-            sink.Entries,
-            x => x.Level == LogLevel.Warning && x.Text.Contains("Ping")
+        Assert.Contains(sink.Entries, x =>
+            x.Level == LogLevel.Warning && x.Text.Contains("Ping")
         );
-        Assert.Contains(
-            sink.Entries,
-            x => x.Level == LogLevel.Debug && x.Text.Contains("Echo")
+        Assert.Contains(sink.Entries, x =>
+            x.Level == LogLevel.Debug && x.Text.Contains("Echo")
         );
-        Assert.Contains(
-            sink.Entries,
-            x =>
-                x.Level == LogLevel.Error
-                && x.Text.Contains("Count")
-                && x.Text.Contains("Test.Boom")
+        Assert.Contains(sink.Entries, x =>
+            x.Level == LogLevel.Error
+            && x.Text.Contains("Count")
+            && x.Text.Contains("Test.Boom")
         );
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scoped
                 .GetRequiredService<IQueryHandler<Count, int>>()
                 .Handle(new("throw"), default)
         );
-        Assert.Contains(
-            sink.Entries,
-            x => x.Level == LogLevel.Error && x.Text == "Faulted query Count"
+        Assert.Contains(sink.Entries, x =>
+            x.Level == LogLevel.Error
+            && x.Text == "Faulted query Count (InvalidOperationException)"
         );
         Assert.DoesNotContain(sink.Entries, x => x.Text.Contains("boom"));
+        Assert.DoesNotContain(sink.Entries, x =>
+            x.Text.Contains("Secret.ExceptionCanary")
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            scoped
+                .GetRequiredService<IQueryHandler<Count, int>>()
+                .Handle(new("cancel"), default)
+        );
+        Assert.Contains(sink.Entries, entry =>
+            entry.Level == LogLevel.Debug
+            && entry.Text == "Cancelled query Count"
+        );
+        Assert.DoesNotContain(sink.Entries, entry =>
+            entry.Text.Contains("OperationCanceledException")
+        );
+        Assert.All(sink.Exceptions, Assert.Null);
     }
 
     private static ServiceProvider Build(
@@ -209,7 +218,7 @@ public sealed class HandlerRegistrationTests
         services.AddSingleton(probe);
         services.AddLogging();
         services.AddFabricatorsValidation(typeof(Ping).Assembly);
-        services.AddFabricatorsHandlers(decorators, typeof(Ping).Assembly);
+        services.AddFoundationHandlers(decorators, typeof(Ping).Assembly);
         return services.BuildServiceProvider(
             new ServiceProviderOptions
             {
@@ -286,7 +295,13 @@ public sealed class HandlerRegistrationTests
             probe.Handled++;
             if (query.Name == "throw")
             {
-                throw new InvalidOperationException("fault");
+                throw new InvalidOperationException("Secret.ExceptionCanary");
+            }
+            if (query.Name == "cancel")
+            {
+                throw new OperationCanceledException(
+                    "Secret.CancellationCanary"
+                );
             }
             return Task.FromResult(
                 query.Name == "boom"
@@ -298,6 +313,8 @@ public sealed class HandlerRegistrationTests
 
     private sealed class LogSink : ILoggerProvider, ILogger
     {
+        public List<Exception?> Exceptions { get; } = [];
+
         public List<(LogLevel Level, string Text)> Entries { get; } = [];
 
         public ILogger CreateLogger(string categoryName) => this;
@@ -318,6 +335,7 @@ public sealed class HandlerRegistrationTests
             lock (Entries)
             {
                 Entries.Add((logLevel, formatter(state, exception)));
+                Exceptions.Add(exception);
             }
         }
 

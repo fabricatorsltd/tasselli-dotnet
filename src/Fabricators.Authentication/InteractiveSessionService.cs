@@ -115,34 +115,33 @@ public sealed class InteractiveSessionService(
     {
         ValidateClient(client);
         string hash = SecretHash(token);
-        SessionState state =
-            await store.ReadSessionAsync(
-                hash,
-                true,
-                _options.ApplicationId,
-                client,
-                clock.GetUtcNow(),
-                cancellationToken
-            ) ?? throw Invalid();
+        SessionState state = await store.ReadSessionAsync(
+            hash,
+            true,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            cancellationToken
+        ) ?? throw Invalid();
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
             cancellationToken
         );
         return await store.RefreshSessionAsync(
-                new(
-                    hash,
-                    SecretHash(requestId),
-                    _options.ApplicationId,
-                    client,
-                    NewCredentials(),
-                    principal.Policy,
-                    clock.GetUtcNow(),
-                    _options.AccessLifetime,
-                    _options.RefreshLifetime,
-                    _options.RetryWindow
-                ),
-                cancellationToken
-            ) ?? throw Invalid();
+            new(
+                hash,
+                SecretHash(requestId),
+                _options.ApplicationId,
+                client,
+                NewCredentials(),
+                principal.Policy,
+                clock.GetUtcNow(),
+                _options.AccessLifetime,
+                _options.RefreshLifetime,
+                _options.RetryWindow
+            ),
+            cancellationToken
+        ) ?? throw Invalid();
     }
 
     public async Task<SessionIdentity> AuthenticateAsync(
@@ -152,15 +151,14 @@ public sealed class InteractiveSessionService(
     )
     {
         ValidateClient(client);
-        SessionState state =
-            await store.ReadSessionAsync(
-                SecretHash(token),
-                false,
-                _options.ApplicationId,
-                client,
-                clock.GetUtcNow(),
-                cancellationToken
-            ) ?? throw Invalid();
+        SessionState state = await store.ReadSessionAsync(
+            SecretHash(token),
+            false,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            cancellationToken
+        ) ?? throw Invalid();
         SessionPrincipal principal = await PrincipalAsync(
             state.Authentication.Subject,
             cancellationToken
@@ -260,8 +258,8 @@ public sealed class InteractiveSessionService(
             principal.Policy,
             clock.GetUtcNow()
         );
-        SessionRevocationPolicy policy =
-            principal.Policy.Revocation ?? SessionRevocationPolicy.Default;
+        SessionRevocationPolicy policy = principal.Policy.Revocation
+            ?? SessionRevocationPolicy.Default;
         if (
             others ? !policy.AllowOthers
             : all ? !policy.AllowAll
