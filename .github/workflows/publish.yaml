@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   packages: write
 
 jobs:
@@ -26,8 +27,11 @@ jobs:
           cache-dependency-path: '**/packages.lock.json'
 
       - name: Verify the tag matches the package version
-        if: github.event_name == 'push'
         run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "Publication requires a release tag, including manual runs." >&2
+            exit 1
+          fi
           version=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
           tag="${GITHUB_REF_NAME#v}"
           if [ "$version" != "$tag" ]; then
@@ -35,7 +39,34 @@ jobs:
             exit 1
           fi
 
-      - run: dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
+      - name: Require successful main CI for the exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci_run_id=$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f per_page=100 \
+            --jq '.workflow_runs | sort_by(.run_number) | reverse | .[0].id // empty')
+          if [ -z "$ci_run_id" ]; then
+            echo "No main push CI exists for release commit ${GITHUB_SHA}." >&2
+            exit 1
+          fi
+          for attempt in $(seq 1 120); do
+            result=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}" \
+              --jq '.status + ":" + (.conclusion // "")')
+            case "$result" in
+              completed:success) exit 0 ;;
+              completed:*) echo "Main CI did not pass: ${result}." >&2; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "Timed out waiting for main CI." >&2
+          exit 1
+
+      - name: Restore and pack the verified release source
+        run: |
+          dotnet restore --locked-mode
+          dotnet pack --configuration Release --no-restore --output artifacts/platform-feed
 
       - name: Push to GitHub Packages
         run: |

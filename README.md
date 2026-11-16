@@ -267,5 +267,8 @@ installs the packed tools and checks positive/negative authoring examples and
 documentation exports.
 Set `DOTNET_HOST_PATH` when selecting a specific SDK executable.
 
-Publishing is automated: push a `v*` tag (matching the `Directory.Build.props` version) and
-the `Publish` workflow builds, tests, packs, and pushes to the `fabricatorsltd` feed.
+Publishing is automated: push a `v*` tag matching the `Directory.Build.props` version.
+The `Publish` workflow requires successful main-branch CI on that exact commit,
+then restores, builds, packs and pushes to the `fabricatorsltd` feed. Formatting,
+tests and independent consumer checks run once in main CI. Manual publication also
+requires a release tag and the same successful-CI gate.

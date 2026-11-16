@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Require successful main CI for the exact tagged commit before publication.
+  Publish now restores/builds/packs without repeating formatting, tests or
+  independent consumer checks; manual runs also require a matching release tag.
+
 ## 0.13.0 (2026-11-16)
 
 - Capture response-start timing totals and phases from one monotonic instant
