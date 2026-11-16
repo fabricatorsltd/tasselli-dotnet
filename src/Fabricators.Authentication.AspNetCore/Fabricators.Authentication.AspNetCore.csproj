@@ -6,5 +6,6 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Fabricators.Authentication/Fabricators.Authentication.csproj" />
+    <ProjectReference Include="../Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj" />
   </ItemGroup>
 </Project>

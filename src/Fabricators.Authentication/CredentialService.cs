@@ -1,0 +1,370 @@
+using System.Collections.Immutable;
+using System.Net;
+using System.Security.Cryptography;
+using Fabricators.Application.Security.Credentials;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+public sealed class CredentialOptions
+{
+    public TimeSpan MaximumLifetime { get; set; } = TimeSpan.FromDays(366);
+    public TimeSpan AccessLifetime { get; set; } = TimeSpan.FromMinutes(5);
+    public int MaximumActivePerOwner { get; set; } = 20;
+}
+
+public sealed class CredentialService(
+    ICredentialAuthority authority,
+    ICredentialStore store,
+    TimeProvider time,
+    IOptions<CredentialOptions> options
+)
+{
+    public async Task<IssuedCredential> IssueAsync(
+        CredentialActor actor,
+        CredentialIssueRequest request,
+        CancellationToken cancellationToken = default
+    )
+    {
+        DateTimeOffset now = time.GetUtcNow();
+        ValidateRequest(request, now);
+        CredentialAdmission admission =
+            await authority.AuthorizeCreationAsync(
+                actor,
+                request,
+                cancellationToken
+            ) ?? throw Denied();
+        if (!request.Scopes.All(admission.Scopes.Contains))
+        {
+            throw Denied();
+        }
+        string id = Guid.NewGuid().ToString("N");
+        string secret =
+            (
+                request.Kind == CredentialKind.PersonalAccessToken
+                    ? "fpat_"
+                    : "fmcs_"
+            )
+            + id
+            + "."
+            + AuthenticationRules.Token();
+        var record = new CredentialRecord(
+            id,
+            request.Kind,
+            request.Owner,
+            admission.Version,
+            request.Name,
+            request.Audience,
+            request.Scopes,
+            request.Network,
+            AuthenticationRules.Hash(secret),
+            now,
+            request.ExpiresAt,
+            null
+        );
+        if (
+            !await store.TryCreateAsync(
+                actor,
+                record,
+                options.Value.MaximumActivePerOwner,
+                cancellationToken
+            )
+        )
+        {
+            throw Denied();
+        }
+        return new IssuedCredential(id, secret, request.ExpiresAt);
+    }
+
+    public async Task<MachineAccessGrant> ExchangeAsync(
+        string clientId,
+        string clientSecret,
+        string audience,
+        ImmutableArray<string> scopes,
+        IPAddress? address,
+        CancellationToken cancellationToken = default
+    )
+    {
+        CredentialRecord record = await SecretAsync(
+            clientSecret,
+            CredentialKind.MachineClientSecret,
+            audience,
+            address,
+            cancellationToken
+        );
+        if (
+            record.Id != clientId
+            || scopes.IsDefault
+            || scopes.Length == 0
+            || !scopes.All(record.Scopes.Contains)
+            || scopes.Distinct(StringComparer.Ordinal).Count() != scopes.Length
+        )
+        {
+            throw Denied();
+        }
+        CredentialAdmission admission = await AdmitAsync(
+            record,
+            cancellationToken
+        );
+        if (!scopes.All(admission.Scopes.Contains))
+        {
+            throw Denied();
+        }
+        DateTimeOffset now = time.GetUtcNow();
+        DateTimeOffset expiry = now + options.Value.AccessLifetime;
+        expiry = expiry < record.ExpiresAt ? expiry : record.ExpiresAt;
+        string token = "fmat_" + AuthenticationRules.Token();
+        var access = new MachineAccessRecord(
+            AuthenticationRules.Hash(token),
+            record.Id,
+            scopes,
+            now,
+            expiry
+        );
+        if (
+            !await store.TryAddAccessAsync(
+                access,
+                record.OwnerVersion,
+                cancellationToken
+            )
+        )
+        {
+            throw Denied();
+        }
+        return new MachineAccessGrant(token, expiry, scopes);
+    }
+
+    public async Task<CredentialIdentity> AuthenticateAsync(
+        string token,
+        string audience,
+        IPAddress? address,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (token is not { Length: > 0 and <= 256 })
+        {
+            throw Denied();
+        }
+        CredentialRecord record;
+        ImmutableArray<string> scopes;
+        if (token.StartsWith("fpat_", StringComparison.Ordinal))
+        {
+            record = await SecretAsync(
+                token,
+                CredentialKind.PersonalAccessToken,
+                audience,
+                address,
+                cancellationToken
+            );
+            scopes = record.Scopes;
+        }
+        else if (token.StartsWith("fmat_", StringComparison.Ordinal))
+        {
+            MachineAccessRecord access =
+                await store.FindAccessAsync(
+                    AuthenticationRules.Hash(token),
+                    cancellationToken
+                ) ?? throw Denied();
+            DateTimeOffset now = time.GetUtcNow();
+            if (access.CreatedAt > now || access.ExpiresAt <= now)
+            {
+                throw Denied();
+            }
+            record =
+                await store.FindAsync(access.CredentialId, cancellationToken)
+                ?? throw Denied();
+            if (record.Kind != CredentialKind.MachineClientSecret)
+            {
+                throw Denied();
+            }
+            ValidateRecord(record, audience, address);
+            scopes = access.Scopes;
+        }
+        else
+        {
+            throw Denied();
+        }
+        CredentialAdmission admission = await AdmitAsync(
+            record,
+            cancellationToken
+        );
+        return new CredentialIdentity(
+            record.Id,
+            record.Owner,
+            audience,
+            [
+                .. scopes.Where(scope =>
+                    record.Scopes.Contains(scope)
+                    && admission.Scopes.Contains(scope)
+                ),
+            ]
+        );
+    }
+
+    public async Task RevokeAsync(
+        CredentialActor actor,
+        string id,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (
+            !await store.RevokeAsync(
+                actor,
+                id,
+                time.GetUtcNow(),
+                cancellationToken
+            )
+        )
+        {
+            throw Denied();
+        }
+    }
+
+    private async Task<CredentialRecord> SecretAsync(
+        string secret,
+        CredentialKind kind,
+        string audience,
+        IPAddress? address,
+        CancellationToken cancellationToken
+    )
+    {
+        string prefix =
+            kind == CredentialKind.PersonalAccessToken ? "fpat_" : "fmcs_";
+        if (
+            secret is not { Length: 81 }
+            || !secret.StartsWith(prefix, StringComparison.Ordinal)
+            || secret[37] != '.'
+            || !Guid.TryParseExact(secret.AsSpan(5, 32), "N", out _)
+        )
+        {
+            throw Denied();
+        }
+        CredentialRecord record =
+            await store.FindAsync(secret.Substring(5, 32), cancellationToken)
+            ?? throw Denied();
+        if (
+            record.Kind != kind
+            || record.SecretHash.Length != 64
+            || !CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.ASCII.GetBytes(
+                    AuthenticationRules.Hash(secret)
+                ),
+                System.Text.Encoding.ASCII.GetBytes(record.SecretHash)
+            )
+        )
+        {
+            throw Denied();
+        }
+        ValidateRecord(record, audience, address);
+        return record;
+    }
+
+    private void ValidateRecord(
+        CredentialRecord record,
+        string audience,
+        IPAddress? address
+    )
+    {
+        DateTimeOffset now = time.GetUtcNow();
+        if (
+            record.RevokedAt is not null
+            || record.CreatedAt > now
+            || record.ExpiresAt <= now
+            || record.Audience != audience
+            || !CredentialNetworks.Allows(record.Network, address)
+        )
+        {
+            throw Denied();
+        }
+    }
+
+    private async Task<CredentialAdmission> AdmitAsync(
+        CredentialRecord record,
+        CancellationToken cancellationToken
+    )
+    {
+        CredentialAdmission admission =
+            await authority.ResolveAsync(
+                record.Owner,
+                record.Audience,
+                cancellationToken
+            ) ?? throw Denied();
+        if (
+            admission.Version != record.OwnerVersion
+            || admission.Scopes.IsDefault
+        )
+        {
+            throw Denied();
+        }
+        return admission;
+    }
+
+    private void ValidateRequest(
+        CredentialIssueRequest request,
+        DateTimeOffset now
+    )
+    {
+        if (
+            !Enum.IsDefined(request.Kind)
+            || !Enum.IsDefined(request.Owner.Kind)
+            || request.Kind == CredentialKind.PersonalAccessToken
+                != (request.Owner.Kind == CredentialOwnerKind.User)
+            || request.ExpiresAt <= now
+            || request.ExpiresAt > now + options.Value.MaximumLifetime
+            || request.Scopes.IsDefault
+            || request.Scopes.Length is < 1 or > 64
+            || request.Scopes.Any(scope =>
+                !ValidText(scope, 128) || scope.Contains(' ')
+            )
+            || request.Scopes.Distinct(StringComparer.Ordinal).Count()
+                != request.Scopes.Length
+            || !ValidText(request.Audience, 128)
+            || !ValidText(request.Name, 128)
+            || !ValidText(request.Owner.Authority, 128)
+            || !ValidText(request.Owner.SubjectId, 256)
+        )
+        {
+            throw new CredentialException("Credentials.InvalidInput");
+        }
+        CredentialNetworks.Validate(request.Network);
+    }
+
+    private static bool ValidText(string? value, int maximum) =>
+        !string.IsNullOrWhiteSpace(value)
+        && value.Length <= maximum
+        && !value.Any(char.IsControl);
+
+    private static CredentialException Denied() =>
+        new("Credentials.InvalidCredential");
+}
+
+public static class CredentialServiceCollectionExtensions
+{
+    public static IServiceCollection AddFoundationCredentials(
+        this IServiceCollection services,
+        Action<CredentialOptions>? configure = null
+    )
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services
+            .AddOptions<CredentialOptions>()
+            .Validate(
+                value =>
+                    value.MaximumActivePerOwner is > 0 and <= 1000
+                    && value.MaximumLifetime > TimeSpan.Zero
+                    && value.MaximumLifetime <= TimeSpan.FromDays(3660)
+                    && value.AccessLifetime > TimeSpan.Zero
+                    && value.AccessLifetime <= TimeSpan.FromMinutes(15),
+                "Invalid credential lifetime or capacity."
+            )
+            .ValidateOnStart();
+        if (configure is not null)
+        {
+            services.Configure(configure);
+        }
+        services.AddScoped<CredentialService>();
+        return services;
+    }
+}

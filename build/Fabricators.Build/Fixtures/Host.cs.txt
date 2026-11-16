@@ -26,6 +26,10 @@ using ModelContextProtocol.Client;
 
 var builder = WebApplication.CreateBuilder();
 builder.Services.AddProtectedAuthenticationState();
+builder.Services.AddFoundationCredentials();
+CredentialNetworks.Validate(new(
+    Fabricators.Application.Security.Credentials.CredentialNetworkMode.AllowList,
+    ["192.0.2.0/24"]));
 builder.Services.AddFoundationOidc(new OidcProvider(
     "google", OidcProviderProfile.Google, "package-consumer",
     new Uri("https://login.example.test")));

@@ -10,6 +10,9 @@ using Microsoft.Extensions.Primitives;
 
 namespace Fabricators.Kernel.AspNetCore;
 
+/// <summary>Set only by the authenticated forwarding middleware, never by a request header.</summary>
+public sealed record BffClientIpFeature(bool ForwardingEnabled, IPAddress? AuthenticatedAddress);
+
 /// <summary>Resolves the visitor IP once, accepting only a single IP authenticated by the BFF.</summary>
 public sealed class BffClientIpMiddleware
 {
@@ -47,6 +50,7 @@ public sealed class BffClientIpMiddleware
     /// <summary>Removes the secret header and replaces the socket peer only for authenticated valid forwarding.</summary>
     public Task InvokeAsync(HttpContext context)
     {
+        IPAddress? authenticated = null;
         StringValues proof = context.Request.Headers[_secretHeader];
         context.Request.Headers.Remove(_secretHeader);
         if (_enabled && proof.Count == 1 && proof[0] is { Length: <= 4096 } presented
@@ -54,7 +58,10 @@ public sealed class BffClientIpMiddleware
             && Parse(context.Request.Headers[_ipHeader]) is { } address)
         {
             context.Connection.RemoteIpAddress = address;
+            authenticated = address;
         }
+
+        context.Features.Set(new BffClientIpFeature(_enabled, authenticated));
 
         return _next(context);
     }

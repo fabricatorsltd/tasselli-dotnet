@@ -1,0 +1,542 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Fabricators.Application.Security.Credentials;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Kernel.AspNetCore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class CredentialTests
+{
+    [Theory]
+    [InlineData("192.0.2.0/24", "192.0.2.22", true)]
+    [InlineData("192.0.2.0/24", "192.0.3.22", false)]
+    [InlineData("192.0.2.1", "::ffff:192.0.2.1", true)]
+    [InlineData("2001:db8::/32", "2001:db8:12::1", true)]
+    [InlineData("2001:db8::/32", "2001:db9::1", false)]
+    [InlineData("::/0", "192.0.2.1", false)]
+    public void NetworksUseAddressFamiliesAndCidr(
+        string cidr,
+        string ip,
+        bool allowed
+    ) =>
+        Assert.Equal(
+            allowed,
+            CredentialNetworks.Allows(
+                new(CredentialNetworkMode.AllowList, [cidr]),
+                IPAddress.Parse(ip)
+            )
+        );
+
+    [Theory]
+    [InlineData("0.0.0.0/33")]
+    [InlineData("192.0.2.2/24")]
+    [InlineData("fe80::1%3")]
+    [InlineData("::ffff:192.0.2.0/120")]
+    [InlineData("*")]
+    public void InvalidNetworksDoNotBecomeUnrestricted(string cidr) =>
+        Assert.Throws<CredentialException>(() =>
+            CredentialNetworks.Validate(
+                new(CredentialNetworkMode.AllowList, [cidr])
+            )
+        );
+
+    [Fact]
+    public void EmptyAllowListAndMissingAddressDeny()
+    {
+        Assert.False(
+            CredentialNetworks.Allows(
+                new(CredentialNetworkMode.AllowList, []),
+                IPAddress.Loopback
+            )
+        );
+        Assert.False(
+            CredentialNetworks.Allows(
+                new(CredentialNetworkMode.Unrestricted, []),
+                null
+            )
+        );
+    }
+
+    [Fact]
+    public async Task PersonalTokenUsesLiveUserRightsVersionAndAudience()
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.PersonalAccessToken
+        );
+        CredentialRecord stored = f.Records[issued.Id];
+        Assert.DoesNotContain(
+            issued.Secret,
+            JsonSerializer.Serialize(stored),
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            issued.Secret,
+            issued.ToString(),
+            StringComparison.Ordinal
+        );
+        Assert.Equal(64, stored.SecretHash.Length);
+        Assert.Equal(
+            CredentialOwnerKind.User,
+            (await f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip))
+                .Owner
+                .Kind
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(issued.Secret, "other", f.Ip)
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(issued.Secret + "x", "api", f.Ip)
+        );
+        f.Admission = new(1, []);
+        Assert.Empty(
+            (
+                await f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+            ).Scopes
+        );
+        f.Admission = new(2, ["read"]);
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+        );
+        f.Admission = null;
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(issued.Secret, "api", f.Ip)
+        );
+    }
+
+    [Fact]
+    public async Task MachineSecretOnlyExchangesAndAccessRechecksParentNetworkRevocationAndOwner()
+    {
+        var f = new Fixture();
+        IssuedCredential client = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(client.Secret, "api", f.Ip)
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.ExchangeAsync(
+                client.Id,
+                client.Secret,
+                "api",
+                ["write"],
+                f.Ip
+            )
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.ExchangeAsync(
+                "wrong",
+                client.Secret,
+                "api",
+                ["read"],
+                f.Ip
+            )
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.ExchangeAsync(
+                client.Id,
+                client.Secret,
+                "api",
+                ["read"],
+                IPAddress.Loopback
+            )
+        );
+        MachineAccessGrant access = await f.Service.ExchangeAsync(
+            client.Id,
+            client.Secret,
+            "api",
+            ["read"],
+            f.Ip
+        );
+        Assert.Equal(
+            CredentialOwnerKind.Workload,
+            (await f.Service.AuthenticateAsync(access.AccessToken, "api", f.Ip))
+                .Owner
+                .Kind
+        );
+        f.Records[client.Id] = f.Records[client.Id] with
+        {
+            Network = new(CredentialNetworkMode.AllowList, []),
+        };
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(access.AccessToken, "api", f.Ip)
+        );
+        f.Records[client.Id] = f.Records[client.Id] with
+        {
+            Network = new(CredentialNetworkMode.Unrestricted, []),
+        };
+        f.Admission = null;
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(access.AccessToken, "api", f.Ip)
+        );
+        f.Admission = new(1, ["read"]);
+        await f.Service.RevokeAsync(f.Actor, client.Id);
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(access.AccessToken, "api", f.Ip)
+        );
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.ExchangeAsync(
+                client.Id,
+                client.Secret,
+                "api",
+                ["read"],
+                f.Ip
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ExpiryAndCreationAuthorityAreEnforced()
+    {
+        var f = new Fixture();
+        IssuedCredential client = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        MachineAccessGrant access = await f.Service.ExchangeAsync(
+            client.Id,
+            client.Secret,
+            "api",
+            ["read"],
+            f.Ip
+        );
+        f.Now = access.ExpiresAt;
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.Service.AuthenticateAsync(access.AccessToken, "api", f.Ip)
+        );
+        f.CreationAllowed = false;
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.IssueAsync(CredentialKind.PersonalAccessToken)
+        );
+        f.CreationAllowed = true;
+        f.CommitAllowed = false;
+        await Assert.ThrowsAsync<CredentialException>(() =>
+            f.IssueAsync(CredentialKind.PersonalAccessToken)
+        );
+        Assert.Single(f.Records);
+    }
+
+    [Fact]
+    public async Task HttpBasicExchangeBearerScopeAndAuthenticatedForwardingWorkEndToEnd()
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Add("X-Bff-Secret", new string('s', 32));
+        client.DefaultRequestHeaders.Add("X-Bff-Client-IP", f.Ip.ToString());
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue(
+                "Basic",
+                Convert.ToBase64String(
+                    Encoding.UTF8.GetBytes(issued.Id + ":" + issued.Secret)
+                )
+            );
+        using HttpResponseMessage response = await PostAsync(
+            client,
+            "/oauth/token",
+            Form(
+                new Dictionary<string, string>
+                {
+                    ["grant_type"] = "client_credentials",
+                    ["scope"] = "read",
+                }
+            )
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        JsonElement body =
+            await response.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue(
+                "Bearer",
+                body.GetProperty("access_token").GetString()
+            );
+        Assert.Equal(
+            HttpStatusCode.OK,
+            (await client.GetAsync("/private")).StatusCode
+        );
+        client.DefaultRequestHeaders.Remove("X-Bff-Secret");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", f.Ip.ToString());
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/private")).StatusCode
+        );
+        client.DefaultRequestHeaders.Remove("X-Bff-Client-IP");
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await client.GetAsync("/private")).StatusCode
+        );
+    }
+
+    [Fact]
+    public async Task HttpRejectsCleartextDuplicateCredentialsQuerySecretsAndForgedProof()
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.MachineClientSecret
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.AuthenticatedBff
+        );
+        using HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Add("X-Bff-Secret", new string('x', 32));
+        client.DefaultRequestHeaders.Add("X-Bff-Client-IP", f.Ip.ToString());
+        KeyValuePair<string, string>[] form =
+        [
+            new("grant_type", "client_credentials"),
+            new("scope", "read"),
+            new("client_id", issued.Id),
+            new("client_secret", issued.Secret),
+        ];
+        using HttpResponseMessage denied = await PostAsync(
+            client,
+            "/oauth/token",
+            Form(form)
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.DoesNotContain(
+            issued.Secret,
+            await denied.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await PostAsync(client, "/oauth/token?secret=x", Form(form))
+            ).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await PostAsync(
+                    client,
+                    "/oauth/token",
+                    Form([.. form, new("scope", "write")])
+                )
+            ).StatusCode
+        );
+
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await PostAsync(
+                    client,
+                    "http://localhost/oauth/token",
+                    Form(form)
+                )
+            ).StatusCode
+        );
+    }
+
+    [Theory]
+    [InlineData(false, HttpStatusCode.OK)]
+    [InlineData(true, HttpStatusCode.Unauthorized)]
+    public async Task DirectSocketModeRequiresAnUnforwardedPipeline(
+        bool forwarding,
+        HttpStatusCode expected
+    )
+    {
+        var f = new Fixture();
+        IssuedCredential issued = await f.IssueAsync(
+            CredentialKind.PersonalAccessToken
+        );
+        await using WebApplication app = await HostAsync(
+            f,
+            CredentialClientIpSource.DirectSocket,
+            forwarding
+        );
+        using HttpClient client = app.GetTestClient();
+        client.BaseAddress = new Uri("https://localhost");
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", issued.Secret);
+        using HttpResponseMessage response = await client.GetAsync("/private");
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    private static KeyValuePair<string, string>[] Form(
+        IEnumerable<KeyValuePair<string, string>> values
+    ) => [.. values];
+
+    private static async Task<HttpResponseMessage> PostAsync(
+        HttpClient client,
+        string path,
+        IEnumerable<KeyValuePair<string, string>> values
+    )
+    {
+        using var content = new FormUrlEncodedContent(values);
+        return await client.PostAsync(path, content);
+    }
+
+    private static async Task<WebApplication> HostAsync(
+        Fixture f,
+        CredentialClientIpSource source,
+        bool forwarding = true
+    )
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<TimeProvider>(f);
+        builder.Services.AddSingleton<ICredentialStore>(f);
+        builder.Services.AddSingleton<ICredentialAuthority>(f);
+        builder.Services.AddFoundationCredentials();
+        builder
+            .Services.AddAuthentication(CredentialHttpDefaults.Scheme)
+            .AddFoundationCredentialBearer(options =>
+            {
+                options.Audience = "api";
+                options.ClientIpSource = source;
+            });
+        builder
+            .Services.AddAuthorizationBuilder()
+            .AddPolicy(
+                "read",
+                policy =>
+                    policy
+                        .AddAuthenticationSchemes(CredentialHttpDefaults.Scheme)
+                        .RequireClaim("scope", "read")
+            );
+        builder.Services.AddRateLimiter(options =>
+            options.AddPolicy(
+                "FoundationCredentials",
+                _ => RateLimitPartition.GetNoLimiter("test")
+            )
+        );
+        WebApplication app = builder.Build();
+        app.Use(
+            (context, next) =>
+            {
+                // Also allowed by the credential: fallback to this proxy IP would be a bypass.
+                context.Connection.RemoteIpAddress = f.Ip;
+                return next(context);
+            }
+        );
+        app.UseBffClientIp(
+            new BffClientIpOptions
+            {
+                TrustBffClientIpHeader = forwarding,
+                BffClientIpSecret = new string('s', 32),
+            }
+        );
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapFoundationClientCredentials();
+        app.MapGet("/private", () => "ok").RequireAuthorization("read");
+        await app.StartAsync();
+        return app;
+    }
+
+    private sealed class Fixture
+        : TimeProvider,
+            ICredentialAuthority,
+            ICredentialStore
+    {
+        public ConcurrentDictionary<string, CredentialRecord> Records { get; } =
+            new(StringComparer.Ordinal);
+        public ConcurrentDictionary<
+            string,
+            MachineAccessRecord
+        > Access { get; } = new(StringComparer.Ordinal);
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public IPAddress Ip { get; } = IPAddress.Parse("192.0.2.17");
+        public CredentialActor Actor { get; } =
+            new("test", "admin", Guid.NewGuid());
+        public CredentialAdmission? Admission { get; set; } = new(1, ["read"]);
+        public bool CreationAllowed { get; set; } = true;
+        public bool CommitAllowed { get; set; } = true;
+        public CredentialService Service =>
+            new(this, this, this, Options.Create(new CredentialOptions()));
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public Task<IssuedCredential> IssueAsync(CredentialKind kind) =>
+            Service.IssueAsync(
+                Actor,
+                new(
+                    kind,
+                    new(
+                        kind == CredentialKind.PersonalAccessToken
+                            ? CredentialOwnerKind.User
+                            : CredentialOwnerKind.Workload,
+                        "test",
+                        "owner"
+                    ),
+                    "integration",
+                    "api",
+                    ["read"],
+                    Now.AddDays(1),
+                    new(CredentialNetworkMode.AllowList, ["192.0.2.0/24"])
+                )
+            );
+
+        public Task<CredentialAdmission?> AuthorizeCreationAsync(
+            CredentialActor actor,
+            CredentialIssueRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(CreationAllowed ? Admission : null);
+
+        public Task<CredentialAdmission?> ResolveAsync(
+            CredentialOwner owner,
+            string audience,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Admission);
+
+        public Task<bool> TryCreateAsync(
+            CredentialActor actor,
+            CredentialRecord record,
+            int maximumActive,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(CommitAllowed && Records.TryAdd(record.Id, record));
+
+        public Task<CredentialRecord?> FindAsync(
+            string id,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Records.GetValueOrDefault(id));
+
+        public Task<bool> TryAddAccessAsync(
+            MachineAccessRecord access,
+            long ownerVersion,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                CommitAllowed && Access.TryAdd(access.TokenHash, access)
+            );
+
+        public Task<MachineAccessRecord?> FindAccessAsync(
+            string hash,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Access.GetValueOrDefault(hash));
+
+        public Task<bool> RevokeAsync(
+            CredentialActor actor,
+            string id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            Records[id] = Records[id] with { RevokedAt = now };
+            return Task.FromResult(true);
+        }
+    }
+}

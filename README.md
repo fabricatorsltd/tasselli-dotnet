@@ -15,6 +15,10 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.10.0** adds personal API tokens, confidential machine client exchange,
+short-lived access tokens, live admission and trusted per-request IPv4/IPv6 allowlists.
+Products own authorized transactional persistence; see [API credentials](docs/api-credentials.md).
+
 Version **0.9.0** adds
 `Fabricators.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
 handler, mandatory durable intent/product-completion ports and Google, Apple and

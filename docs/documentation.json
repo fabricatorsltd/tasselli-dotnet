@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -95,6 +95,14 @@
       "source": "docs/connected-mail.md",
       "keywords": ["SMTP", "Graph", "OAuth", "mail", "mailboxes", "outbox"]
     },
+{
+  "id": "api-credentials",
+  "title": "Authorize personal tokens and machine clients",
+  "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",
+  "group": "Security", "kind": "guide", "status": "released",
+  "source": "docs/api-credentials.md",
+  "keywords": ["PAT", "M2M", "OAuth", "CIDR", "IP", "credentials"]
+},
     {
       "id": "oidc-login",
       "title": "Validate external login before product admission",

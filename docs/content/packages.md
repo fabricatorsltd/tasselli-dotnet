@@ -61,3 +61,9 @@ process-global providers or invent their own identity authority.
 See [generated Kernel API](doc:api.fabricators.kernel),
 [Application API](doc:api.fabricators.application) and
 [cache API](doc:api.fabricators.caching.fusioncache).
+
+## API credentials in 0.10.0
+
+Application contains pure credential ports. Authentication provides personal/M2M
+credential services; Authentication.AspNetCore provides bearer and client_credentials
+transport. Read the [ownership and IP contract](doc:api-credentials).
