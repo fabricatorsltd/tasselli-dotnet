@@ -10,8 +10,8 @@ a domain event.
 | --- | --- | --- |
 | Fabricators.Kernel | Results, errors, value objects, domain events and identity primitives | No DI, EF or ASP.NET dependency |
 | Fabricators.Application | CQRS, repository and provider-neutral service ports | Product orchestration contracts |
-| Fabricators.Kernel.AspNetCore | HTTP errors, antiforgery, authenticated forwarded IP, API-key scheme and scopes, approved-assembly endpoints | Explicit middleware and policies |
-| Fabricators.Infrastructure | EF repositories/upserts, API-key and refresh-session persistence | Consumer context and migrations |
+| Fabricators.Kernel.AspNetCore | HTTP errors, antiforgery, authenticated forwarded IP, API-key scheme and scopes, approved-assembly endpoints, ordered modules | Explicit middleware and policies |
+| Fabricators.Infrastructure | EF repositories/upserts, module model hook, API-key and refresh-session persistence | Consumer context and migrations |
 
 ## Released optional adapters
 

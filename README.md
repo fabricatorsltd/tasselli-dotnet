@@ -9,9 +9,9 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 | Package | Contains | Depends on |
 |---------|----------|------------|
 | `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
-| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping | `Fabricators.Kernel`, ASP.NET Core |
+| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping, dependency-ordered `IModule` composition | `Fabricators.Kernel`, ASP.NET Core |
 | `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts | `Fabricators.Kernel` |
-| `Fabricators.Infrastructure` | EF repositories/upserts, domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
+| `Fabricators.Infrastructure` | EF repositories/upserts, module model hook (`IModuleModel`), domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 

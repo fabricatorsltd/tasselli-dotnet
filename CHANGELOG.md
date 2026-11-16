@@ -8,6 +8,11 @@
   `ErrorType.Validation`. Repeated calls never decorate a handler twice.
 - Add `IEndpoint`, `AddEndpoints(approvedAssemblies)` and `MapEndpoints()` to
   `Fabricators.Kernel.AspNetCore`; endpoints map onto the app or a route group.
+- Add `ModuleOrder.Sort`, `AddModules` and `MapModules`: modules run in
+  dependency order; an unknown or cyclic dependency or a duplicate module name
+  fails startup.
+- Add `IModuleModel` and `ModelBuilder.ApplyModuleModels` to
+  `Fabricators.Infrastructure` so modules contribute to a shared EF model.
 
 ## 0.11.0 (2026-11-16)
 
