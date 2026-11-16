@@ -6,6 +6,8 @@
   assemblies, with optional validation and logging decorators for all three
   handler shapes. Validation failures are `ValidationError` entries of
   `ErrorType.Validation`. Repeated calls never decorate a handler twice.
+- Add `IEndpoint`, `AddEndpoints(approvedAssemblies)` and `MapEndpoints()` to
+  `Fabricators.Kernel.AspNetCore`; endpoints map onto the app or a route group.
 
 ## 0.11.0 (2026-11-16)
 
