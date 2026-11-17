@@ -112,6 +112,13 @@ and acceptance; a backend adapter alone does not implement native app UX.
 
 ## Development order and acceptance
 
+Version **0.15.0** supplies dedicated OIDC primary reauthentication
+and explicit AllowStepUpFromExistingSession for fresh local factor ceremonies.
+See [action confirmation and reauthentication](content/action-confirmation.md).
+This changes neither 0.14.0 nor existing session families automatically. Provider
+capability, product live session admission and current operation authorization
+remain required; a fresh primary IdP proof never implies local MFA.
+
 Browser/PWA and **Capacitor iOS/Android** are confirmed target clients. See the
 [mobile and session contract](mobile-authentication.md) for the implemented
 opaque-token lifecycle, native association/origin configuration, transactions

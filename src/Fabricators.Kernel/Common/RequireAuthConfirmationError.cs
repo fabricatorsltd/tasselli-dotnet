@@ -1,7 +1,8 @@
 namespace Fabricators.Kernel.Common;
 
 /// <summary>
-/// Step-up challenge issued by the auth-confirmation middleware. The client
+/// Wire contract for a product-owned step-up challenge. Foundation does not
+/// supply generic action-confirmation middleware or a challenge store. The client
 /// retries the same request with the carried <see cref="ActionToken"/> in the
 /// <c>X-Auth-Confirmation</c> header; the BE binds the token to user + method +
 /// path + body-hash so it can't be reused across requests.

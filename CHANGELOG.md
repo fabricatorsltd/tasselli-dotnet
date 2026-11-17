@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-11-17)
+
+- Add explicit same-identity OIDC reauthentication with fresh signed auth_time,
+  opt-in provider capability and live product admission/completion ports. Add
+  primary StepUp proofs and policy-admitted TOTP/passkey freshness renewal from
+  existing sessions, preserving session families and rejecting assurance downgrade.
+- Recheck current maximum authentication age when redeeming proofs. Require an
+  explicit existing-session policy for stale-primary passkey/TOTP step-up; reject
+  Local-kind DateTime in the legacy stored-UTC presentation helper instead of
+  silently re-tagging wall-clock time.
+- Supply explicit invariant process/JSON defaults, UTC instant normalization,
+  offset-qualified timestamp input and strict JSON numbers. Keep business dates
+  and presentation cultures explicit and separate from technical contracts.
+- Add scoped locale/timezone negotiation and explicit display formatting without
+  changing technical culture. Supply runtime app catalog ports and immutable,
+  namespace/revision-bound composition with optional tenant overrides.
+- Add shared one-based page, half-open positional range and cursor pagination
+  contracts, endpoint policies, strict optional HTTP query parsing and bounded
+  look-ahead result builders with optional long totals. Keep legacy PagedResult
+  wire compatibility and the pure Kernel free of EF/ASP.NET dependencies.
+- Document existing confirmation wire contracts versus the consumer's product-owned
+  challenge enforcement, and assess combinable typed-resource confirmation and
+  recent authentication without claiming a generic implementation.
+
 - Generate and verify the full documentation bundle only in the macOS CI job,
   retaining it as a commit-bound workflow artifact. Keep documentation unit tests
   and installed-tool startup checks on Windows/Linux without repeated full exports.

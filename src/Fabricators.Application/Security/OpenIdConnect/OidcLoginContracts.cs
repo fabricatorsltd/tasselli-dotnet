@@ -11,6 +11,7 @@ public enum OidcLoginPurpose
 {
     Login,
     Link,
+    Reauthenticate,
 }
 
 /// <summary>
@@ -24,6 +25,8 @@ public sealed record OidcLoginContext(
     string ReturnPath
 )
 {
+    public OidcReauthenticationContext? Reauthentication { get; init; }
+
     public override string ToString() => "[OIDC login context]";
 }
 

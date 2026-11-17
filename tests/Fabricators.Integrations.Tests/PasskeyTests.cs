@@ -15,6 +15,57 @@ namespace Fabricators.Integrations.Tests;
 public sealed class PasskeyTests
 {
     [Fact]
+    public async Task AnOldAdmittedSessionCanUseFreshUserVerifiedPasskeyStepUp()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Passkey,
+            Verifier(fixture, services)
+        );
+        using var device = new SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Device passkey"
+        );
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            AllowStepUpFromExistingSession = true,
+        };
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        AuthenticationOptions stepUp = await service.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        AuthenticationTicket ticket = await service.CompletePasskeyStepUpAsync(
+            stepUp.ChallengeId,
+            device.Assert(stepUp.PublicKeyJson)
+        );
+        VerifiedAuthentication proof = await service.RedeemAsync(
+            ticket.Token,
+            fixture.Subject,
+            AuthenticationPurpose.StepUp
+        );
+        Assert.Equal(
+            AuthenticationAssurance.PhishingResistant,
+            proof.Assurance
+        );
+        Assert.Equal(fixture.Clock.GetUtcNow(), proof.AuthenticatedAt);
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            service.CompletePasskeyStepUpAsync(
+                stepUp.ChallengeId,
+                device.Assert(stepUp.PublicKeyJson)
+            )
+        );
+    }
+
+    [Fact]
     public async Task NativeVerifierRegistersAndAuthenticatesDiscoverablePasskey()
     {
         await using var fixture =

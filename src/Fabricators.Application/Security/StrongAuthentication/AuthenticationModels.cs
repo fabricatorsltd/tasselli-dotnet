@@ -67,6 +67,13 @@ public sealed record AuthenticationPolicy(
     string ApplicationId
 )
 {
+    /// <summary>
+    /// Allows a currently admitted session to start a fresh factor step-up
+    /// even when its primary authentication is old. The host must validate
+    /// the session on each request; enrollment still requires fresh identity.
+    /// </summary>
+    public bool AllowStepUpFromExistingSession { get; init; }
+
     public FactorChangeSessionEffect SessionEffect { get; init; } =
         FactorChangeSessionEffect.Preserve;
 }

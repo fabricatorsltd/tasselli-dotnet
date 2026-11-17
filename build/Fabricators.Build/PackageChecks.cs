@@ -139,6 +139,37 @@ internal static class PackageChecks
             pure,
             environment
         );
+        foreach (
+            (string Culture, string Zone) in new[]
+            {
+                (Culture: "it-IT", Zone: "Europe/Rome"),
+                (Culture: "en-US", Zone: "America/Los_Angeles"),
+                (Culture: "tr-TR", Zone: "Pacific/Auckland"),
+            }
+        )
+        {
+            var isolated = new Dictionary<string, string>(
+                environment,
+                StringComparer.Ordinal
+            )
+            {
+                ["TZ"] = Zone,
+            };
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "run",
+                    "-c",
+                    "Release",
+                    "--no-build",
+                    "--no-restore",
+                    "--",
+                    Culture,
+                ],
+                pure,
+                isolated
+            );
+        }
         using (
             var assets = JsonDocument.Parse(
                 await File.ReadAllTextAsync(

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -74,6 +74,46 @@
         "diagnostics",
         "roles"
       ]
+    },
+    {
+      "id": "runtime-defaults",
+      "title": "Keep technical values UTC and invariant",
+      "summary": "Configure explicit process and JSON defaults independent of deployment culture and timezone.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/runtime-defaults.md",
+      "keywords": ["UTC", "culture", "decimal", "timestamps"]
+    },
+    {
+      "id": "presentation-localization",
+      "title": "Localize presentation and app catalogs",
+      "summary": "Resolve scoped locale/timezone preferences and compose tenant-specific app translation catalogs.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/presentation-localization.md",
+      "keywords": ["locale", "timezone", "translations", "tenant"]
+    },
+    {
+      "id": "pagination",
+      "title": "Paginate by page, range or cursor",
+      "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/pagination.md",
+      "keywords": ["pagination", "cursor", "offset", "range"]
+    },
+    {
+      "id": "action-confirmation",
+      "title": "Confirm an action and reauthenticate",
+      "summary": "Assess existing primitives and the proposed independent intent and authentication requirements.",
+      "group": "Security",
+      "kind": "concept",
+      "status": "planned",
+      "source": "docs/content/action-confirmation.md",
+      "keywords": ["confirmation", "step-up", "reauthentication", "danger"]
     },
     {
       "id": "strong-authentication",
@@ -427,7 +467,7 @@
   "examples": [
     {
       "id": "cache-consumer",
-      "title": "Independent NuGet cache consumer",
+      "title": "Independent NuGet cache and pagination consumer",
       "language": "csharp",
       "source": "build/Fabricators.Build/Fixtures/Pure.cs.txt",
       "verification": "verify-runner"

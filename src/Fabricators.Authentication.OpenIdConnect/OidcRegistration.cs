@@ -123,6 +123,15 @@ public static class OidcRegistration
                     provider.PublicOrigin,
                     provider.CallbackPath
                 ).AbsoluteUri;
+                if (OidcLoginBridge.IsReauthentication(context.Properties))
+                {
+                    context.ProtocolMessage.Prompt = "login";
+                    context.ProtocolMessage.MaxAge = "0";
+                    context.ProtocolMessage.SetParameter(
+                        "claims",
+                        "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
+                    );
+                }
                 return Task.CompletedTask;
             },
             OnAuthorizationCodeReceived = async context =>
@@ -165,13 +174,19 @@ public static class OidcRegistration
                     )
                 {
                     context.HandleResponse();
-                    await OidcLoginBridge.FailAsync(context.HttpContext);
+                    await OidcLoginBridge.FailAsync(
+                        context.HttpContext,
+                        OidcLoginBridge.IsReauthentication(context.Properties)
+                    );
                 }
             },
             OnRemoteFailure = context =>
             {
                 context.HandleResponse();
-                return OidcLoginBridge.FailAsync(context.HttpContext);
+                return OidcLoginBridge.FailAsync(
+                    context.HttpContext,
+                    OidcLoginBridge.IsReauthentication(context.Properties)
+                );
             },
         };
     }

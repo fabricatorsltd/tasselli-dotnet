@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Fabricators.Authentication.OpenIdConnect;
 
-public sealed class OidcLoginBridge(
+public sealed partial class OidcLoginBridge(
     IOidcLoginIntentStore intents,
     IOidcLoginCompletion completion,
     TimeProvider clock
@@ -50,7 +50,16 @@ public sealed class OidcLoginBridge(
             throw Rejected();
         }
 
-        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
+        bool reauth = context.Purpose == OidcLoginPurpose.Reauthenticate;
+        if (reauth)
+        {
+            await AuthorizeReauthenticationAsync(http, provider, context);
+        }
+        else if (context.Reauthentication is not null)
+        {
+            throw Rejected();
+        }
         string id = RandomSecret();
         string binding = RandomSecret();
         await intents.CreateAsync(
@@ -63,8 +72,18 @@ public sealed class OidcLoginBridge(
             binding,
             Cookie(now + Lifetime)
         );
-        var properties = new AuthenticationProperties();
+        AuthenticationProperties properties = reauth
+            ? new OpenIdConnectChallengeProperties
+            {
+                Prompt = "login",
+                MaxAge = TimeSpan.Zero,
+            }
+            : new AuthenticationProperties();
         properties.Items[IntentProperty] = id;
+        if (reauth)
+        {
+            properties.Items[ReauthenticationProperty] = "1";
+        }
         await http.ChallengeAsync(provider.Scheme, properties);
     }
 
@@ -107,7 +126,7 @@ public sealed class OidcLoginBridge(
         {
             throw Rejected();
         }
-        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
         DateTimeOffset? authenticatedAt = null;
         if (Claim(principal, "auth_time") is { } time)
         {
@@ -144,6 +163,7 @@ public sealed class OidcLoginBridge(
     )
     {
         HttpContext http = context.HttpContext;
+        bool reauth = IsReauthentication(context.Properties);
         ValidateCallback(http, provider);
         if (
             context.Properties is null
@@ -165,7 +185,7 @@ public sealed class OidcLoginBridge(
         {
             throw Rejected();
         }
-        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
         OidcLoginIntent intent = await intents.TryConsumeAsync(
             id,
             provider.Id,
@@ -191,20 +211,50 @@ public sealed class OidcLoginBridge(
 
         // TicketReceived runs after the handler's complete protocol validation.
         // Never sign a provider principal into the product's application session.
-        await completion.CompleteAsync(
-            new(intent, identity),
-            http.RequestAborted
-        );
+        if (intent.Context.Purpose == OidcLoginPurpose.Reauthenticate)
+        {
+            if (!reauth)
+            {
+                throw Rejected();
+            }
+            await CompleteReauthenticationAsync(
+                http,
+                provider,
+                intent,
+                identity
+            );
+        }
+        else
+        {
+            if (reauth || intent.Context.Reauthentication is not null)
+            {
+                throw Rejected();
+            }
+            await completion.CompleteAsync(
+                new(intent, identity),
+                http.RequestAborted
+            );
+        }
         context.HandleResponse();
         http.Response.Redirect(intent.Context.ReturnPath);
     }
 
-    internal static Task FailAsync(HttpContext http)
+    internal static Task FailAsync(
+        HttpContext http,
+        bool reauthentication = false
+    )
     {
         SecureResponse(http);
-        http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        http.Response.StatusCode = reauthentication
+            ? StatusCodes.Status403Forbidden
+            : StatusCodes.Status401Unauthorized;
         return http.Response.WriteAsJsonAsync(
-            new { code = "Authentication.ExternalRejected" },
+            new
+            {
+                code = reauthentication
+                    ? "Authentication.ReauthenticationRejected"
+                    : "Authentication.ExternalRejected",
+            },
             http.RequestAborted
         );
     }

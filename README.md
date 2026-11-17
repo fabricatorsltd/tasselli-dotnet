@@ -15,6 +15,17 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.15.0** adds shared [page/range/cursor pagination](docs/content/pagination.md)
+and its optional HTTP query adapter, retaining the published `PagedResult<T>`.
+These new APIs are not in published 0.14.0. The [action-confirmation assessment](docs/content/action-confirmation.md)
+separates existing wire/authentication primitives from a proposed generic
+confirmation protocol; that protocol is not implemented by this increment.
+The same release adds dedicated same-identity OIDC reauthentication,
+policy-admitted fresh TOTP/passkey step-up from existing sessions and explicit
+UTC/invariant runtime defaults. See the [reauthentication contract](docs/content/action-confirmation.md)
+and [runtime contract](docs/content/runtime-defaults.md). Consumer adoption remains
+deliberate; runtime catalog storage and product action enforcement are not supplied.
+
 Version **0.14.0** adds [public capability authorization](docs/content/authorization.md)
 and permission/environment-gated diagnostic disclosure. Roles and assignments
 remain product-owned. Version **0.13.0** does not include these APIs; consumer

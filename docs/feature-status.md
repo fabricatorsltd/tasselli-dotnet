@@ -1,10 +1,27 @@
 # Foundation capability status
 
-Updated 2026-11-16. Release version: **0.14.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.15.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version 0.15.0 local acceptance (2026-11-17): **636 SDK-only tests and all 16 real
+PostgreSQL tests pass (652 distinct tests)**, including same-identity fresh OIDC,
+existing-session factor step-up, primary proof concurrency/audit rollback, UTC
+and culture independence, scoped presentation and tenant catalog composition.
+The full gate passes zero-warning Release build, style/analyzers/unused imports,
+layout, 30 package archives/independent consumers, three installed tools and
+deterministic documentation export (54 pages). Separate consumer processes check
+it-IT/Europe-Rome, en-US/Los-Angeles and tr-TR/Auckland technical serialization.
+Live IdPs, physical authenticators and product catalog storage/BFF adoption remain
+explicit acceptance boundaries. Local checks do not imply consumer adoption;
+the release workflow separately verifies the exact commit before publication.
 
 | Capability | State | Evidence / remaining boundary |
 | --- | --- | --- |
+| Shared page, positional-range and cursor pagination | Supplied in 0.15.0 | [Pagination](content/pagination.md); bounded pure contracts/optional HTTP adapter, look-ahead results/optional long counts and legacy PagedResult compatibility; consumer adoption remains explicit |
+| Generic action confirmation with typed resource names and recent authentication | Reviewed proposal; not implemented | [Assessment](content/action-confirmation.md); existing Simple/Password wire DTOs and StrongAuthentication primitives do not supply generic enforcement |
+| OIDC-only recent reauthentication without a local password | Supplied in 0.15.0 | [Dedicated reauthentication](content/action-confirmation.md#oidc-only-users-dedicated-reauthentication); explicit issuer capability, current product admission, fresh signed auth_time and same linked identity; no implicit MFA/session replacement; live-provider and consumer acceptance pending |
+| UTC instants and invariant technical culture | Supplied in 0.15.0 | Explicit process/JSON defaults, offset-qualified instant normalization and strict numbers; culture/timezone regression checks; no implicit change to presentation or business DateOnly |
+| Scoped locale/timezone presentation and runtime translation catalog ports | Supplied in 0.15.0 | [Presentation contract](content/presentation-localization.md); configurable sfeedo-compatible headers, no ambient culture mutation, app catalog plus tenant override composition and scoped revisions; product storage/publication, BFF/frontend and distributed invalidation remain consumer work |
 | Public permission catalog, trusted binding and live authorization port | Supplied in 0.14.0 | [Public authorization](content/authorization.md); no product role/store or implicit claim grants |
 | Permission/environment-gated diagnostic timing | Supplied in 0.14.0 | Disabled defaults, exact environment, missing-adapter/anonymous/revocation and independent-assurance HTTP tests; consumer adoption pending |
 | Kernel/Application, HTTP security, machine keys and refresh-session storage | Released | Existing suite retained |

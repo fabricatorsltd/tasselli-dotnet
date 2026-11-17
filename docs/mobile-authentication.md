@@ -9,6 +9,13 @@ Capacitor bridges and frontend acceptance remain product integration work.
 
 ## One lifecycle, two transports
 
+Version **0.15.0** adds explicit fresh OIDC primary
+reauthentication and opt-in local factor renewal from an existing session.
+See [the reauthentication contract](doc:action-confirmation). These
+primitives do not replace the browser/native session or revoke other families.
+The product still supplies live admission and trusted client/session binding;
+no new OIDC or biometrics frontend is provided by the package.
+
 | Profile | Login proof | Session transport |
 | --- | --- | --- |
 | Browser/PWA | WebAuthn at an explicit HTTPS origin, or a verified host primary/MFA flow | Opaque access and refresh credentials in Secure/HttpOnly host-only cookies; bound CSRF proof |

@@ -1,8 +1,28 @@
 using Fabricators.Application.Services;
 using Fabricators.Caching.FusionCache;
 using Fabricators.Mcp.Contracts;
+using Fabricators.Kernel.Common;
+using Fabricators.Kernel.Common.Pagination;
 using Microsoft.Extensions.Options;
 using ZiggyCreatures.Caching.Fusion;
+using System.Globalization;
+using System.Text.Json;
+if (args.Length == 1)
+    CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(args[0]);
+var jsonDefaults = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+FoundationRuntime.ConfigureJson(jsonDefaults);
+var technical = JsonSerializer.Serialize(new
+{
+    amount = 1234.56m,
+    at = new DateTimeOffset(2026, 11, 16, 14, 0, 0, TimeSpan.FromHours(2))
+}, jsonDefaults);
+if (technical != "{\"amount\":1234.56,\"at\":\"2026-11-16T12:00:00+00:00\"}")
+    throw new Exception("Technical serialization changed with culture/timezone.");
+FoundationRuntime.UseInvariantCulture();
+if (CultureInfo.CurrentCulture != CultureInfo.InvariantCulture
+    || CultureInfo.CurrentUICulture != CultureInfo.InvariantCulture
+    || await Task.Run(() => 1234.56m.ToString()) != "1234.56")
+    throw new Exception("Invariant process defaults did not reach workers.");
 using var fusion = new FusionCache(Options.Create(new FusionCacheOptions()));
 ICacheService cache = new FusionCacheService(fusion);
 var key = new CacheScope("tenant", "company", "maker.app").Key("probe");
@@ -10,3 +30,15 @@ await cache.SetAsync(key, "ok", TimeSpan.FromSeconds(30));
 if (await cache.GetOrDefaultAsync<string>(key) != "ok") throw new Exception();
 Console.WriteLine(typeof(IMcpToolContribution).FullName);
 Console.WriteLine(typeof(Fabricators.Application.Mailing.IMailboxReader).FullName);
+Result<PaginationRequest> parsed = PaginationParser.Parse(new(Page: 2, PageSize: 2));
+var pageRequest = (PageRequest)parsed.Value;
+var rangeRequest = (RangeRequest)PaginationParser.Parse(new(From: 2, To: 4)).Value;
+if (pageRequest.Offset != rangeRequest.Offset)
+    throw new Exception("Pagination bounds differ.");
+var page = OffsetPage<int>.FromWindow(pageRequest, [3, 4, 5]);
+if (!page.HasMore || page.TotalCount is not null || page.Items.Count != 2)
+    throw new Exception("Pagination look-ahead failed.");
+var cursorRequest = (CursorRequest)PaginationParser.Parse(new(Limit: 2)).Value;
+var cursorPage = CursorPage<int>.FromWindow(cursorRequest, [3, 4, 5],
+    value => "row-" + value);
+if (cursorPage.NextCursor != "row-4") throw new Exception("Cursor skipped a row.");

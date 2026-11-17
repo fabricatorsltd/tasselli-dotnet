@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 
 namespace Fabricators.Authentication;
 
-public sealed class StrongAuthenticationService(
+public sealed partial class StrongAuthenticationService(
     IStrongAuthenticationStore store,
     IStrongAuthenticationAuthority authority,
     IOptions<StrongAuthenticationOptions> options,
@@ -370,12 +370,12 @@ public sealed class StrongAuthenticationService(
             Operation(purpose),
             cancellationToken
         );
-        RequirePrimary(actor, policy);
         RequireMethod(policy, method);
         AuthenticationAccount account = await AccountAsync(
             subject,
             cancellationToken
         );
+        RequireVerificationActor(actor, policy, purpose, account);
         string state = "",
             json = "{}";
         switch (method)
@@ -443,7 +443,11 @@ public sealed class StrongAuthenticationService(
             Operation(purpose),
             cancellationToken
         );
-        RequirePrimary(actor, policy);
+        AuthenticationAccount current = await AccountAsync(
+            subject,
+            cancellationToken
+        );
+        RequireVerificationActor(actor, policy, purpose, current);
         AuthenticationChallenge challenge = await BoundChallengeAsync(
             challengeId,
             actor,
@@ -640,6 +644,7 @@ public sealed class StrongAuthenticationService(
                 && item.SessionBinding == actor.SessionBinding
                 && item.Purpose == purpose
                 && item.AuthenticatedAt <= now
+                && now - item.AuthenticatedAt <= policy.MaximumAuthenticationAge
                 && item.ExpiresAt > now
                 && item.SecurityVersion == account.SecurityVersion
                 && item.SessionVersion == account.SessionVersion
@@ -721,6 +726,14 @@ public sealed class StrongAuthenticationService(
             Operation(purpose),
             token
         );
+        if (purpose == AuthenticationPurpose.StepUp)
+        {
+            AuthenticationAccount current = await AccountAsync(
+                RequireSubject(actor),
+                token
+            );
+            RequireVerificationActor(actor, policy, purpose, current);
+        }
         AuthenticationChallenge challenge = await BoundChallengeAsync(
             challengeId,
             actor,
@@ -813,7 +826,7 @@ public sealed class StrongAuthenticationService(
             actor.SessionBinding,
             challenge.Purpose,
             assurance,
-            authenticatedAt ?? now,
+            (authenticatedAt ?? now).ToUniversalTime(),
             expiry,
             account.SecurityVersion,
             account.SessionVersion

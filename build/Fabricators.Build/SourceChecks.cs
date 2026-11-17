@@ -18,9 +18,11 @@ internal static class SourceChecks
         "samples",
         "tools",
         "build",
+        "src/Fabricators.Kernel/Common/Pagination",
     ];
     private static readonly string[] PortFolders =
     [
+        "Localization",
         "Mailing",
         "Notifications",
         "Scheduling",
@@ -31,6 +33,10 @@ internal static class SourceChecks
     ];
     private static readonly string[] CompatibilitySources =
     [
+        "src/Fabricators.Kernel/Common/FoundationRuntime.cs",
+        "src/Fabricators.Application/Services/ITimeZoneContext.cs",
+        "src/Fabricators.Kernel/Common/RequestPresentation.cs",
+        "src/Fabricators.Kernel.AspNetCore/PresentationRegistration.cs",
         "src/Fabricators.Application/Services/CacheScope.cs",
         "src/Fabricators.Infrastructure/Caching/FusionCacheService.cs",
         "src/Fabricators.Infrastructure/Persistence/IModuleModel.cs",
@@ -41,6 +47,8 @@ internal static class SourceChecks
         "src/Fabricators.Kernel.AspNetCore/ModuleExtensions.cs",
         "src/Fabricators.Kernel.AspNetCore/ModuleOrder.cs",
         "src/Fabricators.Kernel.AspNetCore/FoundationPermissionAuthorization.cs",
+        "src/Fabricators.Kernel.AspNetCore/PaginationQuery.cs",
+        "tests/Fabricators.Foundation.Tests/PaginationTests.cs",
         "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",
         "tests/Fabricators.Foundation.Tests/ModuleCompositionTests.cs",
         "tests/Fabricators.Foundation.Tests/EndpointRegistrationTests.cs",

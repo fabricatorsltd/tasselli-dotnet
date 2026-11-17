@@ -39,6 +39,7 @@ internal sealed class OidcFixture : IAsyncDisposable
         _browser ?? throw new InvalidOperationException();
     public OidcMemoryStore Store { get; } = new();
     public OidcCompletion Completion { get; } = new();
+    public OidcReauthenticationAuthority Reauthentication { get; } = new();
     public OidcClock Clock { get; } = new();
     public string TokenFailure { get; set; } = "";
     public bool RedirectToken { get; set; }
@@ -50,7 +51,11 @@ internal sealed class OidcFixture : IAsyncDisposable
     public OidcLoginContext Context { get; set; } =
         new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
 
-    private OidcFixture(OidcProviderProfile profile)
+    private OidcFixture(
+        OidcProviderProfile profile,
+        bool reauthentication,
+        bool registerAuthority
+    )
     {
         Provider = new(
             "test-provider",
@@ -60,7 +65,10 @@ internal sealed class OidcFixture : IAsyncDisposable
             profile == OidcProviderProfile.Microsoft
                 ? OidcProvider.MicrosoftConsumerTenant
                 : null
-        );
+        )
+        {
+            SupportsReauthentication = reauthentication,
+        };
         _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
         {
@@ -127,6 +135,12 @@ internal sealed class OidcFixture : IAsyncDisposable
         productBuilder.Services.AddSingleton<IOidcLoginIntentStore>(Store);
         productBuilder.Services.AddSingleton<TimeProvider>(Clock);
         productBuilder.Services.AddSingleton<IOidcLoginCompletion>(Completion);
+        if (registerAuthority)
+        {
+            productBuilder.Services.AddSingleton<IOidcReauthenticationAuthority>(
+                Reauthentication
+            );
+        }
         productBuilder.Services.AddSingleton<IOidcClientSecretSource>(
             new OidcSecrets()
         );
@@ -174,10 +188,16 @@ internal sealed class OidcFixture : IAsyncDisposable
     }
 
     public static async Task<OidcFixture> StartAsync(
-        OidcProviderProfile profile = OidcProviderProfile.Google
+        OidcProviderProfile profile = OidcProviderProfile.Google,
+        bool reauthentication = false,
+        bool registerAuthority = true
     )
     {
-        var fixture = new OidcFixture(profile);
+        var fixture = new OidcFixture(
+            profile,
+            reauthentication,
+            registerAuthority
+        );
         try
         {
             await fixture._issuer.StartAsync();
@@ -370,6 +390,20 @@ internal sealed class OidcFixture : IAsyncDisposable
         if (TokenFailure == "subject")
         {
             claims.Remove("sub");
+        }
+        if (TokenFailure == "other-subject")
+        {
+            claims["sub"] = "different-user-with-same-email";
+        }
+        if (TokenFailure == "missing-auth-time")
+        {
+            claims.Remove("auth_time");
+        }
+        if (TokenFailure == "old-auth-time")
+        {
+            claims["auth_time"] = DateTimeOffset
+                .UtcNow.AddHours(-1)
+                .ToUnixTimeSeconds();
         }
         if (TokenFailure == "auth_time")
         {

@@ -27,8 +27,19 @@ using Serilog;
 using ModelContextProtocol.Client;
 using Fabricators.Kernel.AspNetCore;
 using Fabricators.Kernel.Security.Authorization;
+using Fabricators.Kernel.Common;
+using Fabricators.Application.Localization;
 
+FoundationRuntime.UseInvariantCulture();
 var builder = WebApplication.CreateBuilder();
+builder.Services.AddFoundationRuntimeDefaults();
+builder.Services.AddFoundationPresentation(options =>
+{
+    options.SupportedLocales = ["en-US", "it-IT"];
+    options.SupportedTimeZones = ["UTC", "Europe/Rome"];
+});
+_ = typeof(IOidcReauthenticationAuthority);
+_ = typeof(TranslationCatalogComposer);
 builder.Services.AddProtectedAuthenticationState();
 builder.Services.AddFoundationCredentials();
 CredentialNetworks.Validate(new(
@@ -83,6 +94,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddFoundationAuthorization();
 builder.Services.AddFoundationDiagnosticDisclosure();
 await using var app = builder.Build();
+app.UseFoundationPresentation();
 using (var permissionScope = app.Services.CreateScope())
 {
     var checker = permissionScope.ServiceProvider.GetRequiredService<PermissionChecker>();

@@ -22,19 +22,34 @@ public interface ITimeZoneContext
 public static class TimeZoneContextExtensions
 {
     /// <summary>
-    /// Build a <see cref="DateTimeOffset"/> whose offset matches the caller's
-    /// zone. The single-arg <c>DateTimeOffset(DateTime)</c> ctor stamps an
-    /// Unspecified-Kind value with the SERVER's offset (UTC in our container),
-    /// which serializes as <c>+00:00</c> and makes the FE render Rome 20:45 as
-    /// 22:45. Use this wherever a handler ships a stored-UTC date to clients.
+    /// Convert a known stored-UTC value for presentation. Unspecified kind is
+    /// supported only for the existing trusted UTC storage contract. Local kind
+    /// is rejected: re-tagging local wall-clock time would change the instant.
+    /// New input contracts should use offset-qualified DateTimeOffset instead.
     /// </summary>
-    public static DateTimeOffset ToTargetOffset(this ITimeZoneContext ctx, DateTime utcDate)
+    public static DateTimeOffset ToTargetOffset(
+        this ITimeZoneContext ctx,
+        DateTime utcDate
+    )
     {
+        ArgumentNullException.ThrowIfNull(ctx);
+        if (utcDate.Kind == DateTimeKind.Local)
+        {
+            throw new ArgumentException(
+                "A stored-UTC timestamp is required.",
+                nameof(utcDate)
+            );
+        }
         var utc = DateTime.SpecifyKind(utcDate, DateTimeKind.Utc);
-        return TimeZoneInfo.ConvertTime(new DateTimeOffset(utc, TimeSpan.Zero), ctx.TimeZone);
+        return TimeZoneInfo.ConvertTime(
+            new DateTimeOffset(utc, TimeSpan.Zero),
+            ctx.TimeZone
+        );
     }
 
     /// <summary>Nullable overload: passes <c>null</c> through untouched.</summary>
-    public static DateTimeOffset? ToTargetOffset(this ITimeZoneContext ctx, DateTime? utcDate) =>
-        utcDate is { } value ? ctx.ToTargetOffset(value) : null;
+    public static DateTimeOffset? ToTargetOffset(
+        this ITimeZoneContext ctx,
+        DateTime? utcDate
+    ) => utcDate is { } value ? ctx.ToTargetOffset(value) : null;
 }

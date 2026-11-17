@@ -112,6 +112,13 @@ Microsoft sign-in requests no Graph grant: mailbox OAuth consent remains separat
 
 ## Evidence and limits
 
+Version **0.15.0** adds a separate Reauthenticate purpose; it is
+not in published 0.14.0. See [dedicated reauthentication](doc:action-confirmation#oidc-only-users-dedicated-reauthentication)
+for issuer capability opt-in, expected linked identity, live session/operation
+admission, signed auth_time and one-use primary StepUp integration. Ordinary
+Login and Link retain their existing semantics. No provider is opted in by
+default and controlled issuer tests do not certify any live provider profile.
+
 Controlled HTTPS issuer fixtures exercise real discovery/JWKS retrieval, signed
 token exchange, PKCE, Apple's form POST, invalid signatures/issuer/audience/nonce,
 state/correlation/browser binding, expiry, concurrent consumption and product

@@ -10,6 +10,9 @@ public sealed record OidcProvider(
     string? MicrosoftTenantId = null
 )
 {
+    /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
+    public bool SupportsReauthentication { get; init; }
+
     public const string MicrosoftConsumerTenant =
         "9188040d-6c67-4c5b-b112-36a304b66dad";
 
