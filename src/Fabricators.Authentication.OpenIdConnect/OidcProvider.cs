@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Fabricators.Application.Security.OpenIdConnect;
 
 namespace Fabricators.Authentication.OpenIdConnect;
@@ -13,11 +14,19 @@ public sealed record OidcProvider(
     /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
     public bool SupportsReauthentication { get; init; }
 
+    /// <summary>Explicit native client/audience/nonce profiles; disabled by default.</summary>
+    public ImmutableArray<OidcNativeClient> NativeClients { get; init; } = [];
+
+    /// <summary>Public BFF prefix, already removed from Request.Path by the proxy.</summary>
+    public string PublicPathBase { get; init; } = "";
+
     public const string MicrosoftConsumerTenant =
         "9188040d-6c67-4c5b-b112-36a304b66dad";
 
     public string Scheme => "foundation.oidc." + Id;
     public string CallbackPath => "/auth/oidc/callback/" + Id;
+    public Uri PublicCallbackUri =>
+        new(PublicOrigin, PublicPathBase + CallbackPath);
 
     public string Authority =>
         Profile switch
@@ -53,6 +62,12 @@ public sealed record OidcProvider(
             || PublicOrigin.Query.Length != 0
             || PublicOrigin.Fragment.Length != 0
             || !Enum.IsDefined(Profile)
+            || !OidcBffOptions.ValidPathBase(PublicPathBase)
+            || NativeClients.IsDefault
+            || NativeClients.Length > 32
+            || NativeClients.Any(client => client is null)
+            || NativeClients.Select(client => client.Id).Distinct().Count()
+                != NativeClients.Length
             || Profile == OidcProviderProfile.Microsoft
                 && !IsTenantId(MicrosoftTenantId)
             || Profile != OidcProviderProfile.Microsoft
@@ -60,6 +75,10 @@ public sealed record OidcProvider(
         )
         {
             throw new ArgumentException("Invalid OIDC provider configuration.");
+        }
+        foreach (OidcNativeClient client in NativeClients)
+        {
+            client.Validate();
         }
     }
 

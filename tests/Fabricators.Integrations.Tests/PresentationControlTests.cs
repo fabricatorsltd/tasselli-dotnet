@@ -93,7 +93,7 @@ public sealed class PresentationControlTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CustomPlainTextErrorGetsOnlySafeMetadataAndMalformedHeadersStillFail(
+    public async Task CustomPlainTextErrorGetsOnlySafeMetadataWhenStrict(
         bool strict
     )
     {
@@ -117,18 +117,29 @@ public sealed class PresentationControlTests
             "UTC,secret-canary"
         );
         using HttpResponseMessage malformed = await client.GetAsync("/view");
-        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
-        Assert.True(malformed.Headers.CacheControl?.NoStore);
-        Assert.Equal(
-            "text/plain",
-            malformed.Content.Headers.ContentType?.MediaType
-        );
-        Assert.Equal(
-            "Invalid x-timezone value.",
-            await malformed.Content.ReadAsStringAsync()
-        );
-        Assert.Equal(PresentationPreferenceErrorKind.Malformed, observed?.Kind);
-        Assert.DoesNotContain("secret-canary", observed?.ToString());
+        if (strict)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+            Assert.True(malformed.Headers.CacheControl?.NoStore);
+            Assert.Equal(
+                "text/plain",
+                malformed.Content.Headers.ContentType?.MediaType
+            );
+            Assert.Equal(
+                "Invalid x-timezone value.",
+                await malformed.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(
+                PresentationPreferenceErrorKind.Malformed,
+                observed?.Kind
+            );
+            Assert.DoesNotContain("secret-canary", observed?.ToString());
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, malformed.StatusCode);
+            Assert.Null(observed);
+        }
         client.DefaultRequestHeaders.Remove("x-timezone");
         client.DefaultRequestHeaders.Add("x-timezone", "unknown-zone");
         using HttpResponseMessage unsupported = await client.GetAsync("/view");

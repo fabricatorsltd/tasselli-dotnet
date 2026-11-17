@@ -135,3 +135,83 @@ values, deterministic negotiation, timezone display and namespace/revision
 isolation. Actual example product app catalog storage/editing, publisher verification,
 cross-process invalidation, BFF adoption and frontend text integration remain
 consumer work; no frontend is supplied here.
+
+## Request-zone JSON and host/background controls (0.19.0)
+
+Status: **supplied in 0.19.0**, not in 0.18.0. The existing defaults preserve
+explicit DateTimeOffset offsets and do not convert UTC output automatically.
+For products whose BFF always forwards the effective preference headers, opt in:
+
+```csharp
+services.AddFoundationPresentation(options =>
+{
+    options.DefaultLocale = "it-IT";
+    options.SupportedLocales = ["it-IT", "en-US"];
+    options.DefaultTimeZone = "UTC";
+    options.AcceptAnyResolvableTimeZone = true;
+    options.RequireAuthenticationMiddleware = true;
+    options.RequireHttpContext = true;
+});
+// Register after other Foundation JSON defaults. Numbers retain existing parsing.
+services.AddFoundationRequestZoneJson();
+
+app.UseAuthentication();
+app.UseFoundationPresentation();
+```
+
+G-01: `AddFoundationRequestZoneJson` converts every outgoing DateTimeOffset using
+that request's resolved `RequestPresentation.TimeZone`, including UTC values from
+the database. DST is evaluated at each instant; the instant never changes.
+Nullable timestamps, collections and nested DTOs use the same converter. Strict
+input remains offset-qualified and normalized to UTC. There is no process-global
+zone or ambient-culture change. Plain `ConfigureJson` retains its previous output
+policy; adoption is explicit. DateTime is deliberately unchanged (G-06).
+`OffsetTimestampConverter` can also be configured directly, or through
+`JsonTimeOptions.OutputZone`, retaining strict input validation. Fixed output-zone
+resolvers are suitable for explicitly scoped jobs; request-zone HTTP options are
+not durable/event serializers and fail outside the presentation middleware.
+
+G-03: register presentation **after UseAuthentication** whenever the host has
+authentication or user-derived preference resolution. Presentation resolves at
+middleware entry. The optional `RequireAuthenticationMiddleware` guard detects
+the reversed order at runtime; it defaults to false so anonymous hosts continue
+to work. Do not resolve the scoped presentation earlier in the pipeline.
+
+G-04 (nonblocking improvement): `JsonTimeOptions.ConfigureTimestamps` and
+`ConfigureNumbers` independently control installation of date converters and
+`NumberHandling` (Strict by default). Both switches default to true on existing
+runtime configuration APIs. Set `ConfigureNumbers = false` for date-only adoption
+without changing current numeric parsing; the consumer can also restore its own numeric
+options. The new request-zone registration preserves number handling by default.
+No locale-dependent decimal parsing is introduced.
+
+G-05: a standalone worker that does not register presentation fails DI resolution;
+there is no automatic Foundation service in that host. The subtle case is a job
+running in an API host which registered presentation: without an HTTP request,
+its scoped resolution historically used the configured defaults (for the consumer: UTC/it,
+not necessarily UTC/en). `HasHttpRequest` now exposes that absence and
+`RequireHttpRequest()` rejects it explicitly. `RequireHttpContext = true` makes
+DI resolution reject it too; the default remains false for compatibility. A job
+must load user/team preferences explicitly and construct its own immutable
+`RequestPresentation`. `PresentationTimeZoneContext` in Application adapts that
+same snapshot to existing `ITimeZoneContext` handlers without a second resolver.
+Neither context grants user/team/tenant authority.
+
+G-07: Vary partitions by **request headers**, not by authenticated identity.
+If resolution also uses a saved user/team preference, mark personalized responses
+`Cache-Control: private` (or no-store where required); do not share them through
+a CDN on Vary alone. Internal/object cache keys must include the **effective**
+locale/timezone plus all visibility scopes, or cache neutral UTC data and convert
+after retrieval. The BFF owns precedence (saved user preference, detected browser
+zone, fallback) and should overwrite untrusted incoming preference headers.
+
+G-08: when `RejectUnsupportedOverrides = false`, malformed explicit locale/zone
+values now fall back to their respective configured defaults too, with fallback
+flags and a debug event containing only the header name. Invalid raw values are
+never logged/echoed. This includes duplicates, comma-joined, empty and overlong
+values reaching the middleware. HTTP server/proxy protocol parsing can still
+reject invalid wire headers before Foundation runs. Strict mode remains the
+unchanged default; malformed Accept-Language negotiation remains bounded and
+strict. Earlier sections describing non-strict malformed rejection apply through
+0.18.0 only. This opt-in compatibility change is intentional, not a global change
+to request validation.

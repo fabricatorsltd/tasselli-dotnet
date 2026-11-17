@@ -81,3 +81,31 @@ No `TZ` mutation or invariant-globalization switch disables the platform's
 timezone/culture databases. Configuration must work on Windows, Linux and macOS
 without selecting the local machine timezone. Consumer adoption, schema/data
 migration and product frontend localization remain explicit operations.
+
+## Additional explicit policies (0.19.0)
+
+Status: supplied in **0.19.0**; the 0.18.0 defaults above remain unchanged.
+`JsonTimeOptions.ConfigureTimestamps` and `ConfigureNumbers` default to true.
+Disable the latter to preserve existing `JsonNumberHandling` when adopting date
+validation; disable the former for number-only configuration. A disabled switch
+leaves that policy untouched, rather than uninstalling earlier configuration.
+`NumberHandling` is independently configurable and defaults to Strict. This is
+not a culture-sensitive monetary parser.
+
+For explicit fixed-zone serializers, `OutputZone` resolves a TimeZoneInfo for
+each DateTimeOffset write. It is mutually exclusive with NormalizeOutputToUtc.
+The reusable `OffsetTimestampConverter` retains the same strict UTC-normalized
+read side. Do not capture a scoped service in global serializer options. HTTP
+hosts should use [request-zone registration](doc:presentation-localization#request-zone-json-and-hostbackground-controls-0190),
+which resolves the already established presentation for each current request and
+rejects missing request/middleware instead of guessing a zone.
+
+G-06: the DateTime output contract is unchanged: UTC kind writes Z, Local and
+Unspecified kinds throw. Prefer DateTimeOffset DTOs. For SQL Server datetime2
+columns known to contain UTC instants, a consumer can explicitly apply an EF
+value converter/convention on those properties which reads using
+`DateTime.SpecifyKind(value, DateTimeKind.Utc)`. Validate UTC on writes, document
+the storage invariant and exclude wall-clock/business date properties. Never
+apply that relabeling to arbitrary incoming values or to Local timestamps.
+PostgreSQL timestamptz should use its native UTC mapping. This is a consumer
+mapping/migration decision; Foundation does not silently rewrite an EF model.

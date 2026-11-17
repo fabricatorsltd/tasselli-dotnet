@@ -36,15 +36,13 @@ public sealed partial class OidcLoginBridge(
         ArgumentNullException.ThrowIfNull(context);
         provider.Validate();
         RequireOrigin(http, provider);
+        ValidateContext(context);
         if (
             !HttpMethods.IsPost(http.Request.Method)
             || http.Request.Headers.Origin.Count != 1
             || http.Request.Headers.Origin.ToString()
                 != provider.PublicOrigin.GetLeftPart(UriPartial.Authority)
             || !http.Request.HasJsonContentType()
-            || !Enum.IsDefined(context.Purpose)
-            || !Text(context.ContextId, 256)
-            || !LocalPath(context.ReturnPath)
         )
         {
             throw Rejected();
@@ -114,46 +112,10 @@ public sealed partial class OidcLoginBridge(
         OidcProvider provider
     )
     {
-        ClaimsPrincipal principal = context.Principal ?? throw Rejected();
-        string subject = Claim(principal, "sub") ?? throw Rejected();
-        string issuer = context.SecurityToken.Issuer;
-        string? email = Claim(principal, "email");
-        if (
-            !Text(subject, 256)
-            || !Text(issuer, 512)
-            || email is not null && !Text(email, 320)
-        )
-        {
-            throw Rejected();
-        }
-        DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
-        DateTimeOffset? authenticatedAt = null;
-        if (Claim(principal, "auth_time") is { } time)
-        {
-            if (
-                !long.TryParse(
-                    time,
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out long seconds
-                )
-                || seconds < 0
-                || seconds > now.AddMinutes(1).ToUnixTimeSeconds()
-            )
-            {
-                throw Rejected();
-            }
-            authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
-        }
-        context.HttpContext.Items[IdentityKey] = new OidcExternalIdentity(
-            provider.Id,
-            issuer,
-            subject,
-            email,
-            bool.TryParse(Claim(principal, "email_verified"), out bool verified)
-                && verified,
-            now,
-            authenticatedAt
+        context.HttpContext.Items[IdentityKey] = ReadIdentity(
+            context.Principal ?? throw Rejected(),
+            context.SecurityToken.Issuer,
+            provider
         );
     }
 
@@ -259,16 +221,81 @@ public sealed partial class OidcLoginBridge(
         );
     }
 
+    private OidcExternalIdentity ReadIdentity(
+        ClaimsPrincipal principal,
+        string issuer,
+        OidcProvider provider
+    )
+    {
+        string subject = Claim(principal, "sub") ?? throw Rejected();
+        string? email = Claim(principal, "email");
+        if (
+            !Text(subject, 256)
+            || !Text(issuer, 512)
+            || email is not null && !Text(email, 320)
+        )
+        {
+            throw Rejected();
+        }
+        DateTimeOffset now = clock.GetUtcNow().ToUniversalTime();
+        DateTimeOffset? authenticatedAt = null;
+        if (Claim(principal, "auth_time") is { } time)
+        {
+            if (
+                !long.TryParse(
+                    time,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out long seconds
+                )
+                || seconds < 0
+                || seconds > now.AddMinutes(1).ToUnixTimeSeconds()
+            )
+            {
+                throw Rejected();
+            }
+            authenticatedAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        return new OidcExternalIdentity(
+            provider.Id,
+            issuer,
+            subject,
+            email,
+            bool.TryParse(Claim(principal, "email_verified"), out bool verified)
+                && verified,
+            now,
+            authenticatedAt
+        );
+    }
+
     private static void RequireOrigin(HttpContext http, OidcProvider provider)
     {
         if (
             !http.Request.IsHttps
-            || http.Request.PathBase.HasValue
+            || http.Request.PathBase.Value != provider.PublicPathBase
+                && !(
+                    provider.PublicPathBase.Length == 0
+                    && !http.Request.PathBase.HasValue
+                )
             || !string.Equals(
                 http.Request.Host.Value,
                 provider.PublicOrigin.Authority,
                 StringComparison.OrdinalIgnoreCase
             )
+        )
+        {
+            throw Rejected();
+        }
+    }
+
+    private static void ValidateContext(OidcLoginContext context)
+    {
+        if (
+            !Enum.IsDefined(context.Purpose)
+            || !Text(context.ContextId, 256)
+            || !LocalPath(context.ReturnPath)
+            || context.Purpose != OidcLoginPurpose.Reauthenticate
+                && context.Reauthentication is not null
         )
         {
             throw Rejected();

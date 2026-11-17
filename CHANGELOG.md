@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.19.0 (2026-11-17)
+
+- Add opt-in native OIDC challenges/token exchange with explicit per-client
+  audience/authorized-party lists and raw/SHA-256-hex nonce policies. Reuse durable
+  one-use intents and current product login/link/reauthentication completion.
+- Add authenticated BFF transport with a fixed public origin/prefix, public
+  callbacks and cookie-free native completion; retain strict web code flow.
+- G-01: add explicit request-zone DateTimeOffset JSON output and a reusable strict
+  converter. Preserve existing offset/UTC-only policies when not opted in.
+- G-03: document authentication-before-presentation ordering and add an optional
+  runtime guard. Anonymous hosts retain their existing middleware default.
+- G-04 (improvement): separate timestamp and number configuration. Date-only
+  adoption can preserve the consumer's existing quoted-number handling.
+- G-05: expose HTTP-request presence, opt-in missing-request rejection and an
+  ITimeZoneContext adapter over the same presentation snapshot. HTTP-zone JSON
+  rejects missing request/middleware; jobs must explicitly select preferences.
+- G-06: document EF UTC-kind mapping and DateTimeOffset response contracts;
+  DateTime output validation and UTC-only DateTime serialization are unchanged.
+- G-07: document private caching for user-derived preferences and cache keys based
+  on the effective locale/timezone, rather than assuming Vary isolates users.
+- G-08: explicit non-strict overrides now fall back for malformed values too,
+  with safe debug logging and fallback flags. Strict defaults remain unchanged.
+- Start package publication only after exact-commit main CI succeeds. Tag-first
+  runs defer to CI completion without polling or holding a publishing runner.
+
 ## 0.18.0 (2026-11-17)
 
 - Add an opt-in module-facing shared DbContext factory and ordered immutable model

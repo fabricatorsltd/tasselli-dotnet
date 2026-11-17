@@ -40,6 +40,16 @@ builder.Services.AddFoundationPresentation(options =>
     options.SupportedTimeZones = ["UTC", "Europe/Rome"];
 });
 _ = typeof(IOidcReauthenticationAuthority);
+_ = typeof(OidcNativeTokenExchange);
+_ = new OidcNativeClient("ios", ["approved-native-client"])
+    { NonceMode = OidcNonceMode.Sha256Hex };
+_ = new OidcBffOptions(new Uri("https://app.example.test"), "/api");
+_ = new ServiceCollection().AddFoundationRequestZoneJson();
+var dateOnlyOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+FoundationRuntime.ConfigureJson(dateOnlyOptions,
+    new JsonTimeOptions { ConfigureNumbers = false });
+if (JsonSerializer.Deserialize<decimal>("\"12.34\"", dateOnlyOptions) != 12.34m)
+    throw new Exception();
 _ = typeof(TranslationCatalogComposer);
 builder.Services.AddProtectedAuthenticationState();
 builder.Services.AddFoundationCredentials();

@@ -34,6 +34,7 @@ public static class OidcRegistration
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<OidcBackchannel>();
         services.TryAddScoped<OidcLoginBridge>();
+        services.TryAddScoped<OidcNativeTokenValidator>();
         AuthenticationBuilder authentication = services
             .AddAuthentication()
             .AddScheme<AuthenticationSchemeOptions, NoSessionHandler>(
@@ -63,6 +64,8 @@ public static class OidcRegistration
         options.Authority = provider.Authority;
         options.ClientId = provider.ClientId;
         options.CallbackPath = provider.CallbackPath;
+        options.CorrelationCookie.Path = "/";
+        options.NonceCookie.Path = "/";
         options.SignInScheme = BlockedScheme;
         options.SignOutScheme = BlockedScheme;
         options.RemoteSignOutPath = "";
@@ -119,10 +122,9 @@ public static class OidcRegistration
             },
             OnRedirectToIdentityProvider = context =>
             {
-                context.ProtocolMessage.RedirectUri = new Uri(
-                    provider.PublicOrigin,
-                    provider.CallbackPath
-                ).AbsoluteUri;
+                context.ProtocolMessage.RedirectUri = provider
+                    .PublicCallbackUri
+                    .AbsoluteUri;
                 if (OidcLoginBridge.IsReauthentication(context.Properties))
                 {
                     context.ProtocolMessage.Prompt = "login";
@@ -150,10 +152,9 @@ public static class OidcRegistration
                     );
                 }
                 context.TokenEndpointRequest!.ClientSecret = secret;
-                context.TokenEndpointRequest.RedirectUri = new Uri(
-                    provider.PublicOrigin,
-                    provider.CallbackPath
-                ).AbsoluteUri;
+                context.TokenEndpointRequest.RedirectUri = provider
+                    .PublicCallbackUri
+                    .AbsoluteUri;
             },
             OnTokenValidated = context =>
             {

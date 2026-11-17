@@ -8,8 +8,17 @@ public sealed record RequestPresentation(
     TimeZoneInfo TimeZone
 )
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasHttpRequest { get; init; }
     public bool LocaleOverrideFallback { get; init; }
     public bool TimeZoneOverrideFallback { get; init; }
+
+    public RequestPresentation RequireHttpRequest() =>
+        HasHttpRequest
+            ? this
+            : throw new InvalidOperationException(
+                "Presentation.NoHttpRequest: provide explicit job preferences."
+            );
 
     public string FormatNumber(decimal value, string format = "N2") =>
         value.ToString(format, Culture);

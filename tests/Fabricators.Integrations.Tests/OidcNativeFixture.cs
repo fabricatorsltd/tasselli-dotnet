@@ -1,0 +1,193 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Fabricators.Integrations.Tests;
+
+internal sealed partial class OidcFixture
+{
+    public string NativeClient { get; set; } = "mobile";
+    public string NativeBinding { get; set; } = new('b', 43);
+    public bool NativeKeyRotated { get; set; }
+
+    public async Task<OidcNativeChallenge> BeginNativeAsync()
+    {
+        using HttpResponseMessage result = await Browser.PostAsJsonAsync(
+            "/native/start",
+            new { }
+        );
+        result.EnsureSuccessStatusCode();
+        Assert.False(result.Headers.Contains("Set-Cookie"));
+        return (await result.Content.ReadFromJsonAsync<OidcNativeChallenge>())!;
+    }
+
+    public Task<HttpResponseMessage> ExchangeNativeAsync(
+        OidcNativeChallenge challenge,
+        string token
+    ) =>
+        Browser.PostAsJsonAsync(
+            "/native/exchange",
+            new OidcNativeTokenExchange(challenge.Id, challenge.Nonce, token)
+        );
+
+    public string NativeToken(
+        OidcNativeChallenge challenge,
+        string failure = "",
+        bool multiAudience = false
+    )
+    {
+        DateTime now = DateTime.UtcNow;
+        string nonce =
+            Provider.NativeClients[0].NonceMode == OidcNonceMode.Raw
+                ? challenge.Nonce
+                : Convert.ToHexStringLower(
+                    SHA256.HashData(Encoding.UTF8.GetBytes(challenge.Nonce))
+                );
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = "external-subject",
+            ["nonce"] = failure == "nonce" ? "wrong-nonce" : nonce,
+            ["email"] = "owner@example.test",
+            ["email_verified"] = "true",
+            ["amr"] = new[] { "mfa" },
+            ["auth_time"] = Clock.Now.ToUnixTimeSeconds(),
+        };
+        if (failure == "raw-nonce")
+        {
+            claims["nonce"] = challenge.Nonce;
+        }
+        if (failure == "missing-nonce")
+        {
+            claims.Remove("nonce");
+        }
+        if (failure == "old-auth-time")
+        {
+            claims["auth_time"] = Clock.Now.AddHours(-1).ToUnixTimeSeconds();
+        }
+        if (failure == "other-subject")
+        {
+            claims["sub"] = "different-user-with-same-email";
+        }
+        if (failure is "azp" or "good-azp" || multiAudience)
+        {
+            claims["azp"] =
+                failure == "azp" ? "attacker-client" : "ios-presenter";
+        }
+        if (failure == "missing-azp")
+        {
+            claims.Remove("azp");
+        }
+        var descriptor = new SecurityTokenDescriptor
+        {
+            Issuer =
+                failure == "issuer"
+                    ? "https://attacker.example.test"
+                    : Origin.AbsoluteUri.TrimEnd('/'),
+            Claims = claims,
+            IssuedAt = failure == "future-iat" ? now.AddMinutes(2) : now,
+            NotBefore =
+                failure == "future-nbf"
+                    ? now.AddMinutes(2)
+                    : now.AddMinutes(-1),
+            Expires =
+                failure == "expired" ? now.AddMinutes(-2) : now.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(
+                new RsaSecurityKey(
+                    failure == "signature" || NativeKeyRotated
+                        ? _wrongSigning
+                        : _signing
+                )
+                {
+                    KeyId = NativeKeyRotated
+                        ? "rotated-fixture-key"
+                        : "fixture-key",
+                },
+                SecurityAlgorithms.RsaSha256
+            ),
+        };
+        foreach (
+            string audience in multiAudience
+                ? new[] { "native-client", "second-native-client" }
+                : [failure == "audience" ? "attacker-client" : "native-client"]
+        )
+        {
+            descriptor.Audiences.Add(audience);
+        }
+        if (failure == "expired")
+        {
+            descriptor.NotBefore = now.AddMinutes(-5);
+            descriptor.IssuedAt = now.AddMinutes(-5);
+        }
+        return new JsonWebTokenHandler().CreateToken(descriptor);
+    }
+
+    private void MapNativeEndpoints()
+    {
+        _product.MapPost(
+            "/native/start",
+            async (HttpContext http, OidcLoginBridge bridge) =>
+            {
+                try
+                {
+                    return Results.Json(
+                        await bridge.BeginNativeAsync(
+                            http,
+                            Provider,
+                            NativeClient,
+                            Context,
+                            NativeBinding
+                        )
+                    );
+                }
+                catch (InvalidOperationException error)
+                {
+                    Assert.Null(error.InnerException);
+                    return Results.Json(
+                        new { code = "Authentication.ExternalRejected" },
+                        statusCode: (int)HttpStatusCode.Unauthorized
+                    );
+                }
+            }
+        );
+        _product.MapPost(
+            "/native/exchange",
+            async (
+                HttpContext http,
+                OidcNativeTokenExchange exchange,
+                OidcLoginBridge bridge
+            ) =>
+            {
+                try
+                {
+                    await bridge.CompleteNativeAsync(
+                        http,
+                        Provider,
+                        NativeClient,
+                        exchange,
+                        NativeBinding
+                    );
+                    return Results.NoContent();
+                }
+                catch (InvalidOperationException error)
+                {
+                    Assert.Null(error.InnerException);
+                    Assert.Equal(
+                        "Authentication.ExternalRejected",
+                        error.Message
+                    );
+                    return Results.Json(
+                        new { code = error.Message },
+                        statusCode: (int)HttpStatusCode.Unauthorized
+                    );
+                }
+            }
+        );
+    }
+}

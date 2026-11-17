@@ -37,7 +37,8 @@ IOidcClientSecretSource. No permissive or process-local production fallback exis
 Configure persistent shared Data Protection keys with the correct application
 discriminator. Call `UseAuthentication()` before product endpoints. Configure
 trusted proxy forwarding before authentication; callback scheme/host must match
-PublicOrigin exactly. Path-base hosting is not supported by this increment.
+PublicOrigin exactly. The released default has no path base; the 0.19.0
+BFF transport below adds an explicit public prefix.
 
 From a CSRF-protected product POST, call OidcLoginBridge.BeginAsync with the fixed
 registered provider and an OidcLoginContext created by the trusted product host.
@@ -104,7 +105,7 @@ Native handoff/client UX and physical-device acceptance remain product work.
   common/organizations aliases and arbitrary tenant discovery are intentionally
   unsupported until a separate maintained multitenant issuer policy is implemented.
 
-All profiles require confidential-client credentials at runtime, fixed HTTPS
+All redirect profiles require confidential-client credentials at runtime, fixed HTTPS
 PublicOrigin and derived callback paths `/auth/oidc/callback/{providerId}`. Token
 validation accepts RS256 ID tokens; Apple's ES256 client secret is a different
 credential. Native and web client audiences must be configured explicitly.
@@ -136,3 +137,140 @@ consumer adoption and product integration remain explicit operations.
 References: [official OIDC integration](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/configure-oidc-web-authentication?view=aspnetcore-10.0),
 [Apple authentication](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple),
 [Microsoft OIDC protocol](https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols-oidc).
+
+## Native token exchange and authenticated BFFs (0.19.0)
+
+Status: **supplied in 0.19.0**, not included in 0.18.0. No frontend, provider-console
+configuration or physical-device acceptance is implied by these APIs.
+
+Native SDK tokens use a separate entry point. The existing web callback still
+rejects incoming ID/access tokens and accepts only its correlated code flow.
+Capacitor can also use a system browser, PKCE and verified universal/app links;
+SDK token exchange is an additional supported topology, not a reason to embed
+Google's login page in a WebView.
+
+Configure native audiences and authorized parties on trusted provider profiles:
+
+```csharp
+var apple = new OidcProvider("apple", OidcProviderProfile.Apple,
+    "com.example.app.web", new Uri("https://app.example.test"))
+{
+    PublicPathBase = "/api",
+    NativeClients =
+    [
+        new("ios", ["com.example.app"])
+        {
+            NonceMode = OidcNonceMode.Sha256Hex,
+        },
+    ],
+};
+var google = new OidcProvider("google", OidcProviderProfile.Google,
+    webClientId, new Uri("https://app.example.test"))
+{
+    NativeClients =
+    [
+        new("ios", [webClientId, iosClientId])
+        {
+            ValidAuthorizedParties = [iosClientId, webClientId],
+            NonceMode = OidcNonceMode.Raw,
+        },
+    ],
+};
+services.AddFoundationOidc(apple, google);
+```
+
+`NativeClients` defaults to empty. Each profile's `ValidAudiences` is a nonempty,
+case-sensitive allowlist. Every audience in the token must be approved; multiple
+audiences require `azp`. An `azp`, when present, must occur in the explicit
+`ValidAuthorizedParties` list (or the audience list when that list is empty).
+Use exact client IDs issued to your product, never audiences read from a request
+or unvalidated token. The web code-flow audience remains its original `ClientId`.
+Microsoft retains its explicitly configured directory issuer. Do not accept
+arbitrary tenants or use email equality to join identities across providers.
+
+From a product-owned HTTPS JSON POST after CSRF/native-client admission:
+
+1. Create a trusted `OidcLoginContext` and recover a random per-client pending-login
+   binding from the BFF's durable state. `clientBinding` must have at least 256 bits
+   of entropy (43 base64url characters), remain bound to the same browser/app login,
+   and never be an anonymous UserId or a freely submitted JSON field.
+2. Call `BeginNativeAsync(http, provider, "ios", context, clientBinding)`.
+   Return the resulting `OidcNativeChallenge` (ID, raw nonce, UTC expiry) through a
+   no-store response. Foundation persists a five-minute intent using the existing
+   `IOidcLoginIntentStore`; no new production schema or memory fallback is supplied.
+3. Give the SDK the nonce in the configured convention. `Raw` compares the nonce
+   directly; `Sha256Hex` compares lowercase hexadecimal SHA-256 of the UTF-8 raw
+   nonce. Some SDKs hash automatically: configure the convention actually signed
+   into the ID token and avoid double hashing. There is no raw/hash fallback.
+4. POST `OidcNativeTokenExchange(ChallengeId, Nonce, IdToken)` through the BFF.
+   Recover the same server-owned binding, select the same configured native profile
+   and call `CompleteNativeAsync`. Never put the token/nonce in a URL or logs.
+
+The bridge validates HTTPS discovery/JWKS, RS256 signatures, exact issuer, approved
+clients/authorized party, lifetime, integer time claims and nonce before atomically
+consuming the bound intent. Key rollover uses IdentityModel's cached configuration
+and refresh machinery; a refresh-in-progress can require retrying the exchange.
+An invalid token or mismatched binding does not consume another attempt. Profile,
+audience policy, nonce convention, nonce and client binding are committed into the
+intent binding; configuration changes require a new attempt. Concurrent valid
+exchanges have one winner. Failed product completion consumes that attempt and
+requires a new login, as for web callbacks. Apply bounded start/exchange budgets
+and prune expired intents in the product store.
+
+`CompleteNativeAsync` calls the same `IOidcLoginCompletion` and dedicated
+reauthentication authority as the web flow. It sets no cookie and performs no
+redirect. The product/BFF owns the returned local session or single-use handoff,
+with current user/linking admission, MFA, audit and account uniqueness unchanged.
+For reauthentication, the provider capability must be explicitly enabled and the
+SDK must obtain a fresh signed `auth_time` for the same linked identity. An old
+cached SDK token or upstream `amr: mfa` is not local reauthentication/MFA evidence.
+Cancellation propagates; other exchange failures are redacted without provider
+exceptions or tokens. Product route handlers still map errors to bounded HTTP
+responses and enforce stream/body limits (including chunked requests).
+
+### Private API origin, public BFF cookies and callbacks
+
+Two supported arrangements are explicit:
+
+- A conventional trusted reverse proxy can use ASP.NET forwarded-header middleware
+  with fixed known proxies/networks before authentication, restoring the public
+  HTTPS host and path base. Never trust arbitrary forwarded headers globally.
+- A BFF-only pipeline can install `UseFoundationOidcBff` before authentication:
+
+```csharp
+app.UseFoundationOidcBff(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    authenticateProxy: (http, cancellationToken) =>
+        proxyCredentials.VerifyAsync(http, cancellationToken));
+app.UseAuthentication();
+```
+
+The mandatory delegate verifies server-to-server provenance, for example mTLS or
+an authenticated BFF service credential. Origin/Host/X-Forwarded-* or a browser
+cookie do not authenticate a proxy. The middleware denies all downstream requests
+on that pipeline until the check succeeds, then applies only its fixed configured
+public origin/prefix. It ignores caller-provided forwarded-host values. Protect
+this transport on a private network/TLS connection; browser callers never receive
+the proxy credential. If only selected routes use the BFF, install this middleware
+on their branch, including start, exchange and callback paths.
+
+The BFF strips `/api` before forwarding and relays the original Origin header,
+query/form body and individual Set-Cookie headers. The provider's `PublicPathBase`
+must match the BFF options. Its public callback becomes
+`https://app.example.test/api/auth/oidc/callback/apple`, while the API handler still
+matches `/auth/oidc/callback/apple`. Configure that exact public callback with the
+provider. Correlation/nonce and intent cookies are Secure/HttpOnly, root-path,
+host-only cookies; through the BFF they belong to `app.example.test`, not the API
+origin. Do not follow provider redirects server-side or flatten Set-Cookie headers.
+Do not change Apple's cross-site form-post SameSite behavior. A missing or mismatched
+correlation cookie still fails before product completion.
+
+The product's completion port records a client-bound local result; the BFF can
+redeem that result using its original pending ContextId and set its own session
+cookies. Do not expose raw provider tokens/principals through a redirect or treat
+an unbound ContextId as a completion credential. Shared Data Protection keys and
+atomic durable intents remain necessary across API instances.
+
+Protocol references: [native OAuth topology](https://www.rfc-editor.org/rfc/rfc8252),
+[Google backend ID-token validation](https://developers.google.com/identity/sign-in/web/backend-auth),
+[Apple server authentication](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).

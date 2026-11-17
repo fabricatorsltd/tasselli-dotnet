@@ -1,67 +1,60 @@
 name: Publish
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
-
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
   actions: read
-  packages: write
 
 jobs:
+  release:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+      sha: ${{ steps.gate.outputs.sha }}
+      tag: ${{ steps.gate.outputs.tag }}
+    steps:
+      # Read the gate from trusted main, never from a workflow_run head.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: scripts/release-gate.sh
+          sparse-checkout-cone-mode: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-gate.sh
+
   publish:
+    needs: release
+    if: needs.release.outputs.ready == 'true'
+    concurrency:
+      group: foundation-publish-${{ needs.release.outputs.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
           cache: true
           cache-dependency-path: '**/packages.lock.json'
-
-      - name: Verify the tag matches the package version
-        run: |
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
-            echo "Publication requires a release tag, including manual runs." >&2
-            exit 1
-          fi
-          version=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$version" != "$tag" ]; then
-            echo "Tag ${GITHUB_REF_NAME} (${tag}) does not match Directory.Build.props version (${version})." >&2
-            exit 1
-          fi
-
-      - name: Require successful main CI for the exact release commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ci_run_id=$(gh api --method GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs" \
-            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f per_page=100 \
-            --jq '.workflow_runs | sort_by(.run_number) | reverse | .[0].id // empty')
-          if [ -z "$ci_run_id" ]; then
-            echo "No main push CI exists for release commit ${GITHUB_SHA}." >&2
-            exit 1
-          fi
-          for attempt in $(seq 1 120); do
-            result=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}" \
-              --jq '.status + ":" + (.conclusion // "")')
-            case "$result" in
-              completed:success) exit 0 ;;
-              completed:*) echo "Main CI did not pass: ${result}." >&2; exit 1 ;;
-            esac
-            sleep 10
-          done
-          echo "Timed out waiting for main CI." >&2
-          exit 1
 
       - name: Restore and pack the verified release source
         run: |

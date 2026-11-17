@@ -1,7 +1,22 @@
 # Foundation capability status
 
-Updated 2026-11-17. Release version: **0.18.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.19.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.19.0** adds native OIDC challenges/token exchange,
+per-client audiences/authorized parties and nonce conventions, authenticated BFF
+origin/prefix transport, request-zone JSON output, independent date/number policies,
+presentation ordering/background guards and non-strict malformed-header fallback.
+Defaults remain unchanged; live-provider/device/consumer acceptance is pending.
+See [external login](oidc-login.md#native-token-exchange-and-authenticated-bffs-0190)
+and [presentation](content/presentation-localization.md#request-zone-json-and-hostbackground-controls-0190).
+Local verification: **750 SDK-only tests plus 18 real PostgreSQL tests pass
+(768 distinct tests)**. This includes native replay/races, current reauthentication
+admission, signing-key rollover, public BFF callbacks and request-zone isolation.
+Zero-warning build, source/analyzer/unused-import gates, all 30 independent package
+consumers/tools and deterministic 54-page documentation pass. Nine release-gate
+fixtures and a read-only probe against the successful 0.18.0 release CI pass.
+Publication admits only a matching tag and successful main CI for the exact commit.
 
 Version 0.18.0 adds an opt-in module-facing context factory and composition-
 aware EF model cache, plus independent presentation header/Vary and error-response

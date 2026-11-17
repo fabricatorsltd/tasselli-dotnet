@@ -90,7 +90,7 @@ public sealed class PresentationCompatibilityTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task MalformedOverridesRemainErrorsEvenWhenFallbackIsEnabled(
+    public async Task MalformedOverridesFollowTheExplicitStrictnessPolicy(
         bool strict
     )
     {
@@ -106,7 +106,10 @@ public sealed class PresentationCompatibilityTests
             using HttpResponseMessage response = await client.SendAsync(
                 request
             );
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(
+                strict ? HttpStatusCode.BadRequest : HttpStatusCode.OK,
+                response.StatusCode
+            );
         }
         using var duplicate = new HttpRequestMessage(
             HttpMethod.Get,
@@ -117,7 +120,10 @@ public sealed class PresentationCompatibilityTests
             ["UTC", "Europe/Rome"]
         );
         using HttpResponseMessage rejected = await client.SendAsync(duplicate);
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(
+            strict ? HttpStatusCode.BadRequest : HttpStatusCode.OK,
+            rejected.StatusCode
+        );
     }
 
     private static async Task<WebApplication> StartAsync(

@@ -18,7 +18,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Fabricators.Integrations.Tests;
 
-internal sealed class OidcFixture : IAsyncDisposable
+internal sealed partial class OidcFixture : IAsyncDisposable
 {
     private static readonly string[] CodeResponses = ["code"];
     private static readonly string[] PublicSubjects = ["public"];
@@ -54,7 +54,10 @@ internal sealed class OidcFixture : IAsyncDisposable
     private OidcFixture(
         OidcProviderProfile profile,
         bool reauthentication,
-        bool registerAuthority
+        bool registerAuthority,
+        bool bff,
+        OidcNonceMode nonceMode,
+        IOidcLoginIntentStore? intentStore
     )
     {
         Provider = new(
@@ -68,6 +71,16 @@ internal sealed class OidcFixture : IAsyncDisposable
         )
         {
             SupportsReauthentication = reauthentication,
+            PublicPathBase = bff ? "/api" : "",
+            NativeClients =
+            [
+                new("mobile", ["native-client", "second-native-client"])
+                {
+                    NonceMode = nonceMode,
+                    ValidAuthorizedParties = ["native-client", "ios-presenter"],
+                },
+                new("other-mobile", ["other-client"]),
+            ],
         };
         _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
@@ -104,9 +117,15 @@ internal sealed class OidcFixture : IAsyncDisposable
                 keys = new[]
                 {
                     JsonWebKeyConverter.ConvertFromRSASecurityKey(
-                        new RsaSecurityKey(_signing.ExportParameters(false))
+                        new RsaSecurityKey(
+                            (
+                                NativeKeyRotated ? _wrongSigning : _signing
+                            ).ExportParameters(false)
+                        )
                         {
-                            KeyId = "fixture-key",
+                            KeyId = NativeKeyRotated
+                                ? "rotated-fixture-key"
+                                : "fixture-key",
                         }
                     ),
                 },
@@ -132,7 +151,9 @@ internal sealed class OidcFixture : IAsyncDisposable
         );
         productBuilder.Logging.ClearProviders();
         productBuilder.WebHost.UseTestServer();
-        productBuilder.Services.AddSingleton<IOidcLoginIntentStore>(Store);
+        productBuilder.Services.AddSingleton(
+            intentStore ?? (IOidcLoginIntentStore)Store
+        );
         productBuilder.Services.AddSingleton<TimeProvider>(Clock);
         productBuilder.Services.AddSingleton<IOidcLoginCompletion>(Completion);
         if (registerAuthority)
@@ -169,7 +190,18 @@ internal sealed class OidcFixture : IAsyncDisposable
             }
         );
         _product = productBuilder.Build();
+        if (bff)
+        {
+            _product.UseFoundationOidcBff(
+                new(Provider.PublicOrigin, Provider.PublicPathBase),
+                (http, _) =>
+                    ValueTask.FromResult(
+                        http.Request.Headers["X-Test-Proxy"] == "fixture-proxy"
+                    )
+            );
+        }
         _product.UseAuthentication();
+        MapNativeEndpoints();
         _product.MapPost(
             "/start",
             async (HttpContext http, OidcLoginBridge bridge) =>
@@ -190,13 +222,19 @@ internal sealed class OidcFixture : IAsyncDisposable
     public static async Task<OidcFixture> StartAsync(
         OidcProviderProfile profile = OidcProviderProfile.Google,
         bool reauthentication = false,
-        bool registerAuthority = true
+        bool registerAuthority = true,
+        bool bff = false,
+        OidcNonceMode nonceMode = OidcNonceMode.Raw,
+        IOidcLoginIntentStore? intentStore = null
     )
     {
         var fixture = new OidcFixture(
             profile,
             reauthentication,
-            registerAuthority
+            registerAuthority,
+            bff,
+            nonceMode,
+            intentStore
         );
         try
         {
@@ -204,7 +242,16 @@ internal sealed class OidcFixture : IAsyncDisposable
             fixture.Origin = new Uri(fixture._issuer.Urls.Single());
             await fixture._product.StartAsync();
             fixture._browser = fixture._product.GetTestClient();
-            fixture.Browser.BaseAddress = fixture.Provider.PublicOrigin;
+            fixture.Browser.BaseAddress = bff
+                ? new Uri("https://private-api.example.test")
+                : fixture.Provider.PublicOrigin;
+            if (bff)
+            {
+                fixture.Browser.DefaultRequestHeaders.Add(
+                    "X-Test-Proxy",
+                    "fixture-proxy"
+                );
+            }
             return fixture;
         }
         catch

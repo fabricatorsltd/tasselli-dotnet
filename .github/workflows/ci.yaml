@@ -36,6 +36,9 @@ jobs:
           path: artifacts/documentation/
           if-no-files-found: error
           retention-days: 14
+      - name: Verify release admission without polling
+        if: runner.os == 'macOS'
+        run: bash scripts/test-release-gate.sh
   postgres:
     runs-on: ubuntu-latest
     services:

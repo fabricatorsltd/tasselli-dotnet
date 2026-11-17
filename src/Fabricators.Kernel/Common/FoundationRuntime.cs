@@ -42,7 +42,23 @@ public static class FoundationRuntime
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeOptions);
-        options.NumberHandling = JsonNumberHandling.Strict;
+        if (timeOptions.ConfigureNumbers)
+        {
+            options.NumberHandling = timeOptions.NumberHandling;
+        }
+        if (!timeOptions.ConfigureTimestamps)
+        {
+            return;
+        }
+        if (
+            timeOptions.NormalizeOutputToUtc
+            && timeOptions.OutputZone is not null
+        )
+        {
+            throw new ArgumentException(
+                "Choose UTC or an output zone, not both."
+            );
+        }
         for (int index = options.Converters.Count - 1; index >= 0; index--)
         {
             if (
@@ -56,12 +72,15 @@ public static class FoundationRuntime
         }
         options.Converters.Insert(
             0,
-            new OffsetTimestampConverter(timeOptions.NormalizeOutputToUtc)
+            new OffsetTimestampConverter(
+                timeOptions.NormalizeOutputToUtc,
+                timeOptions.OutputZone
+            )
         );
         options.Converters.Insert(0, new UtcDateTimeConverter());
     }
 
-    private static DateTimeOffset ReadInstant(ref Utf8JsonReader reader)
+    internal static DateTimeOffset ReadInstant(ref Utf8JsonReader reader)
     {
         if (reader.TokenType != JsonTokenType.String)
         {
@@ -88,25 +107,6 @@ public static class FoundationRuntime
             );
         }
         return instant.ToUniversalTime();
-    }
-
-    private sealed class OffsetTimestampConverter(bool normalizeOutputToUtc)
-        : JsonConverter<DateTimeOffset>
-    {
-        public override DateTimeOffset Read(
-            ref Utf8JsonReader reader,
-            Type typeToConvert,
-            JsonSerializerOptions options
-        ) => ReadInstant(ref reader);
-
-        public override void Write(
-            Utf8JsonWriter writer,
-            DateTimeOffset value,
-            JsonSerializerOptions options
-        ) =>
-            writer.WriteStringValue(
-                normalizeOutputToUtc ? value.ToUniversalTime() : value
-            );
     }
 
     private sealed class UtcDateTimeConverter : JsonConverter<DateTime>

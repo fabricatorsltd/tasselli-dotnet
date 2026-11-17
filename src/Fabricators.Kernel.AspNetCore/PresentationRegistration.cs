@@ -1,8 +1,10 @@
 using System.Globalization;
 using Fabricators.Kernel.Common;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 
@@ -22,6 +24,8 @@ public sealed class PresentationOptions
     public bool EmitResolvedLocaleHeader { get; set; } = true;
     public bool EmitResolvedTimeZoneHeader { get; set; } = true;
     public bool AddVaryHeader { get; set; } = true;
+    public bool RequireHttpContext { get; set; }
+    public bool RequireAuthenticationMiddleware { get; set; }
 
     /// <summary>Trusted response formatter, called after setting HTTP 400 and no-store.</summary>
     public Func<
@@ -49,6 +53,10 @@ public static class PresentationRegistration
         var snapshot = new JsonTimeOptions
         {
             NormalizeOutputToUtc = timeOptions.NormalizeOutputToUtc,
+            ConfigureTimestamps = timeOptions.ConfigureTimestamps,
+            ConfigureNumbers = timeOptions.ConfigureNumbers,
+            NumberHandling = timeOptions.NumberHandling,
+            OutputZone = timeOptions.OutputZone,
         };
         return services.ConfigureHttpJsonOptions(options =>
             FoundationRuntime.ConfigureJson(options.SerializerOptions, snapshot)
@@ -85,6 +93,15 @@ public static class PresentationRegistration
             {
                 PresentationResolver resolver =
                     http.RequestServices.GetRequiredService<PresentationResolver>();
+                if (
+                    resolver.RequireAuthenticationMiddleware
+                    && http.Features.Get<IAuthenticationFeature>() is null
+                )
+                {
+                    throw new InvalidOperationException(
+                        "UseFoundationPresentation must follow UseAuthentication."
+                    );
+                }
                 RequestPresentation presentation;
                 try
                 {
@@ -108,6 +125,7 @@ public static class PresentationRegistration
                     }
                     return;
                 }
+                http.Features.Set(presentation);
                 http.Response.OnStarting(() =>
                 {
                     if (resolver.EmitContentLanguageHeader)
@@ -164,12 +182,14 @@ public static class PresentationRegistration
         private readonly string _defaultZone;
         private readonly bool _rejectUnsupported;
         private readonly bool _acceptAnyZone;
+        private readonly bool _requireHttpContext;
         public string LocaleHeader { get; }
         public string TimeZoneHeader { get; }
         public bool EmitContentLanguageHeader { get; }
         public bool EmitResolvedLocaleHeader { get; }
         public bool EmitResolvedTimeZoneHeader { get; }
         public bool AddVaryHeader { get; }
+        public bool RequireAuthenticationMiddleware { get; }
         public Func<
             HttpContext,
             PresentationPreferenceError,
@@ -209,6 +229,9 @@ public static class PresentationRegistration
             EmitResolvedLocaleHeader = options.EmitResolvedLocaleHeader;
             EmitResolvedTimeZoneHeader = options.EmitResolvedTimeZoneHeader;
             AddVaryHeader = options.AddVaryHeader;
+            _requireHttpContext = options.RequireHttpContext;
+            RequireAuthenticationMiddleware =
+                options.RequireAuthenticationMiddleware;
             OnInvalidPreferences = options.OnInvalidPreferences;
             _rejectUnsupported = options.RejectUnsupportedOverrides;
             _acceptAnyZone = options.AcceptAnyResolvableTimeZone;
@@ -241,12 +264,26 @@ public static class PresentationRegistration
 
         public RequestPresentation Resolve(HttpRequest? request)
         {
-            string? locale = Read(request, LocaleHeader);
-            string? zone = Read(request, TimeZoneHeader);
+            if (request is null && _requireHttpContext)
+            {
+                throw new InvalidOperationException(
+                    "Presentation.NoHttpRequest: provide explicit job preferences."
+                );
+            }
+            (string? locale, bool invalidLocale) = ReadOverride(
+                request,
+                LocaleHeader
+            );
+            (string? zone, bool invalidZone) = ReadOverride(
+                request,
+                TimeZoneHeader
+            );
             string? matchedLocale = locale is null ? null : MatchLocale(locale);
             TimeZoneInfo? matchedZone = zone is null ? null : ResolveZone(zone);
-            bool localeFallback = locale is not null && matchedLocale is null;
-            bool zoneFallback = zone is not null && matchedZone is null;
+            bool localeFallback =
+                invalidLocale || locale is not null && matchedLocale is null;
+            bool zoneFallback =
+                invalidZone || zone is not null && matchedZone is null;
             if (_rejectUnsupported && (localeFallback || zoneFallback))
             {
                 throw new InvalidPresentationPreferenceException(
@@ -259,7 +296,11 @@ public static class PresentationRegistration
             return new(
                 _cultures[
                     matchedLocale
-                        ?? (locale is null ? Negotiate(request) : null)
+                        ?? (
+                            locale is null && !invalidLocale
+                                ? Negotiate(request)
+                                : null
+                        )
                         ?? _defaultLocale
                 ],
                 matchedZone ?? ResolveZone(_defaultZone)!
@@ -267,7 +308,35 @@ public static class PresentationRegistration
             {
                 LocaleOverrideFallback = localeFallback,
                 TimeZoneOverrideFallback = zoneFallback,
+                HasHttpRequest = request is not null,
             };
+        }
+
+        private (string? Value, bool Invalid) ReadOverride(
+            HttpRequest? request,
+            string name
+        )
+        {
+            try
+            {
+                return (Read(request, name), false);
+            }
+            catch (InvalidPresentationPreferenceException)
+                when (!_rejectUnsupported)
+            {
+                ILogger<PresentationOptions>? logger =
+                    request?.HttpContext.RequestServices.GetService<
+                        ILogger<PresentationOptions>
+                    >();
+                if (logger?.IsEnabled(LogLevel.Debug) == true)
+                {
+                    logger.LogDebug(
+                        "Malformed presentation override {HeaderName} fell back to its default.",
+                        name
+                    );
+                }
+                return (null, true);
+            }
         }
 
         private TimeZoneInfo? ResolveZone(string id) =>

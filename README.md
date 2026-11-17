@@ -4,6 +4,9 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.19.0** adds native OIDC/BFF and opt-in request-zone JSON/presentation
+improvements; see [the changelog](CHANGELOG.md). These APIs are not part of 0.18.0.
+
 ## Packages
 
 | Package | Contains | Depends on |
@@ -319,4 +322,6 @@ Publishing is automated: push a `v*` tag matching the `Directory.Build.props` ve
 The `Publish` workflow requires successful main-branch CI on that exact commit,
 then restores, builds, packs and pushes to the `fabricatorsltd` feed. Formatting,
 tests and independent consumer checks run once in main CI. Manual publication also
-requires a release tag and the same successful-CI gate.
+requires a release tag and the same successful-CI gate. A tag arriving before CI
+finishes defers publication to the CI completion event; no publishing runner polls
+or waits for CI.
