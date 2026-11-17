@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -269,6 +269,23 @@
         "Microsoft",
         "login",
         "PKCE"
+      ]
+    },
+    {
+      "id": "oidc-scopes-profile",
+      "title": "Configure OIDC scopes and optional profile data",
+      "summary": "Choose exact provider scopes and consume optional signed names and picture URLs in web and native login.",
+      "group": "Security",
+      "kind": "concept",
+      "status": "released",
+      "source": "docs/content/oidc-scopes-profile.md",
+      "keywords": [
+        "OIDC",
+        "scopes",
+        "profile",
+        "Google",
+        "Apple",
+        "Microsoft"
       ]
     },
     {

@@ -58,7 +58,18 @@ CredentialNetworks.Validate(new(
     ["192.0.2.0/24"]));
 builder.Services.AddFoundationOidc(new OidcProvider(
     "google", OidcProviderProfile.Google, "package-consumer",
-    new Uri("https://login.example.test")));
+    new Uri("https://login.example.test"))
+{
+    Scopes = ["openid", "email", "profile"],
+});
+var externalProfile = new OidcExternalIdentity("google", "https://accounts.google.com",
+    "external-subject", null, false, DateTimeOffset.UtcNow, null)
+{
+    DisplayName = "Package consumer",
+    PictureUrl = new Uri("https://images.example.test/profile.png"),
+};
+if (externalProfile.DisplayName != "Package consumer" || externalProfile.PictureUrl is null)
+    throw new Exception("OIDC optional profile contract unavailable.");
 builder.Services.AddNativePasskeys(x =>
 {
     x.RelyingPartyId = "example.test";

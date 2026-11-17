@@ -1,7 +1,7 @@
 # Released documentation snapshots
 
 These authored Markdown snapshots supply the English and Italian portal content
-for Foundation 0.17.0, 0.18.0 and 0.19.0. They are documentation, not new package
+for Foundation 0.17.0, 0.18.0, 0.19.0 and 0.20.0. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
 
@@ -23,8 +23,8 @@ Download originals from their matching `v<version>` GitHub release. Preserve the
 bytes and hashes. The private `the documentation portal` publisher prepares editorial
 bundles using `scripts/prepare-foundation.mjs`, then imports the English and
 Italian outputs. It reads public API metadata from the verified release bundle,
-never from current development assemblies. This prevents unreleased OIDC scope
-and optional profile APIs from appearing as available in 0.19.0.
+never from unrelated development assemblies. Configurable OIDC scopes and optional
+profile APIs first ship in 0.20.0 and must not appear as available in 0.19.0.
 
 Each `en/pages.json` selects that version's public authored pages and metadata.
 Every Italian page has a matching Markdown file and metadata JSON with translated

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0 (2026-11-17)
+
+- Allow an explicit OIDC scope list per provider, replacing the unchanged
+  `openid email` defaults. Validate bounded OAuth scope tokens and require
+  `openid` for every supported provider and login purpose.
+- Expose optional signed `name` and HTTPS `picture` claims as `DisplayName` and
+  `PictureUrl` in web and native completion. Never fetch provider pictures or
+  use profile data as linking, authorization or MFA evidence.
+
 ## 0.19.0 (2026-11-17)
 
 - Add opt-in native OIDC challenges/token exchange with explicit per-client

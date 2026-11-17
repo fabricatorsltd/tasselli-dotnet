@@ -158,7 +158,7 @@ environment gates, disabled defaults, same-session revocation and independent
 assurance policies. Independent NuGet consumers compile the public contracts
 and reject missing authorization. No database tables or migrations are added.
 
-Local acceptance on 2026-11-16: **559 SDK-only tests plus all 14 real PostgreSQL
+Historical acceptance of the initial authorization increment on 2026-11-16: **559 SDK-only tests plus all 14 real PostgreSQL
 tests passed (573 distinct tests)**. Locked restore, unused imports, style,
 analyzers, formatting/layout and Release build pass with zero warnings/errors.
 All 30 local NuGet archives pass independent consumers and installed-tool checks;

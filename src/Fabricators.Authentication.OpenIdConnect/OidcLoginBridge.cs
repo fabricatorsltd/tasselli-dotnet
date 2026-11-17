@@ -229,10 +229,21 @@ public sealed partial class OidcLoginBridge(
     {
         string subject = Claim(principal, "sub") ?? throw Rejected();
         string? email = Claim(principal, "email");
+        string? name = ProfileClaim(principal, "name");
+        string? picture = ProfileClaim(principal, "picture");
+        Uri? pictureUri = null;
         if (
             !Text(subject, 256)
             || !Text(issuer, 512)
             || email is not null && !Text(email, 320)
+            || name is not null && !Text(name, 512)
+            || picture is not null
+                && (
+                    !Text(picture, 2048)
+                    || !Uri.TryCreate(picture, UriKind.Absolute, out pictureUri)
+                    || pictureUri.Scheme != Uri.UriSchemeHttps
+                    || pictureUri.UserInfo.Length != 0
+                )
         )
         {
             throw Rejected();
@@ -265,7 +276,11 @@ public sealed partial class OidcLoginBridge(
                 && verified,
             now,
             authenticatedAt
-        );
+        )
+        {
+            DisplayName = name,
+            PictureUrl = pictureUri,
+        };
     }
 
     private static void RequireOrigin(HttpContext http, OidcProvider provider)
@@ -300,6 +315,19 @@ public sealed partial class OidcLoginBridge(
         {
             throw Rejected();
         }
+    }
+
+    private static string? ProfileClaim(ClaimsPrincipal principal, string name)
+    {
+        string? value = Claim(principal, name);
+        if (
+            value is not null
+            && principal.FindFirst(name)!.ValueType != ClaimValueTypes.String
+        )
+        {
+            throw Rejected();
+        }
+        return value;
     }
 
     private static string? Claim(ClaimsPrincipal principal, string name)

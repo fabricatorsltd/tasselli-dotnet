@@ -53,6 +53,15 @@ public sealed record OidcExternalIdentity(
     DateTimeOffset? ProviderAuthenticatedAt
 )
 {
+    /// <summary>Optional signed name claim; display data, never account authority.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>
+    /// Optional signed HTTPS picture claim. Never fetched by Foundation; products
+    /// own rendering, image proxying and any outbound destination restrictions.
+    /// </summary>
+    public Uri? PictureUrl { get; init; }
+
     public override string ToString() => "[OIDC external identity]";
 }
 

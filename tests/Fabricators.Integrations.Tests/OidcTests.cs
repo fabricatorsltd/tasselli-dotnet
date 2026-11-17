@@ -69,6 +69,8 @@ public sealed class OidcTests
         );
         Assert.Equal("owner@example.test", login.Identity.Email);
         Assert.True(login.Identity.EmailVerified);
+        Assert.Null(login.Identity.DisplayName);
+        Assert.Null(login.Identity.PictureUrl);
         Assert.Equal(fixture.Context, login.Intent.Context);
         Assert.NotNull(login.Identity.ProviderAuthenticatedAt);
         Assert.Equal("runtime-client-secret-canary", fixture.LastSecret);

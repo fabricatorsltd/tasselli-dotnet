@@ -1,0 +1,5 @@
+{
+  "title": "Integrare OIDC dietro un BFF",
+  "summary": "Configura callback pubbliche, trasporto tramite proxy attendibile, challenge per SDK nativi e completamento locale.",
+  "group": "Sicurezza"
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.20.0 (2026-11-17)
+
+- Ogni provider OIDC può configurare una lista esplicita di scope, che
+  sostituisce i valori predefiniti `openid email`. La lista viene convalidata
+  secondo la sintassi e i limiti degli scope OAuth e deve includere `openid`
+  per tutti i provider e gli scopi di autenticazione supportati.
+- I claim firmati facoltativi `name` e `picture`, con URI HTTPS per
+  quest’ultimo, sono disponibili come `DisplayName` e `PictureUrl`
+  nel completamento web e nativo. Foundation non scarica le foto dai provider
+  né usa i dati del profilo per collegare account, autorizzare operazioni o
+  soddisfare l’MFA.
+
 ## 0.19.0 (2026-11-17)
 
 - Aggiunti challenge e scambio di token OIDC nativi su attivazione esplicita,

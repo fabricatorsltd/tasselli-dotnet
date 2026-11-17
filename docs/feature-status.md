@@ -1,7 +1,23 @@
 # Foundation capability status
 
-Updated 2026-11-17. Release version: **0.19.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.20.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.20.0** adds explicit per-provider OIDC scopes, preserving the default
+`openid email`, and optional signed `DisplayName`/`PictureUrl` values in web and
+native completion. Profile data never grants identity/linking authority, and
+Foundation fetches neither UserInfo nor pictures. See
+[scope/profile configuration](content/oidc-scopes-profile.md).
+Local release verification: **781 SDK-only tests and all 18 real PostgreSQL tests
+pass (799 distinct tests)**. The full source/unused-import/style/analyzer/layout
+gate, 30 independent NuGet consumers/tools and 61-page documentation export pass.
+Controlled issuer tests cover all three provider profiles; live provider/device
+acceptance and downstream consumer activation remain separate.
+
+Generic OIDC/OAuth provider registration and tenant-runtime definitions are the
+next planned increment, not supplied in 0.20.0. Both startup and per-tenant
+runtime configuration are required; see
+[the extensibility plan](engineering/external-provider-extensibility.md).
 
 Version **0.19.0** adds native OIDC challenges/token exchange,
 per-client audiences/authorized parties and nonce conventions, authenticated BFF

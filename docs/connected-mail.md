@@ -1,7 +1,7 @@
 # Connected SMTP and Microsoft Graph mail
 
 Start with [configure outgoing email](doc:mail-setup) for the integration sequence.
-This page is the detailed connection, token and delivery contract for 0.19.0.
+This page is the detailed connection, token and delivery contract for 0.20.0.
 
 ## SMTP certificate policy
 

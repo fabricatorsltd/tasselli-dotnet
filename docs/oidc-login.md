@@ -91,7 +91,8 @@ Native handoff/client UX and physical-device acceptance remain product work.
 
 ## Provider profiles
 
-- Google uses its fixed authority and code/PKCE S256 flow, with openid/email only.
+- Google uses its fixed authority and code/PKCE S256 flow. Its default scopes are
+  openid/email; 0.20.0 adds [an explicit scope list and optional profile data](doc:oidc-scopes-profile).
 - Apple uses its fixed authority, code flow and form_post callback. PKCE is explicitly
   disabled for this profile, rather than inferred from another provider. Only signed
   identity claims are returned; Apple's unsigned first-login profile is ignored.

@@ -19,9 +19,10 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.19.0**. It adds native OIDC token exchange and explicit
-BFF transport, request-zone JSON output and presentation controls to the existing
-host, authentication, mail, persistence, observability and integration adapters.
+This bundle describes **0.20.0**. It adds configurable OIDC scopes and optional
+signed profile data to the existing native/web login and BFF integration. Earlier
+host, presentation, mail, persistence and observability capabilities remain
+available without changing their defaults.
 Consumers retain their explicitly selected release line. The exported version
 must match compiled assemblies; select an explicit package version from the feed.
 Page status distinguishes released capabilities from future integrations.

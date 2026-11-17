@@ -87,8 +87,10 @@ public static class OidcRegistration
         options.RemoteAuthenticationTimeout = TimeSpan.FromMinutes(5);
         options.ProtocolValidator.NonceLifetime = TimeSpan.FromMinutes(5);
         options.Scope.Clear();
-        options.Scope.Add("openid");
-        options.Scope.Add("email");
+        foreach (string scope in provider.Scopes)
+        {
+            options.Scope.Add(scope);
+        }
         options.TokenValidationParameters = new TokenValidationParameters
         {
             RequireSignedTokens = true,

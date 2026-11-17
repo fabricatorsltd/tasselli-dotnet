@@ -59,6 +59,10 @@ internal sealed partial class OidcFixture
             ["amr"] = new[] { "mfa" },
             ["auth_time"] = Clock.Now.ToUnixTimeSeconds(),
         };
+        foreach (KeyValuePair<string, object> claim in ProfileClaims)
+        {
+            claims.Add(claim.Key, claim.Value);
+        }
         if (failure == "raw-nonce")
         {
             claims["nonce"] = challenge.Nonce;

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -48,6 +49,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public string? LastSecret { get; private set; }
     public string? Failure { get; private set; }
     public string? StartFailure { get; private set; }
+    public Dictionary<string, object> ProfileClaims { get; } = [];
     public OidcLoginContext Context { get; set; } =
         new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
 
@@ -57,7 +59,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         bool registerAuthority,
         bool bff,
         OidcNonceMode nonceMode,
-        IOidcLoginIntentStore? intentStore
+        IOidcLoginIntentStore? intentStore,
+        ImmutableArray<string>? scopes
     )
     {
         Provider = new(
@@ -82,6 +85,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 new("other-mobile", ["other-client"]),
             ],
         };
+        if (scopes is { } scopeList)
+        {
+            Provider = Provider with { Scopes = scopeList };
+        }
         _certificate = CreateTlsCertificate(_signing);
         _tls = new HttpClientHandler
         {
@@ -225,7 +232,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         bool registerAuthority = true,
         bool bff = false,
         OidcNonceMode nonceMode = OidcNonceMode.Raw,
-        IOidcLoginIntentStore? intentStore = null
+        IOidcLoginIntentStore? intentStore = null,
+        ImmutableArray<string>? scopes = null
     )
     {
         var fixture = new OidcFixture(
@@ -234,7 +242,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             registerAuthority,
             bff,
             nonceMode,
-            intentStore
+            intentStore,
+            scopes
         );
         try
         {
@@ -434,6 +443,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             ["amr"] = new[] { "mfa" },
             ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         };
+        foreach (KeyValuePair<string, object> claim in ProfileClaims)
+        {
+            claims.Add(claim.Key, claim.Value);
+        }
         if (TokenFailure == "subject")
         {
             claims.Remove("sub");

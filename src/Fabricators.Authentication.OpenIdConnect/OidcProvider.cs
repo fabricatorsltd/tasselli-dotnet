@@ -11,6 +11,12 @@ public sealed record OidcProvider(
     string? MicrosoftTenantId = null
 )
 {
+    /// <summary>
+    /// Exact authorization scopes; replaces the defaults and must include openid.
+    /// Configure native SDK consent separately with the provider-supported scopes.
+    /// </summary>
+    public ImmutableArray<string> Scopes { get; init; } = ["openid", "email"];
+
     /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
     public bool SupportsReauthentication { get; init; }
 
@@ -63,6 +69,12 @@ public sealed record OidcProvider(
             || PublicOrigin.Fragment.Length != 0
             || !Enum.IsDefined(Profile)
             || !OidcBffOptions.ValidPathBase(PublicPathBase)
+            || Scopes.IsDefaultOrEmpty
+            || Scopes.Length > 64
+            || !Scopes.Contains("openid", StringComparer.Ordinal)
+            || Scopes.Any(scope => !ValidScope(scope))
+            || Scopes.Distinct(StringComparer.Ordinal).Count() != Scopes.Length
+            || Scopes.Sum(scope => scope.Length) + Scopes.Length - 1 > 8192
             || NativeClients.IsDefault
             || NativeClients.Length > 32
             || NativeClients.Any(client => client is null)
@@ -86,4 +98,11 @@ public sealed record OidcProvider(
         Guid.TryParseExact(value, "D", out Guid tenant)
         && tenant != Guid.Empty
         && tenant.ToString("D") == value;
+
+    private static bool ValidScope(string? value) =>
+        !string.IsNullOrEmpty(value)
+        && value.Length <= 256
+        && value.All(character =>
+            character is '!' or >= '#' and <= '[' or >= ']' and <= '~'
+        );
 }
