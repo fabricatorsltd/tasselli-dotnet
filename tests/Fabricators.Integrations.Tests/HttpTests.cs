@@ -33,6 +33,7 @@ using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace Fabricators.Integrations.Tests;
 
+[Collection("Process-wide Serilog")]
 public sealed class HttpTests
 {
     [Fact]

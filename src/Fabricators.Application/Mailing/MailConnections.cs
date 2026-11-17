@@ -44,6 +44,9 @@ public sealed record MailConnection(
     ImmutableArray<string> AllowedSenders
 )
 {
+    /// <summary>Optional trusted connection ceiling; never raises a host limit.</summary>
+    public long? MaximumMimeBytes { get; init; }
+
     public override string ToString() => "[mail connection]";
 }
 
@@ -132,6 +135,7 @@ public enum MailFailure
     Throttled,
     Rejected,
     UnknownOutcome,
+    MessageTooLarge,
 }
 
 public sealed class MailSubmissionException(
@@ -144,4 +148,5 @@ public sealed class MailSubmissionException(
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public int? StatusCode { get; } = statusCode;
     public MailFailureDiagnostics? Diagnostics { get; init; }
+    public MailSizeViolation? SizeViolation { get; init; }
 }

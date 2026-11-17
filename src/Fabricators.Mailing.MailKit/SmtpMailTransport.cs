@@ -39,6 +39,8 @@ public sealed class SmtpOptions
     /// <summary>Separate opt-in to transmit password/OAuth credentials without TLS.</summary>
     public bool AllowCredentialsOverUnencryptedConnection { get; set; }
     public int TimeoutMilliseconds { get; set; } = 10_000;
+    public long MaximumMimeBytes { get; set; } =
+        MailSizeLimit.DefaultMaximumMimeBytes;
 
     internal bool CanTransmitCredentials =>
         Security is SmtpSecurity.StartTls or SmtpSecurity.Tls
@@ -50,6 +52,7 @@ public sealed class SmtpOptions
         && !Host.Any(char.IsControl)
         && Port is > 0 and <= 65535
         && TimeoutMilliseconds is >= 1000 and <= 60_000
+        && MaximumMimeBytes > 0
         && Enum.IsDefined(Security)
         && Enum.IsDefined(CertificateValidation)
         && (
@@ -76,6 +79,7 @@ public sealed class SmtpOptions
             AllowCredentialsOverUnencryptedConnection =
                 AllowCredentialsOverUnencryptedConnection,
             TimeoutMilliseconds = TimeoutMilliseconds,
+            MaximumMimeBytes = MaximumMimeBytes,
         };
 }
 
@@ -136,20 +140,34 @@ public sealed class SmtpMailTransport(
         string? oauthUsername,
         string? accessToken,
         Action submitting,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        long? connectionMaximumMimeBytes = null
     )
     {
         string messageId = mime.MessageId
             ?? throw new ArgumentException("Missing mail identity.");
-        using SmtpClient client = CreateClient();
+        MailSizeLimit limit = new MailSizeLimit(
+            _options.MaximumMimeBytes
+        ).Restrict(
+            connectionMaximumMimeBytes,
+            MailSizeLimitKind.ConnectionMime
+        );
+        using SmtpClient client = CreateClient(limit, submitting);
         await ConnectAsync(
             client,
             oauthUsername,
             accessToken,
             cancellationToken
         );
-        submitting();
-        await client.SendAsync(new SmtpSendRequest(mime), cancellationToken);
+        // Progress forces MailKit's exact post-Prepare size hook even when the
+        // server does not advertise SIZE or CHUNKING.
+        await client.SendAsync(
+            new SmtpSendRequest(mime)
+            {
+                TransferProgress = SizeCheckedSmtpClient.Progress,
+            },
+            cancellationToken
+        );
         return new(messageId, clock.GetUtcNow());
     }
 
@@ -182,9 +200,12 @@ public sealed class SmtpMailTransport(
             );
     }
 
-    private SmtpClient CreateClient()
+    private SmtpClient CreateClient(
+        MailSizeLimit? limit = null,
+        Action? submitting = null
+    )
     {
-        var client = new SmtpClient
+        SmtpClient client = new SizeCheckedSmtpClient(limit, submitting)
         {
             Timeout = _options.TimeoutMilliseconds,
             CheckCertificateRevocation =

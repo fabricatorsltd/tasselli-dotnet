@@ -57,13 +57,88 @@ webhooks, OAuth consent UI or product credential persistence.
   primitives and the same composer; it does not pull in the SMTP adapter or Graph SDK.
 
 Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresses,
-50 References, 200 characters per message/thread ID, 500 subject characters and
-1 MiB per text/HTML body. Header/address controls and default immutable collections
+50 References, 200 characters per message/thread ID and 500 subject characters.
+The published 0.16.0 adapter also limits each text/HTML body to 1 Mi characters;
+version 0.17.0 replaces that bound with the byte policy below.
+Header/address controls and default immutable collections
 are rejected before external submission. No arbitrary headers or attachments are accepted.
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
 Graph receives the Bcc MIME header for its own recipient processing. Bcc is not
 included in incoming/public projections. Exact mailbox addresses in AllowedSenders
 are compared ordinally after MIME address parsing; supply canonical approved aliases.
+
+## Rendering and message size policy
+
+Status: **supplied in 0.17.0**, not included in 0.16.0.
+Rendering is optional and independent of sending. `TemplateRenderOptions`
+controls source, JSON model and output **characters**, plus loop iterations.
+Defaults remain 65,536 / 1,048,576 / 1,048,576 characters and 10,000 iterations.
+Trusted hosts may raise or lower these positive `int` budgets without the former
+fixed upper ceilings. The renderer snapshots them when created; no request may
+select its own budgets. These are resource guards, not email provider limits.
+
+Both `SmtpOptions.MaximumMimeBytes` and `GraphMailOptions.MaximumMimeBytes`
+default to **10,485,760 bytes (10 MiB)**. They count the complete serialized MIME:
+headers, UTF-8/transfer encoding, multipart boundaries, bodies and CRLFs.
+The transport counts without buffering the whole message, before submitting it.
+`MailMessageComposer.Create` only composes MIME; it does not enforce transport
+policy. The transport's final representation is the source of truth, not the
+body's character count or the renderer's output budget.
+
+```csharp
+services.AddFabricatorsTemplates(
+    configure: _ => { },
+    configureRendering: options =>
+    {
+        options.MaximumModelCharacters = 8 * 1024 * 1024;
+        options.MaximumOutputCharacters = 4 * 1024 * 1024;
+    });
+services.AddFabricatorsMail(options =>
+{
+    options.Host = "smtp.example.test";
+    options.MaximumMimeBytes = 20L * 1024 * 1024;
+});
+```
+
+`MailConnection.MaximumMimeBytes` is an optional trusted connection bound. It can
+only tighten the transport's configured limit, never raise it. It is part of the
+authority/revision snapshot and must be revalidated like every other field.
+Connected SMTP obtains fresh trusted `SmtpOptions` per operation without restarting;
+Graph transport options are snapshotted per transport instance. Changing a runtime
+connection policy requires updating its authoritative revision.
+
+SMTP enforces the smallest of host, connection and positive server-advertised
+`SIZE`, using capabilities available after TLS/authentication. It measures the
+MailKit-prepared representation before `MAIL FROM`, including when the server
+omits `SIZE` or advertises zero. SMTP dot-stuffing/terminator are protocol framing,
+not part of the MIME SIZE count. The server may enforce a stricter unadvertised
+mailbox policy; a rejection remains authoritative and causes no automatic retry.
+
+Graph sends the complete MIME as Base64 in a `text/plain` HTTP request.
+`GraphMailOptions.MaximumRequestBytes` defaults to **4,000,000 bytes** and may
+only be lowered: this adapter conservatively bounds the documented 4 MB Graph
+write-request ceiling. It separately checks `4 * ceil(mimeBytes / 3)` before
+requesting a token or sending HTTP. Raising the MIME budget cannot bypass this
+provider bound. A Graph HTTP 413 is classified as `MessageTooLarge`; it does not
+imply a discoverable numeric mailbox limit. Provider acceptance is still subject
+to mailbox/tenant policy; Foundation does not infer quota changes or delivery.
+
+Local size rejection is `MailSubmissionException` with
+`Failure = MailFailure.MessageTooLarge` and `SizeViolation`: limit kind, maximum
+bytes and observed minimum bytes. Counting can stop at the first excess, so the
+last value is a lower bound, not necessarily the entire message length. No body,
+credentials, addresses or provider response are included. Equality is accepted;
+zero/negative configured limits fail validation. Neither transport automatically
+splits, truncates, retries, changes providers or sends an alternate message.
+
+Foundation supplies sending tools. Consumer applications own campaigns, lists,
+consent, unsubscribe links/text, recipient eligibility, queue persistence, pacing,
+provider throughput quotas and retry/reconciliation. No queue or pacing service
+is added. The existing explicitly invoked `TemplateBatchComposer` remains a
+composition helper for consumers that choose it; sending never invokes it.
+
+Provider references: [Graph request size limits](https://learn.microsoft.com/en-us/graph/use-the-api)
+and [Graph MIME submission](https://learn.microsoft.com/en-us/graph/outlook-send-mime-message).
 
 ## Product authority and credentials
 
@@ -126,6 +201,7 @@ key. Graph's optional ProviderRequestId is request correlation only.
 
 Connected transports classify failure as Unavailable, InvalidConfiguration,
 AuthenticationRequired, AccessDenied, Throttled, Rejected or UnknownOutcome.
+Version 0.17.0 adds the explicit `MessageTooLarge` outcome described above.
 Graph 401/403/429 preserve authentication/authorization/throttling distinctions;
 ordinary 4xx rejection is explicit, while 408/5xx and network failure after entering
 submission remain conservatively uncertain. Retry-After supports delta/date forms,

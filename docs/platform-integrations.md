@@ -129,7 +129,9 @@ consent, localization and secret configuration stay outside Foundation.
 Version 0.16.0 separates `TemplateRenderOptions` from parsed-template cache
 options. Defaults are 64 Ki characters of reviewed template source, 1 Mi
 characters each for the JSON model and rendered output, and 10,000 loop
-iterations. Host configuration can lower these limits; maxima remain bounded.
+iterations. Published 0.16.0 constrains their upper values; version 0.17.0
+allows trusted hosts to raise or lower any positive budget independently of
+the [MIME/provider byte policy](connected-mail.md#rendering-and-message-size-policy).
 Only syntax trees are cached: model data and rendered content remain private to
 the operation. Pass the rendering configuration as the second callback to
 `AddFabricatorsTemplates(configureCache, configureRendering)`.
@@ -148,6 +150,9 @@ HTML/text/subject parts, assigns durable operation/part identities and enqueues
 through its outbox. Do not split arbitrary transactional documents or resend
 already accepted parts after an ambiguous SMTP outcome. The helper provides
 composition, not delivery scheduling, provider quotas or exactly-once mail.
+It is never called automatically by a renderer or sender. Foundation supplies
+the sending tool; consumers own mailing lists, consents, unsubscribe content,
+durable queues and pacing. No automatic splitting or queue/pacing engine is added.
 
 `AddFabricatorsValidation(typeof(MyValidator).Assembly)` scans only selected
 approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an

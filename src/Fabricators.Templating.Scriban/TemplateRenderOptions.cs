@@ -9,8 +9,8 @@ public sealed class TemplateRenderOptions
     public int MaximumLoopIterations { get; set; } = 10_000;
 
     public bool IsValid() =>
-        MaximumSourceCharacters is >= 1 and <= 1_048_576
-        && MaximumModelCharacters is >= 1 and <= 16_777_216
-        && MaximumOutputCharacters is >= 1 and <= 1_048_576
-        && MaximumLoopIterations is >= 1 and <= 100_000;
+        MaximumSourceCharacters > 0
+        && MaximumModelCharacters > 0
+        && MaximumOutputCharacters > 0
+        && MaximumLoopIterations > 0;
 }

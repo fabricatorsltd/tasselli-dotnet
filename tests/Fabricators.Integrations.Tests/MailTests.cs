@@ -71,7 +71,9 @@ public sealed class MailTests
         CancellationToken token,
         bool sendGreeting = true,
         string? requiredAuthentication = null,
-        ConcurrentQueue<string>? commands = null
+        ConcurrentQueue<string>? commands = null,
+        long? maximumSize = 1_048_576,
+        TaskCompletionSource<long>? mimeSize = null
     )
     {
         using var reader = new StreamReader(
@@ -98,7 +100,20 @@ public sealed class MailTests
             if (command.StartsWith("EHLO", StringComparison.Ordinal))
             {
                 await writer.WriteLineAsync(
-                    "250-fixture\r\n250-AUTH PLAIN XOAUTH2\r\n250 SIZE 1048576".AsMemory(),
+                    (
+                        "250-fixture\r\n250-AUTH PLAIN XOAUTH2\r\n250 "
+                        + (
+                            maximumSize is { } size
+                                ? "SIZE "
+                                    + size.ToString(
+                                        System
+                                            .Globalization
+                                            .CultureInfo
+                                            .InvariantCulture
+                                    )
+                                : "HELP"
+                        )
+                    ).AsMemory(),
                     token
                 );
             }
@@ -128,13 +143,22 @@ public sealed class MailTests
             {
                 await writer.WriteLineAsync("354 send data".AsMemory(), token);
                 var content = new StringBuilder();
+                long bytes = 0;
                 while (
                     await reader.ReadLineAsync(token) is { } line && line != "."
                 )
                 {
-                    content.AppendLine(line);
+                    string decoded = line.StartsWith(
+                        "..",
+                        StringComparison.Ordinal
+                    )
+                        ? line[1..]
+                        : line;
+                    bytes += Encoding.ASCII.GetByteCount(decoded) + 2;
+                    content.AppendLine(decoded);
                 }
                 body.TrySetResult(content.ToString());
+                mimeSize?.TrySetResult(bytes);
                 if (abort)
                 {
                     return;
@@ -166,6 +190,8 @@ public sealed class MailTests
         bool abort,
         string? requiredAuthentication,
         ConcurrentQueue<string> commands,
+        long? maximumSize,
+        TaskCompletionSource<long> mimeSize,
         CancellationToken token
     )
     {
@@ -180,7 +206,9 @@ public sealed class MailTests
             abort,
             token,
             requiredAuthentication: requiredAuthentication,
-            commands: commands
+            commands: commands,
+            maximumSize: maximumSize,
+            mimeSize: mimeSize
         );
     }
 
@@ -199,11 +227,14 @@ public sealed class MailTests
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ConcurrentQueue<string> Recipients { get; } = new();
         public ConcurrentQueue<string> Commands { get; } = new();
+        public TaskCompletionSource<long> MimeBytes { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public SmtpFixture(
             bool reject,
             bool abort = false,
-            string? requiredAuthentication = null
+            string? requiredAuthentication = null,
+            long? maximumSize = 1_048_576
         )
         {
             _listener.Start();
@@ -216,6 +247,8 @@ public sealed class MailTests
                 abort,
                 requiredAuthentication,
                 Commands,
+                maximumSize,
+                MimeBytes,
                 _stop.Token
             );
         }

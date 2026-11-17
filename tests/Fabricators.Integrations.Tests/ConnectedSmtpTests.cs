@@ -185,10 +185,6 @@ public sealed class ConnectedSmtpTests
                 {
                     References = default,
                 },
-                Message() with
-                {
-                    TextBody = new string('x', 1_048_577),
-                },
             }
         )
         {

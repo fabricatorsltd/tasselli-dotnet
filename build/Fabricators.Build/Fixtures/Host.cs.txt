@@ -78,11 +78,24 @@ builder.AddFoundationObservability(options =>
 }, logger => logger.WriteTo.Console(new Serilog.Formatting.Compact.CompactJsonFormatter()));
 builder.Services.AddFabricatorsCache();
 builder.Services.AddFabricatorsScheduling();
-builder.Services.AddFabricatorsMail(x => x.Host = "smtp.example.test");
+builder.Services.AddFabricatorsMail(x =>
+{
+    x.Host = "smtp.example.test";
+    x.MaximumMimeBytes = 20L * 1024 * 1024;
+});
 _ = new ServiceCollection().AddFabricatorsGraphMail();
 if (!new GraphMailOptions().IsValid()) throw new Exception();
+if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
+    throw new Exception();
+var sizePolicy = new MailSizeLimit(5000).Restrict(1000, MailSizeLimitKind.ConnectionMime);
+if (sizePolicy.MaximumBytes != 1000) throw new Exception();
+_ = new MailSubmissionException(MailFailure.MessageTooLarge)
+    { SizeViolation = new(MailSizeLimitKind.HostMime, 1000, 1001) };
 _ = new MailboxReadRequest("connection", "inbox");
-builder.Services.AddFabricatorsTemplates();
+builder.Services.AddFabricatorsTemplates(configure: _ => { }, configureRendering: x =>
+{
+    x.MaximumOutputCharacters = 2 * 1024 * 1024;
+});
 builder.Services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
 builder.Services.AddFoundationHandlers(
     HandlerDecorators.Validation | HandlerDecorators.Logging,

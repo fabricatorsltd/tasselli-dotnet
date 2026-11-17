@@ -1,7 +1,21 @@
 # Foundation capability status
 
-Updated 2026-11-17. Release version: **0.16.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.17.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version 0.17.0: configurable trusted render budgets, separate exact MIME byte
+limits for SMTP/Graph, optional connection tightening, SMTP SIZE and Graph Base64
+request enforcement. No automatic splitting, queue/pacing, campaign, mailing-list
+or consent/unsubscribe management; those decisions remain consumer-owned. See
+[mail size policy](connected-mail.md#rendering-and-message-size-policy).
+
+Version 0.17.0 local verification: **683 SDK-only tests plus all 16 real PostgreSQL
+tests pass (699 distinct tests)**. Exact SMTP/HTTP fixtures cover MIME encoding,
+provider ceilings, Base64 expansion, connection authority and no automatic split.
+The source gate also passes zero-warning build, formatting/analyzers/unused imports,
+30 independent package consumers/tools and deterministic 54-page documentation.
+Serilog host tests share one collection to isolate their process-global logger.
+Live mailbox delivery and consumer activation remain separate acceptance gates.
 
 Version 0.16.0 consumer-compatibility work: quiet optional timing admission,
 cache-policy preservation, retained EF/hosting failures, safe SMTP diagnostics,
@@ -29,6 +43,7 @@ the release workflow separately verifies the exact commit before publication.
 
 | Capability | State | Evidence / remaining boundary |
 | --- | --- | --- |
+| Configurable rendering and MIME/provider byte budgets | Supplied in 0.17.0 | Exact encoded SMTP/HTTP fixtures, host/connection/provider limits and typed size rejection; no automatic split or sending queue; not in 0.16.0 |
 | Shared page, positional-range and cursor pagination | Supplied in 0.15.0 | [Pagination](content/pagination.md); bounded pure contracts/optional HTTP adapter, look-ahead results/optional long counts and legacy PagedResult compatibility; consumer adoption remains explicit |
 | Generic action confirmation with typed resource names and recent authentication | Reviewed proposal; not implemented | [Assessment](content/action-confirmation.md); existing Simple/Password wire DTOs and StrongAuthentication primitives do not supply generic enforcement |
 | OIDC-only recent reauthentication without a local password | Supplied in 0.15.0 | [Dedicated reauthentication](content/action-confirmation.md#oidc-only-users-dedicated-reauthentication); explicit issuer capability, current product admission, fresh signed auth_time and same linked identity; no implicit MFA/session replacement; live-provider and consumer acceptance pending |

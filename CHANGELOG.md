@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.17.0 (2026-11-17)
+
+- Make trusted template rendering budgets independently configurable without the
+  former fixed upper ceilings. Replace the fixed text/HTML body ceiling with
+  exact MIME byte budgets for SMTP and Graph, optionally tightened per connection.
+- Enforce SMTP's advertised SIZE before the envelope and Graph's write-request
+  ceiling including Base64 expansion. Report MessageTooLarge with safe size
+  metadata; never split, truncate, queue, retry or pace submissions automatically.
+- Clarify that campaigns, consent/unsubscribe content, mailing lists, durable
+  queues and pacing belong to consuming applications.
+
 ## 0.16.0 (2026-11-17)
 
 - Check optional diagnostic disclosure quietly against current product permissions,

@@ -23,8 +23,6 @@ public static class MailMessageComposer
             || message.ReplyTo.Length > 10
             || message.References.Length > 50
             || message.TextBody is null
-            || message.TextBody.Length > 1_048_576
-            || message.HtmlBody?.Length > 1_048_576
         )
         {
             throw new ArgumentException("Mail exceeds its submission bounds.");
@@ -110,6 +108,7 @@ public static class MailMessageComposer
                 )
             ) != 0
             || connection.Revision < 0
+            || connection.MaximumMimeBytes <= 0
             || string.IsNullOrWhiteSpace(connection.Id)
             || connection.Id.Length > 200
             || connection.Id.Any(char.IsControl)

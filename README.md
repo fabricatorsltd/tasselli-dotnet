@@ -15,6 +15,12 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.17.0** adds configurable rendering budgets and exact MIME/provider
+byte limits, with no automatic splitting. Queues, pacing, mailing lists, consent
+and unsubscribe handling belong to the consumer. See the
+[mail size policy](docs/connected-mail.md#rendering-and-message-size-policy).
+These additions are not included in the published 0.16.0 packages.
+
 Version **0.16.0** preserves cache policies during diagnostic disclosure and removes
 expected-denial authorization log noise while retaining live permission checks.
 It keeps EF/hosting failures, supplies safe SMTP cause diagnostics, supports

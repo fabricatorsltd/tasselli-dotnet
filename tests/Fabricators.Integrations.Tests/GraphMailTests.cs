@@ -139,6 +139,7 @@ public sealed class GraphMailTests
     [InlineData(401, MailFailure.AuthenticationRequired)]
     [InlineData(403, MailFailure.AccessDenied)]
     [InlineData(404, MailFailure.Rejected)]
+    [InlineData(413, MailFailure.MessageTooLarge)]
     [InlineData(429, MailFailure.Throttled)]
     [InlineData(500, MailFailure.UnknownOutcome)]
     [InlineData(503, MailFailure.UnknownOutcome)]

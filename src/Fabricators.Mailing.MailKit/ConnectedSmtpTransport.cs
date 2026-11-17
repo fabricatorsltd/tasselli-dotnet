@@ -45,12 +45,12 @@ public sealed class ConnectedSmtpTransport(
     )
     {
         MailMessageComposer.RequireConnection(connection, Provider, message);
-        using MimeMessage mime = MailMessageComposer.Create(message);
         ResolvedSmtpConnection profile = await _access.ResolveAsync(
             connection,
             MailCapability.Send,
             cancellationToken
         );
+        using MimeMessage mime = MailMessageComposer.Create(message);
         var transport = new SmtpMailTransport(
             Options.Create(profile.Options),
             clock
@@ -62,7 +62,8 @@ public sealed class ConnectedSmtpTransport(
                     profile.OAuthUsername,
                     profile.AccessToken?.Reveal(),
                     submitting,
-                    cancellationToken
+                    cancellationToken,
+                    connection.MaximumMimeBytes
                 ),
             cancellationToken
         );

@@ -14,6 +14,7 @@ using Serilog.Events;
 
 namespace Fabricators.Integrations.Tests;
 
+[Collection("Process-wide Serilog")]
 public sealed class HostCompatibilityTests
 {
     [Fact]
