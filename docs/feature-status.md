@@ -1,7 +1,21 @@
 # Foundation capability status
 
-Updated 2026-11-17. Release version: **0.17.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.18.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version 0.18.0 adds an opt-in module-facing context factory and composition-
+aware EF model cache, plus independent presentation header/Vary and error-response
+controls. Presentation response defaults and the consumer pagination remain unchanged. JSON
+output now preserves explicit DateTimeOffset offsets, with UTC-only output opt-in;
+strict UTC input and DateTime-kind rules remain. See
+[module persistence](platform-integrations.md#shared-module-persistence) and
+[presentation controls](content/presentation-localization.md#response-controls).
+
+Local 0.18.0 verification: **707 SDK-only tests and all 17 real PostgreSQL
+tests pass (724 distinct tests)**, including shared-context transactions/rollback,
+composition-key isolation and HTTP presentation controls. Zero-warning build,
+source/analyzer/unused-import gates, 30 independent package consumers/tools and
+deterministic documentation export also pass. the consumer pagination remains unchanged.
 
 Version 0.17.0: configurable trusted render budgets, separate exact MIME byte
 limits for SMTP/Graph, optional connection tightening, SMTP SIZE and Graph Base64
@@ -43,11 +57,13 @@ the release workflow separately verifies the exact commit before publication.
 
 | Capability | State | Evidence / remaining boundary |
 | --- | --- | --- |
+| Module-facing shared context factory and composition-aware EF models | Supplied in 0.18.0 | Scoped host adapter, immutable ordered revision/variant fingerprints and design-time keys; transaction/authorization/schema ownership remains explicit |
+| Configurable presentation headers, Vary and error representation | Supplied in 0.18.0 | Current defaults retained, sanitized custom-error metadata and strict malformed input; no automatic timestamp or the consumer pagination migration |
 | Configurable rendering and MIME/provider byte budgets | Supplied in 0.17.0 | Exact encoded SMTP/HTTP fixtures, host/connection/provider limits and typed size rejection; no automatic split or sending queue; not in 0.16.0 |
 | Shared page, positional-range and cursor pagination | Supplied in 0.15.0 | [Pagination](content/pagination.md); bounded pure contracts/optional HTTP adapter, look-ahead results/optional long counts and legacy PagedResult compatibility; consumer adoption remains explicit |
 | Generic action confirmation with typed resource names and recent authentication | Reviewed proposal; not implemented | [Assessment](content/action-confirmation.md); existing Simple/Password wire DTOs and StrongAuthentication primitives do not supply generic enforcement |
 | OIDC-only recent reauthentication without a local password | Supplied in 0.15.0 | [Dedicated reauthentication](content/action-confirmation.md#oidc-only-users-dedicated-reauthentication); explicit issuer capability, current product admission, fresh signed auth_time and same linked identity; no implicit MFA/session replacement; live-provider and consumer acceptance pending |
-| UTC instants and invariant technical culture | Supplied in 0.15.0 | Explicit process/JSON defaults, offset-qualified instant normalization and strict numbers; culture/timezone regression checks; no implicit change to presentation or business DateOnly |
+| UTC instants and invariant technical culture | Supplied in 0.15.0; output-offset fix in 0.18.0 | Explicit process/JSON defaults, UTC-normalized input and strict numbers; preserve explicit DateTimeOffset output offsets with an opt-in UTC-only policy; non-UTC DateTime output stays invalid; no implicit request-zone conversion or DateOnly change |
 | Scoped locale/timezone presentation and runtime translation catalog ports | Supplied in 0.15.0 | [Presentation contract](content/presentation-localization.md); configurable sfeedo-compatible headers, no ambient culture mutation, app catalog plus tenant override composition and scoped revisions; product storage/publication, BFF/frontend and distributed invalidation remain consumer work |
 | Public permission catalog, trusted binding and live authorization port | Supplied in 0.14.0 | [Public authorization](content/authorization.md); no product role/store or implicit claim grants |
 | Permission/environment-gated diagnostic timing | Supplied in 0.14.0 | Disabled defaults, exact environment, missing-adapter/anonymous/revocation and independent-assurance HTTP tests; consumer adoption pending |

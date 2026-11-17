@@ -49,6 +49,58 @@ instants; never replace a decimal amount or ISO instant with a display string.
 Business DateOnly values do not undergo timezone conversion. Error codes and
 translation keys remain stable machine identifiers alongside translated text.
 
+## Response controls
+
+Status: **supplied in 0.18.0**, not included in 0.17.0. Resolution,
+strictness, invariant serialization and UTC defaults are unchanged. New options:
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `EmitContentLanguageHeader` | `true` | Writes Content-Language |
+| `EmitResolvedLocaleHeader` | `true` | Writes x-resolved-locale |
+| `EmitResolvedTimeZoneHeader` | `true` | Writes x-resolved-timezone |
+| `AddVaryHeader` | `true` | Merges preference headers and Accept-Language into Vary |
+| `OnInvalidPreferences` | Unset | Uses the existing HTTP 400 JSON error |
+
+Options are snapshotted at registration. Disabled emission leaves existing
+application-owned headers untouched; it does not remove them. Vary merging
+preserves existing names and a wildcard. Valid responses retain their existing
+Cache-Control. Disable preference Vary only on invariant response paths or when
+the consumer provides correct cache partitioning; a localized response must not
+be reused across incompatible preferences. Header emission does not format data.
+
+The optional trusted callback receives `HttpContext` and a
+`PresentationPreferenceError` with `Kind` (Malformed/Unsupported) and `HeaderName`,
+never the rejected value. The middleware first applies HTTP 400 and no-store;
+the callback chooses the response representation and can resolve scoped services
+through HttpContext. Keep it thread-safe and honor RequestAborted. With no callback,
+the existing application/json body `{ "code": "Presentation.InvalidPreferences" }`
+is preserved. Malformed/duplicate/oversized headers remain errors even with
+`RejectUnsupportedOverrides = false`; unsupported values alone may fall back.
+
+```csharp
+services.AddFoundationPresentation(options =>
+{
+    options.RejectUnsupportedOverrides = false;
+    options.AcceptAnyResolvableTimeZone = true;
+    options.EmitContentLanguageHeader = false;
+    options.EmitResolvedLocaleHeader = false;
+    options.EmitResolvedTimeZoneHeader = false;
+    options.AddVaryHeader = false; // Only for an appropriate cache contract.
+    options.OnInvalidPreferences = (http, error) =>
+    {
+        http.Response.ContentType = "text/plain";
+        return http.Response.WriteAsync(
+            "Invalid " + error.HeaderName + " value.", http.RequestAborted);
+    };
+});
+```
+
+the consumer can retain its existing timestamp response converter and HTTP compatibility
+adapter. This increment adds no automatic JSON timestamp re-offsetting, culture-
+dependent number binding or changed pagination defaults/status codes. Its full
+IUserContext/ITenantContext and staff/team semantics remain product-owned.
+
 ## Runtime catalog contract
 
 `ITranslationCatalogSource` in Fabricators.Application.Localization reads an

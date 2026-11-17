@@ -33,7 +33,13 @@ internal static class SourceChecks
     ];
     private static readonly string[] CompatibilitySources =
     [
+        "src/Fabricators.Infrastructure/Persistence/ModuleDbContextFactory.cs",
+        "src/Fabricators.Infrastructure/Persistence/ModuleModelSet.cs",
+        "src/Fabricators.Infrastructure/Persistence/ModuleModelCacheKeyFactory.cs",
+        "src/Fabricators.Infrastructure/Persistence/ModulePersistenceRegistration.cs",
+        "src/Fabricators.Kernel.AspNetCore/PresentationPreferenceError.cs",
         "src/Fabricators.Kernel/Common/FoundationRuntime.cs",
+        "src/Fabricators.Kernel/Common/JsonTimeOptions.cs",
         "src/Fabricators.Application/Services/ITimeZoneContext.cs",
         "src/Fabricators.Kernel/Common/RequestPresentation.cs",
         "src/Fabricators.Kernel.AspNetCore/PresentationRegistration.cs",

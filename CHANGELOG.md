@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (2026-11-17)
+
+- Add an opt-in module-facing shared DbContext factory and ordered immutable model
+  compositions with revision/variant fingerprints and design-time-aware EF keys.
+- Add independent presentation response-header/Vary controls and a trusted error
+  response callback with sanitized metadata, preserving current defaults and strict
+  malformed-input rejection. Preserve application headers when emission is disabled.
+- Preserve explicit DateTimeOffset response offsets while keeping strict UTC-normalized
+  input. Add an explicit UTC-only JSON output policy and document the unchanged UTC-kind
+  requirement for DateTime output, including EF-loaded Unspecified values.
+- Keep the consumer pagination parsing, normalization, defaults and HTTP mapping consumer-owned;
+  no pagination contract changes or automatic request-zone conversion are introduced.
 
 ## 0.17.0 (2026-11-17)
 

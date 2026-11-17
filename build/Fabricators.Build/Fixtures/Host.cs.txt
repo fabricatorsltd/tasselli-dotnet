@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Fabricators.Application.Mailing;
 using Fabricators.Application.Scheduling;
+using Fabricators.Infrastructure.Persistence;
 using Fabricators.Caching.FusionCache;
 using Fabricators.Mailing.MailKit;
 using Fabricators.Mailing.MicrosoftGraph;
@@ -77,6 +78,14 @@ builder.AddFoundationObservability(options =>
     options.EnableConsoleSink = false;
 }, logger => logger.WriteTo.Console(new Serilog.Formatting.Compact.CompactJsonFormatter()));
 builder.Services.AddFabricatorsCache();
+_ = new ServiceCollection().AddFoundationModuleDbContext<ConsumerContext>();
+var moduleModels = new ModuleModelSet([new("consumer", "1", new ConsumerModel())]);
+if (moduleModels.Fingerprint.Length != 64) throw new Exception();
+using (var context = new ConsumerContext(new Microsoft.EntityFrameworkCore.DbContextOptions<ConsumerContext>(), moduleModels))
+{
+    var keys = new ModuleModelCacheKeyFactory();
+    if (keys.Create(context, false).Equals(keys.Create(context, true))) throw new Exception();
+}
 builder.Services.AddFabricatorsScheduling();
 builder.Services.AddFabricatorsMail(x =>
 {
@@ -174,3 +183,13 @@ public sealed class PayloadValidator : AbstractValidator<Payload>
     public PayloadValidator() => RuleFor(x => x.Name).NotEmpty();
 }
 public sealed class ConsumerHub : Hub;
+public sealed class ConsumerContext(Microsoft.EntityFrameworkCore.DbContextOptions<ConsumerContext> options, ModuleModelSet models)
+    : Microsoft.EntityFrameworkCore.DbContext(options), IModuleModelContext
+{
+    public ModuleModelSet ModuleModels { get; } = models;
+    protected override void OnModelCreating(Microsoft.EntityFrameworkCore.ModelBuilder builder) => ModuleModels.ApplyTo(builder);
+}
+public sealed class ConsumerModel : IModuleModel
+{
+    public void Configure(Microsoft.EntityFrameworkCore.ModelBuilder builder) { }
+}

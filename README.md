@@ -15,6 +15,17 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.18.0** adds [shared module persistence](docs/platform-integrations.md#shared-module-persistence)
+and [presentation response controls](docs/content/presentation-localization.md#response-controls).
+Both are explicit opt-ins; published presentation defaults and the consumer pagination remain
+unchanged. These APIs are not included in the published 0.17.0 packages.
+
+The 0.18.0 [JSON timestamp fix](docs/content/runtime-defaults.md) also preserves
+explicit DateTimeOffset response offsets, including values prepared for `x-timezone`.
+Input still normalizes to UTC; UTC-only output is an explicit option and non-UTC
+DateTime output remains invalid. Products with durable signed/fingerprinted JSON
+should retain UTC-only output explicitly when adopting the new serializer defaults.
+
 Version **0.17.0** adds configurable rendering budgets and exact MIME/provider
 byte limits, with no automatic splitting. Queues, pacing, mailing lists, consent
 and unsubscribe handling belong to the consumer. See the

@@ -18,17 +18,40 @@ public sealed class PresentationOptions
     public string[] SupportedTimeZones { get; set; } = ["UTC"];
     public bool RejectUnsupportedOverrides { get; set; } = true;
     public bool AcceptAnyResolvableTimeZone { get; set; }
+    public bool EmitContentLanguageHeader { get; set; } = true;
+    public bool EmitResolvedLocaleHeader { get; set; } = true;
+    public bool EmitResolvedTimeZoneHeader { get; set; } = true;
+    public bool AddVaryHeader { get; set; } = true;
+
+    /// <summary>Trusted response formatter, called after setting HTTP 400 and no-store.</summary>
+    public Func<
+        HttpContext,
+        PresentationPreferenceError,
+        Task
+    >? OnInvalidPreferences { get; set; }
 }
 
 public static class PresentationRegistration
 {
     public static IServiceCollection AddFoundationRuntimeDefaults(
         this IServiceCollection services
+    ) => services.AddFoundationRuntimeDefaults(_ => { });
+
+    public static IServiceCollection AddFoundationRuntimeDefaults(
+        this IServiceCollection services,
+        Action<JsonTimeOptions> configure
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        var timeOptions = new JsonTimeOptions();
+        configure(timeOptions);
+        var snapshot = new JsonTimeOptions
+        {
+            NormalizeOutputToUtc = timeOptions.NormalizeOutputToUtc,
+        };
         return services.ConfigureHttpJsonOptions(options =>
-            FoundationRuntime.ConfigureJson(options.SerializerOptions)
+            FoundationRuntime.ConfigureJson(options.SerializerOptions, snapshot)
         );
     }
 
@@ -60,35 +83,53 @@ public static class PresentationRegistration
         app.Use(
             async (http, next) =>
             {
+                PresentationResolver resolver =
+                    http.RequestServices.GetRequiredService<PresentationResolver>();
                 RequestPresentation presentation;
                 try
                 {
                     presentation =
                         http.RequestServices.GetRequiredService<RequestPresentation>();
                 }
-                catch (ArgumentException)
+                catch (InvalidPresentationPreferenceException error)
                 {
                     http.Response.StatusCode = StatusCodes.Status400BadRequest;
                     http.Response.Headers.CacheControl = "no-store";
-                    await http.Response.WriteAsJsonAsync(
-                        new { code = "Presentation.InvalidPreferences" },
-                        http.RequestAborted
-                    );
+                    if (resolver.OnInvalidPreferences is { } formatError)
+                    {
+                        await formatError(http, error.Error);
+                    }
+                    else
+                    {
+                        await http.Response.WriteAsJsonAsync(
+                            new { code = "Presentation.InvalidPreferences" },
+                            http.RequestAborted
+                        );
+                    }
                     return;
                 }
-                PresentationResolver resolver =
-                    http.RequestServices.GetRequiredService<PresentationResolver>();
                 http.Response.OnStarting(() =>
                 {
-                    http.Response.Headers.ContentLanguage = presentation
-                        .Culture
-                        .Name;
-                    http.Response.Headers["x-resolved-locale"] = presentation
-                        .Culture
-                        .Name;
-                    http.Response.Headers["x-resolved-timezone"] = presentation
-                        .TimeZone
-                        .Id;
+                    if (resolver.EmitContentLanguageHeader)
+                    {
+                        http.Response.Headers.ContentLanguage = presentation
+                            .Culture
+                            .Name;
+                    }
+                    if (resolver.EmitResolvedLocaleHeader)
+                    {
+                        http.Response.Headers["x-resolved-locale"] =
+                            presentation.Culture.Name;
+                    }
+                    if (resolver.EmitResolvedTimeZoneHeader)
+                    {
+                        http.Response.Headers["x-resolved-timezone"] =
+                            presentation.TimeZone.Id;
+                    }
+                    if (!resolver.AddVaryHeader)
+                    {
+                        return Task.CompletedTask;
+                    }
                     var vary = new HashSet<string>(
                         http.Response.Headers.Vary.ToString()
                             .Split(
@@ -97,12 +138,14 @@ public static class PresentationRegistration
                                     | StringSplitOptions.RemoveEmptyEntries
                             ),
                         StringComparer.OrdinalIgnoreCase
-                    )
+                    );
+                    if (vary.Contains("*"))
                     {
-                        resolver.LocaleHeader,
-                        resolver.TimeZoneHeader,
-                        "Accept-Language",
-                    };
+                        return Task.CompletedTask;
+                    }
+                    vary.Add(resolver.LocaleHeader);
+                    vary.Add(resolver.TimeZoneHeader);
+                    vary.Add("Accept-Language");
                     http.Response.Headers.Vary = string.Join(
                         ", ",
                         vary.Order(StringComparer.OrdinalIgnoreCase)
@@ -123,6 +166,15 @@ public static class PresentationRegistration
         private readonly bool _acceptAnyZone;
         public string LocaleHeader { get; }
         public string TimeZoneHeader { get; }
+        public bool EmitContentLanguageHeader { get; }
+        public bool EmitResolvedLocaleHeader { get; }
+        public bool EmitResolvedTimeZoneHeader { get; }
+        public bool AddVaryHeader { get; }
+        public Func<
+            HttpContext,
+            PresentationPreferenceError,
+            Task
+        >? OnInvalidPreferences { get; }
 
         public PresentationResolver(PresentationOptions options)
         {
@@ -153,6 +205,11 @@ public static class PresentationRegistration
             }
             LocaleHeader = options.LocaleHeader;
             TimeZoneHeader = options.TimeZoneHeader;
+            EmitContentLanguageHeader = options.EmitContentLanguageHeader;
+            EmitResolvedLocaleHeader = options.EmitResolvedLocaleHeader;
+            EmitResolvedTimeZoneHeader = options.EmitResolvedTimeZoneHeader;
+            AddVaryHeader = options.AddVaryHeader;
+            OnInvalidPreferences = options.OnInvalidPreferences;
             _rejectUnsupported = options.RejectUnsupportedOverrides;
             _acceptAnyZone = options.AcceptAnyResolvableTimeZone;
             _cultures = options
@@ -192,8 +249,11 @@ public static class PresentationRegistration
             bool zoneFallback = zone is not null && matchedZone is null;
             if (_rejectUnsupported && (localeFallback || zoneFallback))
             {
-                throw new ArgumentException(
-                    "Unsupported presentation preferences."
+                throw new InvalidPresentationPreferenceException(
+                    new(
+                        PresentationPreferenceErrorKind.Unsupported,
+                        localeFallback ? LocaleHeader : TimeZoneHeader
+                    )
                 );
             }
             return new(
@@ -240,9 +300,7 @@ public static class PresentationRegistration
             }
             if (request.Headers.AcceptLanguage.ToString().Length > 2048)
             {
-                throw new ArgumentException(
-                    "Presentation header exceeds bounds."
-                );
+                throw InvalidHeader("Accept-Language");
             }
             try
             {
@@ -251,9 +309,7 @@ public static class PresentationRegistration
                     .AcceptLanguage;
                 if (candidates.Count > 16)
                 {
-                    throw new ArgumentException(
-                        "Too many presentation preferences."
-                    );
+                    throw InvalidHeader("Accept-Language");
                 }
                 foreach (
                     StringWithQualityHeaderValue? candidate in candidates
@@ -271,9 +327,7 @@ public static class PresentationRegistration
             }
             catch (FormatException)
             {
-                throw new ArgumentException(
-                    "Malformed presentation preferences."
-                );
+                throw InvalidHeader("Accept-Language");
             }
             return null;
         }
@@ -295,7 +349,7 @@ public static class PresentationRegistration
                 || string.IsNullOrWhiteSpace(value)
             )
             {
-                throw new ArgumentException("Invalid presentation header.");
+                throw InvalidHeader(name);
             }
             return value.Trim();
         }
@@ -305,5 +359,9 @@ public static class PresentationRegistration
             && value.All(character =>
                 char.IsAsciiLetterOrDigit(character) || character == '-'
             );
+
+        private static InvalidPresentationPreferenceException InvalidHeader(
+            string name
+        ) => new(new(PresentationPreferenceErrorKind.Malformed, name));
     }
 }

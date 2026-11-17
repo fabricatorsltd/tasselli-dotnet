@@ -306,6 +306,7 @@ internal static class PackageChecks
             temporary,
             "host",
             [
+                "Fabricators.Infrastructure",
                 "Fabricators.Caching.FusionCache",
                 "Fabricators.Mailing.MailKit",
                 "Fabricators.Mailing.MicrosoftGraph",

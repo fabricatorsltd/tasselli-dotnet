@@ -12,7 +12,7 @@ namespace Fabricators.Integrations.Tests;
 public sealed class PresentationTests
 {
     [Fact]
-    public async Task ConcurrentPresentationDoesNotChangeTechnicalNumbersUtcOrAmbientCulture()
+    public async Task ConcurrentPresentationPreservesTechnicalNumbersExplicitOffsetAndAmbientCulture()
     {
         await using WebApplication app = await StartAsync();
         using HttpClient client = app.GetTestClient();
@@ -66,7 +66,7 @@ public sealed class PresentationTests
                 view.RootElement.GetProperty("amount").GetDecimal()
             );
             Assert.Equal(
-                "2026-11-16T12:00:00+00:00",
+                "2026-11-16T14:00:00+02:00",
                 view.RootElement.GetProperty("at").GetString()
             );
             Assert.Equal(

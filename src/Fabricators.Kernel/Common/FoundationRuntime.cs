@@ -23,29 +23,42 @@ public static class FoundationRuntime
 
     /// <summary>
     /// Requires JSON numbers and offset-qualified ISO instants. Reads normalize
-    /// to UTC; writes reject ambiguous/local DateTime. DateOnly is unchanged.
+    /// to UTC; DateTimeOffset writes preserve their explicit offset. DateTime
+    /// writes require UTC kind. DateOnly is unchanged.
     /// Configure both HTTP and any product-owned durable serializers explicitly.
     /// </summary>
-    public static void ConfigureJson(JsonSerializerOptions options)
+    public static void ConfigureJson(JsonSerializerOptions options) =>
+        ConfigureJson(options, new JsonTimeOptions());
+
+    /// <summary>
+    /// Applies an explicit timestamp output policy, snapshotted at configuration.
+    /// Reconfiguration replaces Foundation's converters, leaving others intact.
+    /// Configure serializers before their first use.
+    /// </summary>
+    public static void ConfigureJson(
+        JsonSerializerOptions options,
+        JsonTimeOptions timeOptions
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeOptions);
         options.NumberHandling = JsonNumberHandling.Strict;
-        if (
-            !options.Converters.Any(converter =>
-                converter is UtcOffsetConverter
-            )
-        )
+        for (int index = options.Converters.Count - 1; index >= 0; index--)
         {
-            options.Converters.Insert(0, new UtcOffsetConverter());
-        }
-        if (
-            !options.Converters.Any(converter =>
-                converter is UtcDateTimeConverter
+            if (
+                options.Converters[index]
+                is OffsetTimestampConverter
+                    or UtcDateTimeConverter
             )
-        )
-        {
-            options.Converters.Insert(0, new UtcDateTimeConverter());
+            {
+                options.Converters.RemoveAt(index);
+            }
         }
+        options.Converters.Insert(
+            0,
+            new OffsetTimestampConverter(timeOptions.NormalizeOutputToUtc)
+        );
+        options.Converters.Insert(0, new UtcDateTimeConverter());
     }
 
     private static DateTimeOffset ReadInstant(ref Utf8JsonReader reader)
@@ -77,7 +90,8 @@ public static class FoundationRuntime
         return instant.ToUniversalTime();
     }
 
-    private sealed class UtcOffsetConverter : JsonConverter<DateTimeOffset>
+    private sealed class OffsetTimestampConverter(bool normalizeOutputToUtc)
+        : JsonConverter<DateTimeOffset>
     {
         public override DateTimeOffset Read(
             ref Utf8JsonReader reader,
@@ -89,7 +103,10 @@ public static class FoundationRuntime
             Utf8JsonWriter writer,
             DateTimeOffset value,
             JsonSerializerOptions options
-        ) => writer.WriteStringValue(value.ToUniversalTime());
+        ) =>
+            writer.WriteStringValue(
+                normalizeOutputToUtc ? value.ToUniversalTime() : value
+            );
     }
 
     private sealed class UtcDateTimeConverter : JsonConverter<DateTime>

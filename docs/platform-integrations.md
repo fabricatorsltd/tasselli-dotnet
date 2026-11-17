@@ -154,6 +154,62 @@ It is never called automatically by a renderer or sender. Foundation supplies
 the sending tool; consumers own mailing lists, consents, unsubscribe content,
 durable queues and pacing. No automatic splitting or queue/pacing engine is added.
 
+## Shared module persistence
+
+Status: **supplied in 0.18.0**, not included in 0.17.0.
+`Fabricators.Infrastructure.Persistence.IModuleDbContextFactory` returns a fresh
+shared `DbContext` without exposing the host's concrete context type to modules.
+The host registers its existing `IDbContextFactory<TContext>` and calls
+`AddFoundationModuleDbContext<TContext>()` to add the scoped adapter. Repeating
+the same registration is idempotent; selecting a different context or conflicting
+factory registration fails instead of silently selecting one. A missing host EF
+factory fails DI resolution. Registration does not open or configure a database.
+
+The caller disposes each context and owns its transaction/unit of work. Operations
+that must share a transaction must share that context; separate factory calls do
+not implicitly share one. The adapter does not supply tenant admission, row filters,
+permissions, elevated credentials or a sandbox for untrusted module code.
+
+For models that differ by approved module composition, implement
+`IModuleModelContext.ModuleModels` and configure
+`options.UseFoundationModuleModelCache()`. Supply one immutable `ModuleModelSet`
+to both that property and `OnModelCreating` via `ModuleModels.ApplyTo(builder)`.
+The set snapshots ordered `ModuleModelContribution(Id, Revision, Model)` entries.
+It preserves dependency order rather than sorting or discovering modules itself.
+Existing `IModuleModel`/`ApplyModuleModels` contracts remain unchanged.
+
+```csharp
+var models = new ModuleModelSet(
+    [new("catalog", "2", new CatalogModel())],
+    modelVariant: "shared-schema-v1");
+services.AddSingleton(models);
+services.AddDbContextFactory<ProductContext>(options =>
+{
+    options.UseNpgsql(connectionString);
+    options.UseFoundationModuleModelCache();
+});
+services.AddFoundationModuleDbContext<ProductContext>();
+```
+
+The host owns `CatalogModel`, `ProductContext`, provider selection and authorized
+runtime configuration in that example. No new provider dependency is introduced.
+
+The EF key includes concrete context type, composition fingerprint and `designTime`.
+The fingerprint includes ordered IDs, mapping revisions, implementation type and
+an optional model variant. Increase a revision for a changed mapping/configuration;
+include schema or other model-changing host settings in the variant. These values
+are trusted host metadata, not request headers or user permissions. IDs/revisions
+must be nonblank, control-free and at most 256 characters; the variant is
+control-free and at most 1024 characters. Duplicate IDs are rejected.
+
+Model implementations/configuration must be immutable for the snapshot lifetime.
+Mutating a model contributor after calculating a key violates the host contract.
+Keep the number of model variants finite and approved; do not create a new model
+key for every user/request. Ordinary contexts without `IModuleModelContext` retain
+type/design-time key semantics. No schema is migrated merely by using these APIs.
+
+## Validation and handlers
+
 `AddFabricatorsValidation(typeof(MyValidator).Assembly)` scans only selected
 approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an
 application entry point and await its result. This is explicit validation, not an

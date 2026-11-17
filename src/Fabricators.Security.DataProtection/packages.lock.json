@@ -96,7 +96,7 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.14.0, )"
+          "Fabricators.Kernel": "[0.18.0, )"
         }
       },
       "fabricators.kernel": {
