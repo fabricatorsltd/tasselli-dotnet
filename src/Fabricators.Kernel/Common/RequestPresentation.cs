@@ -8,6 +8,9 @@ public sealed record RequestPresentation(
     TimeZoneInfo TimeZone
 )
 {
+    public bool LocaleOverrideFallback { get; init; }
+    public bool TimeZoneOverrideFallback { get; init; }
+
     public string FormatNumber(decimal value, string format = "N2") =>
         value.ToString(format, Culture);
 

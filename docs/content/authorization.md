@@ -114,7 +114,7 @@ Development, a BFF connector, Owner or token scope alone is insufficient.
 Configuration is snapshotted at host composition; live user grants remain
 product-owned. Authentication must actually run on the measured route.
 
-The public middleware always selects this policy and disables the low-level
+In published 0.14.0/0.15.0, the public middleware selects this policy and disables the low-level
 Development bypass, even if its customization callback attempts to replace
 them. JSON/header customization remains available. Denial emits no timing,
 trace ID or optional timing JSON and does not invoke the JSON payload factory.
@@ -122,6 +122,20 @@ Allowed timing responses have `Cache-Control: no-store`. Products must preserve
 this at their BFF/proxy and avoid caching/replaying authorized timing headers.
 Internal metrics continue regardless of response disclosure. Totals/phases use
 one monotonic snapshot before asynchronous authorization checks.
+
+Starting in **0.16.0**, a quiet policy predicate controls optional response
+enrichment. It preserves the frozen environment gate, named policy requirements,
+registered handlers/evaluator and current product binder/checker, but avoids
+calling ASP.NET's denial-logging service on every ordinary response. Additional
+assurance requirements on the named policy continue to apply; actual protected
+endpoints retain the ordinary authorization service. Put product restrictions
+in policy requirements/handlers or the live permission adapters, rather than
+only in a replacement IAuthorizationService decorator.
+The high-level middleware still prevents customization callbacks from bypassing
+its gate. False yields no headers and no authorization-failure event; actual
+endpoint denials retain normal authorization logging. Explicit caching and
+validators suppress diagnostic disclosure without changing the cache policy;
+see [observability](doc:observability).
 
 The older `UseFabricatorsRequestDiagnostics` remains a low-level compatibility
 API for existing product-owned policies. Its default Development exposure is

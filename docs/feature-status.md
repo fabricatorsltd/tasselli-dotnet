@@ -1,7 +1,19 @@
 # Foundation capability status
 
-Updated 2026-11-17. Release version: **0.15.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-17. Release version: **0.16.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version 0.16.0 consumer-compatibility work: quiet optional timing admission,
+cache-policy preservation, retained EF/hosting failures, safe SMTP diagnostics,
+bounded large-digest composition and sfeedo locale/timezone override semantics.
+These changes are supplied in 0.16.0 and are not part of 0.15.0.
+
+Version 0.16.0 local verification: **662 SDK-only tests plus all 16 real PostgreSQL
+tests pass (678 distinct tests)**. The full source gate also passes zero-warning
+build, unused-import/style/analyzer/layout checks, 30 independent package
+consumers/tools and deterministic documentation export. Real SMTP/TLS fixtures
+verify retained safe failure causes; actual EF command failure verifies SQL
+context with default parameter redaction. Consumer adoption remains separate.
 
 Version 0.15.0 local acceptance (2026-11-17): **636 SDK-only tests and all 16 real
 PostgreSQL tests pass (652 distinct tests)**, including same-identity fresh OIDC,

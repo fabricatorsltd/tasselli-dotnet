@@ -16,6 +16,8 @@ public sealed class PresentationOptions
     public string DefaultTimeZone { get; set; } = "UTC";
     public string[] SupportedLocales { get; set; } = ["en-US"];
     public string[] SupportedTimeZones { get; set; } = ["UTC"];
+    public bool RejectUnsupportedOverrides { get; set; } = true;
+    public bool AcceptAnyResolvableTimeZone { get; set; }
 }
 
 public static class PresentationRegistration
@@ -117,6 +119,8 @@ public static class PresentationRegistration
         private readonly Dictionary<string, TimeZoneInfo> _zones;
         private readonly string _defaultLocale;
         private readonly string _defaultZone;
+        private readonly bool _rejectUnsupported;
+        private readonly bool _acceptAnyZone;
         public string LocaleHeader { get; }
         public string TimeZoneHeader { get; }
 
@@ -138,7 +142,9 @@ public static class PresentationRegistration
                     StringComparison.OrdinalIgnoreCase
                 )
                 || options.SupportedLocales is not { Length: > 0 and <= 100 }
-                || options.SupportedTimeZones is not { Length: > 0 and <= 500 }
+                || options.SupportedTimeZones is not { Length: <= 500 }
+                || !options.AcceptAnyResolvableTimeZone
+                    && options.SupportedTimeZones.Length == 0
             )
             {
                 throw new ArgumentException(
@@ -147,20 +153,26 @@ public static class PresentationRegistration
             }
             LocaleHeader = options.LocaleHeader;
             TimeZoneHeader = options.TimeZoneHeader;
+            _rejectUnsupported = options.RejectUnsupportedOverrides;
+            _acceptAnyZone = options.AcceptAnyResolvableTimeZone;
             _cultures = options
                 .SupportedLocales.Select(CultureInfo.GetCultureInfo)
                 .ToDictionary(
                     culture => culture.Name,
                     StringComparer.OrdinalIgnoreCase
                 );
-            _zones = options
-                .SupportedTimeZones.Select(TimeZoneInfo.FindSystemTimeZoneById)
-                .ToDictionary(zone => zone.Id, StringComparer.Ordinal);
+            _zones = (
+                _acceptAnyZone
+                    ? TimeZoneInfo.GetSystemTimeZones()
+                    : options.SupportedTimeZones.Select(
+                        TimeZoneInfo.FindSystemTimeZoneById
+                    )
+            ).ToDictionary(zone => zone.Id, StringComparer.OrdinalIgnoreCase);
             _defaultLocale = options.DefaultLocale;
             _defaultZone = options.DefaultTimeZone;
             if (
                 !_cultures.ContainsKey(_defaultLocale)
-                || !_zones.ContainsKey(_defaultZone)
+                || ResolveZone(_defaultZone) is null
                 || _cultures.ContainsKey(string.Empty)
             )
             {
@@ -174,20 +186,48 @@ public static class PresentationRegistration
         {
             string? locale = Read(request, LocaleHeader);
             string? zone = Read(request, TimeZoneHeader);
-            if (
-                locale is not null && !_cultures.ContainsKey(locale)
-                || zone is not null && !_zones.ContainsKey(zone)
-            )
+            string? matchedLocale = locale is null ? null : MatchLocale(locale);
+            TimeZoneInfo? matchedZone = zone is null ? null : ResolveZone(zone);
+            bool localeFallback = locale is not null && matchedLocale is null;
+            bool zoneFallback = zone is not null && matchedZone is null;
+            if (_rejectUnsupported && (localeFallback || zoneFallback))
             {
                 throw new ArgumentException(
                     "Unsupported presentation preferences."
                 );
             }
             return new(
-                _cultures[locale ?? Negotiate(request) ?? _defaultLocale],
-                _zones[zone ?? _defaultZone]
-            );
+                _cultures[
+                    matchedLocale
+                        ?? (locale is null ? Negotiate(request) : null)
+                        ?? _defaultLocale
+                ],
+                matchedZone ?? ResolveZone(_defaultZone)!
+            )
+            {
+                LocaleOverrideFallback = localeFallback,
+                TimeZoneOverrideFallback = zoneFallback,
+            };
         }
+
+        private TimeZoneInfo? ResolveZone(string id) =>
+            _zones.TryGetValue(id, out TimeZoneInfo? zone) ? zone
+            : _acceptAnyZone
+            && TimeZoneInfo.TryFindSystemTimeZoneById(id, out zone)
+                ? zone
+            : null;
+
+        private string? MatchLocale(string tag) =>
+            _cultures.ContainsKey(tag)
+                ? tag
+                : _cultures.Keys.FirstOrDefault(value =>
+                    value
+                        .Split('-')[0]
+                        .Equals(
+                            tag.Split('-')[0],
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                );
 
         private string? Negotiate(HttpRequest? request)
         {
@@ -222,19 +262,7 @@ public static class PresentationRegistration
                 )
                 {
                     string tag = candidate.Value.ToString();
-                    if (_cultures.ContainsKey(tag))
-                    {
-                        return tag;
-                    }
-                    string language = tag.Split('-')[0];
-                    string? fallback = _cultures.Keys.FirstOrDefault(value =>
-                        value
-                            .Split('-')[0]
-                            .Equals(
-                                language,
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                    );
+                    string? fallback = MatchLocale(tag);
                     if (fallback is not null)
                     {
                         return fallback;
@@ -263,11 +291,13 @@ public static class PresentationRegistration
                 values.Count != 1
                 || values[0] is not { Length: > 0 and <= 128 } value
                 || value.Any(char.IsControl)
+                || value.Contains(',', StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(value)
             )
             {
                 throw new ArgumentException("Invalid presentation header.");
             }
-            return value;
+            return value.Trim();
         }
 
         private static bool Header(string value) =>

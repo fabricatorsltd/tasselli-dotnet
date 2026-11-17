@@ -36,6 +36,30 @@ default; that default is changed by this source increment. A caller header or
 role alone must never grant diagnostics. Preserve `Cache-Control: no-store` at
 the BFF/proxy and keep internal telemetry independent of response disclosure.
 
+Starting in **0.16.0**, the public gate evaluates its registered policy quietly:
+an ordinary denied disclosure emits no authorization-failure log and
+does not deny the request. Real endpoint authorization still uses ASP.NET
+policies and retains denial logging. Additional policy requirements and live
+permission adapters remain enforced. The low-level middleware also
+accepts `DisclosurePredicate`; when present, false never falls back to the
+Development opt-in or the legacy policy.
+
+The middleware omits timing, trace and JSON headers when the response declares
+caching/revalidation or carries validators/cache metadata. It preserves those
+headers, including public CDN caching, rather than replacing them with no-store.
+An existing no-store policy is preserved; a permitted diagnostic response with
+no cache policy gets no-store. Place diagnostics outside response-cache writers
+so its OnStarting callback sees their final policy. BFFs must preserve this
+boundary rather than copying private timing into a public cached response.
+
+EF command errors and hosting errors, including startup exceptions, are retained
+starting in 0.16.0. Successful SQL and raw ASP.NET request start/end events
+remain suppressed by default; Foundation supplies sanitized completion events.
+`ObservabilityOptions.IncludeFrameworkRequestLogs` explicitly enables raw events
+when a host needs them; they can contain full URLs and duplicate completion logs.
+Failed SQL retains EF's default parameter redaction. Raw SQL literals and
+EnableSensitiveDataLogging can still expose data; this is not a SQL sanitizer.
+
 ## Verify your deployment
 
 Check structured logs locally, then confirm resource identity and trace propagation

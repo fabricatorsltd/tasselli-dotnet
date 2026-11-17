@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
@@ -23,6 +25,16 @@ public sealed class RequestDiagnosticsOptions
     /// </summary>
     public bool ExposeInDevelopment { get; set; }
     public string? DisclosurePolicy { get; set; }
+
+    /// <summary>
+    /// Optional enrichment check. When supplied, this is the sole disclosure
+    /// decision; false never falls back to Development or an authorization policy.
+    /// </summary>
+    public Func<
+        HttpContext,
+        CancellationToken,
+        Task<bool>
+    >? DisclosurePredicate { get; set; }
     public string? JsonHeaderName { get; set; }
     public Func<RequestTimingReport, object>? JsonPayloadFactory { get; set; }
 }
@@ -86,12 +98,23 @@ public static class RequestDiagnostics
                             context.Response.StatusCode
                         )
                     );
+                    if (!AllowsDiagnosticHeaders(context.Response))
+                    {
+                        return;
+                    }
                     IWebHostEnvironment environment =
                         context.RequestServices.GetRequiredService<IWebHostEnvironment>();
                     bool allowed =
                         options.ExposeInDevelopment
                         && environment.IsDevelopment();
-                    if (!allowed && options.DisclosurePolicy is not null)
+                    if (options.DisclosurePredicate is not null)
+                    {
+                        allowed = await options.DisclosurePredicate(
+                            context,
+                            context.RequestAborted
+                        );
+                    }
+                    else if (!allowed && options.DisclosurePolicy is not null)
                     {
                         IAuthorizationService authorization =
                             context.RequestServices.GetRequiredService<IAuthorizationService>();
@@ -132,7 +155,14 @@ public static class RequestDiagnostics
                             $", cache;dur={snapshot.CacheMilliseconds:F3};desc=\"count={snapshot.CacheCount}\""
                         );
                     }
-                    context.Response.Headers.CacheControl = "no-store";
+                    if (
+                        StringValues.IsNullOrEmpty(
+                            context.Response.Headers.CacheControl
+                        )
+                    )
+                    {
+                        context.Response.Headers.CacheControl = "no-store";
+                    }
                     context.Response.Headers["Server-Timing"] = header;
                     if (Activity.Current is { } activity)
                     {
@@ -230,6 +260,28 @@ public static class RequestDiagnostics
                 return next(context);
             }
         );
+    }
+
+    private static bool AllowsDiagnosticHeaders(HttpResponse response)
+    {
+        if (
+            response.StatusCode == StatusCodes.Status304NotModified
+            || !StringValues.IsNullOrEmpty(response.Headers.Expires)
+            || !StringValues.IsNullOrEmpty(response.Headers.ETag)
+            || !StringValues.IsNullOrEmpty(response.Headers.LastModified)
+            || !StringValues.IsNullOrEmpty(response.Headers.Age)
+        )
+        {
+            return false;
+        }
+        StringValues value = response.Headers.CacheControl;
+        // Respect explicit application caching, including revalidation. Private
+        // diagnostic headers must not become part of a cached representation.
+        return StringValues.IsNullOrEmpty(value)
+            || CacheControlHeaderValue.TryParse(
+                value.ToString(),
+                out CacheControlHeaderValue? policy
+            ) && policy.NoStore;
     }
 
     private static void SanitizeUrl(Activity activity, string route)

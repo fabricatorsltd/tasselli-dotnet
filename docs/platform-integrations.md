@@ -126,6 +126,29 @@ Input/depth/loop/recursion/output bounds and cancellation apply per render. This
 not a hostile-code sandbox or hard CPU isolation. Product templates, recipients,
 consent, localization and secret configuration stay outside Foundation.
 
+Version 0.16.0 separates `TemplateRenderOptions` from parsed-template cache
+options. Defaults are 64 Ki characters of reviewed template source, 1 Mi
+characters each for the JSON model and rendered output, and 10,000 loop
+iterations. Host configuration can lower these limits; maxima remain bounded.
+Only syntax trees are cached: model data and rendered content remain private to
+the operation. Pass the rendering configuration as the second callback to
+`AddFabricatorsTemplates(configureCache, configureRendering)`.
+
+`TemplateBatchComposer.ComposeAsync` accepts an explicit collection, a model
+factory and one trusted template. It prepares numbered complete parts in input
+order, initially capped at 500 items each, then splits model/output budget
+failures further. A single oversized item or syntax/runtime error fails the
+whole composition without a partial result. It bounds input to 50,000 items,
+output to 100 parts and 16 Mi characters total. It never truncates a digest,
+rewrites a subject, sends a message or retries a transport. Nested-loop or other
+template errors still require fixing the template or trusted host budget.
+
+The consumer chooses whether splitting is valid for that document, prepares all
+HTML/text/subject parts, assigns durable operation/part identities and enqueues
+through its outbox. Do not split arbitrary transactional documents or resend
+already accepted parts after an ambiguous SMTP outcome. The helper provides
+composition, not delivery scheduling, provider quotas or exactly-once mail.
+
 `AddFabricatorsValidation(typeof(MyValidator).Assembly)` scans only selected
 approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an
 application entry point and await its result. This is explicit validation, not an

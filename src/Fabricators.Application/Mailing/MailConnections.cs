@@ -143,4 +143,5 @@ public sealed class MailSubmissionException(
     public MailFailure Failure { get; } = failure;
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public int? StatusCode { get; } = statusCode;
+    public MailFailureDiagnostics? Diagnostics { get; init; }
 }

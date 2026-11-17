@@ -1,9 +1,11 @@
 using Fabricators.Kernel.AspNetCore;
 using Fabricators.Kernel.Security.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace Fabricators.Observability.AspNetCore;
 
@@ -51,6 +53,7 @@ public static class FoundationDiagnosticDisclosure
         HashSet<string> environments = options.AllowedEnvironments.ToHashSet(
             StringComparer.Ordinal
         );
+        services.AddSingleton(new DisclosureGate(enabled, environments));
         services
             .AddAuthorizationBuilder()
             .AddPolicy(Policy, policy => policy
@@ -78,8 +81,9 @@ public static class FoundationDiagnosticDisclosure
     }
 
     /// <summary>
-    /// Use the public permission policy with no Development bypass. Timing JSON
-    /// customization is allowed; the disclosure policy cannot be overridden here.
+    /// Check current product permissions quietly, with no Development bypass.
+    /// Missing optional disclosure is not an endpoint authorization failure.
+    /// Additional requirements on the named policy still apply.
     /// </summary>
     public static IApplicationBuilder UseFoundationRequestDiagnostics(
         this IApplicationBuilder app,
@@ -89,6 +93,67 @@ public static class FoundationDiagnosticDisclosure
         {
             configure?.Invoke(options);
             options.ExposeInDevelopment = false;
-            options.DisclosurePolicy = Policy;
+            options.DisclosurePolicy = null;
+            options.DisclosurePredicate = (http, ct) =>
+                http
+                    .RequestServices.GetRequiredService<DisclosureGate>()
+                    .AllowsAsync(http, ct);
         });
+
+    private sealed class DisclosureGate(
+        bool enabled,
+        HashSet<string> environments
+    )
+    {
+        public async Task<bool> AllowsAsync(
+            HttpContext http,
+            CancellationToken cancellationToken
+        )
+        {
+            if (
+                !enabled
+                || !environments.Contains(
+                    http.RequestServices.GetRequiredService<IHostEnvironment>().EnvironmentName
+                )
+                || !http.User.Identities.Any(identity =>
+                    identity.IsAuthenticated
+                )
+            )
+            {
+                return false;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            IServiceProvider services = http.RequestServices;
+            IAuthorizationPolicyProvider policies =
+                services.GetRequiredService<IAuthorizationPolicyProvider>();
+            AuthorizationPolicy? policy = await policies.GetPolicyAsync(Policy);
+            if (policy is null)
+            {
+                return false;
+            }
+            AuthorizationHandlerContext context = services
+                .GetRequiredService<IAuthorizationHandlerContextFactory>()
+                .CreateContext(policy.Requirements, http.User, http);
+            IEnumerable<IAuthorizationHandler> handlers = await services
+                .GetRequiredService<IAuthorizationHandlerProvider>()
+                .GetHandlersAsync(context);
+            bool invokeAfterFailure = services
+                .GetRequiredService<IOptions<AuthorizationOptions>>()
+                .Value.InvokeHandlersAfterFailure;
+            // Optional enrichment uses the same requirements/handlers/evaluator
+            // without DefaultAuthorizationService's expected-denial log.
+            foreach (IAuthorizationHandler handler in handlers)
+            {
+                await handler.HandleAsync(context);
+                if (!invokeAfterFailure && context.HasFailed)
+                {
+                    break;
+                }
+            }
+            return services
+                .GetRequiredService<IAuthorizationEvaluator>()
+                .Evaluate(context)
+                .Succeeded;
+        }
+    }
 }

@@ -1,21 +1,94 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Fabricators.Kernel.AspNetCore;
 using Fabricators.Kernel.Security.Authorization;
+using Fabricators.Observability;
 using Fabricators.Observability.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace Fabricators.Integrations.Tests;
 
 public sealed class PermissionHttpTests
 {
+    [Fact]
+    public async Task QuietDisclosureRetainsAdditionalNamedPolicyRequirements()
+    {
+        var authority = new Authority();
+        WebApplicationBuilder builder = Builder(
+            Environments.Development,
+            authority
+        );
+        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        {
+            options.Enabled = true;
+            options.AllowedEnvironments = [Environments.Development];
+        });
+        builder.Services.AddAuthorization(options =>
+        {
+            AuthorizationPolicy policy = options.GetPolicy(
+                FoundationDiagnosticDisclosure.Policy
+            )!;
+            options.AddPolicy(
+                FoundationDiagnosticDisclosure.Policy,
+                new AuthorizationPolicyBuilder(policy)
+                    .RequireClaim("recent-step-up", "true")
+                    .Build()
+            );
+        });
+        await using WebApplication app = App(builder, authority);
+        await app.StartAsync();
+        using HttpClient client = Client(app);
+        using HttpResponseMessage response = await client.GetAsync("/probe");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertDisclosure(response, false);
+        Assert.NotNull(authority.Last);
+    }
+
+    [Fact]
+    public async Task OptionalDisclosureDenialIsQuietButEndpointDenialIsLogged()
+    {
+        var authority = new Authority { Allowed = false };
+        var sink = new CaptureSink();
+        WebApplicationBuilder builder = Builder(
+            Environments.Production,
+            authority
+        );
+        builder.AddFoundationObservability(
+            options =>
+            {
+                options.ServiceName = "disclosure-fixture";
+                options.EnableConsoleSink = false;
+            },
+            logger => logger.WriteTo.Sink(sink)
+        );
+        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        {
+            options.Enabled = true;
+            options.AllowedEnvironments = [Environments.Production];
+        });
+        await using WebApplication app = App(builder, authority);
+        await app.StartAsync();
+        using HttpClient client = Client(app);
+        using HttpResponseMessage ordinary = await client.GetAsync("/probe");
+        Assert.Equal(HttpStatusCode.OK, ordinary.StatusCode);
+        AssertDisclosure(ordinary, false);
+        Assert.DoesNotContain(sink.Events, AuthorizationFailed);
+        using HttpResponseMessage denied = await client.GetAsync("/protected");
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Single(sink.Events, AuthorizationFailed);
+    }
+
     [Theory]
     [InlineData(false, "Development", true, true, 2, false)]
     [InlineData(true, "Development", false, true, 2, false)]
@@ -267,6 +340,7 @@ public sealed class PermissionHttpTests
             // These low-level settings must not bypass the public policy.
             options.ExposeInDevelopment = true;
             options.DisclosurePolicy = "unregistered-bypass";
+            options.DisclosurePredicate = (_, _) => Task.FromResult(true);
             options.JsonHeaderName = "X-Permission-Timing";
             options.JsonPayloadFactory = report =>
             {
@@ -297,6 +371,12 @@ public sealed class PermissionHttpTests
         return client;
     }
 
+    private static bool AuthorizationFailed(LogEvent value) =>
+        value.MessageTemplate.Text.StartsWith(
+            "Authorization failed",
+            StringComparison.Ordinal
+        );
+
     private static void AssertDisclosure(
         HttpResponseMessage response,
         bool expected
@@ -315,6 +395,13 @@ public sealed class PermissionHttpTests
         {
             Assert.False(response.Headers.Contains("X-Fabricators-TraceId"));
         }
+    }
+
+    private sealed class CaptureSink : ILogEventSink
+    {
+        public ConcurrentQueue<LogEvent> Events { get; } = new();
+
+        public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
     }
 
     private sealed class Authority

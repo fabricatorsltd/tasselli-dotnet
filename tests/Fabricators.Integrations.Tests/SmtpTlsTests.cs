@@ -39,6 +39,7 @@ public sealed class SmtpTlsTests
                 transport.SubmitAsync(Message())
             );
         Assert.Equal(MailFailure.Unavailable, failure.Failure);
+        Assert.Equal(MailTransportCause.Tls, failure.Diagnostics!.Cause);
         Assert.Null(failure.InnerException);
         Assert.False(server.Body.Task.IsCompleted);
         Assert.False(server.Authentication.Task.IsCompleted);

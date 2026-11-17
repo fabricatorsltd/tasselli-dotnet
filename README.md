@@ -15,6 +15,14 @@ deliberately instead of chasing another product's source (ADR-003, in the `fabch
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
+Version **0.16.0** preserves cache policies during diagnostic disclosure and removes
+expected-denial authorization log noise while retaining live permission checks.
+It keeps EF/hosting failures, supplies safe SMTP cause diagnostics, supports
+bounded large-digest rendering/composition and aligns locale/timezone override
+semantics with sfeedo. See [capability status](docs/feature-status.md),
+[observability](docs/content/observability.md) and
+[presentation](docs/content/presentation-localization.md).
+
 Version **0.15.0** adds shared [page/range/cursor pagination](docs/content/pagination.md)
 and its optional HTTP query adapter, retaining the published `PagedResult<T>`.
 These new APIs are not in published 0.14.0. The [action-confirmation assessment](docs/content/action-confirmation.md)

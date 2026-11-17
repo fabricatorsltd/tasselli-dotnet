@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.16.0 (2026-11-17)
+
+- Check optional diagnostic disclosure quietly against current product permissions,
+  without authorization-failure noise on ordinary responses. Keep real endpoint
+  denial logging and preserve application caching by omitting private diagnostic
+  headers on cacheable/revalidating responses.
+- Retain EF command failures and ASP.NET hosting errors, including startup
+  exceptions. Keep successful SQL and raw request events suppressed by default;
+  expose an explicit raw-request logging opt-in.
+- Resolve parent-language overrides consistently, add recorded non-strict fallback
+  and opt-in system-resolvable timezones, including canonical case-insensitive
+  zone lookup. Malformed overrides remain invalid in either mode.
+- Separate bounded template source/model/output/loop budgets and support larger
+  digest models by default. Add all-or-nothing digest composition that splits
+  model/output budget failures into numbered parts without sending or truncation.
+- Preserve safe SMTP TLS/socket/protocol diagnostics through submission and
+  connection verification, without raw server replies or credential-bearing
+  inner exceptions. Subject cleanup remains a consumer responsibility.
+
 ## 0.15.0 (2026-11-17)
 
 - Add explicit same-identity OIDC reauthentication with fresh signed auth_time,

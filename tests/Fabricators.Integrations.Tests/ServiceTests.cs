@@ -151,20 +151,26 @@ public sealed class ServiceTests
         JsonElement data = JsonSerializer.SerializeToElement(
             new { name = "ok" }
         );
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            renderer.RenderAsync(
-                new string('a', 65537),
-                data,
-                TemplateOutputKind.Text
-            )
-        );
-        await Assert.ThrowsAnyAsync<Exception>(() =>
-            renderer.RenderAsync(
-                "{{ for i in 1..1000 }}" + new string('a', 2000) + "{{ end }}",
-                data,
-                TemplateOutputKind.Text
-            )
-        );
+        TemplateLimitException sourceLimit =
+            await Assert.ThrowsAsync<TemplateLimitException>(() =>
+                renderer.RenderAsync(
+                    new string('a', 65537),
+                    data,
+                    TemplateOutputKind.Text
+                )
+            );
+        Assert.Equal(TemplateLimit.Source, sourceLimit.Limit);
+        TemplateLimitException outputLimit =
+            await Assert.ThrowsAsync<TemplateLimitException>(() =>
+                renderer.RenderAsync(
+                    "{{ for i in 1..1000 }}"
+                        + new string('a', 2000)
+                        + "{{ end }}",
+                    data,
+                    TemplateOutputKind.Text
+                )
+            );
+        Assert.Equal(TemplateLimit.Output, outputLimit.Limit);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

@@ -246,6 +246,7 @@ public sealed class SmtpConnectionVerificationTests
                         verifier.VerifyAsync(authority.Connection.Id)
                 );
             Assert.Equal(MailFailure.Unavailable, error.Failure);
+            Assert.Equal(MailTransportCause.Tls, error.Diagnostics!.Cause);
         }
         Assert.False(server.Body.Task.IsCompleted);
     }

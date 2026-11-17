@@ -135,12 +135,20 @@ should use the connection-bound verifier so live grants/revisions are enforced.
 Raw options and endpoint selection must come from an authorized server operation,
 not an unauthenticated network-probe API.
 
-`MailConnectionVerificationException` contains a stable `MailFailure` only, with
+`MailConnectionVerificationException` contains a stable `MailFailure`, with
 no inner SMTP reply, password or token. Unsupported provider/unavailable selector
 returns Unavailable; authentication failures return AuthenticationRequired.
 Cancellation propagates. The existing submission ambiguity rules still apply
 only after actual message submission starts. See [connected mail](doc:connected-mail)
 for sender checks, submission acceptance and TLS policies.
+
+Version 0.16.0 preserves `Diagnostics` through both submission and verification:
+safe cause enums distinguish TLS, socket, protocol, authentication, configuration,
+timeout and I/O; a socket error carries its numeric SocketError code. SMTP reply
+status codes also survive verification. Log these structured properties when
+operational context is needed. Raw MailKit messages/inner exceptions remain
+excluded because providers may echo credentials or message data. UnknownOutcome
+still means that automatic resubmission may duplicate an accepted message.
 
 ## Verification boundary
 

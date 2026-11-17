@@ -31,9 +31,11 @@ public interface IMailConnectionVerifier
     );
 }
 
-/// <summary>Stable failure classification without raw provider replies or inner errors.</summary>
+/// <summary>Stable classification and safe diagnostics, without raw replies.</summary>
 public sealed class MailConnectionVerificationException(MailFailure failure)
     : Exception("Mail connection verification failed: " + failure)
 {
     public MailFailure Failure { get; } = failure;
+    public MailFailureDiagnostics? Diagnostics { get; init; }
+    public int? StatusCode { get; init; }
 }

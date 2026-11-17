@@ -104,7 +104,11 @@ public sealed class ConnectedSmtpTransport(
         }
         catch (MailSubmissionException error)
         {
-            throw new MailConnectionVerificationException(error.Failure);
+            throw new MailConnectionVerificationException(error.Failure)
+            {
+                Diagnostics = error.Diagnostics,
+                StatusCode = error.StatusCode,
+            };
         }
     }
 }

@@ -18,6 +18,10 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 {
     private readonly MemoryCache? _memory;
     private readonly FusionCache? _cache;
+    private readonly int _sourceLimit;
+    private readonly int _modelLimit;
+    private readonly int _outputLimit;
+    private readonly int _loopLimit;
     private long _parseCount;
     private bool _disposed;
     public TemplateCacheStatistics CacheStatistics =>
@@ -27,8 +31,28 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         : this(Options.Create(new TemplateCacheOptions())) { }
 
     public ScribanTemplateRenderer(IOptions<TemplateCacheOptions> options)
+        : this(options, Options.Create(new TemplateRenderOptions())) { }
+
+    public ScribanTemplateRenderer(
+        IOptions<TemplateCacheOptions> options,
+        IOptions<TemplateRenderOptions> rendering
+    )
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(rendering);
+        TemplateRenderOptions limits = rendering.Value;
+        if (!limits.IsValid())
+        {
+            throw new OptionsValidationException(
+                nameof(TemplateRenderOptions),
+                typeof(TemplateRenderOptions),
+                ["Invalid template render bounds."]
+            );
+        }
+        _sourceLimit = limits.MaximumSourceCharacters;
+        _modelLimit = limits.MaximumModelCharacters;
+        _outputLimit = limits.MaximumOutputCharacters;
+        _loopLimit = limits.MaximumLoopIterations;
         TemplateCacheOptions settings = options.Value;
         if (!settings.IsValid())
         {
@@ -73,14 +97,17 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(source);
-        if (
-            !Enum.IsDefined(kind)
-            || source.Length > 65536
-            || data.ValueKind != JsonValueKind.Object
-            || data.GetRawText().Length > 65536
-        )
+        if (!Enum.IsDefined(kind) || data.ValueKind != JsonValueKind.Object)
         {
             throw new ArgumentException("Template input exceeds its bounds.");
+        }
+        if (source.Length > _sourceLimit)
+        {
+            throw new TemplateLimitException(TemplateLimit.Source);
+        }
+        if (data.GetRawText().Length > _modelLimit)
+        {
+            throw new TemplateLimitException(TemplateLimit.Model);
         }
         cancellationToken.ThrowIfCancellationRequested();
         string key = System.Convert.ToHexString(
@@ -100,10 +127,10 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         var context = new TemplateContext
         {
             StrictVariables = true,
-            LoopLimit = 1000,
+            LoopLimit = _loopLimit,
             RecursiveLimit = 16,
             TemplateLoader = null,
-            LimitToString = 1_048_576,
+            LimitToString = _outputLimit,
             ObjectRecursionLimit = 16,
             CancellationToken = cancellationToken,
         };
@@ -120,9 +147,17 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
             globals.SetValue("html", html, true);
         }
         context.PushGlobal(globals);
-        using var writer = new BoundedWriter();
+        using var writer = new BoundedWriter(_outputLimit);
         context.PushOutput(new TextWriterOutput(writer));
-        await template.Page.EvaluateAsync(context);
+        try
+        {
+            await template.Page.EvaluateAsync(context);
+        }
+        catch (global::Scriban.Syntax.ScriptRuntimeException error)
+            when (error.GetBaseException() is TemplateLimitException limit)
+        {
+            throw new TemplateLimitException(limit.Limit);
+        }
         return writer.ToString();
     }
 
@@ -196,10 +231,13 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 
     private sealed class BoundedWriter : StringWriter
     {
-        private const int Maximum = 1_048_576;
+        private readonly int _maximum;
 
-        public BoundedWriter()
-            : base(new StringBuilder(), CultureInfo.InvariantCulture) { }
+        public BoundedWriter(int maximum)
+            : base(new StringBuilder(), CultureInfo.InvariantCulture)
+        {
+            _maximum = maximum;
+        }
 
         public override void Write(char value)
         {
@@ -255,11 +293,9 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 
         private void Reserve(int count)
         {
-            if (GetStringBuilder().Length + count > Maximum)
+            if (GetStringBuilder().Length + count > _maximum)
             {
-                throw new InvalidOperationException(
-                    "Template output exceeds its bound."
-                );
+                throw new TemplateLimitException(TemplateLimit.Output);
             }
         }
     }

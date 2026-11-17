@@ -20,6 +20,12 @@ public sealed class ObservabilityOptions
     public Uri? OtlpEndpoint { get; set; }
     public double TraceSamplingRatio { get; set; } = 1;
     public bool EnableConsoleSink { get; set; } = true;
+
+    /// <summary>
+    /// Opt in to raw ASP.NET request events, which may include full URLs.
+    /// Foundation already supplies sanitized request completion events.
+    /// </summary>
+    public bool IncludeFrameworkRequestLogs { get; set; }
 }
 
 public static class ObservabilityRegistration
@@ -88,13 +94,16 @@ public static class ObservabilityRegistration
             throw new ArgumentException("Invalid observability configuration.");
         }
         services.AddLogging(logging => logging.ClearProviders());
+        bool includeFrameworkRequests = options.IncludeFrameworkRequestLogs;
         services.AddSerilog(
             (_, logger) =>
             {
                 logger
                     .Enrich.FromLogContext()
                     .Enrich.With<TraceCorrelationEnricher>()
-                    .Filter.ByExcluding(IsSensitiveFrameworkLog);
+                    .Filter.ByExcluding(value =>
+                        IsSensitiveFrameworkLog(value, includeFrameworkRequests)
+                    );
                 if (options.EnableConsoleSink)
                 {
                     logger.WriteTo.Console(new CompactJsonFormatter());
@@ -181,15 +190,21 @@ public static class ObservabilityRegistration
         activity.SetTag("http.target", null);
     }
 
-    private static bool IsSensitiveFrameworkLog(LogEvent logEvent) =>
+    private static bool IsSensitiveFrameworkLog(
+        LogEvent logEvent,
+        bool includeFrameworkRequests
+    ) =>
         logEvent.Properties.TryGetValue(
             "SourceContext",
             out LogEventPropertyValue? value
         )
         && value is ScalarValue { Value: string category }
-        && category
-            is "Microsoft.AspNetCore.Hosting.Diagnostics"
-                or "Microsoft.EntityFrameworkCore.Database.Command";
+        && (
+            !includeFrameworkRequests
+                && category == "Microsoft.AspNetCore.Hosting.Diagnostics"
+            || category == "Microsoft.EntityFrameworkCore.Database.Command"
+        )
+        && logEvent.Level < LogEventLevel.Error;
 
     private sealed class TraceCorrelationEnricher : ILogEventEnricher
     {

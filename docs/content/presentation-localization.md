@@ -17,6 +17,21 @@ and deterministic language fallback; unsupported languages use the default.
 Invalid, duplicate or unsupported explicit overrides return a no-store 400
 `Presentation.InvalidPreferences`; bounded negotiation prevents unbounded input.
 
+Version **0.16.0** also applies parent-language fallback to explicit
+overrides: `x-locale: it` resolves to supported `it-IT`, just as Accept-Language
+does. `RejectUnsupportedOverrides` defaults to true; setting it to false makes
+unsupported, well-formed overrides use the configured default. The scoped
+`LocaleOverrideFallback` and `TimeZoneOverrideFallback` flags record that choice.
+Malformed, duplicate, comma-joined, empty or overlong values remain 400.
+
+`AcceptAnyResolvableTimeZone` defaults to false. Opting in permits any zone the
+host's TimeZoneInfo resolves, rather than requiring an exhaustive allowlist.
+Known system IDs resolve case-insensitively to their canonical ID. Hosts still
+need current timezone data; an unresolved ID follows the strict/fallback policy.
+For sfeedo, configure it-IT with supported [it-IT, en-US], Europe/Rome,
+`RejectUnsupportedOverrides = false` and `AcceptAnyResolvableTimeZone = true`.
+This does not mutate ambient culture or pre-shift canonical UTC timestamps.
+
 Responses declare `Content-Language`, `x-resolved-locale` and
 `x-resolved-timezone`, merging existing Vary with both preference headers and
 Accept-Language. Use this opt-in middleware on localized response paths; do not
