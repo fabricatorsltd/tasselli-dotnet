@@ -1,8 +1,7 @@
 # Identity providers and connected mailboxes
 
-Current baseline: **0.19.0**. Foundation supplies
-[connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports code flow plus native-token/BFF
-integration; product admission,
+Available in this release. Foundation supplies
+[connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports the flows described for the selected version; product admission,
 OAuth acquisition/consent/storage and incoming adapters remain separate work.
 No real provider or mailbox configuration is performed.
 
@@ -22,12 +21,12 @@ OAuth grant lifecycle, actual reading and attachments remain separate requiremen
 | Area | Reusable extension | Product-owned boundary |
 | --- | --- | --- |
 | OIDC | 0.9.0 bridge with maintained ASP.NET Core handler, Google/Apple/explicit Microsoft directory profiles and mandatory bounded intent/completion ports | User creation/linking, trusted directory, primary-proof/MFA mapping, native handoff and allowed deployments; common/organizations issuer policy remains separate |
-| Password hashing | Evaluate EF-free Argon2id registration with an Infrastructure compatibility facade | Normalization, password policy, attempts, reset and account lifecycle |
+| Password hashing | Argon2id password hashing supplied through Infrastructure | Normalization, password policy, attempts, reset and account lifecycle |
 | Mail connections | Provider-neutral references, capabilities, grant/token lifecycle and protected-store ports | Ownership, current authorization, credential persistence, consent and disconnect workflow |
-| Sending | Retain SMTP and add a separately selected Microsoft Graph adapter | Sender admission, system versus customer connection selection, durable outbox/retry |
+| Sending | Connection-bound SMTP submission and a separately selected Microsoft Graph adapter | Sender admission, system versus customer connection selection, durable outbox/retry |
 | Reading | Bounded folder/message/continuation/checkpoint contracts; later Graph/IMAP adapters | Durable ingestion, shared mail storage, app projections, leases, retention and privacy |
 
-The confirmed first increment completes SMTP/Graph sending and common connection/
+The released implementation supplies SMTP/Graph sending and common connection/
 reading contracts. Incoming Graph/IMAP synchronization, attachments and webhook
 workers remain a separate increment. New code reuses the existing MimeKit dependency
 and .NET HTTP primitives; it introduces no Graph SDK or new OAuth library.
@@ -43,8 +42,9 @@ unlinking an identity and disconnecting a mailbox have different effects.
 Provider profiles require controlled issuer, audience, signature, state, nonce,
 callback and client binding. Google keys identity by stable subject, not email.
 Apple requires a server-side signed client secret and specific form-post/first-login
-handling. The maintained Apple code-flow profile uses form POST without PKCE; native
-SDK exchange has a separate server challenge and explicit nonce convention.
+handling. The maintained Apple code-flow profile uses form POST without PKCE.
+Where the selected release supports native SDK exchange, it uses a separate server
+challenge and explicit nonce convention.
 Do not silently weaken a generic PKCE or nonce requirement.
 Microsoft needs explicit account-type/tenant-aware issuer handling. Provider-specific
 fixtures are not live-provider acceptance. Preserve signed proof versus descriptive
@@ -62,7 +62,7 @@ serialization and disconnect fencing. Products own the actual store and migratio
 No secret belongs in ToString, URLs, errors, traces or public DTOs. Client-supplied
 IDs, folders or continuation URLs must not redirect credentials to arbitrary hosts.
 
-## Submission and future synchronization
+## Sending now and integrating incoming mail later
 
 Keep old constructors/ports compatible or introduce an explicitly versioned richer
 request. Declare capability/bounds for recipients, reply/thread headers and attachments.

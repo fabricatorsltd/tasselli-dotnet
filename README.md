@@ -145,7 +145,7 @@ and an agent index. No documentation UI or product frontend is included.
 
 After a Release build, generate into a **new** destination:
 
-```text
+```sh
 dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.19.0-editorial
 ```
 
@@ -308,7 +308,7 @@ Use `scripts\verify.cmd` on Windows or `./scripts/verify.sh` on Linux/macOS.
 Both launch the same C# verification runner; no Python, Node or PowerShell install
 is required. The direct cross-platform command is:
 
-```text
+```sh
 dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
 ```
 

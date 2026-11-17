@@ -1,0 +1,297 @@
+# Changelog
+
+## 0.19.0 (2026-11-17)
+
+- Aggiunti challenge e scambio di token OIDC nativi su attivazione esplicita,
+  con audience e soggetti autorizzati per client e confronto del nonce in formato
+  originale o SHA-256 esadecimale. Riutilizzati intenti persistenti monouso e i
+  controlli correnti del prodotto per login, collegamento e riautenticazione.
+- Aggiunto trasporto BFF autenticato con origine e prefisso pubblici fissi,
+  callback pubbliche e completamento nativo senza cookie. Il flusso web con
+  authorization code mantiene i controlli rigorosi esistenti.
+- G-01: output JSON DateTimeOffset nel fuso della richiesta su scelta esplicita
+  e converter rigoroso riutilizzabile. Senza attivazione restano le politiche
+  esistenti di conservazione dell'offset o normalizzazione UTC.
+- G-03: documentato l'ordine autenticazione prima della presentation e aggiunto
+  un controllo facoltativo a runtime. Invariato il default per gli host anonimi.
+- G-04: configurazioni separate per timestamp e numeri. Adottare la sola gestione
+  temporale permette di mantenere il parsing numerico già usato dal consumer.
+- G-05: esposti presenza della richiesta HTTP, errore facoltativo in sua assenza
+  e adapter ITimeZoneContext sulla stessa istantanea di presentation. L'output
+  JSON nel fuso HTTP rifiuta richieste o middleware mancanti; i job devono
+  scegliere esplicitamente le preferenze.
+- G-06: documentati mapping EF del Kind UTC e contratti DateTimeOffset in risposta.
+  Invariate la validazione DateTime in uscita e la sua serializzazione solo UTC.
+- G-07: documentate cache private per preferenze derivate dall'utente e chiavi
+  basate su lingua e fuso effettivi, senza presumere che Vary isoli gli utenti.
+- G-08: con override esplicitamente non rigorosi anche i valori malformati
+  ripiegano sui default, con log Debug sicuri e indicatori di fallback.
+  I default rigorosi restano invariati.
+- La pubblicazione dei pacchetti parte solo dopo il successo della CI su main
+  per lo stesso commit. Se il tag arriva prima, si attende il completamento
+  della CI senza polling né runner di pubblicazione occupati nell'attesa.
+
+## 0.18.0 (2026-11-17)
+
+- Aggiunta una factory DbContext condivisa per i moduli, su attivazione esplicita,
+  con composizioni ordinate e immutabili dei modelli, impronte di revisione e
+  variante e chiavi EF che distinguono la fase di design.
+- Controlli indipendenti sugli header di risposta e Vary della presentation e
+  callback affidabile per gli errori con metadati ripuliti. Conservati i default,
+  il rifiuto rigoroso degli input malformati e gli header applicativi quando
+  l'emissione di Foundation è disabilitata.
+- Conservati gli offset espliciti delle risposte DateTimeOffset e l'input
+  rigoroso normalizzato in UTC. Aggiunta una politica esplicita di output solo
+  UTC e documentato il requisito UTC invariato per DateTime, inclusi i valori
+  Unspecified caricati da EF.
+- Parsing, normalizzazione, default e mapping HTTP della paginazione the consumer restano
+  responsabilità del consumer. Nessun cambiamento al contratto di paginazione
+  né conversione automatica nel fuso della richiesta.
+
+## 0.17.0 (2026-11-17)
+
+- Budget di rendering dei template affidabili configurabili separatamente,
+  senza i precedenti tetti massimi fissi. Il limite fisso dei corpi testo/HTML
+  è sostituito da budget esatti dei byte MIME per SMTP e Graph, eventualmente
+  più restrittivi per singola connessione.
+- Controllo di SMTP SIZE prima dell'envelope e del limite della richiesta Graph,
+  compresa l'espansione Base64. MessageTooLarge include metadati dimensionali
+  sicuri; nessuna suddivisione, troncatura, coda, ripetizione o regolazione della
+  frequenza viene applicata automaticamente agli invii.
+- Campagne, contenuti di consenso e disiscrizione, mailing list, code persistenti
+  e frequenza di invio sono esplicitamente responsabilità delle applicazioni.
+
+## 0.16.0 (2026-11-17)
+
+- Verifica silenziosa dei permessi correnti per la diagnostica facoltativa,
+  senza log di autorizzazione fallita sulle risposte normali. Restano i log dei
+  rifiuti effettivi degli endpoint; gli header diagnostici privati sono omessi
+  nelle risposte memorizzabili o soggette a rivalidazione, preservando la cache.
+- Conservati errori dei comandi EF e dell'hosting ASP.NET, incluse le eccezioni
+  di avvio. SQL riuscito ed eventi grezzi delle richieste restano soppressi per
+  default; i log grezzi delle richieste richiedono attivazione esplicita.
+- Fallback coerente alla lingua padre per gli override, fallback non rigoroso
+  registrato e supporto facoltativo ai fusi risolvibili dal sistema, con ricerca
+  canonica non sensibile alle maiuscole. Gli override malformati restano invalidi
+  in entrambe le modalità di questa versione.
+- Budget separati e limitati per sorgente, modello, output e cicli dei template,
+  con modelli digest più grandi per default. Composizione completa dei digest
+  che divide gli sforamenti di modello/output in parti numerate, senza inviare
+  né troncare contenuti.
+- Diagnostica SMTP sicura per TLS, socket e protocollo conservata nell'invio e
+  nella verifica della connessione, senza risposte grezze del server o eccezioni
+  interne contenenti credenziali. La pulizia dell'oggetto compete al consumer.
+
+## 0.15.0 (2026-11-17)
+
+- Riautenticazione OIDC esplicita sulla stessa identità con auth_time firmato
+  recente, capacità del provider attivata esplicitamente e porte di ammissione
+  e completamento del prodotto. Proof StepUp primaria e rinnovo della freschezza
+  TOTP/passkey da sessioni esistenti ammesso dalla policy, senza perdere le
+  famiglie di sessione né ridurre il livello di garanzia.
+- L'età massima corrente dell'autenticazione è ricontrollata al riscatto delle
+  proof. Lo step-up TOTP/passkey con autenticazione primaria datata richiede una
+  policy esplicita per sessioni esistenti. L'helper legacy di presentazione UTC
+  rifiuta DateTime Local invece di reinterpretarne silenziosamente l'orario.
+- Default espliciti invariant per processo e JSON, normalizzazione degli istanti
+  UTC, input temporali con offset e numeri JSON rigorosi. Date di business e
+  culture di presentazione restano esplicite e separate dai contratti tecnici.
+- Negoziazione di lingua e fuso per richiesta e formattazione esplicita, senza
+  cambiare la culture tecnica. Porte per cataloghi applicativi a runtime e
+  composizione immutabile vincolata a namespace e revisione, con override tenant.
+- Contratti condivisi per pagine da uno, intervalli posizionali semiaperti e
+  cursori; policy per endpoint, parsing HTTP facoltativo rigoroso e builder dei
+  risultati con lettura anticipata limitata e totali long facoltativi. Conservati
+  il wire legacy PagedResult e Kernel senza dipendenze EF/ASP.NET.
+- Distinti i contratti wire di conferma esistenti dai challenge gestiti da the consumer.
+  Valutata la composizione di conferma testuale della risorsa e autenticazione
+  recente senza dichiarare disponibile un'implementazione generica.
+- Bundle completo della documentazione generato e verificato solo nel job macOS
+  della CI, conservato come artifact legato al commit. Su Windows/Linux restano
+  test unitari e avvio del tool installato, senza ripetere l'intero export.
+
+## 0.14.0 (2026-11-16)
+
+- Definizioni e catalogo dei permessi indipendenti dal provider, binding affidabile
+  di attore/risorsa e porte di autorizzazione corrente, con requisiti ASP.NET
+  facoltativi. Adapter mancanti e capacità sconosciute negano l'accesso; ruoli e
+  assegnazioni restano del prodotto. Prima capacità: esposizione della diagnostica.
+- UseFoundationRequestDiagnostics richiede attivazione esplicita per ambiente e
+  permesso corrente. Disattivati i tempi impliciti in Development nel middleware
+  di basso livello; le risposte con tempi sono marcate non memorizzabili.
+- Pubblicazione subordinata alla CI main riuscita sul commit esatto del tag.
+  Publish esegue restore, build e pack senza ripetere formattazione, test o verifiche
+  dei consumer indipendenti. Anche gli avvii manuali richiedono un tag coerente.
+
+## 0.13.0 (2026-11-16)
+
+- Totale e fasi misurati allo stesso istante monotono all'avvio della risposta,
+  prima dei controlli asincroni di esposizione. Password e credenziali OAuth su
+  ogni connessione SMTP non cifrata, loopback incluso, richiedono opt-in separato.
+- Modalità SMTP in chiaro esplicita per relay affidabili, con default TLS
+  obbligatorio invariato. Errori SMTP classificati senza risposte MailKit grezze.
+- Escaping HTML affidato al template come modalità esplicita; fasi dei tempi con
+  nome e adapter JSON soggetto a policy; route e filtri OpenAPI configurabili;
+  osservabilità per worker classici e sink console configurabile.
+- Migrazioni dei record cifrati e dei template legacy a carico del prodotto:
+  nessun profilo crittografico legacy né fallback di decifratura in Foundation.
+- Protezione dei segreti per scope, indipendente dal provider, e adapter facoltativi
+  Data Protection/EF per il key ring. Persistenza esplicita e chiavi protette da
+  certificato richieste per default; certificati precedenti conservati per rotazione.
+- Verifica SMTP senza invio, con capacità distinta, impostazioni a runtime e
+  logica TLS/autenticazione condivisa. Autorità della connessione ricontrollata
+  prima di risolvere le credenziali e prima dell'accesso alla rete.
+- Cache NuGet attivata in CI e Publish. I consumer indipendenti mantengono cache
+  isolate e il feed locale dei pacchetti appena generati.
+
+## 0.12.0 (2026-11-16)
+
+- Politiche del certificato per singola connessione SMTP: rigorosa, rilassamento
+  della sola revoca e insecure esplicita per sviluppo e host interni. TLS resta
+  obbligatorio; la posta connessa conserva la scelta del profilo affidabile.
+- Baseline .NET/EF 10 per decisione di prodotto: SDK 10.0.404 e librerie Microsoft
+  10.0.15. Aggiornati pin e lockfile stabili, inclusi MailKit/MimeKit 5,
+  Swashbuckle 11, OpenTelemetry 1.21 e CSharpier 1.4.
+- Cache dei template Scriban analizzati, privata per processo e limitata, con
+  capacità/durata configurabili e protezione locale da richieste simultanee.
+  Ogni contesto di rendering resta isolato.
+- Cache dei metadati handler/endpoint per assembly approvati con chiavi deboli e
+  ordinamento moduli per host. Handler ambigui e nomi di modulo invalidi rifiutati;
+  oggetti e messaggi grezzi delle eccezioni esclusi dai log degli handler.
+- AddFoundationHandlers registra comandi e query dagli assembly approvati,
+  con decoratori facoltativi di validazione e logging per tutte e tre le forme.
+  Gli errori sono ValidationError di tipo ErrorType.Validation. Chiamate ripetute
+  non decorano due volte lo stesso handler.
+- IEndpoint, AddEndpoints(approvedAssemblies) e MapEndpoints() in
+  Fabricators.Kernel.AspNetCore, su applicazione o gruppo di route.
+- ModuleOrder.Sort, AddModules e MapModules eseguono i moduli per dipendenza.
+  Dipendenze sconosciute o cicliche e nomi duplicati bloccano l'avvio.
+- IModuleModel e ModelBuilder.ApplyModuleModels in Fabricators.Infrastructure
+  permettono ai moduli di contribuire a un modello EF condiviso.
+
+## 0.11.0 (2026-11-16)
+
+- Ammissione dei nuovi login LoginRequiredAssurance separata dalla policy delle
+  sessioni e del refresh: MFA può rafforzare i login successivi conservando le
+  sessioni già stabilite.
+- Ammissione esplicita delle sessioni di recupero con garanzia ridotta tramite
+  AllowRecoverySessions. I limiti alle operazioni sensibili restano del prodotto.
+- Test PostgreSQL e di policy per login più forti, conservazione di sessioni e
+  refresh esistenti e garanzia di recupero autorizzata esplicitamente.
+
+## 0.10.0 (2026-11-16)
+
+- Token API personali e credenziali riservate dei client macchina, distinti dalle
+  sessioni interattive e dalle API key legacy del consumer.
+- Scambio client-credentials limitato, autenticazione bearer per scope e controlli
+  correnti di proprietario/parent, scadenza e revoca con store persistenti del prodotto.
+- Policy IPv4/IPv6/CIDR per credenziale, applicate sia allo scambio sia a ogni
+  richiesta protetta, con provenienza esplicita da socket diretto o BFF autenticato.
+- Test di conformità credenziali/rete/HTTP e dei consumer dei pacchetti; correzioni
+  dei fixture TLS multipiattaforma e del ciclo di vita dell'incremento precedente.
+
+## 0.9.0 (2026-11-16)
+
+- Bridge OIDC authorization code facoltativo basato sull'handler mantenuto,
+  con profili Google, Apple e directory Microsoft esplicita, senza utenti del
+  prodotto, collegamenti o sessioni automatiche.
+- Intenti persistenti, monouso e vincolati al browser e completamento del prodotto
+  obbligatori. Token dei provider scartati e identità OIDC distinta dalla garanzia MFA.
+- Firma di client-secret Apple ES256 a breve durata con chiavi a runtime.
+- Fixture HTTPS controllati per discovery, token, firma e callback ostili.
+
+## 0.8.0 (2026-11-15)
+
+- Connessioni email indipendenti dal provider, lease dei token a runtime e contratti
+  per lettura futura, senza reader, worker di sincronizzazione o download allegati.
+- MIME e dispatch condivisi e adapter Microsoft Graph separato per scope.
+  Conservate le API SMTP legacy; aggiunti password/XOAUTH2 per SMTP connesso
+  e controlli di ammissione correnti.
+- Cc/Bcc, risposta e thread facoltativi senza cambiare i costruttori esistenti.
+  Stato email/token oscurato e invii incerti classificati senza retry automatici.
+- Conformità HTTP/SMTP loopback e test indipendenti dei consumer dei pacchetti.
+
+## 0.7.1 (2026-11-15)
+
+- Sessioni esistenti conservate durante aggiunta/rimozione ordinaria dei fattori
+  e rigenerazione dei codici di recupero. Challenge e completamenti pendenti
+  vincolati a una revisione distinta delle credenziali; la revoca globale al
+  cambio dei fattori richiede una policy esplicita dell'host.
+- Revoca autenticata delle altre sessioni preservando famiglia e credenziali
+  refresh del chiamante e bloccando le proof pendenti. Applicate garanzia,
+  freschezza e autorizzazioni di revoca individuale/altrui/globale scelte dall'host.
+- Informazioni di login cifrate su attivazione esplicita: user agent osservato,
+  IP risolto dal server, etichette dispositivo/versione e coordinate GPS dichiarate
+  con consenso e non verificate. Nessuna raccolta predefinita né prova d'identità.
+- Mapping nullable aggiuntivo con test di upgrade/rollback EF su schema 0.7.0
+  popolato. Le sessioni esistenti restano utilizzabili dopo la migrazione.
+
+## 0.7.0 (2026-11-15)
+
+- Orchestrazione facoltativa di autenticazione forte, WebAuthn nativo ASP.NET Core,
+  TOTP, codici di recupero, livelli di garanzia e configurazioni EF separate.
+- Autorità, policy, limiti, gestione chiavi e migrazioni restano responsabilità
+  esplicite dell'host. Nessun metodo attivato per default.
+- Sessioni interattive opache per browser/PWA e Capacitor iOS/Android, scambio
+  atomico delle proof e refresh, recupero limitato dei retry, controlli di
+  policy/epoch correnti, revoca per dispositivo/globale e invalidazione idempotente.
+- Trasporti cookie/CSRF protetti e bearer/binding nativo, CORS esplicito e metadati
+  di associazione app con origini dei certificati Android approvate.
+- Verificate concorrenza reale SQLite/PostgreSQL, rollback dell'audit e migrazioni
+  di schemi popolati. Aggiunti job CI PostgreSQL e orchestrazione dei test solo SDK.
+- Pulizia import inutilizzati e IDE0005 nei sorgenti e nei consumer del tool di
+  authoring installato, senza richiedere documentazione XML per ogni simbolo.
+- Contratti di documentazione senza UI e tool .NET di export. Guide Foundation,
+  riferimento API compilato, navigazione/ricerca, esempi dai sorgenti, schema JSON
+  e indice per agenti preparati prima di qualsiasi frontend.
+- Cloudflare, Stripe e rfw come riferimenti di contenuto ed esperienza; renderer
+  visivo, composizione app example product e import OpenAPI rinviati a integrazioni separate.
+- Verifiche estese a transazioni/replay, fixture WebAuthn software nativi e tool
+  di documentazione installato indipendentemente.
+
+## 0.6.0 (2026-11-15)
+
+- Adapter facoltativi per cache, osservabilità, tempi HTTP/EF, OpenAPI, realtime,
+  cron, SMTP, template e validazione con porte applicative neutrali.
+- Conservata la facciata cache Infrastructure e spostata l'implementazione in un
+  adapter senza EF, mantenendo i confini delle dipendenze Kernel/Application.
+- Discovery ed esecuzione MCP progressive e tipizzate, autorità obbligatoria
+  dell'host e HTTP autenticato senza stato. MCP separato di sola lettura per
+  la documentazione destinata agli sviluppatori.
+- Profilo StyleCop selezionato, template del formatter e tool Roslyn riutilizzabile
+  per il layout, per sviluppatori interni ed esterni.
+- Target framework centralizzato, transitive pinning attivo, restore bloccati e
+  verifica dei consumer/tool NuGet reali nel gate CI/rilascio condiviso.
+- Dipendenza PKCS transitiva di SMTP fissata alla versione corretta 10.0.14.
+
+## 0.5.0 (2026-11-05)
+
+- FieldValidationError, RetryAfterError, LimitExceededError e ImpersonationRefusedError
+  come sottotipi Error dichiarati in Kernel, serializzabili senza registrazione
+  ErrorPolymorphism.
+- RetryAfterError restituisce 429 e header Retry-After tramite ToApiResult.
+- Validator Slug e ItalianTaxIds: slug kebab-case, forma e carattere di controllo
+  del codice fiscale, cifra di controllo della partita IVA. Lunghezza verificata
+  prima della regex generata senza backtracking.
+
+## 0.4.0 (2026-11-05)
+
+- .NET 10 richiesto; SDK, librerie Microsoft, FusionCache e tool di test aggiornati
+  a versioni stabili.
+- Gate antiforgery per scritture JSON, opt-in per endpoint anonimi e opt-out
+  esplicito. Test per policy di autorizzazione inline/fallback e riemissione dei
+  token legata all'identità.
+- Risoluzione IP del visitatore tramite BFF autenticato, con header configurabili,
+  validazione all'avvio, rimozione dell'header di prova e nessuna fiducia implicita
+  negli header Cloudflare o X-Forwarded-For.
+- Rate limiting API key basato sullo stesso IP risolto e partizioni IPv6 /64.
+  L'overload booleano legacy resta compatibile nei sorgenti ma non considera
+  più affidabili gli header Cloudflare grezzi.
+- Input Email limitato a 320 caratteri e regex generata senza backtracking per
+  evitare blocchi della validazione su input patologici.
+- Documentati ordine dei middleware, obblighi del BFF e adozione incrementale.
+
+L'aggiornamento dalla 0.3.x richiede adeguamenti: i consumer devono usare .NET 10,
+ricompilare, configurare il confine di fiducia del BFF e collegare esplicitamente
+i nuovi middleware. Pubblicazione dei pacchetti e deploy dei consumer sono passaggi
+distinti.

@@ -12,7 +12,7 @@ The source repository is not required: the application references NuGet packages
 
 ## Create the application
 
-```text
+```sh
 dotnet new web --framework net10.0 --name FirstApi
 dotnet add FirstApi package Fabricators.Kernel.AspNetCore --version 0.19.0
 dotnet add FirstApi package Fabricators.OpenApi --version 0.19.0
@@ -30,7 +30,7 @@ the package version identifies its Foundation dependency.
 
 ## Run and exercise it
 
-```text
+```sh
 dotnet run --project FirstApi --no-launch-profile -- --urls http://localhost:5200 --environment Development
 ```
 

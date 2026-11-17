@@ -156,11 +156,11 @@
     },
     {
       "id": "action-confirmation",
-      "title": "Confirm an action and reauthenticate",
-      "summary": "Assess existing primitives and the proposed independent intent and authentication requirements.",
+      "title": "Reauthenticate before a sensitive action",
+      "summary": "Use released OIDC reauthentication and fresh-factor proofs with product-owned action enforcement.",
       "group": "Security",
       "kind": "concept",
-      "status": "planned",
+      "status": "released",
       "source": "docs/content/action-confirmation.md",
       "keywords": [
         "confirmation",
@@ -273,11 +273,11 @@
     },
     {
       "id": "identity-mailing-roadmap",
-      "title": "Plan identity providers and connected mailboxes",
-      "summary": "Define OIDC, SMTP/Graph, OAuth grant and incoming mailbox boundaries before implementation.",
+      "title": "Separate identity login and connected mail",
+      "summary": "Integrate released login and sending capabilities while keeping mailbox authorization and incoming synchronization explicit.",
       "group": "Integrations",
       "kind": "concept",
-      "status": "planned",
+      "status": "released",
       "source": "docs/identity-mailing-roadmap.md",
       "keywords": [
         "OIDC",

@@ -1,0 +1,41 @@
+# Released documentation snapshots
+
+These authored Markdown snapshots supply the English and Italian portal content
+for Foundation 0.17.0, 0.18.0 and 0.19.0. They are documentation, not new package
+releases. Each directory has its own actual release content and API inventory;
+older versions must never fall back to the current version's capabilities.
+
+English sources originated in the official versioned release documentation
+archives. The 0.19.0 snapshots also include the reviewed integration tutorials
+published after the package release. Editorial updates correct stale baseline
+labels, CLI language fences and mixed proposal/implementation statuses. Released
+reauthentication and sending are documented as released. Generic typed-action
+enforcement remains a proposal in `../engineering/action-confirmation-proposal.md`;
+incoming Graph/IMAP adapters remain explicitly outside the supplied reading ports.
+
+| Original GitHub release archive | SHA-256 |
+| --- | --- |
+| foundation-documentation-0.17.0.zip | 34cb2699244f359808f357c721ab03cf0559a67cfe1c03f8150e642e90f326fa |
+| foundation-documentation-0.18.0.zip | 2c39c807073248c8831b27849e3544bbe8bccbe49b26a493ce94fe5e486f644a |
+| foundation-documentation-0.19.0.zip | 4c0a7ff428de56a217a715a774dd2782901ac6e776397f0a532ac895f79f1dad |
+
+Download originals from their matching `v<version>` GitHub release. Preserve their
+bytes and hashes. The private `the documentation portal` publisher prepares editorial
+bundles using `scripts/prepare-foundation.mjs`, then imports the English and
+Italian outputs. It reads public API metadata from the verified release bundle,
+never from current development assemblies. This prevents unreleased OIDC scope
+and optional profile APIs from appearing as available in 0.19.0.
+
+Each `en/pages.json` selects that version's public authored pages and metadata.
+Every Italian page has a matching Markdown file and metadata JSON with translated
+title, summary and group. Keep heading structure and executable code aligned with
+the corresponding English version. The publisher checks both, resolves localized
+heading links, regenerates hashes/search/agent indexes and leaves API identifiers
+and signatures intact. API prose translations live in `../translations/it`.
+
+When updating documentation, edit the current canonical guide and its appropriate
+released snapshots explicitly. Do not copy newer API explanations into historical
+versions. Keep the original release archive separate from editorial bundles and
+retain previous public downloads under their catalog digest when replacing them.
+Run the publisher's tests, complete portal check/build and local-link verification
+before manual publication at `https://docs.fabricators.dev`.

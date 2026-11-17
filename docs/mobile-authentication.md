@@ -36,7 +36,7 @@ is not a new authentication proof or an MFA upgrade.
 ## Required host composition
 
 Register AddStrongAuthentication, AddNativePasskeys,
-AddStrongAuthenticationStore<TContext>, AddInteractiveSessions and
+`AddStrongAuthenticationStore<TContext>`, AddInteractiveSessions and
 AddFoundationSessionHttp. Configure the same authority and application ID in
 ceremony and session options. Configure explicit browser HTTPS origins and native
 clients with their approved IDs, signing fingerprints and WebView origins.
@@ -249,7 +249,7 @@ TEAMID.bundleid values and Android package IDs with approved colon-separated
 SHA-256 signing-certificate fingerprints. Serve these over the real identity
 HTTPS domain; configure OS entitlements/associations and release certificate
 rotation consistently. Android origins must exactly match the approved
-android:apk-key-hash:<base64url SHA256 certificate hash> for the bound client.
+`android:apk-key-hash:<base64url SHA256 certificate hash>` for the bound client.
 iOS uses the reviewed HTTPS origin. No wildcard or implicit trust of Capacitor
 local schemes or tenant subdomains is granted. The binding is not device
 attestation and an app ID alone does not prove binary identity.

@@ -21,7 +21,7 @@ replace authored tutorials or invent explanations for undocumented members.
 
 Build Release, then run from the checkout root:
 
-```text
+```sh
 dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.19.0
 ```
 
