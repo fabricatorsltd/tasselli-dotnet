@@ -1,74 +1,62 @@
 # Choose packages by responsibility
 
-Start with the smallest dependency surface your code needs. Domain code should
-not reference a transport or database provider just to return an error or publish
-a domain event.
+Use the smallest dependency surface needed by each layer. The current family is
+0.19.0; pin an explicit release and keep its packages aligned. Installing an
+adapter does not configure middleware, credentials, data, jobs or access policy.
 
-## Core layers
+## Start with the code's role
 
-| Package | Use it for | Boundary |
+| Layer | Package | Boundary |
 | --- | --- | --- |
-| Fabricators.Kernel | Results, errors, value objects, domain events and identity primitives | No DI, EF or ASP.NET dependency |
-| Fabricators.Application | CQRS, repository and provider-neutral service ports | Product orchestration contracts |
-| Fabricators.Kernel.AspNetCore | HTTP errors, antiforgery, authenticated forwarded IP, API-key scheme and scopes, approved-assembly endpoints, ordered modules | Explicit middleware and policies |
-| Fabricators.Infrastructure | EF repositories/upserts, module model hook, API-key and refresh-session persistence | Consumer context and migrations |
+| Domain/shared values | `Fabricators.Kernel` | Results/errors and identity primitives; no DI, EF or ASP.NET dependency |
+| Use cases/contracts | `Fabricators.Application` | CQRS and provider-neutral ports; product orchestration remains yours |
+| HTTP host | `Fabricators.Kernel.AspNetCore` | Explicit HTTP/session-adjacent security bindings, endpoints, module composition and presentation |
+| Relational integration | `Fabricators.Infrastructure` | EF repositories/model contributions/factories and existing compatibility adapters |
 
-## Released optional adapters
+For a first host, use the [API tutorial](doc:first-api). A console/cache integration
+can start with [the independent consumer](doc:getting-started). Add an EF provider
+only in the integration layer that actually needs it.
 
-Release 0.13.0 also provides `Fabricators.Security.DataProtection` and
-`Fabricators.Security.DataProtection.EntityFrameworkCore`; see
-[secret protection and runtime SMTP](doc:secret-protection). These adapters are
-not included in the published 0.12.0 feed.
+## Add a capability
 
-| Responsibility | Package |
-| --- | --- |
-| EF-free cache implementation | Fabricators.Caching.FusionCache |
-| Worker logs and telemetry | Fabricators.Observability |
-| HTTP diagnostics | Fabricators.Observability.AspNetCore |
-| Database command duration | Fabricators.Observability.EntityFrameworkCore |
-| OpenAPI and Scalar | Fabricators.OpenApi |
-| Notification transport | Fabricators.Realtime.SignalR |
-| Cron next-occurrence calculation | Fabricators.Scheduling.Cronos |
-| SMTP submission | Fabricators.Mailing.MailKit |
-| Reviewed JSON-data templates | Fabricators.Templating.Scriban |
-| Selected validator and handler registration | Fabricators.Validation |
-| MCP contribution ports | Fabricators.Mcp.Contracts |
-| Progressive MCP dispatch | Fabricators.Mcp |
-| Protected Streamable HTTP | Fabricators.Mcp.AspNetCore |
-| Developer documentation server | Fabricators.DeveloperMcp |
-| Analyzer profile | Fabricators.Authoring |
-| Layout-checking tool | Fabricators.Authoring.Tool |
+| Capability | Package(s) | Integration path |
+| --- | --- | --- |
+| Strong authentication and local sessions | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
+| Google/Apple/Microsoft sign-in | `Fabricators.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
+| Protected persisted secrets | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
+| Cache without EF | `Fabricators.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
+| Structured logs and OTLP | `Fabricators.Observability` | [Observability](doc:observability) |
+| HTTP/EF timing | `Fabricators.Observability.AspNetCore`, `Fabricators.Observability.EntityFrameworkCore` | [Disclosure authorization](doc:authorization) |
+| OpenAPI and Scalar | `Fabricators.OpenApi` | [First API](doc:first-api) |
+| Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.fabricators.realtime.signalr) |
+| Cron calculation | `Fabricators.Scheduling.Cronos` | [Background work](doc:background-work) |
+| Connection dispatch and SMTP/Graph sending | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
+| Reviewed JSON-data templates | `Fabricators.Templating.Scriban` | [Mail composition](doc:connected-mail) |
+| Validators and handler decorators | `Fabricators.Validation` | [Authoring](doc:authoring) |
+| Progressive application MCP | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |
+| Developer documentation MCP | `Fabricators.DeveloperMcp` tool | [MCP setup](doc:mcp) |
+| Source conventions | `Fabricators.Authoring`, `Fabricators.Authoring.Tool` | [Checks for contributors](doc:authoring) |
+| Documentation export | `Fabricators.Documentation`, `Fabricators.Documentation.Tool` | [Content contract](doc:documentation) |
 
-## Authentication and documentation in 0.7.0
+Consult the
+[compiled reference](doc:api-reference) for exact public contracts.
 
-Fabricators.Authentication and its ASP.NET Core and EF adapters implement
-strong authentication and the shared session lifecycle. Fabricators.Documentation and
-Fabricators.Documentation.Tool provide this headless documentation pipeline.
-These optional packages are supplied together in 0.7.0; they were absent in 0.6.0.
+## Keep product ownership visible
 
-## Connected mail in 0.8.0
+Foundation does not own your customer directory, Company/Party model, accounting,
+licenses, tenant provisioning or business recurrence. User registration, linking,
+mail OAuth storage/refresh, outbox orchestration and effective tenant permissions
+remain product integrations behind explicit ports.
 
-Fabricators.Mailing adds connection dispatch and shared MIME composition.
-Fabricators.Mailing.MicrosoftGraph provides a separate Graph sender; the MailKit
-adapter adds connection-bound SMTP password/XOAUTH2 while retaining old APIs.
-Application owns the provider-free connection/token/reader ports. Incoming readers,
-OAuth consent/acquisition/storage and product outbox orchestration remain separate.
-Read the [connection and outcome contract](doc:connected-mail)
-before composing the adapters.
+Incoming Graph/IMAP reader contracts do not include a polling/webhook engine.
+Cron calculation does not include durable scheduling. Generic confirmation DTOs
+do not enforce a destructive action. These are deliberate boundaries, not
+services enabled merely by adding a package.
 
-## Product ownership
+## Upgrade deliberately
 
-Keep Company, Party, licenses and accounting rules in the product. Keep generic
-provider integration and security primitives in foundation. Product apps contribute
-through reviewed contracts; they do not scan arbitrary assemblies, install
-process-global providers or invent their own identity authority.
-
-See [generated Kernel API](doc:api.fabricators.kernel),
-[Application API](doc:api.fabricators.application) and
-[cache API](doc:api.fabricators.caching.fusioncache).
-
-## API credentials in 0.10.0
-
-Application contains pure credential ports. Authentication provides personal/M2M
-credential services; Authentication.AspNetCore provides bearer and client_credentials
-transport. Read the [ownership and IP contract](doc:api-credentials).
+Read the changelog, update central versions/lockfiles and run your consumer's
+build, real-provider/database tests and runtime acceptance checks. Do not rewrite
+applied migrations or assume unchanged app bytes/receipts after a dependency
+upgrade. [Troubleshooting](doc:troubleshooting#upgrading-a-consumer) covers the
+verification sequence; the API reference and guides use the selected release.

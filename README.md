@@ -130,11 +130,13 @@ See the [session policy and metadata contract](docs/mobile-authentication.md).
 
 ## Developer documentation
 
-The first documentation product is foundation itself. Start with the
-[overview](docs/content/overview.md), [installation guide](docs/content/getting-started.md)
-and [package guide](docs/content/packages.md). These are source pages: their doc:
-links resolve in the generated bundle. The bundle contains authored guides and
-metadata-derived .NET API reference pages, with explicit missing-summary coverage.
+Read the published documentation at [fabricators docs](https://docs.fabricators.dev/).
+Start with [your first API](https://docs.fabricators.dev/foundation/guides/first-api/),
+then choose the authentication, mail or persistence integration you need.
+Canonical Markdown remains in this repository; the [overview](docs/content/overview.md)
+and [content manifest](docs/documentation.json) define the published learning paths.
+Their `doc:` links resolve in the generated bundle. The bundle contains authored
+guides and metadata-derived API reference pages, with explicit missing-summary coverage.
 
 `Fabricators.Documentation` defines the portable Markdown/JSON contract and
 validation. `Fabricators.Documentation.Tool` exports versioned navigation, page
@@ -144,13 +146,17 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```text
-dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.1
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.19.0-editorial
 ```
 
-See the [content/renderer contract](docs/content/documentation.md). Cloudflare is
-the primary documentation reference, alongside Stripe and rfw. Visual design and
-the renderer belong to a later frontend task. Generated content is verified by
-the shared runner, including an installed NuGet tool and deterministic exports.
+See the [content/renderer contract](docs/content/documentation.md). The shared
+portal uses docsp and Cloudflare Workers Static Assets. Its
+[manual publication procedure](https://docs.fabricators.dev/)
+imports the verified bundle, checks links and deploys with Wrangler. Publishing
+documentation is part of release completion; retain the original release asset
+when applying later editorial corrections. CI deployment remains a follow-up.
+The shared runner verifies generated content, independent runnable tutorials,
+an installed NuGet tool and deterministic exports.
 
 The current source targets **.NET 10** and requires the SDK selected by `global.json`.
 Consumers must target .NET 10 or later. The 0.4.0 source version is a breaking upgrade from

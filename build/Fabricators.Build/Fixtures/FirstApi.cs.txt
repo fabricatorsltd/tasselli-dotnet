@@ -1,0 +1,25 @@
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
+using Fabricators.Observability;
+using Fabricators.OpenApi;
+using Microsoft.AspNetCore.Builder;
+
+FoundationRuntime.UseInvariantCulture();
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddFoundationRuntimeDefaults();
+builder.Services.AddFoundationOpenApi("First Foundation API");
+builder.AddFoundationObservability(options =>
+{
+    options.ServiceName = "first-api";
+    options.ServiceVersion = "1.0.0";
+});
+
+await using var app = builder.Build();
+app.MapGet("/hello", () => new
+{
+    service = "first-api",
+    amount = 1234.56m,
+    timestamp = TimeProvider.System.GetUtcNow(),
+});
+app.MapFoundationOpenApi();
+await app.RunAsync();

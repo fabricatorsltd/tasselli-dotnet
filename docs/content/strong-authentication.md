@@ -86,3 +86,7 @@ or explicit revocation remains a separate product action. Factor changes still f
 pending proofs atomically. AllowRecoverySessions explicitly admits degraded recovery
 proofs; products must deny credential issuance/linking and other sensitive actions
 until appropriate reauthentication. Recovery is never silently promoted to MFA.
+
+## Related integration guides
+
+Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.

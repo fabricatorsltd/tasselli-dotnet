@@ -7,7 +7,10 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Choose your path
 
-- New consumer: [install your first packages](doc:getting-started).
+- First integration: [create a working API](doc:first-api).
+- Package access: [configure NuGet and run a cache consumer](doc:getting-started).
+- Identity: [choose browser, native or machine authentication](doc:authentication-paths).
+- Outgoing email: [configure SMTP or Graph](doc:mail-setup).
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
 - Operator: [configure logs and request measurements](doc:observability).
@@ -16,13 +19,12 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.13.0**, adding secret protection and SMTP verification
-to reviewed host composition, bounded template/metadata caches, SMTP certificate
-policies, personal API credentials and machine clients,
-trusted IP allowlists, the OIDC bridge and connected SMTP/Graph mail. Consumers retain their explicitly selected release line.
-Its version must match compiled
-assemblies; consumers select an explicit package version from the feed. Page
-status distinguishes released capabilities from future integrations.
+This bundle describes **0.19.0**. It adds native OIDC token exchange and explicit
+BFF transport, request-zone JSON output and presentation controls to the existing
+host, authentication, mail, persistence, observability and integration adapters.
+Consumers retain their explicitly selected release line. The exported version
+must match compiled assemblies; select an explicit package version from the feed.
+Page status distinguishes released capabilities from future integrations.
 
 Strong authentication supplies backend integrations, while client bridges and
 physical-device acceptance remain product-owned. [Read its boundaries](doc:strong-authentication)
@@ -39,3 +41,15 @@ credentials, persistence, access policies or remote services.
 Start with a working integration, then follow the corresponding concept and API
 reference. Generated signatures supplement authored guides; missing API summaries
 are reported instead of guessed.
+
+## Follow a complete integration path
+
+For a browser product, continue from the first API through
+[authentication selection](doc:authentication-paths), [the BFF](doc:bff-authentication),
+[local sessions](doc:mobile-authentication) and [presentation](doc:presentation-localization).
+For a worker, start with [mail setup](doc:mail-setup), [protected secrets](doc:secret-protection)
+and [durable execution](doc:background-work). For modular applications, review
+[persistence composition](doc:module-persistence) before adding shared mappings.
+
+The [reference introduction](doc:api-reference) connects these tasks to the exact
+package contracts. Use [troubleshooting](doc:troubleshooting) at the failing boundary.

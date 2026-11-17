@@ -22,7 +22,7 @@ replace authored tutorials or invent explanations for undocumented members.
 Build Release, then run from the checkout root:
 
 ```text
-dotnet run --project tools/Fabricators.Documentation.Tool -- . docs/documentation.json artifacts/documentation/0.7.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.19.0
 ```
 
 The destination must be new. The exporter validates all content first, writes a
@@ -74,3 +74,21 @@ embedded by third-party authors.
 OpenAPI already comes from the host's Swashbuckle integration. Importing OpenAPI,
 generating SDK-language variants, restricted example product app composition and replacing the
 developer MCP's embedded catalog are tracked next steps, not implemented exports.
+
+## Public portal publication
+
+The public documentation is published with docsp at
+[docs.fabricators.dev](https://docs.fabricators.dev/foundation/guides/overview/).
+Authored Markdown remains in this repository; the versioned export supplies the
+same guides and compiler-derived API reference to the shared portal.
+
+A release is not documentation-complete until the corresponding docsp project
+has been imported, checked, built and deployed. Initially this is a manual
+Wrangler deployment from the docs-portal repository; CI automation is a separate
+follow-up. Preserve previous documentation versions and other portal projects.
+Never publish private runtime configuration, tokens or generated logs.
+
+The consumer integration and deployment commands are documented in
+`docs-portal/portals/fabricators/README.md`. Generated content is verified against
+its catalog SHA-256 values before import. Keep the original catalog/API JSON
+available as versioned downloads for tooling clients.

@@ -38,7 +38,7 @@ Accept-Language. Use this opt-in middleware on localized response paths; do not
 unnecessarily vary every technical endpoint. Do not publicly cache authenticated
 or tenant-specific responses merely because Vary is present.
 
-The example product browser talks only to its BFF. That BFF forwards validated presentation
+In a BFF product, the browser talks only to its BFF. That BFF forwards validated presentation
 preferences, preserving its CSRF/session and private backend transport. It
 returns or consumes the resolved preference metadata consistently. No browser
 header becomes an authority, tenant/company grant or credential binding.
@@ -215,3 +215,7 @@ unchanged default; malformed Accept-Language negotiation remains bounded and
 strict. Earlier sections describing non-strict malformed rejection apply through
 0.18.0 only. This opt-in compatibility change is intentional, not a global change
 to request validation.
+
+## Related integration guides
+
+Use [the first API](doc:first-api) as the minimal host and [BFF integration](doc:bff-authentication) for the trusted preference transport.

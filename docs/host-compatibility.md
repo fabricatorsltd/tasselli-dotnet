@@ -11,6 +11,10 @@ old reader, record-format discriminator, migration transaction, progress,
 retries and rollback plan. It must keep old key-ring entries and wrapping
 certificates until all dependent records have migrated.
 
+The application keeps its existing OAuth protector during that transition,
+explicitly decrypts the old payload and protects it with the new Foundation scope. Do not replace the reader before the records can be read in
+the new format. Do not use a catch-all decryption fallback to classify records.
+
 The key-ring storage adapter itself uses Microsoft's standard format. Preserve
 the existing key table, application discriminator and required certificates
 when adopting it. That preserves existing protectors; it does not make two

@@ -34,6 +34,20 @@
       ]
     },
     {
+      "id": "first-api",
+      "title": "Create your first API",
+      "summary": "Run a real .NET HTTP service with invariant JSON, structured logs, OpenAPI and Scalar.",
+      "group": "Start here",
+      "kind": "tutorial",
+      "source": "docs/content/first-api.md",
+      "keywords": [
+        "quickstart",
+        "HTTP",
+        "OpenAPI"
+      ],
+      "status": "released"
+    },
+    {
       "id": "packages",
       "title": "Choose packages by responsibility",
       "summary": "Select provider-neutral ports and optional host adapters.",
@@ -45,6 +59,16 @@
         "dependencies",
         "packages"
       ]
+    },
+    {
+      "id": "authentication-paths",
+      "title": "Choose an authentication path",
+      "summary": "Choose browser, native, provider, passkey and machine flows with explicit product ownership.",
+      "group": "Start here",
+      "kind": "guide",
+      "source": "docs/content/authentication-paths.md",
+      "status": "released",
+      "keywords": []
     },
     {
       "id": "request-security",
@@ -76,6 +100,16 @@
       ]
     },
     {
+      "id": "module-persistence",
+      "title": "Compose persistence across modules",
+      "summary": "Own contexts, transactions, variable EF models and immutable schema history.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "source": "docs/content/module-persistence.md",
+      "status": "released",
+      "keywords": []
+    },
+    {
       "id": "runtime-defaults",
       "title": "Keep technical values UTC and invariant",
       "summary": "Configure explicit process and JSON defaults independent of deployment culture and timezone.",
@@ -83,7 +117,12 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/content/runtime-defaults.md",
-      "keywords": ["UTC", "culture", "decimal", "timestamps"]
+      "keywords": [
+        "UTC",
+        "culture",
+        "decimal",
+        "timestamps"
+      ]
     },
     {
       "id": "presentation-localization",
@@ -93,7 +132,12 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/content/presentation-localization.md",
-      "keywords": ["locale", "timezone", "translations", "tenant"]
+      "keywords": [
+        "locale",
+        "timezone",
+        "translations",
+        "tenant"
+      ]
     },
     {
       "id": "pagination",
@@ -103,7 +147,12 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/content/pagination.md",
-      "keywords": ["pagination", "cursor", "offset", "range"]
+      "keywords": [
+        "pagination",
+        "cursor",
+        "offset",
+        "range"
+      ]
     },
     {
       "id": "action-confirmation",
@@ -113,7 +162,12 @@
       "kind": "concept",
       "status": "planned",
       "source": "docs/content/action-confirmation.md",
-      "keywords": ["confirmation", "step-up", "reauthentication", "danger"]
+      "keywords": [
+        "confirmation",
+        "step-up",
+        "reauthentication",
+        "danger"
+      ]
     },
     {
       "id": "strong-authentication",
@@ -145,6 +199,16 @@
         "refresh",
         "revocation"
       ]
+    },
+    {
+      "id": "mail-setup",
+      "title": "Configure outgoing email",
+      "summary": "Choose SMTP or Graph, protect runtime credentials and preserve provider outcomes.",
+      "group": "Integrations",
+      "kind": "guide",
+      "source": "docs/content/mail-setup.md",
+      "status": "released",
+      "keywords": []
     },
     {
       "id": "connected-mail",
@@ -179,6 +243,16 @@
         "IP",
         "credentials"
       ]
+    },
+    {
+      "id": "bff-authentication",
+      "title": "Integrate OIDC behind a BFF",
+      "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges and local completion.",
+      "group": "Security",
+      "kind": "guide",
+      "source": "docs/content/bff-authentication.md",
+      "status": "released",
+      "keywords": []
     },
     {
       "id": "oidc-login",
@@ -288,7 +362,7 @@
     {
       "id": "documentation",
       "title": "Consume and contribute documentation",
-      "summary": "Generate the headless Markdown and JSON contract for a future renderer.",
+      "summary": "Export verified Markdown/JSON and publish the versioned docsp portal.",
       "group": "Extensibility",
       "kind": "reference",
       "status": "released",
@@ -322,7 +396,14 @@
       "kind": "guide",
       "status": "released",
       "source": "docs/host-compatibility.md",
-      "keywords": ["SMTP", "templates", "timing", "OpenAPI", "logging", "migration"]
+      "keywords": [
+        "SMTP",
+        "templates",
+        "timing",
+        "OpenAPI",
+        "logging",
+        "migration"
+      ]
     },
     {
       "id": "secret-protection",
@@ -340,6 +421,16 @@
         "secrets",
         "rotation"
       ]
+    },
+    {
+      "id": "api-reference",
+      "title": "Read the API reference",
+      "summary": "Find compiled public contracts and connect them to task guides and versioned downloads.",
+      "group": "API reference",
+      "kind": "guide",
+      "source": "docs/content/api-reference.md",
+      "status": "released",
+      "keywords": []
     }
   ],
   "packages": [
@@ -470,6 +561,20 @@
       "title": "Independent NuGet cache and pagination consumer",
       "language": "csharp",
       "source": "build/Fabricators.Build/Fixtures/Pure.cs.txt",
+      "verification": "verify-runner"
+    },
+    {
+      "id": "first-api",
+      "title": "Runnable HTTP API, OpenAPI and Scalar tutorial",
+      "source": "build/Fabricators.Build/Fixtures/FirstApi.cs.txt",
+      "language": "csharp",
+      "verification": "verify-runner"
+    },
+    {
+      "id": "cache-quickstart",
+      "title": "Small independent cache consumer",
+      "source": "build/Fabricators.Build/Fixtures/CacheQuickstart.cs.txt",
+      "language": "csharp",
       "verification": "verify-runner"
     }
   ]

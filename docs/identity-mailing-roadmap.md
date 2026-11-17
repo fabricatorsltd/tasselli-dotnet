@@ -1,8 +1,8 @@
 # Identity providers and connected mailboxes
 
-Status: roadmap checked 2026-11-16. Published Foundation 0.8.0 supplies
-[connected sending and reading contracts](doc:connected-mail). Version 0.9.0 adds
-the [OIDC bridge](doc:oidc-login); product admission,
+Current baseline: **0.19.0**. Foundation supplies
+[connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports code flow plus native-token/BFF
+integration; product admission,
 OAuth acquisition/consent/storage and incoming adapters remain separate work.
 No real provider or mailbox configuration is performed.
 
@@ -43,8 +43,9 @@ unlinking an identity and disconnecting a mailbox have different effects.
 Provider profiles require controlled issuer, audience, signature, state, nonce,
 callback and client binding. Google keys identity by stable subject, not email.
 Apple requires a server-side signed client secret and specific form-post/first-login
-handling. Its discovery document checked today does not advertise PKCE methods;
-do not invent support/enforcement or silently weaken a generic PKCE requirement.
+handling. The maintained Apple code-flow profile uses form POST without PKCE; native
+SDK exchange has a separate server challenge and explicit nonce convention.
+Do not silently weaken a generic PKCE or nonce requirement.
 Microsoft needs explicit account-type/tenant-aware issuer handling. Provider-specific
 fixtures are not live-provider acceptance. Preserve signed proof versus descriptive
 profile data, and never auto-link identities through a matching email address.

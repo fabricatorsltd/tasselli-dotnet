@@ -36,19 +36,17 @@ must match your configuration. Never interpolate a token into a command argument
 
 ```text
 dotnet new console --framework net10.0
-dotnet add package Fabricators.Caching.FusionCache --version 0.7.0
-dotnet add package Fabricators.Mcp.Contracts --version 0.7.0
+dotnet add package Fabricators.Caching.FusionCache --version 0.19.0
 ```
 
-The following example is the repository's independent package-consumer fixture.
-The verification runner compiles and executes it against packed NuGet archives
-outside the checkout, without project references.
+Replace Program.cs with this complete example. The verification runner compiles
+and executes this exact source against NuGet packages outside the checkout,
+without project references.
 
-{{example:cache-consumer}}
+{{example:cache-quickstart}}
 
-Expected result: the cache round trip returns "ok" and the program prints the
-fully qualified MCP contribution interface name. The extra contracts reference
-also verifies that this consumer does not acquire EF or ASP.NET dependencies.
+Expected output: `Hello from the cache`. This is process-local storage; restarting
+the process loses the value. No database, ASP.NET host or external cache is required.
 
 ## Move into a real host
 
@@ -57,4 +55,5 @@ tenant, company and app identifiers from authorized server context. Do not accep
 cache scope from an arbitrary JSON body. The default is local cache; shared cache
 and invalidation across replicas require explicit deployment configuration.
 
-Next: [select adapters](doc:packages) and [cache safely](doc:caching).
+Next: [create your first API](doc:first-api), [select adapters](doc:packages)
+and [cache safely](doc:caching).

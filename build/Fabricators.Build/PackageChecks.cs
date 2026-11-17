@@ -122,6 +122,39 @@ internal static class PackageChecks
                 )
             )
         ).Save(config);
+        string firstApi = CreateProject(
+            temporary,
+            "first-api",
+            [
+                "Fabricators.Kernel.AspNetCore",
+                "Fabricators.OpenApi",
+                "Fabricators.Observability",
+            ],
+            "FirstApi.cs.txt",
+            executable: true,
+            web: true
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["build", "-c", "Release"],
+            firstApi,
+            environment
+        );
+        await TutorialChecks.VerifyFirstApiAsync(firstApi);
+        string cacheQuickstart = CreateProject(
+            temporary,
+            "cache-quickstart",
+            ["Fabricators.Caching.FusionCache"],
+            "CacheQuickstart.cs.txt",
+            executable: true
+        );
+        await Program.RunAsync(
+            Program.Dotnet,
+            ["run", "-c", "Release"],
+            cacheQuickstart,
+            environment,
+            requiredText: "Hello from the cache"
+        );
         string pure = CreateProject(
             temporary,
             "pure",

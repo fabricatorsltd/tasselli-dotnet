@@ -1,5 +1,8 @@
 # Connected SMTP and Microsoft Graph mail
 
+Start with [configure outgoing email](doc:mail-setup) for the integration sequence.
+This page is the detailed connection, token and delivery contract for 0.19.0.
+
 ## SMTP certificate policy
 
 SMTP supports a per-connection certificate policy for development and internal
@@ -191,9 +194,11 @@ controlled fixtures. National-cloud endpoints are not implemented by this profil
 Redirects are disabled. Errors never include provider bodies, bearer values or raw
 SMTP replies. Standard TLS certificate validation is the default.
 
-SMTP retains required STARTTLS/implicit TLS and numeric-loopback-only plaintext
-options. The product host must reject test-only plaintext overrides in real deployments,
-as an example host already does. No certificate bypass or opportunistic downgrade is added.
+Required STARTTLS and implicit TLS do not downgrade automatically. Cleartext to a
+named relay requires the explicit UnencryptedTrustedRelay policy; credentials
+over cleartext require their own explicit opt-in. Numeric loopback has a separate
+test mode. Per-connection certificate relaxation is available as documented above;
+it does not disable validation globally. See [host compatibility](doc:host-compatibility).
 
 Both adapters return MailSubmission only after SMTP acceptance or Graph HTTP 202.
 The logical MessageId is not a delivery receipt, provider object ID or deduplication

@@ -269,3 +269,7 @@ fixtures do not establish Touch ID, Face ID or physical YubiKey acceptance.
 References: [Apple passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys/),
 [Android passkey origins](https://developer.android.com/identity/passkeys/create-passkeys),
 [Capacitor configuration](https://capacitorjs.com/docs/config).
+
+## Related integration guides
+
+For the public/private-origin topology, follow [BFF integration](doc:bff-authentication). For native provider SDK tokens, see [the 0.19 OIDC exchange](doc:oidc-login#native-token-exchange-and-authenticated-bffs-0190).

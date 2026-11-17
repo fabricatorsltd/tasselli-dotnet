@@ -72,3 +72,7 @@ it does not guarantee distributed single execution or transaction consistency.
 
 Continue with [the executable example](doc:getting-started) or
 [FusionCache adapter API](doc:api.fabricators.caching.fusioncache).
+
+## Related integration guides
+
+For variable EF models, see [persistence composition](doc:module-persistence). For already localized values, include the [effective presentation](doc:presentation-localization) in cache variation.

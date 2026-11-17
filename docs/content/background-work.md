@@ -30,12 +30,17 @@ content; this adapter is not a hostile-template sandbox.
 ## Understand SMTP success
 
 IMailTransport.SubmitAsync reports SMTP acceptance, not inbox delivery. Required
-STARTTLS is the default; implicit TLS is explicit. Unencrypted transport is limited
-to numeric loopback test addresses. Certificate checks are not disabled.
+STARTTLS is the default; implicit TLS is explicit. Cleartext to a named trusted relay and relaxed certificate validation require
+separate explicit per-connection policies; neither is an automatic fallback.
+Keep strict validation for normal provider connections. See
+[SMTP trust and certificate policy](doc:connected-mail#smtp-certificate-policy)
+and [runtime configuration](doc:secret-protection).
 
 Use a stable MessageId for traceability, but do not promise exactly-once delivery
 from MessageId alone. A disconnect after server acceptance creates an uncertain
 outcome; the worker must preserve that uncertainty.
+
+For an end-to-end setup path, follow [SMTP or Graph mail](doc:mail-setup).
 
 Next: [Cronos API](doc:api.fabricators.scheduling.cronos),
 [MailKit API](doc:api.fabricators.mailing.mailkit) and

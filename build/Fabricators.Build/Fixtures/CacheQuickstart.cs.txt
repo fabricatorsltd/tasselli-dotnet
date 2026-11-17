@@ -1,0 +1,10 @@
+using Fabricators.Application.Services;
+using Fabricators.Caching.FusionCache;
+using Microsoft.Extensions.Options;
+using ZiggyCreatures.Caching.Fusion;
+
+using var cacheProvider = new FusionCache(Options.Create(new FusionCacheOptions()));
+ICacheService cache = new FusionCacheService(cacheProvider);
+await cache.SetAsync("quickstart:message", "Hello from the cache", TimeSpan.FromMinutes(1));
+string? message = await cache.GetOrDefaultAsync<string>("quickstart:message");
+Console.WriteLine(message);
