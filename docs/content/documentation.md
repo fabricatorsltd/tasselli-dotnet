@@ -82,13 +82,10 @@ The public documentation is published with docsp at
 Authored Markdown remains in this repository; the versioned export supplies the
 same guides and compiler-derived API reference to the shared portal.
 
-A release is not documentation-complete until the corresponding docsp project
-has been imported, checked, built and deployed. Initially this is a manual
-Wrangler deployment from the docs-portal repository; CI automation is a separate
-follow-up. Preserve previous documentation versions and other portal projects.
+Import, check, build and deploy the corresponding docsp project for each release.
+Preserve previous documentation versions and other portal projects.
 Never publish private runtime configuration, tokens or generated logs.
 
-The consumer integration and deployment commands are documented in
-`docs-portal/portals/fabricators/README.md`. Generated content is verified against
-its catalog SHA-256 values before import. Keep the original catalog/API JSON
+Generated content is verified against its catalog SHA-256 values before import.
+Keep the original catalog/API JSON
 available as versioned downloads for tooling clients.
