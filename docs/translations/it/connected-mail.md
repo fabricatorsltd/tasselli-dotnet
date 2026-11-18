@@ -320,22 +320,45 @@ dimensioni, la stessa policy su redirect e cookie, la correlazione request-id e 
 classificazione degli stati di `GraphMailTransport`. I cloud sovrani non sono
 supportati.
 
+### Modalità di autorizzazione
+
+Il mittente richiede un token solo applicazione per
+`https://graph.microsoft.com/.default` e non controlla quale concessione lo
+autorizza, quindi il tenant può usare l'una o l'altra modalità. La
+[guida alla posta transazionale](doc:transactional-mail#choose-an-authorization-mode)
+descrive la configurazione passo per passo e il passaggio dalla modalità B alla
+modalità A.
+
+| | Modalità A, limitata (consigliata) | Modalità B, su tutto il tenant |
+| --- | --- | --- |
+| Concessione | Ruolo `Application Mail.Send` di Exchange RBAC for Applications su un ambito di gestione o un'unità amministrativa | Autorizzazione applicativa Microsoft Graph `Mail.Send` con consenso amministratore in Entra |
+| Ambito | Caselle nell'ambito | Tutte le caselle del tenant; limitano il mittente solo `MailboxId` e `AllowedSenders` di Foundation |
+| Impegno di configurazione | App Entra più Exchange Online PowerShell | Solo interfaccia di amministrazione di Entra |
+| Impatto se il certificato viene sottratto | La casella nell'ambito | Qualsiasi casella del tenant |
+| Tempo di propagazione | Da 30 minuti a 2 ore di cache di Exchange | Non documentato da Microsoft |
+
+Non combinarle: le autorizzazioni di Entra e di RBAC for Applications si
+sommano, quindi una concessione Entra `Mail.Send` annulla la limitazione della
+modalità A. La modalità B è adatta a un tenant dedicato alla posta
+dell'applicazione o a un avvio rapido che passerà poi alla modalità A. La
+Application Access Policy legacy può ancora limitare la modalità B.
+
 ### Registrazione dell'app in Entra
 
 1. Registra un'applicazione single-tenant in Microsoft Entra ID e annota l'ID
    applicazione (client) e l'ID della directory (tenant).
-2. Con Exchange RBAC for Applications l'assegnazione di ruolo qui sotto concede
-   `Mail.Send` per la casella con ambito, quindi non aggiungere in Entra
-   l'autorizzazione applicativa Microsoft Graph `Mail.Send` e rimuovila se era già
-   concessa: una concessione Entra vale per tutto il tenant e si somma al ruolo
-   con ambito. Con la Application Access Policy legacy aggiungi `Mail.Send` come
-   autorizzazione applicativa, concedi il consenso amministratore e limitalo con
-   la policy.
+2. Modalità A: l'assegnazione di ruolo qui sotto concede `Mail.Send` per la
+   casella con ambito, quindi non aggiungere in Entra l'autorizzazione
+   applicativa Microsoft Graph `Mail.Send` e rimuovila se era già concessa: una
+   concessione Entra vale per tutto il tenant e si somma al ruolo con ambito.
+   Modalità B: aggiungi `Mail.Send` come autorizzazione applicativa e concedi il
+   consenso amministratore; facoltativamente limitala con la Application Access
+   Policy legacy.
 3. Aggiungi una credenziale certificato (preferita) o un client secret.
 
 ### Limitare l'app a una sola casella
 
-Il percorso consigliato è Exchange RBAC for Applications. In Exchange Online
+Questa è la modalità A, il percorso consigliato: Exchange RBAC for Applications. In Exchange Online
 PowerShell usa l'object ID dell'applicazione enterprise (service principal), non
 quello della registrazione dell'app:
 
@@ -347,8 +370,9 @@ New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.Send" -Cus
 Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
 ```
 
-Il percorso legacy è una Application Access Policy su un gruppo di sicurezza
-abilitato alla posta che contiene solo la casella:
+Il percorso legacy limita una concessione della modalità B con una Application
+Access Policy su un gruppo di sicurezza abilitato alla posta che contiene solo la
+casella:
 
 ```powershell
 New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId noreply-senders@example.com -AccessRight RestrictAccess -Description "Example system mail"

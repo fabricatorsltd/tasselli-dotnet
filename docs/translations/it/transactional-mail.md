@@ -187,6 +187,36 @@ Un messaggio inviato tramite il tenant mostra `spf=pass`,
 
 ## Microsoft 365 passo per passo
 
+### Scegliere una modalità di autorizzazione
+
+Il mittente Graph funziona allo stesso modo in entrambe le modalità: richiede un
+token solo applicazione e chiama `sendMail` per il `MailboxId` associato. Cambia
+quanto il tenant lascia arrivare lontano quell'app.
+
+- **Modalità A, limitata (consigliata).** Exchange RBAC for Applications assegna
+  il ruolo `Application Mail.Send` su un ambito di gestione o un'unità
+  amministrativa che contiene solo la casella mittente.
+- **Modalità B, su tutto il tenant.** L'autorizzazione applicativa Microsoft
+  Graph `Mail.Send` con consenso amministratore. L'app può allora inviare come
+  qualsiasi casella del tenant, e gli unici limiti sono `MailboxId` e
+  `AllowedSenders` di Foundation, che proteggono dagli errori dell'host, non da
+  una credenziale sottratta.
+
+| | Modalità A, limitata | Modalità B, su tutto il tenant |
+| --- | --- | --- |
+| Ambito | Caselle nell'ambito di gestione o nell'unità amministrativa | Tutte le caselle del tenant |
+| Impegno di configurazione | App Entra più Exchange Online PowerShell, come Organization Management o Exchange Administrator | Solo interfaccia di amministrazione di Entra; il consenso amministratore richiede almeno un Privileged Role Administrator |
+| Impatto se il certificato viene sottratto | Posta inviata come la casella nell'ambito | Posta inviata come qualsiasi utente del tenant, fuori dai controlli di Foundation |
+| Tempo di propagazione | Da 30 minuti a 2 ore di cache di Exchange | Microsoft non documenta un ritardo; verifica con un invio di prova |
+
+La modalità B è accettabile quando il tenant è dedicato alla posta
+dell'applicazione e non contiene caselle di altri utenti, oppure per un avvio
+rapido in un tenant di prova che prevedi di portare alla modalità A. In un tenant
+con utenti reali usa la modalità A. Non combinare le modalità: le autorizzazioni
+di Entra e di RBAC for Applications si sommano, quindi una concessione Entra
+`Mail.Send` annulla la limitazione della modalità A
+([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
+
 ### Registrare l'applicazione
 
 1. Nell'[interfaccia di amministrazione di Microsoft Entra](https://entra.microsoft.com),
@@ -195,9 +225,8 @@ Un messaggio inviato tramite il tenant mostra `spf=pass`,
 3. Annota l'**Application (client) ID** e l'ID della directory (tenant)
    ([Microsoft: registrare un'applicazione](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)).
 
-Con RBAC for Applications, descritto sotto, **non** aggiungere l'autorizzazione
-applicativa `Mail.Send` di Microsoft Graph in **API permissions**, e rimuovila se
-è già concessa. Le autorizzazioni di Entra ed Exchange si sommano, quindi una
+Nella modalità A **non** aggiungere l'autorizzazione applicativa `Mail.Send` di
+Microsoft Graph in **API permissions**, e rimuovila se è già concessa. Le autorizzazioni di Entra ed Exchange si sommano, quindi una
 concessione Entra valida per tutto il tenant annulla la limitazione alla casella
 ([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
 
@@ -232,7 +261,7 @@ Conserva il `.pfx` e la sua password nel tuo archivio dei segreti ed elimina i
 file della chiave privata dalla postazione. Un certificato autofirmato creato in
 questo modo è valido per un anno.
 
-### Limitare l'app a una sola casella
+### Modalità A limitare l'app con RBAC for Applications
 
 Usa Exchange RBAC for Applications. Ti servono il gruppo di ruoli Organization
 Management o il ruolo Exchange Administrator. Prendi entrambi gli ID da
@@ -261,24 +290,71 @@ amministrativa è un ambito alternativo, tramite
 [New-ManagementRoleAssignment](https://learn.microsoft.com/en-us/powershell/module/exchange/new-managementroleassignment),
 [Test-ServicePrincipalAuthorization](https://learn.microsoft.com/en-us/powershell/module/exchange/test-serviceprincipalauthorization)).
 
+### Modalità B concedere Mail.Send su tutto il tenant
+
+1. Nell'[interfaccia di amministrazione di Microsoft Entra](https://entra.microsoft.com),
+   vai a **Entra ID** > **App registrations** e seleziona l'applicazione.
+2. Seleziona **API permissions** > **Add a permission** > **Microsoft Graph** >
+   **Application permissions**.
+3. In **Select permissions**, seleziona `Mail.Send`, poi **Add permissions**.
+4. Seleziona **Grant admin consent for** il tuo tenant e conferma. Serve almeno
+   il ruolo Privileged Role Administrator
+   ([Microsoft: autorizzazioni applicative](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-configure-app-access-web-apis),
+   [Microsoft: aggiornare le autorizzazioni](https://learn.microsoft.com/en-us/entra/identity-platform/howto-update-permissions)).
+
+`Mail.Send` come autorizzazione applicativa consente all'app di inviare posta
+come qualsiasi utente senza un utente connesso. Tratta il certificato come una
+credenziale per ogni casella del tenant: conservalo in un archivio dei segreti,
+ruotalo e limita chi può leggerlo.
+
 ### Application Access Policy legacy
 
-Microsoft ha sostituito le Application Access Policy con RBAC for Applications e
-chiede di non crearne di nuove
-([New-ApplicationAccessPolicy](https://learn.microsoft.com/en-us/powershell/module/exchange/new-applicationaccesspolicy)).
-Se un tenant le usa ancora, l'app richiede l'autorizzazione applicativa Entra
-`Mail.Send` con il consenso dell'amministratore, e la policy la limita ai membri
-di un gruppo di sicurezza abilitato alla posta che contiene solo la casella
-mittente:
+Una Application Access Policy è il modo legacy per limitare la modalità B:
+vincola solo le autorizzazioni concesse in Entra. Microsoft l'ha sostituita con
+RBAC for Applications e chiede di non creare nuove policy
+([New-ApplicationAccessPolicy](https://learn.microsoft.com/en-us/powershell/module/exchange/new-applicationaccesspolicy),
+[Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
+Se un tenant ne usa ancora una, mantieni la concessione Entra `Mail.Send` con il
+consenso amministratore e limitala ai membri di un gruppo di sicurezza abilitato
+alla posta che contiene solo la casella mittente:
 
 ```powershell
 New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId noreply-senders@example.com -AccessRight RestrictAccess -Description "Example system mail"
 Test-ApplicationAccessPolicy -AppId <client-id> -Identity noreply@example.com
 ```
 
+### Passare dalla modalità B alla modalità A
+
+Le indicazioni di migrazione di Microsoft aggiungono prima l'assegnazione RBAC
+con ambito e rimuovono per ultimo il consenso Entra, così l'invio non si
+interrompe
+([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)):
+
+1. Crea il service principal, l'ambito di gestione e l'assegnazione di ruolo
+   come nella [modalità A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications),
+   e verifica la casella con `Test-ServicePrincipalAuthorization`.
+2. Attendi almeno 2 ore, in modo che la cache di Exchange usi la nuova
+   assegnazione.
+3. In **API permissions**, seleziona l'autorizzazione `Mail.Send`, scegli
+   **Revoke admin consent**, poi rimuovi l'autorizzazione
+   ([Microsoft: aggiornare le autorizzazioni](https://learn.microsoft.com/en-us/entra/identity-platform/howto-update-permissions)).
+4. Se una Application Access Policy limitava la modalità B, trovala con
+   `Get-ApplicationAccessPolicy` e rimuovila con
+   [`Remove-ApplicationAccessPolicy`](https://learn.microsoft.com/en-us/powershell/module/exchange/remove-applicationaccesspolicy);
+   la rimozione può richiedere fino a 30 minuti per applicarsi.
+5. Riavvia l'host. Un token di accesso emesso prima della revoca contiene ancora
+   `Mail.Send` fino alla scadenza, e Foundation riusa il token in cache fino a
+   poco prima della scadenza.
+6. Invia un messaggio di prova, e verifica che **API permissions** non elenchi
+   più `Mail.Send` e che `Test-ServicePrincipalAuthorization` indichi `InScope`
+   uguale a `False` per un'altra casella.
+
+Foundation non richiede modifiche alla configurazione per nessuna delle due
+modalità.
+
 ### Configurare Foundation per Microsoft 365
 
-Carica il certificato dal tuo archivio dei segreti e registra il mittente. La
+La configurazione è la stessa in entrambe le modalità. Carica il certificato dal tuo archivio dei segreti e registra il mittente. La
 fonte dei token conserva questo oggetto certificato, quindi non eliminarlo mentre
 l'host è in esecuzione.
 
@@ -494,7 +570,7 @@ Errori frequenti e loro significato più probabile:
 | Risultato | Causa probabile |
 | --- | --- |
 | `AccessDenied` prima di qualsiasi chiamata di rete | `From` non è in `AllowedSenders` |
-| `AccessDenied` di Graph con `ErrorAccessDenied` | L'assegnazione RBAC non si è ancora propagata, oppure l'ambito non include la casella |
+| `AccessDenied` di Graph con `ErrorAccessDenied` | Modalità A: l'assegnazione RBAC non si è ancora propagata, oppure l'ambito non include la casella. Modalità B: manca il consenso amministratore per `Mail.Send`, oppure una Application Access Policy esclude la casella |
 | `AuthenticationRequired` del token Graph con `invalid_client` | Il certificato non è caricato nell'app, è scaduto oppure ne viene caricato un altro |
 | `InvalidConfiguration` del token Graph con `unauthorized_client` | Il client ID non è registrato in questo tenant |
 | `InvalidConfiguration` del token Google con `unauthorized_client` | La delega non è autorizzata per questo client ID, oppure è stato inserito come email |
@@ -510,8 +586,10 @@ reputazione o di contenuto, non di autenticazione.
 
 ## Note di sicurezza
 
-- Limita il mittente a una sola casella. Su Microsoft 365 lo impone l'ambito
-  RBAC. Su Google Workspace la delega non può essere limitata a un solo utente,
+- Limita il mittente a una sola casella. Su Microsoft 365 la modalità A lo impone
+  nel tenant; nella modalità B lo fanno solo `MailboxId` e `AllowedSenders` di
+  Foundation, quindi un certificato sottratto può inviare come chiunque finché non
+  lo revochi. Su Google Workspace la delega non può essere limitata a un solo utente,
   quindi concedi solo `gmail.send`, usa un progetto dedicato e proteggi la chiave
   come una credenziale di amministratore.
 - Ruota le credenziali prima della scadenza. Per Microsoft 365, carica il nuovo

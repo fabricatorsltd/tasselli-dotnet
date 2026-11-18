@@ -53,7 +53,10 @@
   Workspace": perché la posta inoltrata tramite relay non supera SPF, DKIM e
   DMARC, la configurazione del DNS, i passaggi per Entra, RBAC di Exchange e la
   delega a livello di dominio di Google, il controllo delle intestazioni e le
-  cause frequenti di `MailFailure`.
+  cause frequenti di `MailFailure`. La guida e la pagina sulla posta con
+  connessioni documentano Microsoft 365 in due modalità: limitata a una casella
+  con RBAC for Applications (consigliata) oppure `Mail.Send` su tutto il tenant
+  con consenso amministratore, e come passare dalla seconda alla prima.
 
 ## 0.21.4 (2026-11-18)
 

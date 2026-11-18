@@ -265,21 +265,41 @@ there. It uses the same MIME composition, size checks, redirect and cookie polic
 request-id correlation and status classification as `GraphMailTransport`.
 Sovereign clouds are not supported.
 
+### Authorization modes
+
+The sender requests an app-only token for `https://graph.microsoft.com/.default`
+and does not inspect which grant authorizes it, so the tenant can use either mode.
+The [transactional mail guide](doc:transactional-mail#choose-an-authorization-mode)
+has the step-by-step setup and the move from Mode B to Mode A.
+
+| | Mode A, restricted (recommended) | Mode B, tenant-wide |
+| --- | --- | --- |
+| Grant | Exchange RBAC for Applications role `Application Mail.Send` over a management scope or administrative unit | Microsoft Graph `Mail.Send` application permission with admin consent in Entra |
+| Scope | Mailboxes in the scope | Every mailbox in the tenant; only Foundation's `MailboxId` and `AllowedSenders` limit the sender |
+| Setup effort | Entra app plus Exchange Online PowerShell | Entra admin center only |
+| Blast radius if the certificate leaks | The scoped mailbox | Any mailbox in the tenant |
+| Propagation time | 30 minutes to 2 hours of Exchange caching | Not documented by Microsoft |
+
+Do not combine them: Entra and RBAC for Applications permissions add up, so an
+Entra `Mail.Send` grant removes the scoping of Mode A. Mode B suits a tenant
+dedicated to the application's mail or a quick start that later moves to Mode A.
+The legacy Application Access Policy can still restrict Mode B.
+
 ### Entra app registration
 
 1. Register a single-tenant application in Microsoft Entra ID and note its
    application (client) ID and the directory (tenant) ID.
-2. With Exchange RBAC for Applications, the role assignment below grants
-   `Mail.Send` for the scoped mailbox, so do not add the Microsoft Graph
-   `Mail.Send` application permission in Entra, and remove it if it was granted:
-   an Entra grant is tenant-wide and adds to the scoped role. With the legacy
-   Application Access Policy, add `Mail.Send` as an application permission, grant
-   admin consent and restrict it with the policy.
+2. Mode A: the role assignment below grants `Mail.Send` for the scoped mailbox,
+   so do not add the Microsoft Graph `Mail.Send` application permission in Entra,
+   and remove it if it was granted: an Entra grant is tenant-wide and adds to the
+   scoped role. Mode B: add `Mail.Send` as an application permission and grant
+   admin consent; optionally restrict it with the legacy Application Access
+   Policy.
 3. Add a certificate credential (preferred) or a client secret.
 
 ### Restrict the app to one mailbox
 
-The recommended route is Exchange RBAC for Applications. In Exchange Online
+This is Mode A, the recommended route: Exchange RBAC for Applications. In Exchange Online
 PowerShell, use the object ID of the enterprise application (service principal),
 not of the app registration:
 
@@ -291,8 +311,8 @@ New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.Send" -Cus
 Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
 ```
 
-The legacy route is an Application Access Policy over a mail-enabled security group
-that contains only the mailbox:
+The legacy route restricts a Mode B grant with an Application Access Policy over a
+mail-enabled security group that contains only the mailbox:
 
 ```powershell
 New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId noreply-senders@example.com -AccessRight RestrictAccess -Description "Example system mail"

@@ -45,7 +45,10 @@
 - Add the guide "Send transactional mail from Microsoft 365 or Google
   Workspace": why relayed mail fails SPF, DKIM and DMARC, DNS setup, the Entra,
   Exchange RBAC and Google domain-wide delegation steps, header checks and the
-  common `MailFailure` causes.
+  common `MailFailure` causes. The guide and the connected mail page document
+  Microsoft 365 in two modes: restricted to one mailbox with RBAC for
+  Applications (recommended), or tenant-wide `Mail.Send` with admin consent, and
+  how to move from the second to the first.
 
 ## 0.21.4 (2026-11-18)
 

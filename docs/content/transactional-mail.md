@@ -174,6 +174,34 @@ adds `compauth=pass`.
 
 ## Microsoft 365 step by step
 
+### Choose an authorization mode
+
+The Graph sender works the same way in both modes: it requests an app-only token
+and calls `sendMail` for its bound `MailboxId`. The difference is how far the
+tenant lets that app reach.
+
+- **Mode A, restricted (recommended).** Exchange RBAC for Applications assigns
+  the `Application Mail.Send` role over a management scope or an administrative
+  unit that contains only the sender mailbox.
+- **Mode B, tenant-wide.** The Microsoft Graph `Mail.Send` application permission
+  with admin consent. The app can then send as any mailbox in the tenant, and the
+  only limits are Foundation's bound `MailboxId` and `AllowedSenders`, which
+  protect against mistakes in the host, not against a stolen credential.
+
+| | Mode A, restricted | Mode B, tenant-wide |
+| --- | --- | --- |
+| Scope | Mailboxes in the management scope or administrative unit | Every mailbox in the tenant |
+| Setup effort | Entra app plus Exchange Online PowerShell, as Organization Management or Exchange Administrator | Entra admin center only; admin consent needs at least a Privileged Role Administrator |
+| Blast radius if the certificate leaks | Mail sent as the scoped mailbox | Mail sent as any user in the tenant, outside Foundation's checks |
+| Propagation time | 30 minutes to 2 hours of Exchange caching | Microsoft documents no delay; confirm with a test send |
+
+Mode B is acceptable when the tenant is dedicated to the application's mail and
+holds no other users' mailboxes, or for a quick start in a test tenant that you
+plan to move to Mode A. In a tenant with real users, use Mode A. Do not combine
+the modes: permissions from Entra and from RBAC for Applications add up, so an
+Entra `Mail.Send` grant removes the scoping of Mode A
+([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
+
 ### Register the application
 
 1. In the [Microsoft Entra admin center](https://entra.microsoft.com), browse to
@@ -182,10 +210,10 @@ adds `compauth=pass`.
 3. Record the **Application (client) ID** and your directory (tenant) ID
    ([Microsoft: register an application](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app)).
 
-With RBAC for Applications, below, do **not** add the Microsoft Graph `Mail.Send`
-application permission under **API permissions**, and remove it if it is already
-granted. Entra and Exchange permissions are combined, so a tenant-wide Entra grant
-removes the mailbox scoping
+In Mode A, do **not** add the Microsoft Graph `Mail.Send` application permission
+under **API permissions**, and remove it if it is already granted. Entra and
+Exchange permissions are combined, so a tenant-wide Entra grant removes the
+mailbox scoping
 ([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
 
 ### Create and upload the certificate
@@ -219,7 +247,7 @@ Keep the `.pfx` and its password in your secret store and delete the private key
 files from the workstation. A self-signed certificate created this way is valid
 for one year.
 
-### Scope the app to one mailbox
+### Mode A restrict the app with RBAC for Applications
 
 Use Exchange RBAC for Applications. You need the Organization Management role
 group or the Exchange Administrator role. Take both IDs from **Enterprise
@@ -246,23 +274,67 @@ alternative scope, through `-RecipientAdministrativeUnitScope`
 [New-ManagementRoleAssignment](https://learn.microsoft.com/en-us/powershell/module/exchange/new-managementroleassignment),
 [Test-ServicePrincipalAuthorization](https://learn.microsoft.com/en-us/powershell/module/exchange/test-serviceprincipalauthorization)).
 
+### Mode B grant tenant-wide Mail.Send
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com), browse to
+   **Entra ID** > **App registrations** and select the application.
+2. Select **API permissions** > **Add a permission** > **Microsoft Graph** >
+   **Application permissions**.
+3. Under **Select permissions**, select `Mail.Send`, then **Add permissions**.
+4. Select **Grant admin consent for** your tenant and confirm. This needs at
+   least the Privileged Role Administrator role
+   ([Microsoft: application permissions](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-configure-app-access-web-apis),
+   [Microsoft: update permissions](https://learn.microsoft.com/en-us/entra/identity-platform/howto-update-permissions)).
+
+`Mail.Send` as an application permission lets the app send mail as any user
+without a signed-in user. Treat the certificate as a credential for every mailbox
+in the tenant: keep it in a secret store, rotate it, and restrict who can read it.
+
 ### Legacy Application Access Policy
 
-Microsoft has replaced Application Access Policies with RBAC for Applications and
-asks you not to create new ones
-([New-ApplicationAccessPolicy](https://learn.microsoft.com/en-us/powershell/module/exchange/new-applicationaccesspolicy)).
-If a tenant still uses them, the app needs the Entra `Mail.Send` application
-permission with admin consent, and the policy restricts it to the members of a
-mail-enabled security group that contains only the sender mailbox:
+An Application Access Policy is the legacy way to restrict Mode B: it constrains
+only permissions granted in Entra. Microsoft has replaced it with RBAC for
+Applications and asks you not to create new policies
+([New-ApplicationAccessPolicy](https://learn.microsoft.com/en-us/powershell/module/exchange/new-applicationaccesspolicy),
+[Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)).
+If a tenant still uses one, keep the Entra `Mail.Send` grant with admin consent
+and restrict it to the members of a mail-enabled security group that contains
+only the sender mailbox:
 
 ```powershell
 New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId noreply-senders@example.com -AccessRight RestrictAccess -Description "Example system mail"
 Test-ApplicationAccessPolicy -AppId <client-id> -Identity noreply@example.com
 ```
 
+### Move from Mode B to Mode A
+
+Microsoft's migration guidance adds the scoped RBAC assignment first and removes
+the Entra consent last, so sending continues throughout
+([Microsoft: RBAC for Applications](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)):
+
+1. Create the service principal, the management scope and the role assignment as
+   in [Mode A](doc:transactional-mail#mode-a-restrict-the-app-with-rbac-for-applications),
+   and check the mailbox with `Test-ServicePrincipalAuthorization`.
+2. Wait at least 2 hours, so the Exchange cache serves the new assignment.
+3. In **API permissions**, select the `Mail.Send` permission, choose **Revoke
+   admin consent**, then remove the permission
+   ([Microsoft: update permissions](https://learn.microsoft.com/en-us/entra/identity-platform/howto-update-permissions)).
+4. If an Application Access Policy restricted Mode B, find it with
+   `Get-ApplicationAccessPolicy` and remove it with
+   [`Remove-ApplicationAccessPolicy`](https://learn.microsoft.com/en-us/powershell/module/exchange/remove-applicationaccesspolicy);
+   the removal can take up to 30 minutes to apply.
+5. Restart the host. An access token issued before the revocation still carries
+   `Mail.Send` until it expires, and Foundation reuses its cached token until
+   shortly before expiry.
+6. Send a test message, and confirm that **API permissions** no longer lists
+   `Mail.Send` and that `Test-ServicePrincipalAuthorization` reports `InScope` as
+   `False` for another mailbox.
+
+Foundation needs no configuration change for either mode.
+
 ### Configure Foundation for Microsoft 365
 
-Load the certificate from your secret store and register the sender. The token
+The configuration is the same in both modes. Load the certificate from your secret store and register the sender. The token
 source keeps this certificate object, so do not dispose it while the host runs.
 
 ```csharp
@@ -466,7 +538,7 @@ Common failures and what they usually mean:
 | Result | Likely cause |
 | --- | --- |
 | `AccessDenied` before any network call | `From` is not in `AllowedSenders` |
-| Graph `AccessDenied` with `ErrorAccessDenied` | The RBAC assignment has not propagated yet, or the scope does not include the mailbox |
+| Graph `AccessDenied` with `ErrorAccessDenied` | Mode A: the RBAC assignment has not propagated yet, or the scope does not include the mailbox. Mode B: admin consent for `Mail.Send` is missing, or an Application Access Policy excludes the mailbox |
 | Graph token `AuthenticationRequired` with `invalid_client` | The certificate is not uploaded to the app, has expired, or a different one is loaded |
 | Graph token `InvalidConfiguration` with `unauthorized_client` | The client ID is not registered in this tenant |
 | Google token `InvalidConfiguration` with `unauthorized_client` | Delegation is not authorized for this client ID, or it was entered as an email |
@@ -481,7 +553,9 @@ results passing is a reputation or content problem, not an authentication one.
 
 ## Security notes
 
-- Keep the sender to one mailbox. On Microsoft 365, the RBAC scope enforces it.
+- Keep the sender to one mailbox. On Microsoft 365, Mode A enforces it in the
+  tenant; in Mode B only Foundation's `MailboxId` and `AllowedSenders` do, so a
+  leaked certificate can send as anyone until you revoke it.
   On Google Workspace, delegation cannot be limited to one user, so grant only
   `gmail.send`, use a dedicated project and protect the key as tightly as an
   administrator credential.
