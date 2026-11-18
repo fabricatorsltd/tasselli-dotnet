@@ -23,6 +23,9 @@ public static class MailMessageComposer
             || message.ReplyTo.Length > 10
             || message.References.Length > 50
             || message.TextBody is null
+            || message.InlineImages.IsDefault
+            || message.InlineImages.Length > MailInlineImage.MaximumCount
+            || message.InlineImages.Length > 0 && message.HtmlBody is null
         )
         {
             throw new ArgumentException("Mail exceeds its submission bounds.");
@@ -47,11 +50,13 @@ public static class MailMessageComposer
                 Check(reference, 200);
                 mime.References.Add(reference);
             }
-            mime.Body = new BodyBuilder
-            {
-                TextBody = message.TextBody,
-                HtmlBody = message.HtmlBody,
-            }.ToMessageBody();
+            mime.Body = message.InlineImages.IsEmpty
+                ? new BodyBuilder
+                {
+                    TextBody = message.TextBody,
+                    HtmlBody = message.HtmlBody,
+                }.ToMessageBody()
+                : Related(message);
             return mime;
         }
         catch
@@ -70,17 +75,27 @@ public static class MailMessageComposer
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(message);
         RequireConnectionSnapshot(connection, provider, MailCapability.Send);
-        if (
-            connection.AllowedSenders.IsDefaultOrEmpty
-            || connection.AllowedSenders.Length > 50
-        )
+        RequireSender(connection.AllowedSenders, message);
+    }
+
+    public static void RequireSender(
+        ImmutableArray<string> allowedSenders,
+        OutgoingMail message
+    )
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (allowedSenders.IsDefaultOrEmpty || allowedSenders.Length > 50)
         {
             throw new MailSubmissionException(MailFailure.AccessDenied);
         }
         string sender = Address(message.From).Address;
         if (
-            !connection.AllowedSenders.Any(allowed =>
-                Address(allowed).Address == sender
+            !allowedSenders.Any(allowed =>
+                string.Equals(
+                    Address(allowed).Address,
+                    sender,
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
         )
         {
@@ -145,10 +160,169 @@ public static class MailMessageComposer
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The message owns its parts; Create disposes it on failure."
+    )]
+    private static MultipartAlternative Related(OutgoingMail message)
+    {
+        string html = message.HtmlBody!;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long total = 0;
+        string[] subtypes = new string[message.InlineImages.Length];
+        for (int index = 0; index < subtypes.Length; index++)
+        {
+            MailInlineImage image = message.InlineImages[index];
+            if (
+                image is null
+                || !IsContentId(image.ContentId)
+                || !seen.Add(image.ContentId)
+                || !IsReferenced(html, image.ContentId)
+                || image.Content.IsDefaultOrEmpty
+                || image.Content.Length > MailInlineImage.MaximumContentBytes
+                || (total += image.Content.Length)
+                    > MailInlineImage.MaximumTotalContentBytes
+                || MediaSubtype(image) is not { } subtype
+                || image.FileName is { } name && !IsFileName(name)
+            )
+            {
+                throw new ArgumentException("Invalid inline image.");
+            }
+            subtypes[index] = subtype;
+        }
+        var related = new MultipartRelated
+        {
+            Root = new TextPart("html") { Text = html },
+        };
+        try
+        {
+            AddImages(related, message.InlineImages, subtypes);
+        }
+        catch (ArgumentException)
+        {
+            related.Dispose();
+            throw new ArgumentException("Invalid inline image.");
+        }
+        return [new TextPart("plain") { Text = message.TextBody }, related];
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The related multipart owns each added part."
+    )]
+    private static void AddImages(
+        MultipartRelated related,
+        ImmutableArray<MailInlineImage> images,
+        string[] subtypes
+    )
+    {
+        for (int index = 0; index < subtypes.Length; index++)
+        {
+            MailInlineImage image = images[index];
+            var disposition = new ContentDisposition(ContentDisposition.Inline);
+            if (image.FileName is not null)
+            {
+                disposition.FileName = image.FileName;
+            }
+            related.Add(
+                new MimePart("image", subtypes[index])
+                {
+                    Content = new MimeContent(
+                        new MemoryStream([.. image.Content], false)
+                    ),
+                    ContentId = image.ContentId,
+                    ContentDisposition = disposition,
+                    ContentTransferEncoding = ContentEncoding.Base64,
+                }
+            );
+        }
+    }
+
+    private static string? MediaSubtype(MailInlineImage image)
+    {
+        ReadOnlySpan<byte> content = image.Content.AsSpan();
+        return image.MediaType switch
+        {
+            "image/png"
+                when content.StartsWith(
+                    (ReadOnlySpan<byte>)
+                        [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+                ) => "png",
+            "image/jpeg"
+                when content.StartsWith(
+                    (ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]
+                ) => "jpeg",
+            "image/gif"
+                when content.StartsWith("GIF87a"u8)
+                    || content.StartsWith("GIF89a"u8) => "gif",
+            _ => null,
+        };
+    }
+
+    private static bool IsContentId(string value) =>
+        !string.IsNullOrEmpty(value)
+        && value.Length <= MailInlineImage.MaximumContentIdLength
+        && value[0] is not ('.' or '@')
+        && value[^1] is not ('.' or '@')
+        && value.Count(character => character == '@') <= 1
+        && !value.Contains("..", StringComparison.Ordinal)
+        && !value.Contains(".@", StringComparison.Ordinal)
+        && !value.Contains("@.", StringComparison.Ordinal)
+        && value.All(character =>
+            char.IsAsciiLetterOrDigit(character)
+            || character is '.' or '-' or '_' or '@'
+        );
+
+    private static bool IsReferenced(string html, string contentId)
+    {
+        for (
+            int index = html.IndexOf(
+                "cid:",
+                StringComparison.OrdinalIgnoreCase
+            );
+            index >= 0;
+            index = html.IndexOf(
+                    "cid:",
+                    index + 1,
+                    StringComparison.OrdinalIgnoreCase
+                )
+        )
+        {
+            int end = index + 4 + contentId.Length;
+            if (
+                (index == 0 || !IsReferenceCharacter(html[index - 1]))
+                && html.AsSpan(index + 4)
+                    .StartsWith(contentId, StringComparison.Ordinal)
+                && (end == html.Length || !IsReferenceCharacter(html[end]))
+            )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsReferenceCharacter(char character) =>
+        char.IsAsciiLetterOrDigit(character)
+        || character is '.' or '-' or '_' or '@' or ':';
+
+    private static bool IsFileName(string value) =>
+        value.Length is > 0 and <= 100
+        && value[0] != '.'
+        && value.All(character =>
+            char.IsAsciiLetterOrDigit(character)
+            || character is '.' or '-' or '_'
+        );
+
     private static MailboxAddress Address(string value)
     {
         Check(value, 320);
-        if (!MailboxAddress.TryParse(value, out MailboxAddress? address))
+        if (
+            !MailboxAddress.TryParse(value, out MailboxAddress? address)
+            || address.Route.Count > 0
+        )
         {
             throw new ArgumentException("Invalid mailbox address.");
         }

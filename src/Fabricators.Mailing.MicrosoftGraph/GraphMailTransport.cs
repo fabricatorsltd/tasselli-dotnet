@@ -1,10 +1,7 @@
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using MimeKit;
 
 namespace Fabricators.Mailing.MicrosoftGraph;
 
@@ -42,12 +39,6 @@ public sealed class GraphMailOptions
 
 public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
 {
-    private static readonly SocketsHttpHandler SharedHandler = new()
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-    };
     private readonly IMailConnectionAuthority _authority;
     private readonly IMailAccessTokenSource _tokens;
     private readonly TimeProvider _clock;
@@ -80,7 +71,7 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         _clock = clock;
         _maximumMimeBytes = settings.MaximumMimeBytes;
         _maximumRequestBytes = settings.MaximumRequestBytes;
-        _http = new HttpClient(SharedHandler, disposeHandler: false)
+        _http = new HttpClient(GraphSendMail.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromMilliseconds(settings.TimeoutMilliseconds),
         };
@@ -99,135 +90,50 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                     MailAuthentication.DelegatedOAuth
                     or MailAuthentication.ApplicationOAuth
                 )
-            || string.IsNullOrWhiteSpace(connection.MailboxId)
-            || connection.MailboxId.Length > 320
-            || connection.MailboxId is "." or ".."
-            || connection.MailboxId.Any(character =>
-                !char.IsAsciiLetterOrDigit(character)
-                && character is not ('@' or '.' or '-' or '_' or '+')
-            )
+            || !GraphSendMail.IsMailboxId(connection.MailboxId)
         )
         {
             throw new MailSubmissionException(MailFailure.InvalidConfiguration);
         }
-        using MimeMessage mime = MailMessageComposer.Create(message);
-        FormatOptions format = FormatOptions.Default.Clone();
-        format.NewLineFormat = NewLineFormat.Dos;
-        format.HiddenHeaders.Remove(HeaderId.Bcc);
-        MailSizeLimit limit = new MailSizeLimit(_maximumMimeBytes).Restrict(
-            connection.MaximumMimeBytes,
-            MailSizeLimitKind.ConnectionMime
-        );
-        long mimeBytes = await MailMimeSize.MeasureAsync(
-            mime,
-            format,
-            limit,
-            cancellationToken
-        );
-        long requestBytes = checked(4 * ((mimeBytes + 2) / 3));
-        MailMimeSize.RequireFits(
-            requestBytes,
-            new(_maximumRequestBytes, MailSizeLimitKind.ProviderRequest)
-        );
-        MailAccessToken access = await _tokens.GetAsync(
-            connection,
-            MailTokenAudience.MicrosoftGraph,
-            cancellationToken
-        );
-        MailMessageComposer.RequireToken(
-            access,
-            connection,
-            MailTokenAudience.MicrosoftGraph,
-            _clock.GetUtcNow()
-        );
-        using var wire = new MemoryStream();
-        await mime.WriteToAsync(format, wire, cancellationToken);
-        using var request = new HttpRequestMessage(
-            HttpMethod.Post,
-            new Uri(
-                _root,
-                "users/"
-                    + Uri.EscapeDataString(connection.MailboxId)
-                    + "/sendMail"
-            )
-        );
-        request.Headers.Authorization = new AuthenticationHeaderValue(
-            "Bearer",
-            access.Reveal()
-        );
-        request.Content = new StringContent(
-            Convert.ToBase64String(wire.ToArray()),
-            Encoding.ASCII,
-            "text/plain"
-        );
-        await _authority.EnsureCurrentAsync(
-            connection,
-            MailCapability.Send,
-            cancellationToken
-        );
-        cancellationToken.ThrowIfCancellationRequested();
-        HttpResponseMessage response;
-        try
-        {
-            response = await _http.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken
-            );
-        }
-        catch (Exception error)
-            when (error is HttpRequestException or OperationCanceledException)
-        {
-            throw new MailSubmissionException(MailFailure.UnknownOutcome);
-        }
-        using (response)
-        {
-            if (response.StatusCode != HttpStatusCode.Accepted)
+        return await GraphSendMail.SubmitAsync(
+            _http,
+            _root,
+            connection.MailboxId,
+            message,
+            new MailSizeLimit(_maximumMimeBytes).Restrict(
+                connection.MaximumMimeBytes,
+                MailSizeLimitKind.ConnectionMime
+            ),
+            _maximumRequestBytes,
+            _clock,
+            async token =>
             {
-                throw Failure(response);
-            }
-            Guid? requestId =
-                response.Headers.TryGetValues(
-                    "request-id",
-                    out IEnumerable<string>? values
-                ) && Guid.TryParse(values.FirstOrDefault(), out Guid parsed)
-                    ? parsed
-                    : null;
-            return new MailSubmission(message.MessageId, _clock.GetUtcNow())
-            {
-                ProviderRequestId = requestId,
-            };
-        }
+                MailAccessToken access = await _tokens.GetAsync(
+                    connection,
+                    MailTokenAudience.MicrosoftGraph,
+                    token
+                );
+                MailMessageComposer.RequireToken(
+                    access,
+                    connection,
+                    MailTokenAudience.MicrosoftGraph,
+                    _clock.GetUtcNow()
+                );
+                return access.Reveal();
+            },
+            token =>
+                _authority.EnsureCurrentAsync(
+                    connection,
+                    MailCapability.Send,
+                    token
+                ),
+            cancellationToken
+        );
     }
 
     public void Dispose()
     {
         _http.Dispose();
-    }
-
-    private MailSubmissionException Failure(HttpResponseMessage response)
-    {
-        int status = (int)response.StatusCode;
-        MailFailure failure = status switch
-        {
-            401 => MailFailure.AuthenticationRequired,
-            403 => MailFailure.AccessDenied,
-            429 => MailFailure.Throttled,
-            413 => MailFailure.MessageTooLarge,
-            >= 300 and < 400 => MailFailure.InvalidConfiguration,
-            >= 400 and < 500 when status != 408 => MailFailure.Rejected,
-            _ => MailFailure.UnknownOutcome,
-        };
-        RetryConditionHeaderValue? retry = response.Headers.RetryAfter;
-        TimeSpan? after = retry?.Delta
-            ?? (retry?.Date is { } date ? date - _clock.GetUtcNow() : null);
-        if (after is { } duration)
-        {
-            after = TimeSpan.FromSeconds(
-                Math.Clamp(duration.TotalSeconds, 0, 86400)
-            );
-        }
-        return new(failure, after, status);
     }
 }
 

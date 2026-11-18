@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
+  `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
+  mail. `From` must be in `AllowedSenders`, otherwise the send fails before any
+  network call. `GraphApplicationTokenSource` acquires Entra ID client-credentials
+  tokens with a PS256 or RS256 certificate assertion (`x5t#S256`) or a client
+  secret, caches them, refreshes single-flight in the background before expiry,
+  keeps an unexpired token when a refresh fails and honours Retry-After without
+  calling the token endpoint. The authority is fixed to `login.microsoftonline.com`
+  and the tenant must be a GUID or domain.
+- Add `OutgoingMail.InlineImages` for PNG, JPEG and GIF parts referenced as `cid:`
+  from the HTML body and sent as `multipart/related` with inline disposition
+  through SMTP and Graph. Content-IDs, media types, signatures, count (10), size
+  (1 MiB each, 4 MiB total) and references are validated before any token or
+  network call; an unreferenced image is rejected.
+- Add `MailSubmissionException.ProviderErrorCode`, filled with a bounded Graph
+  `error.code` or OAuth `error` value for 4xx results. `GraphMailTransport` now
+  shares its `sendMail` code with the new sender. Behavior change for both: Graph
+  503, name resolution and TLS handshake failures are now `Unavailable` instead of
+  `UnknownOutcome`. A 504 deliberately stays `UnknownOutcome`, not transient,
+  because Graph may already have accepted the message.
+- Behavior change: `AllowedSenders`, for connections and the system sender,
+  compares the full parsed address ignoring case instead of ordinally, and a From
+  or recipient with an obsolete source route is rejected. Display names and
+  Reply-To are not checked.
+
 ## 0.21.4 (2026-11-18)
 
 - Require web and runtime OIDC ID tokens to carry a signature segment with an

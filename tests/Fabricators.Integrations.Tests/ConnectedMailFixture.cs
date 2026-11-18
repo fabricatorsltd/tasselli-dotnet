@@ -106,6 +106,7 @@ internal sealed class GraphServer : IAsyncDisposable
     public bool Abort { get; set; }
     public bool Hold { get; set; }
     public string? Redirect { get; set; }
+    public string? ErrorBody { get; set; }
     public Uri Root => new(_app.Urls.Single() + "/v1.0/");
 
     private GraphServer(WebApplication app) => _app = app;
@@ -156,7 +157,7 @@ internal sealed class GraphServer : IAsyncDisposable
                 if (server.Status != 202)
                 {
                     await context.Response.WriteAsync(
-                        "sensitive-provider-body-canary",
+                        server.ErrorBody ?? "sensitive-provider-body-canary",
                         context.RequestAborted
                     );
                 }

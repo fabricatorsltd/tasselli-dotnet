@@ -64,11 +64,14 @@ Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresse
 The published 0.16.0 adapter also limits each text/HTML body to 1 Mi characters;
 version 0.17.0 replaces that bound with the byte policy below.
 Header/address controls and default immutable collections
-are rejected before external submission. No arbitrary headers or attachments are accepted.
+are rejected before external submission. No arbitrary headers or attachments are accepted;
+the only extra body parts are the bounded [inline images](doc:connected-mail#inline-images).
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
 Graph receives the Bcc MIME header for its own recipient processing. Bcc is not
-included in incoming/public projections. Exact mailbox addresses in AllowedSenders
-are compared ordinally after MIME address parsing; supply canonical approved aliases.
+included in incoming/public projections. Unreleased: AllowedSenders entries are
+compared with the full parsed From address ignoring case (previously ordinal), and a
+From or recipient with an obsolete source route (`<@host:user@domain>`) is rejected.
+Display names and Reply-To are not checked against AllowedSenders.
 
 ## Rendering and message size policy
 
@@ -143,6 +146,60 @@ composition helper for consumers that choose it; sending never invokes it.
 Provider references: [Graph request size limits](https://learn.microsoft.com/en-us/graph/use-the-api)
 and [Graph MIME submission](https://learn.microsoft.com/en-us/graph/outlook-send-mime-message).
 
+## Inline images
+
+Status: **unreleased**. `OutgoingMail.InlineImages` is an init-only
+`ImmutableArray<MailInlineImage>` that defaults to empty. Existing constructors,
+deconstruction and the redacted `ToString` are unchanged, and mail without images
+keeps its previous MIME structure. `MailInlineImage` carries a Content-ID, a media
+type, the content bytes and an optional `FileName`; its `ToString` is redacted too.
+
+```csharp
+var mail = new OutgoingMail(
+    messageId,
+    "noreply@example.com",
+    [recipient],
+    subject,
+    text,
+    "<img src=\"cid:logo\" alt=\"Example\">")
+{
+    InlineImages = [new("logo", "image/png", logoBytes) { FileName = "logo.png" }],
+};
+```
+
+`MailMessageComposer.Create` validates every image before any token request or
+network call and throws `ArgumentException` when a rule fails:
+
+- inline images require `HtmlBody`; the HTML must contain `cid:<Content-ID>` for
+  every image. The `cid:` scheme matches in any case, the ID itself exactly, and
+  not as part of a longer ID. An unreferenced image is rejected, because some
+  clients show it as an attachment;
+- the Content-ID uses ASCII letters, digits, `.`, `-`, `_` and at most one `@`, is
+  at most 128 characters, does not contain `..`, does not start or end with `.` or
+  `@` and has no `.` next to `@`. It is unique within the message ignoring case.
+  Write it without angle brackets; the composer adds them;
+- `MediaType` is exactly `image/png`, `image/jpeg` or `image/gif`, and the
+  content must start with the matching PNG, JPEG or GIF signature;
+- a message carries at most 10 images, each at most 1 MiB and together at most
+  4 MiB of raw content. `FileName` is optional, at most 100 characters of ASCII
+  letters, digits, `.`, `-` and `_`, and does not start with `.`.
+
+With both bodies the structure is `multipart/alternative` containing the text part
+and a `multipart/related` part whose root is the HTML, followed by one base64 part
+per image with `Content-Disposition: inline`. SMTP, connected SMTP, connected Graph
+and the app-only Graph sender all compose through the same method.
+
+The images count toward the MIME byte policy above: base64 adds about a third, and
+the Graph request base64-encodes the whole MIME again, so raw image bytes grow about
+1.8 times against the 4,000,000-byte Graph request bound. A message over a MIME or
+request limit fails with `MessageTooLarge` before a token is requested.
+
+`MailInlineImage.Content` is an `ImmutableArray<byte>`, which System.Text.Json
+serializes as an array of numbers, and an explicit `null` for `InlineImages`
+produces a default array that fails the send. An outbox that persists
+`OutgoingMail` should store image bytes as base64 or as references to stored
+assets, and rebuild the images before sending.
+
 ## Product authority and credentials
 
 Register `AddFabricatorsConnectedSmtp` and/or `AddFabricatorsGraphMail`, then resolve
@@ -170,7 +227,8 @@ the exact connection snapshot. Password mode requires username/password; anonymo
 mode rejects configured password credentials. OAuth mode uses a separate OAuthUsername
 and `IMailAccessTokenSource`; password authentication is never a silent fallback.
 The old deployment-level AddFabricatorsMail/IMailTransport path remains available
-for already authorized system-mail callers.
+for already authorized system-mail callers. The
+[app-only Microsoft Graph sender](doc:connected-mail#app-only-microsoft-graph-sender) can replace it.
 
 Graph requires `IMailAccessTokenSource`; SMTP requires it only for OAuth. It must
 acquire/cache tokens through the host's trusted OAuth implementation, serialize refresh,
@@ -184,6 +242,157 @@ The Graph adapter is scoped, so user/tenant authorities and token sources cannot
 become singleton-captured state. Its pooled socket handler carries no default bearer
 header or cookies; authorization is assigned per request. Resolve service ports from
 a scope, including in background workers, and dispose scopes/transports correctly.
+
+## App-only Microsoft Graph sender
+
+Status: **unreleased**. `AddFabricatorsGraphSystemMail` registers a Graph
+`IMailTransport` for host-owned system mail, such as transactional messages, as an
+alternative to SMTP from `AddFabricatorsMail`. Register one of the two: the last
+`IMailTransport` registration wins. Foundation does not switch transports from
+configuration: the host chooses the registration in code, typically from its own
+setting, and loads the certificate itself.
+
+The sender is bound to one mailbox, `MailboxId`, and calls
+`/users/{MailboxId}/sendMail`. `From` must parse to an address listed in
+`AllowedSenders`, compared on the full address ignoring case; otherwise the send
+fails with `AccessDenied` before a token request or any HTTP call. The display name
+and Reply-To are not checked. List only the mailbox's own primary address or its
+aliases: any other address depends on SendAs rights in Exchange and is rejected
+there. It uses the same MIME composition, size checks, redirect and cookie policy,
+request-id correlation and status classification as `GraphMailTransport`.
+Sovereign clouds are not supported.
+
+### Entra app registration
+
+1. Register a single-tenant application in Microsoft Entra ID and note its
+   application (client) ID and the directory (tenant) ID.
+2. With Exchange RBAC for Applications, the role assignment below grants
+   `Mail.Send` for the scoped mailbox, so do not add the Microsoft Graph
+   `Mail.Send` application permission in Entra, and remove it if it was granted:
+   an Entra grant is tenant-wide and adds to the scoped role. With the legacy
+   Application Access Policy, add `Mail.Send` as an application permission, grant
+   admin consent and restrict it with the policy.
+3. Add a certificate credential (preferred) or a client secret.
+
+### Restrict the app to one mailbox
+
+The recommended route is Exchange RBAC for Applications. In Exchange Online
+PowerShell, use the object ID of the enterprise application (service principal),
+not of the app registration:
+
+```powershell
+Connect-ExchangeOnline
+New-ServicePrincipal -AppId <client-id> -ObjectId <service-principal-object-id> -DisplayName "Example system mail"
+New-ManagementScope -Name "Example noreply" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'noreply@example.com'"
+New-ManagementRoleAssignment -App <client-id> -Role "Application Mail.Send" -CustomResourceScope "Example noreply"
+Test-ServicePrincipalAuthorization -Identity <client-id> -Resource noreply@example.com
+```
+
+The legacy route is an Application Access Policy over a mail-enabled security group
+that contains only the mailbox:
+
+```powershell
+New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId noreply-senders@example.com -AccessRight RestrictAccess -Description "Example system mail"
+Test-ApplicationAccessPolicy -AppId <client-id> -Identity noreply@example.com
+```
+
+RBAC for Applications changes take between 30 minutes and 2 hours to take effect
+because Exchange caches them; `Test-ServicePrincipalAuthorization` bypasses that
+cache, so it can report access before sending works. Foundation does not call these
+cmdlets or verify the tenant configuration.
+
+### Certificate credential
+
+The token source sends a signed JWT client assertion to
+`https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` with the scope
+`https://graph.microsoft.com/.default`. The header carries `alg` (`PS256` by
+default, `RS256` through `AssertionAlgorithm`), `typ` and `x5t#S256`, the base64url
+SHA-256 thumbprint of the certificate. Microsoft documents `x5t#S256` with PS256;
+RS256 is offered for compatibility and has not been verified against a live
+tenant by Foundation. The claims are `aud` set to the token
+endpoint, `iss` and `sub` set to the client ID, a random `jti`, `nbf`, `iat` and
+an `exp` five minutes later.
+
+Use an RSA certificate of at least 2048 bits. Upload only the public part (`.cer`)
+to the app registration and load the private key in the host from a protected
+store, for example `X509CertificateLoader.LoadPkcs12FromFile`. The token source
+keeps the certificate object it was configured with, so it must stay undisposed
+for the life of the service provider, and rotating it requires a restart. A
+key that cannot sign with the configured padding fails options validation at
+startup; a key disposed later fails with `InvalidConfiguration` before any request.
+`ClientSecret` is the alternative credential; exactly one of the two must be set.
+
+### Configuration
+
+```csharp
+X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
+    certificatePath,
+    certificatePassword);
+builder.Services.AddFabricatorsGraphSystemMail(options =>
+{
+    options.MailboxId = "noreply@example.com";
+    options.AllowedSenders.Add("noreply@example.com");
+    options.Application.TenantId = "example.com";
+    options.Application.ClientId = "<client-id>";
+    options.Application.ClientCertificate = certificate;
+});
+```
+
+`TenantId` is the directory GUID or a verified domain name; `common`,
+`organizations` and `consumers` are rejected. The authority is fixed to
+`https://login.microsoftonline.com/` and `options.Graph` is the same
+`GraphMailOptions` profile as connected Graph, fixed to
+`https://graph.microsoft.com/v1.0/`. Both accept a numeric HTTP loopback address
+only with their own `AllowUnencryptedLoopback` for controlled fixtures. Options
+are validated on start.
+
+### Token cache and outcomes
+
+`GraphApplicationTokenSource` is a singleton (an existing registration is kept).
+It caches the token and starts a refresh `RefreshBeforeExpiry` (default five
+minutes, at most half the lifetime) before expiry. While the cached token has more
+than one minute left, callers keep receiving it and the refresh runs in the
+background; if that refresh fails, the unexpired token remains in use. Concurrent
+callers share one in-flight token request and its result, success or failure, and
+cancelling a caller stops only its own wait. A `Throttled` or `Unavailable` failure
+with Retry-After blocks token requests until that time, capped at 10 minutes;
+callers then get a new exception with the remaining delay and no request is sent.
+When Graph answers 401, the system sender drops the token it used so the next send
+requests a new one.
+Secrets, assertions and tokens never appear in exceptions or `ToString`, and the
+package does not log. Token failures happen before any mail is submitted:
+
+| Token endpoint result | `MailFailure` |
+| --- | --- |
+| `invalid_client` | `AuthenticationRequired` |
+| `unauthorized_client`, `invalid_scope` and other 4xx | `InvalidConfiguration` |
+| 429 | `Throttled`, with `RetryAfter` |
+| 408, 5xx, network failure or timeout | `Unavailable`, with `RetryAfter` when sent |
+
+The OAuth `error` value is kept in `ProviderErrorCode`; `error_description` is
+discarded. Graph `sendMail` results map as follows:
+
+| Graph result | `MailFailure` |
+| --- | --- |
+| 202 | accepted, `MailSubmission` |
+| 401 | `AuthenticationRequired` |
+| 403 | `AccessDenied` |
+| 413 | `MessageTooLarge` |
+| 429 | `Throttled`, with `RetryAfter` |
+| other 4xx except 408 | `Rejected` |
+| 503 | `Unavailable`, with `RetryAfter` |
+| name resolution or TLS handshake failure | `Unavailable` |
+| 408, 504, other 5xx, connection failure or timeout | `UnknownOutcome`, with `RetryAfter` when sent |
+
+A 504 is a gateway timeout: Graph may already have accepted the message, so it stays
+`UnknownOutcome` rather than transient, unlike 429 and 503. A 503 and failures that
+occur before a connection exists mean nothing was submitted.
+
+For 4xx responses, `ProviderErrorCode` carries the Graph `error.code` read from at
+most 16 KiB of JSON, kept only when it is 1 to 64 ASCII letters, digits, `.`, `-`
+or `_`. The rest of the body is never returned. Connected Graph submissions fill
+the same property. `UnknownOutcome` may still have been delivered, so reconcile
+before retrying it; nothing is retried automatically.
 
 ## Endpoint, TLS and error behavior
 
@@ -208,8 +417,9 @@ Connected transports classify failure as Unavailable, InvalidConfiguration,
 AuthenticationRequired, AccessDenied, Throttled, Rejected or UnknownOutcome.
 Version 0.17.0 adds the explicit `MessageTooLarge` outcome described above.
 Graph 401/403/429 preserve authentication/authorization/throttling distinctions;
-ordinary 4xx rejection is explicit, while 408/5xx and network failure after entering
-submission remain conservatively uncertain. Retry-After supports delta/date forms,
+ordinary 4xx rejection is explicit, while 408, 504, other 5xx and connection failure
+after entering submission remain conservatively uncertain. Unreleased: Graph 503,
+name resolution and TLS handshake failures are `Unavailable`. Retry-After supports delta/date forms,
 bounded to 0–24 hours. No status causes an automatic retry or reauthentication replay.
 SMTP command rejection has a known negative outcome; a dropped response after DATA
 is UnknownOutcome. Cancellation after external submission starts also cannot prove

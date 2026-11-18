@@ -149,4 +149,7 @@ public sealed class MailSubmissionException(
     public int? StatusCode { get; } = statusCode;
     public MailFailureDiagnostics? Diagnostics { get; init; }
     public MailSizeViolation? SizeViolation { get; init; }
+
+    /// <summary>A bounded provider error code such as a Graph error.code; never a response body.</summary>
+    public string? ProviderErrorCode { get; init; }
 }

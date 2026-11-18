@@ -142,7 +142,8 @@ public sealed class GraphMailTests
     [InlineData(413, MailFailure.MessageTooLarge)]
     [InlineData(429, MailFailure.Throttled)]
     [InlineData(500, MailFailure.UnknownOutcome)]
-    [InlineData(503, MailFailure.UnknownOutcome)]
+    [InlineData(503, MailFailure.Unavailable)]
+    [InlineData(504, MailFailure.UnknownOutcome)]
     public async Task HttpFailuresAreBoundedAndNeverSilentlyRetried(
         int status,
         MailFailure failure
@@ -158,13 +159,36 @@ public sealed class GraphMailTests
             );
         Assert.Equal(failure, error.Failure);
         Assert.Equal(status, error.StatusCode);
-        if (status == 429)
+        if (status is 429 or 503)
         {
             Assert.Equal(TimeSpan.FromSeconds(30), error.RetryAfter);
         }
         Assert.Null(error.InnerException);
         Assert.DoesNotContain("sensitive-provider", error.ToString());
         Assert.Single(server.Requests);
+    }
+
+    [Fact]
+    public async Task ConnectedGraphKeepsOnlyABoundedErrorCode()
+    {
+        await using GraphServer server = await GraphServer.StartAsync();
+        server.Status = 400;
+        server.ErrorBody =
+            "{\"error\":{\"code\":\"ErrorInvalidRecipients\",\"message\":\"sensitive-provider-message\"}}";
+        var authority = new MailAuthority();
+        using GraphMailTransport transport = server.Transport(authority);
+        MailSubmissionException error =
+            await Assert.ThrowsAsync<MailSubmissionException>(() =>
+                transport.SubmitAsync(authority.Connection, Message())
+            );
+        Assert.Equal(MailFailure.Rejected, error.Failure);
+        Assert.Equal("ErrorInvalidRecipients", error.ProviderErrorCode);
+        Assert.DoesNotContain("sensitive-provider", error.ToString());
+        server.ErrorBody = "\"BareJsonString\"";
+        error = await Assert.ThrowsAsync<MailSubmissionException>(() =>
+            transport.SubmitAsync(authority.Connection, Message())
+        );
+        Assert.Null(error.ProviderErrorCode);
     }
 
     [Fact]

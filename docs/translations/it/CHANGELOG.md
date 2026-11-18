@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
+  solo applicazione associato a una sola casella, in alternativa a SMTP per la
+  posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio
+  fallisce prima di qualsiasi chiamata di rete. `GraphApplicationTokenSource`
+  ottiene token client credentials di Entra ID con una client assertion su
+  certificato PS256 o RS256 (`x5t#S256`) o con un client secret, li memorizza in
+  cache, li rinnova in background con una sola richiesta prima della scadenza,
+  mantiene un token non scaduto se il rinnovo fallisce e rispetta Retry-After senza
+  chiamare il token endpoint. L'authority è
+  fissata a `login.microsoftonline.com` e il tenant deve essere un GUID o un
+  dominio.
+- Aggiunto `OutgoingMail.InlineImages` per parti PNG, JPEG e GIF referenziate
+  come `cid:` dal corpo HTML e inviate come `multipart/related` con disposition
+  inline tramite SMTP e Graph. Content-ID, media type, firme, numero (10),
+  dimensione (1 MiB ciascuna, 4 MiB in totale) e riferimenti vengono convalidati
+  prima di qualsiasi token o chiamata di rete; un'immagine non referenziata viene
+  rifiutata.
+- Aggiunto `MailSubmissionException.ProviderErrorCode`, valorizzato con un
+  `error.code` Graph o un valore OAuth `error` limitato per i risultati 4xx.
+  `GraphMailTransport` ora condivide il codice `sendMail` con il nuovo mittente.
+  Cambio di comportamento per entrambi: Graph 503 e gli errori di risoluzione del
+  nome e di handshake TLS ora sono `Unavailable` invece di `UnknownOutcome`. Un 504
+  resta volutamente `UnknownOutcome`, non transitorio, perché Graph potrebbe aver
+  già accettato il messaggio.
+- Cambio di comportamento: `AllowedSenders`, per le connessioni e per il mittente
+  di sistema, confronta l'intero indirizzo analizzato senza distinzione tra
+  maiuscole e minuscole invece che in modo ordinale, e un From o un destinatario con
+  una source route obsoleta viene rifiutato. Il nome visualizzato e Reply-To non
+  vengono controllati.
+
 ## 0.21.4 (2026-11-18)
 
 - Richiesti ID token OIDC web e runtime con un segmento di firma e un algoritmo
