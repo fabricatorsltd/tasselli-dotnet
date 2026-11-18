@@ -149,6 +149,18 @@
   credenziali del prodotto, con una seconda fase facoltativa `FinishAsync`.
   Modifica dello schema: applica `OneTimeIntentConfiguration` e genera una
   migrazione per la nuova tabella `one_time_intents`.
+- Aggiunti `IActionLimiter` ed `EfActionLimiter` per limiti durevoli a finestra
+  scorrevole, come le mail di recupero per indirizzo o i reset per attore.
+  L'acquisizione avviene nella transazione del chiamante, blocca una riga per
+  chiave in ordine di digest così le chiamate concorrenti non vanno in deadlock,
+  registra tutte le chiavi o nessuna e restituisce un `RetryAfterError`
+  (`ActionLimit.Exceeded`) con l'attesa più lunga. Le chiamate accettano da 1 a
+  8 chiavi con nomi, partizioni, finestre e massimi limitati; le partizioni sono
+  salvate solo dentro una chiave di riga SHA-256 senza segreto, invertibile per
+  email o IP, quindi la tabella resta un dato personale. Solo PostgreSQL e
+  SQLite. Modifica dello schema: applica
+  `ActionLimitConfiguration` e genera una migrazione per la nuova tabella
+  `action_limits`.
 
 ## 0.21.4 (2026-11-18)
 

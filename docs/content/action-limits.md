@@ -1,0 +1,102 @@
+# Limit security actions durably
+
+Use `IActionLimiter` for limits that must hold across instances and restarts,
+such as 3 recovery mails per address per hour or 20 security resets per actor
+per day. The HTTP rate limiter still protects endpoints; this limiter protects
+one business action inside its own transaction. This API is unreleased; it
+follows 0.21.4.
+
+## Register the limiter
+
+Reference `Fabricators.Authentication.EntityFrameworkCore`, apply the mapping
+and generate the migration with your own EF tooling:
+
+```csharp
+modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
+services.AddActionLimiter<AppDbContext>();
+```
+
+`AddActionLimiter` uses the scoped `AppDbContext`. With a context factory,
+construct `new EfActionLimiter<AppDbContext>(context)` on the context that owns
+the transaction. The `action_limits` table has one row per key: the key digest,
+the limit name, the window in ticks, the acquisitions still inside the window
+and an indexed expiry.
+
+## Acquire inside the caller's transaction
+
+```csharp
+await using IDbContextTransaction transaction =
+    await context.Database.BeginTransactionAsync(cancellationToken);
+Result limit = await limiter.TryAcquireAsync(
+    [
+        new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
+        new("reset.actor", actorUserId, TimeSpan.FromDays(1), 20),
+    ],
+    clock.GetUtcNow(),
+    cancellationToken
+);
+if (limit.IsFailure)
+{
+    return limit.ToApiResult();
+}
+// Perform the action, save and commit.
+await transaction.CommitAsync(cancellationToken);
+```
+
+- The call throws when the context has no current transaction. Without one the
+  row locks would end at once and two requests could both pass.
+- The window is sliding: a key admits at most `Max` acquisitions in any period
+  of length `Window` ending at `now`.
+- All keys or none. If any key is full, no acquisition is recorded and the result is a
+  `RetryAfterError` with code `ActionLimit.Exceeded`. Its `RetryAfterSeconds` is
+  the longest wait among the full keys, rounded up to whole seconds, so
+  `ToApiResult` answers 429 with a correct `Retry-After` header.
+- When the transaction rolls back, the acquisition rolls back with it. To count
+  failed attempts, such as wrong codes, commit the acquisition before the
+  attempt fails, or acquire in a separate short transaction.
+- Make one `TryAcquireAsync` call per transaction with every key it needs. The
+  ordering covers the keys of one call; two calls in one transaction can still
+  deadlock against two calls in the opposite order.
+
+## Locking and deadlocks
+
+Each key's row is created if missing with `INSERT ... ON CONFLICT DO NOTHING`,
+then locked with a conditional update, then read. Rows are locked in ordinal
+order of their key digest, whatever order the caller passes, so concurrent
+limiter calls over the same keys cannot deadlock each other. Acquire limits
+before the transaction locks other rows. On SQLite the whole database is
+locked by the first write, so the order matters only on PostgreSQL. The insert
+needs `ON CONFLICT DO NOTHING`, so the adapter supports PostgreSQL and SQLite
+3.24 or later; SQL Server is not supported.
+
+## Bounds
+
+| Bound | Value |
+| --- | --- |
+| Keys per call | 1 to 8, no duplicates |
+| `Name` | lower-case identifier, at most 64 characters |
+| `Partition` | 1 to 256 characters, no control characters |
+| `Window` | 1 second to 366 days |
+| `Max` | 1 to 1000 |
+
+`Name` and `Window` identify a limit, so 3 per hour and 20 per day on the same
+partition are two keys with two rows.
+
+## Partitions and personal data
+
+The partition is never stored. The row key is a SHA-256 digest of the name,
+window and partition. A digest of a low-entropy value such as an email address
+or an IP address can be reversed by hashing candidate values, so treat the
+table as personal data under your retention rules, or pass an already keyed
+value (for example an HMAC of the address with a host secret) as the partition.
+`ActionLimitKey.ToString()` shows only the name, and the error description names
+the limit, never the partition.
+
+## Clean up
+
+Call `EfActionLimiter<TContext>.PurgeAsync(now)` from a background job. It
+deletes rows whose acquisitions are all outside their window, which loses no
+limit state.
+
+Next: [single-use emailed links](doc:one-time-intents) and
+[request security](doc:request-security).

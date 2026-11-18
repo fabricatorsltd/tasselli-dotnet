@@ -31,6 +31,7 @@ internal static class SourceChecks
         "Security/Credentials",
         "Security/Secrets",
         "Security/OneTimeIntents",
+        "Security/ActionLimits",
     ];
     private static readonly string[] CompatibilitySources =
     [

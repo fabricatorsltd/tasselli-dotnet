@@ -117,7 +117,8 @@ abbastanza lontano nel passato per le tue esigenze di audit.
 
 ## Cosa resta al prodotto
 
-- Limitazione delle richieste per indirizzo, attore e destinatario.
+- Limitazione delle richieste per indirizzo, attore e destinatario; usa un
+  [limite di azione](doc:action-limits).
 - Ricerca dell'account, risposte che non rivelano gli account e invio della posta.
 - Revoca dei link aperti quando ne viene emesso uno nuovo. Aumentare la versione
   delle credenziali li invalida tutti.

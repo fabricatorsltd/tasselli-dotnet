@@ -1,0 +1,107 @@
+# Limitare in modo durevole le azioni di sicurezza
+
+Usa `IActionLimiter` per limiti che devono valere tra istanze e riavvii, come 3
+mail di recupero per indirizzo all'ora o 20 reset di sicurezza per attore al
+giorno. Il rate limiter HTTP continua a proteggere gli endpoint; questo limiter
+protegge una singola azione di business dentro la sua transazione. Questa API
+non è ancora rilasciata; segue la 0.21.4.
+
+## Registrare il limiter
+
+Referenzia `Fabricators.Authentication.EntityFrameworkCore`, applica il mapping
+e genera la migrazione con il tuo tooling EF:
+
+```csharp
+modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
+services.AddActionLimiter<AppDbContext>();
+```
+
+`AddActionLimiter` usa l'`AppDbContext` con ciclo di vita scoped. Con una context
+factory, costruisci `new EfActionLimiter<AppDbContext>(context)` sul contesto
+che possiede la transazione. La tabella `action_limits` ha una riga per chiave:
+il digest della chiave, il nome del limite, la finestra in tick, le acquisizioni
+ancora dentro la finestra e una scadenza indicizzata.
+
+## Acquisire dentro la transazione del chiamante
+
+```csharp
+await using IDbContextTransaction transaction =
+    await context.Database.BeginTransactionAsync(cancellationToken);
+Result limit = await limiter.TryAcquireAsync(
+    [
+        new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
+        new("reset.actor", actorUserId, TimeSpan.FromDays(1), 20),
+    ],
+    clock.GetUtcNow(),
+    cancellationToken
+);
+if (limit.IsFailure)
+{
+    return limit.ToApiResult();
+}
+// Esegui l'azione, salva e conferma.
+await transaction.CommitAsync(cancellationToken);
+```
+
+- La chiamata genera un'eccezione se il contesto non ha una transazione
+  corrente. Senza transazione i lock sulle righe terminerebbero subito e due
+  richieste potrebbero passare entrambe.
+- La finestra è scorrevole: una chiave ammette al massimo `Max` acquisizioni in
+  qualsiasi periodo di durata `Window` che termina in `now`.
+- Tutte le chiavi o nessuna. Se una chiave è piena non viene registrata alcuna acquisizione e il
+  risultato è un `RetryAfterError` con codice `ActionLimit.Exceeded`. Il suo
+  `RetryAfterSeconds` è l'attesa più lunga tra le chiavi piene, arrotondata per
+  eccesso ai secondi, così `ToApiResult` risponde 429 con un header
+  `Retry-After` corretto.
+- Se la transazione viene annullata, anche l'acquisizione viene annullata. Per
+  contare i tentativi falliti, come codici errati, conferma l'acquisizione prima
+  che il tentativo fallisca oppure acquisisci in una transazione breve separata.
+- Esegui una sola chiamata `TryAcquireAsync` per transazione, con tutte le
+  chiavi necessarie. L'ordinamento copre le chiavi di una chiamata; due chiamate
+  nella stessa transazione possono comunque andare in deadlock con due chiamate
+  in ordine opposto.
+
+## Lock e deadlock
+
+La riga di ogni chiave viene creata se manca con
+`INSERT ... ON CONFLICT DO NOTHING`, poi bloccata con un aggiornamento
+condizionale e infine letta. Le righe vengono bloccate in ordine ordinale del
+digest della chiave, qualunque sia l'ordine passato dal chiamante, quindi
+chiamate concorrenti sulle stesse chiavi non possono andare in deadlock tra loro.
+Acquisisci i limiti prima che la transazione blocchi altre righe. Su SQLite la
+prima scrittura blocca l'intero database, quindi l'ordine conta solo su
+PostgreSQL. L'inserimento richiede `ON CONFLICT DO NOTHING`, quindi l'adattatore
+supporta PostgreSQL e SQLite 3.24 o successivo; SQL Server non è supportato.
+
+## Limiti
+
+| Limite | Valore |
+| --- | --- |
+| Chiavi per chiamata | Da 1 a 8, senza duplicati |
+| `Name` | Identificatore minuscolo, al massimo 64 caratteri |
+| `Partition` | Da 1 a 256 caratteri, senza caratteri di controllo |
+| `Window` | Da 1 secondo a 366 giorni |
+| `Max` | Da 1 a 1000 |
+
+`Name` e `Window` identificano un limite, quindi 3 all'ora e 20 al giorno sulla
+stessa partizione sono due chiavi con due righe.
+
+## Partizioni e dati personali
+
+La partizione non viene mai salvata. La chiave della riga è un digest SHA-256 di
+nome, finestra e partizione. Il digest di un valore a bassa entropia, come un
+indirizzo email o un indirizzo IP, può essere invertito calcolando l'hash dei
+valori candidati: tratta quindi la tabella come dato personale secondo le tue
+regole di conservazione, oppure passa come partizione un valore già derivato con
+una chiave (per esempio un HMAC dell'indirizzo con un segreto dell'host).
+`ActionLimitKey.ToString()` mostra solo il nome e la descrizione dell'errore
+indica il limite, mai la partizione.
+
+## Pulizia
+
+Chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un job in background.
+Elimina le righe le cui acquisizioni sono tutte fuori dalla finestra, senza
+perdere lo stato dei limiti.
+
+Avanti: [link monouso per email](doc:one-time-intents) e
+[sicurezza delle richieste](doc:request-security).

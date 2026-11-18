@@ -114,7 +114,8 @@ the past for your audit needs.
 
 ## What stays product-owned
 
-- Request throttling per address, actor and target.
+- Request throttling per address, actor and target; use an
+  [action limit](doc:action-limits).
 - Account lookup, enumeration-safe responses and mail delivery.
 - Revoking outstanding links when a newer one is issued. Bumping the
   credential version invalidates all of them.

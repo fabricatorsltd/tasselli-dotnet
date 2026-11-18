@@ -1,0 +1,414 @@
+using System.Data.Common;
+using System.Globalization;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Kernel.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class ActionLimiterTests
+{
+    private static readonly DateTimeOffset Start = new(
+        2026,
+        11,
+        19,
+        8,
+        0,
+        0,
+        TimeSpan.Zero
+    );
+
+    [Fact]
+    public async Task SlidingWindowComputesRetryAfterFromTheOldestCountedAcquisition()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey key = new(
+            "recovery.address",
+            "ada@example.com",
+            TimeSpan.FromHours(1),
+            3
+        );
+
+        foreach (int minute in new[] { 0, 10, 20 })
+        {
+            Assert.True(
+                (await AcquireAsync(f, Start.AddMinutes(minute), key)).IsSuccess
+            );
+        }
+        Result denied = await AcquireAsync(f, Start.AddMinutes(30), key);
+        RetryAfterError error = Assert.IsType<RetryAfterError>(denied.Error);
+        Assert.Equal(ActionLimits.ErrorCode, error.Code);
+        Assert.Equal(1800, error.RetryAfterSeconds);
+        Assert.DoesNotContain(
+            "ada",
+            error.Description,
+            StringComparison.Ordinal
+        );
+
+        Result early = await AcquireAsync(
+            f,
+            Start.AddMinutes(60).AddTicks(-1),
+            key
+        );
+        Assert.Equal(
+            1,
+            Assert.IsType<RetryAfterError>(early.Error).RetryAfterSeconds
+        );
+        Assert.True(
+            (await AcquireAsync(f, Start.AddMinutes(60), key)).IsSuccess
+        );
+        Result next = await AcquireAsync(
+            f,
+            Start.AddMinutes(61).AddMilliseconds(500),
+            key
+        );
+        Assert.Equal(
+            540,
+            Assert.IsType<RetryAfterError>(next.Error).RetryAfterSeconds
+        );
+    }
+
+    [Fact]
+    public async Task AnyDeniedKeyRecordsNothingAndReportsTheLongestWait()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey actor = new(
+            "reset.actor",
+            "actor-1",
+            TimeSpan.FromDays(1),
+            20
+        );
+        ActionLimitKey hour = new(
+            "reset.target",
+            "target-1",
+            TimeSpan.FromHours(1),
+            1
+        );
+        ActionLimitKey day = new(
+            "reset.target",
+            "target-1",
+            TimeSpan.FromDays(1),
+            2
+        );
+
+        Assert.True((await AcquireAsync(f, Start, actor, hour, day)).IsSuccess);
+        Assert.True(
+            (
+                await AcquireAsync(f, Start.AddHours(2), actor, hour, day)
+            ).IsSuccess
+        );
+        Result denied = await AcquireAsync(
+            f,
+            Start.AddHours(2.5),
+            actor,
+            hour,
+            day
+        );
+
+        Assert.Equal(
+            (int)TimeSpan.FromHours(21.5).TotalSeconds,
+            Assert.IsType<RetryAfterError>(denied.Error).RetryAfterSeconds
+        );
+        Assert.Equal(2, await CountAsync(f, actor, Start.AddHours(2.5)));
+        Result single = await AcquireAsync(f, Start.AddHours(2.5), actor);
+        Assert.True(single.IsSuccess);
+        Assert.Equal(3, await CountAsync(f, actor, Start.AddHours(2.5)));
+    }
+
+    [Fact]
+    public Task SqliteConcurrentAcquisitionsAdmitExactlyTheLimit() =>
+        ConcurrentAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentAcquisitionsAdmitExactlyTheLimit() =>
+        ConcurrentAsync(postgres: true);
+
+    [Fact]
+    public async Task RowsAreLockedInDigestOrderWhateverTheInputOrder()
+    {
+        var recorder = new LockRecorder();
+        await using var f = new PrimitivesFixture(false, recorder);
+        await f.InitializeAsync();
+        ActionLimitKey[] keys =
+        [
+            new("a", "p1", TimeSpan.FromHours(1), 10),
+            new("b", "p2", TimeSpan.FromHours(1), 10),
+            new("c", "p3", TimeSpan.FromHours(1), 10),
+            new("c", "p3", TimeSpan.FromDays(1), 10),
+        ];
+
+        await AcquireAsync(f, Start, keys);
+        string[] first = [.. recorder.Statements];
+        recorder.Statements.Clear();
+        await AcquireAsync(f, Start.AddMinutes(1), [.. keys.Reverse()]);
+
+        string[] inserts = [.. first.Where(value => value.StartsWith('I'))];
+        Assert.Equal(4, inserts.Length);
+        Assert.Equal(inserts.Order(StringComparer.Ordinal), inserts);
+        Assert.Equal(first, recorder.Statements);
+        Assert.Equal(8, first.Length);
+        for (int i = 0; i < 4; i++)
+        {
+            Assert.Equal("L" + inserts[i][1..], first[i * 2 + 1]);
+        }
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresOppositeKeyOrdersDoNotDeadlock()
+    {
+        await using var f = new PrimitivesFixture(postgres: true);
+        await f.InitializeAsync();
+        ActionLimitKey a = new("a", "p", TimeSpan.FromHours(1), 1000);
+        ActionLimitKey b = new("b", "p", TimeSpan.FromHours(1), 1000);
+
+        Result[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 24)
+                .Select(i =>
+                    Task.Run(() =>
+                        i % 2 == 0
+                            ? AcquireAsync(f, Start, a, b)
+                            : AcquireAsync(f, Start, b, a)
+                    )
+                )
+        );
+
+        Assert.All(results, value => Assert.True(value.IsSuccess));
+        Assert.Equal(24, await CountAsync(f, a, Start));
+        Assert.Equal(24, await CountAsync(f, b, Start));
+    }
+
+    [Fact]
+    public async Task KeysAndTransactionAreBounded()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey valid = new("intent", "p", TimeSpan.FromHours(1), 3);
+        ActionLimitKey[] invalid =
+        [
+            valid with
+            {
+                Name = "",
+            },
+            valid with
+            {
+                Name = "Upper",
+            },
+            valid with
+            {
+                Name = "intent\n",
+            },
+            valid with
+            {
+                Name = new string('n', 65),
+            },
+            valid with
+            {
+                Partition = "",
+            },
+            valid with
+            {
+                Partition = new string('p', 257),
+            },
+            valid with
+            {
+                Partition = "line\nbreak",
+            },
+            valid with
+            {
+                Window = TimeSpan.FromMilliseconds(999),
+            },
+            valid with
+            {
+                Window = TimeSpan.FromDays(367),
+            },
+            valid with
+            {
+                Max = 0,
+            },
+            valid with
+            {
+                Max = 1001,
+            },
+        ];
+
+        foreach (ActionLimitKey key in invalid)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                AcquireAsync(f, Start, key)
+            );
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            AcquireAsync(f, Start, valid, valid)
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            AcquireAsync(
+                f,
+                Start,
+                [
+                    .. Enumerable
+                        .Range(0, 9)
+                        .Select(i => valid with { Partition = "p" + i }),
+                ]
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            AcquireAsync(f, Start)
+        );
+        Assert.True(
+            (
+                await AcquireAsync(
+                    f,
+                    Start,
+                    valid with
+                    {
+                        Name = new string('n', 64),
+                    },
+                    valid with
+                    {
+                        Partition = new string('p', 256),
+                    }
+                )
+            ).IsSuccess
+        );
+        await using PrimitivesContext db = f.CreateDbContext();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new EfActionLimiter<PrimitivesContext>(db).TryAcquireAsync(
+                [valid],
+                Start
+            )
+        );
+        string[] stored = await db.Set<ActionLimitRecord>()
+            .Select(row => row.KeyHash + row.Name + row.Events)
+            .ToArrayAsync();
+        Assert.DoesNotContain(stored, value =>
+            value.Contains(new string('p', 256), StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task PurgeDeletesOnlyRowsOutsideTheirWindow()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey hour = new("a", "p", TimeSpan.FromHours(1), 3);
+        ActionLimitKey day = new("b", "p", TimeSpan.FromDays(1), 3);
+        await AcquireAsync(f, Start, hour, day);
+
+        await using PrimitivesContext db = f.CreateDbContext();
+        var limiter = new EfActionLimiter<PrimitivesContext>(db);
+        Assert.Equal(0, await limiter.PurgeAsync(Start.AddMinutes(59)));
+        Assert.Equal(1, await limiter.PurgeAsync(Start.AddHours(1)));
+        Assert.Equal(1, await db.Set<ActionLimitRecord>().CountAsync());
+    }
+
+    private static async Task ConcurrentAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        ActionLimitKey key = new(
+            "intent.address",
+            "user@example.com",
+            TimeSpan.FromHours(1),
+            5
+        );
+
+        Result[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 16)
+                .Select(_ => Task.Run(() => AcquireAsync(f, Start, key)))
+        );
+
+        Assert.Equal(5, results.Count(value => value.IsSuccess));
+        Assert.All(results.Where(value => value.IsFailure), value =>
+            Assert.Equal(
+                3600,
+                Assert.IsType<RetryAfterError>(value.Error).RetryAfterSeconds
+            )
+        );
+        Assert.Equal(5, await CountAsync(f, key, Start));
+    }
+
+    private static async Task<Result> AcquireAsync(
+        PrimitivesFixture fixture,
+        DateTimeOffset now,
+        params ActionLimitKey[] keys
+    )
+    {
+        await using PrimitivesContext db = fixture.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+        Result result = await new EfActionLimiter<PrimitivesContext>(
+            db
+        ).TryAcquireAsync(keys, now);
+        await transaction.CommitAsync();
+        return result;
+    }
+
+    private static async Task<int> CountAsync(
+        PrimitivesFixture fixture,
+        ActionLimitKey key,
+        DateTimeOffset now
+    )
+    {
+        await using PrimitivesContext db = fixture.CreateDbContext();
+        string[] rows = await db.Set<ActionLimitRecord>()
+            .Where(row =>
+                row.Name == key.Name && row.WindowTicks == key.Window.Ticks
+            )
+            .Select(row => row.Events)
+            .ToArrayAsync();
+        long start = (now - key.Window).UtcTicks;
+        return rows.Sum(events =>
+            events.Length == 0
+                ? 0
+                : events
+                    .Split(',')
+                    .Count(value =>
+                        long.Parse(value, CultureInfo.InvariantCulture) > start
+                    )
+        );
+    }
+
+    private sealed class LockRecorder : DbCommandInterceptor
+    {
+        public List<string> Statements { get; } = [];
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            string text = command.CommandText.TrimStart();
+            if (text.Contains("action_limits", StringComparison.Ordinal))
+            {
+                if (text.StartsWith("INSERT", StringComparison.Ordinal))
+                {
+                    Statements.Add("I" + command.Parameters[0].Value);
+                }
+                else if (
+                    text.StartsWith("UPDATE", StringComparison.Ordinal)
+                    && !text.Contains("Events", StringComparison.Ordinal)
+                )
+                {
+                    Statements.Add("L" + command.Parameters[0].Value);
+                }
+            }
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+}

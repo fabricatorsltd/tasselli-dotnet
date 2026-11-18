@@ -11,6 +11,7 @@ internal sealed class PrimitivesContext(
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
+        modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
     }
 }
 

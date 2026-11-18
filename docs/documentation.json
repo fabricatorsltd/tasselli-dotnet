@@ -199,6 +199,20 @@
       ]
     },
     {
+      "id": "action-limits",
+      "title": "Limit security actions durably",
+      "summary": "Apply sliding-window limits inside the caller's transaction with ordered row locks and Retry-After.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "preview",
+      "source": "docs/content/action-limits.md",
+      "keywords": [
+        "rate limiting",
+        "Retry-After",
+        "throttling"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",

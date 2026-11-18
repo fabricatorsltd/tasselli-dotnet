@@ -131,6 +131,15 @@
   purpose and the product's credential version, with an optional `FinishAsync`
   second phase. Schema change: apply `OneTimeIntentConfiguration` and generate a
   migration for the new `one_time_intents` table.
+- Add `IActionLimiter` and `EfActionLimiter` for durable sliding-window limits
+  such as recovery mails per address or resets per actor. Acquisition runs in
+  the caller's transaction, locks one row per key in key-digest order so
+  concurrent calls cannot deadlock, records all keys or none and returns a
+  `RetryAfterError` (`ActionLimit.Exceeded`) with the longest wait. Calls take 1
+  to 8 keys with bounded names, partitions, windows and maximums; partitions are
+  stored only inside an unkeyed SHA-256 row key, which can be reversed for
+  emails or IPs, so the table remains personal data. PostgreSQL and SQLite only. Schema change: apply `ActionLimitConfiguration`
+  and generate a migration for the new `action_limits` table.
 
 ## 0.21.4 (2026-11-18)
 
