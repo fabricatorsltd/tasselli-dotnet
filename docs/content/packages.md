@@ -31,6 +31,7 @@ only in the integration layer that actually needs it.
 | Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.fabricators.realtime.signalr) |
 | Cron calculation | `Fabricators.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
+| Gmail API system sending (unreleased) | `Fabricators.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
 | Reviewed JSON-data templates | `Fabricators.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Fabricators.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |

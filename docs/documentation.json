@@ -228,6 +228,25 @@
       ]
     },
     {
+      "id": "transactional-mail",
+      "title": "Send transactional mail from Microsoft 365 or Google Workspace",
+      "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "preview",
+      "source": "docs/content/transactional-mail.md",
+      "keywords": [
+        "Microsoft 365",
+        "Google Workspace",
+        "Gmail",
+        "Graph",
+        "SPF",
+        "DKIM",
+        "DMARC",
+        "ARC"
+      ]
+    },
+    {
       "id": "api-credentials",
       "title": "Authorize personal tokens and machine clients",
       "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",

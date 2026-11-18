@@ -117,6 +117,9 @@ Version **0.8.0** adds `Fabricators.Mailing` and
 `Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
 reader contracts. See [connected mail](docs/connected-mail.md) for required authority/
 token sources, error semantics and compatibility. Consumers upgrade through explicit versions.
+Unreleased: `Fabricators.Mailing.Google` adds app-only Gmail API sending from one
+Google Workspace mailbox; the [transactional mail guide](docs/content/transactional-mail.md)
+covers it with the app-only Graph sender.
 
 Version **0.6.0** adds optional adapters as separate packages, selected by
 the trusted product host. Installing one does not configure an example product deployment.

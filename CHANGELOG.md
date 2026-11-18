@@ -42,6 +42,10 @@
   public API are unchanged.
 - Add `MailSubmission.ProviderMessageId`, set to the Gmail message `id` when
   Gmail returns one.
+- Add the guide "Send transactional mail from Microsoft 365 or Google
+  Workspace": why relayed mail fails SPF, DKIM and DMARC, DNS setup, the Entra,
+  Exchange RBAC and Google domain-wide delegation steps, header checks and the
+  common `MailFailure` causes.
 
 ## 0.21.4 (2026-11-18)
 

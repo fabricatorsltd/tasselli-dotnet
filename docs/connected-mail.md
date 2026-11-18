@@ -58,6 +58,9 @@ webhooks, OAuth consent UI or product credential persistence.
   connection-bound SMTP provider, including password, anonymous and SASL XOAUTH2.
 - `Fabricators.Mailing.MicrosoftGraph` adds Graph MIME submission using .NET HTTP
   primitives and the same composer; it does not pull in the SMTP adapter or Graph SDK.
+- Unreleased: `Fabricators.Mailing.Google` adds an app-only Gmail API sender for one
+  Google Workspace mailbox through a delegated service account, with the same composer
+  and token cache and no Google SDK. See [transactional mail](doc:transactional-mail).
 
 Current submission bounds are 50 total To/Cc/Bcc recipients, 10 ReplyTo addresses,
 50 References, 200 characters per message/thread ID and 500 subject characters.

@@ -69,6 +69,10 @@ delle credenziali del prodotto richiedono implementazioni separate.
 - `Fabricators.Mailing.MicrosoftGraph` aggiunge l'invio MIME tramite Graph
   con le primitive HTTP di .NET e lo stesso compositore. Non introduce
   dipendenze dall'adattatore SMTP o dall'SDK Graph.
+- Non ancora rilasciato: `Fabricators.Mailing.Google` aggiunge un mittente
+  API Gmail solo applicazione per una casella Google Workspace tramite un
+  service account delegato, con lo stesso compositore e la stessa cache dei
+  token e senza l'SDK Google. Vedi [posta transazionale](doc:transactional-mail).
 
 I limiti di invio attuali sono 50 destinatari complessivi To/Cc/Bcc,
 10 indirizzi ReplyTo, 50 References, 200 caratteri per ID di messaggio o

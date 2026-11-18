@@ -49,6 +49,11 @@
   comportamento di Graph e la sua API pubblica restano invariati.
 - Aggiunto `MailSubmission.ProviderMessageId`, valorizzato con l'`id` del
   messaggio Gmail quando Gmail lo restituisce.
+- Aggiunta la guida "Inviare posta transazionale da Microsoft 365 o Google
+  Workspace": perché la posta inoltrata tramite relay non supera SPF, DKIM e
+  DMARC, la configurazione del DNS, i passaggi per Entra, RBAC di Exchange e la
+  delega a livello di dominio di Google, il controllo delle intestazioni e le
+  cause frequenti di `MailFailure`.
 
 ## 0.21.4 (2026-11-18)
 
