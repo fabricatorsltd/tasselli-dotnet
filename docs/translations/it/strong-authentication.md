@@ -147,6 +147,38 @@ continua a non avere un sink di audit pubblico: i prodotti mantengono il proprio
 registro di audit e lo correlano alle righe di Foundation tramite l'ID
 dell'evento o la chiave dell'account.
 
+### Reimpostare i fattori di un soggetto
+
+StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope, actorKey)
+è il percorso attendibile per gli operatori, per esempio un reset dell'MFA
+avviato da un responsabile o da una CLI di supporto. Non legge la sessione di un
+attore e non chiama IStrongAuthenticationAuthority, quindi l'host non deve
+simulare un attore Recovery. L'host autorizza l'operatore in autonomia e non
+collega mai questa chiamata a input anonimo o self-service.
+
+FactorResetScope seleziona Totp, Passkeys, Recovery o All. In un solo commit
+dell'account lo store rimuove i fattori selezionati, cancella i codici di
+recupero quando non resta né TOTP né passkey, elimina le completion in sospeso,
+rimuove le righe dell'indice delle passkey e incrementa CredentialVersion e
+SecurityVersion esattamente una volta. La nuova SecurityVersion invalida ogni
+sessione e refresh token esistente del soggetto su entrambi i profili; la
+CredentialVersion blocca le challenge di registrazione o verifica avviate prima
+del reset. Il commit scrive una sola riga di audit Authentication.FactorsReset
+con la chiave dell'attore, non una riga per fattore.
+
+Il lock sulla riga dell'account serializza il reset con registrazioni, rimozioni
+o verifiche concorrenti: l'operazione che esegue il commit per seconda fallisce
+con Authentication.Conflict o Authentication.InvalidProof e deve ripartire.
+Passa un ID di evento di sicurezza stabile. Ripetere lo stesso ID restituisce
+false senza un nuovo incremento delle versioni, quindi una riconsegna non
+chiude le sessioni create dopo il reset. Lo stesso ID può anche guidare
+InvalidateSubjectAsync per quell'evento; riusarlo per un altro soggetto genera
+un'eccezione. Conserva le righe di audit per la finestra di riconsegna.
+
+Un IStrongAuthenticationStore personalizzato continua a compilare: il nuovo
+membro è un metodo di interfaccia predefinito che genera NotSupportedException
+finché lo store non lo implementa.
+
 ## Aggiornamento dalla 0.21.x
 
 Applica le configurazioni aggiornate e genera una migrazione nel contesto del

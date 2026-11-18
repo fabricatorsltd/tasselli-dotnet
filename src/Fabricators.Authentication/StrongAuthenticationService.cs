@@ -615,6 +615,38 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
+    /// <summary>Trusted host operation: resets another subject's factors without an actor session or authority call. Never expose it to anonymous or self-service input.</summary>
+    public Task<bool> ResetFactorsAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        FactorResetScope scope,
+        string actorKey,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        CheckSubject(subject);
+        if (eventId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "A stable security-event ID is required.",
+                nameof(eventId)
+            );
+        }
+        if (
+            scope == FactorResetScope.None
+            || (scope & ~FactorResetScope.All) != 0
+        )
+        {
+            throw new ArgumentOutOfRangeException(nameof(scope));
+        }
+        AuthenticationRules.ActorKey(actorKey);
+        return store.ResetFactorsAsync(
+            new(subject, eventId, scope, actorKey, clock.GetUtcNow()),
+            cancellationToken
+        );
+    }
+
     public async Task<VerifiedAuthentication> RedeemAsync(
         string token,
         AuthenticationSubject subject,

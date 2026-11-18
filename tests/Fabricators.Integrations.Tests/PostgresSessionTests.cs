@@ -8,6 +8,73 @@ namespace Fabricators.Integrations.Tests;
 public sealed class PostgresSessionTests
 {
     [PostgresFact, Trait("Category", "Postgres")]
+    public async Task FactorResetRacingRemovalAndItsOwnReplayCommitsOnce()
+    {
+        await using var f = new StrongAuthenticationTests.AuthenticationFixture(
+            postgres: true
+        );
+        await f.InitializeAsync();
+        (AuthenticationAccount seeded, string secret) =
+            await TrustedIdentityTests.SeedWithSecretAsync(f);
+        await f.ElevateAsync(secret);
+        var eventId = Guid.NewGuid();
+        Task<bool> removal = Task.Run(async () =>
+        {
+            try
+            {
+                await f.Service.RemoveFactorAsync("key-1");
+                return true;
+            }
+            catch (StrongAuthenticationException)
+            {
+                return false;
+            }
+        });
+        Task<bool>[] resets =
+        [
+            .. Enumerable
+                .Range(0, 3)
+                .Select(_ =>
+                    Task.Run(() =>
+                        f.Service.ResetFactorsAsync(
+                            f.Subject,
+                            eventId,
+                            FactorResetScope.All,
+                            "operator:7"
+                        )
+                    )
+                ),
+        ];
+        bool removed = await removal;
+        bool[] applied = await Task.WhenAll(resets);
+        Assert.Single(applied, value => value);
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Null(account.Totp);
+        Assert.Empty(account.Passkeys);
+        Assert.Empty(account.RecoveryHashes);
+        Assert.Equal(seeded.SecurityVersion + 1, account.SecurityVersion);
+        Assert.Equal(
+            seeded.CredentialVersion + (removed ? 2 : 1),
+            account.CredentialVersion
+        );
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.FactorsReset"
+                )
+        );
+        Assert.False(
+            await context.Set<AuthenticationCredentialRecord>().AnyAsync()
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public async Task OtherSessionRefreshRacingRevocationCannotResurrectTheOtherSession()
     {
         await using var f = new SessionFixture(postgres: true);

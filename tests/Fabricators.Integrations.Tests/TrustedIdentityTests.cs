@@ -87,4 +87,485 @@ public sealed class TrustedIdentityTests
         await using AuthenticationContext context = f.Factory.CreateDbContext();
         Assert.False(await context.Set<AuthenticationAuditRecord>().AnyAsync());
     }
+
+    [Fact]
+    public async Task ResetRemovesEveryFactorInOneCommitWithOneAuditAndNoActorSession()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount before = await SeedAsync(f);
+        f.Authority.Actor = f.Authority.Actor with
+        {
+            Subject = null,
+            Assurance = AuthenticationAssurance.None,
+        };
+        var eventId = Guid.NewGuid();
+        Assert.True(
+            await f.Service.ResetFactorsAsync(
+                f.Subject,
+                eventId,
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        AuthenticationAccount after = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Null(after.Totp);
+        Assert.Empty(after.Passkeys);
+        Assert.Empty(after.RecoveryHashes);
+        Assert.Empty(after.Completions);
+        Assert.Equal(before.CredentialVersion + 1, after.CredentialVersion);
+        Assert.Equal(before.SecurityVersion + 1, after.SecurityVersion);
+        Assert.Equal(before.SessionVersion, after.SessionVersion);
+        Assert.Null(
+            await f.Store.FindByPasskeyAsync("cloud", "key-1", default)
+        );
+        await using AuthenticationContext context = f.Factory.CreateDbContext();
+        Assert.False(
+            await context.Set<AuthenticationCredentialRecord>().AnyAsync()
+        );
+        AuthenticationAuditRecord[] audit = await context
+            .Set<AuthenticationAuditRecord>()
+            .Where(row => row.OccurredUtcTicks >= f.Clock.GetUtcNow().UtcTicks)
+            .ToArrayAsync();
+        AuthenticationAuditRecord reset = Assert.Single(audit);
+        Assert.Equal("Authentication.FactorsReset", reset.EventCode);
+        Assert.Equal("operator:7", reset.ActorKey);
+        Assert.False(
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .AnyAsync(row =>
+                    row.EventCode == "Authentication.FactorRemoved"
+                )
+        );
+    }
+
+    [Fact]
+    public async Task ResetReplayIsIdempotentAndTheEventIdCanAlsoInvalidateSessions()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        await SeedAsync(f.Base);
+        var eventId = Guid.NewGuid();
+        Assert.True(
+            await f.Base.Service.ResetFactorsAsync(
+                f.Base.Subject,
+                eventId,
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            eventId,
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        AuthenticationAccount applied = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        f.Base.Clock.Advance();
+        SessionGrant later = await f.LoginAsync();
+        Assert.False(
+            await f.Base.Service.ResetFactorsAsync(
+                f.Base.Subject,
+                eventId,
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            eventId,
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        AuthenticationAccount replayed = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        Assert.Equal(applied.CredentialVersion, replayed.CredentialVersion);
+        Assert.Equal(applied.SecurityVersion, replayed.SecurityVersion);
+        Assert.Equal(applied.SessionVersion, replayed.SessionVersion);
+        await f.Sessions.AuthenticateAsync(later.AccessToken, f.Client(later));
+        await using AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.FactorsReset"
+                )
+        );
+        AuthenticationSubject other = new("cloud", "user-2");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            f.Base.Service.ResetFactorsAsync(
+                other,
+                eventId,
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        Assert.Equal(
+            0,
+            (await f.Base.Store.ReadAsync(other, default))!.CredentialVersion
+        );
+    }
+
+    [Fact]
+    public async Task ResetBumpsBothVersionsSoExistingSessionsAndRefreshFail()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        SessionGrant browser = await f.LoginAsync();
+        SessionGrant native = await f.LoginAsync(SessionProfile.Native);
+        await f.Base.Service.ResetFactorsAsync(
+            f.Base.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.All,
+            "service.directory"
+        );
+        foreach (SessionGrant grant in new[] { browser, native })
+        {
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.AuthenticateAsync(grant.AccessToken, f.Client(grant))
+            );
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Sessions.RefreshAsync(
+                    grant.RefreshToken,
+                    InteractiveSessionService.NewRequestId(),
+                    f.Client(grant)
+                )
+            );
+        }
+        SessionGrant fresh = await f.LoginAsync();
+        await f.Sessions.AuthenticateAsync(fresh.AccessToken, f.Client(fresh));
+    }
+
+    [Fact]
+    public async Task PartialScopeKeepsOtherFactorsAndClearsRecoveryWhenNoFactorIsLeft()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        await SeedAsync(f);
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.Passkeys,
+            "operator:7"
+        );
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.NotNull(account.Totp);
+        Assert.Empty(account.Passkeys);
+        Assert.Single(account.RecoveryHashes);
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.Totp,
+            "operator:7"
+        );
+        account = (await f.Store.ReadAsync(f.Subject, default))!;
+        Assert.Null(account.Totp);
+        Assert.Empty(account.RecoveryHashes);
+    }
+
+    [Fact]
+    public async Task ResetRejectsInvalidInputBeforeTouchingTheStore()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            f.Service.ResetFactorsAsync(
+                f.Subject,
+                Guid.Empty,
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            f.Service.ResetFactorsAsync(
+                f.Subject,
+                Guid.NewGuid(),
+                FactorResetScope.None,
+                "operator:7"
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            f.Service.ResetFactorsAsync(
+                f.Subject,
+                Guid.NewGuid(),
+                (FactorResetScope)8,
+                "operator:7"
+            )
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Service.ResetFactorsAsync(
+                f.Subject,
+                Guid.NewGuid(),
+                FactorResetScope.All,
+                "ops@example.com"
+            )
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Service.ResetFactorsAsync(
+                new("other-authority", "user-1"),
+                Guid.NewGuid(),
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        await using AuthenticationContext context = f.Factory.CreateDbContext();
+        Assert.False(
+            await context.Set<AuthenticationAccountRecord>().AnyAsync()
+        );
+    }
+
+    [Fact]
+    public async Task ResetBetweenReadAndCommitMakesConcurrentRemovalAndEnrollmentFail()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        (AuthenticationAccount seeded, string secret) =
+            await SeedWithSecretAsync(f);
+        await f.ElevateAsync(secret);
+        var racing = new ResetBeforeCommitStore(f.Store, f.Subject);
+        StrongAuthenticationService service = Service(f, racing);
+        StrongAuthenticationException removal =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.RemoveFactorAsync("key-1")
+            );
+        Assert.Equal("Authentication.Conflict", removal.Code);
+        AuthenticationAccount reset = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        Assert.Empty(reset.Passkeys);
+        Assert.Null(reset.Totp);
+        Assert.Equal(seeded.CredentialVersion + 1, reset.CredentialVersion);
+
+        f.Authority.Actor = f.Authority.Actor with
+        {
+            SecurityVersion = reset.SecurityVersion,
+            AuthenticatedAt = f.Clock.GetUtcNow(),
+            Assurance = AuthenticationAssurance.Primary,
+        };
+        TotpEnrollment pending = await f.Service.BeginTotpEnrollmentAsync(
+            "Phone"
+        );
+        racing.Arm();
+        StrongAuthenticationException enrollment =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.CompleteTotpEnrollmentAsync(
+                    pending.ChallengeId,
+                    f.Code(pending.SharedSecret)
+                )
+            );
+        Assert.Equal("Authentication.Conflict", enrollment.Code);
+        Assert.Null((await f.Store.ReadAsync(f.Subject, default))!.Totp);
+    }
+
+    [Fact]
+    public async Task EnrollmentStartedBeforeResetIsFencedByTheResetEpoch()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        f.Authority.Policy = f.Authority.Policy with
+        {
+            RequireEnrolledFactor = false,
+        };
+        TotpEnrollment pending = await f.Service.BeginTotpEnrollmentAsync(
+            "Phone"
+        );
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.All,
+            "operator:7"
+        );
+        f.Authority.Actor = f.Authority.Actor with
+        {
+            SecurityVersion = (
+                await f.Store.ReadAsync(f.Subject, default)
+            )!.SecurityVersion,
+        };
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Service.CompleteTotpEnrollmentAsync(
+                    pending.ChallengeId,
+                    f.Code(pending.SharedSecret)
+                )
+            );
+        Assert.Equal("Authentication.InvalidProof", error.Code);
+        Assert.Null((await f.Store.ReadAsync(f.Subject, default))!.Totp);
+    }
+
+    internal static async Task<AuthenticationAccount> SeedAsync(
+        StrongAuthenticationTests.AuthenticationFixture f
+    ) => (await SeedWithSecretAsync(f)).Account;
+
+    internal static async Task<(
+        AuthenticationAccount Account,
+        string Secret
+    )> SeedWithSecretAsync(StrongAuthenticationTests.AuthenticationFixture f)
+    {
+        TotpEnrollment enrollment = await f.EnrollTotpAsync();
+        AuthenticationAccount account = (
+            await f.Store.ReadAsync(f.Subject, default)
+        )!;
+        AuthenticationAccount changed = account with
+        {
+            Passkeys = [Passkey(f, "key-1"), Passkey(f, "key-2")],
+            RecoveryHashes = [AuthenticationRules.Hash("recovery")],
+        };
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    changed,
+                    account.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        f.Clock.Advance();
+        return (
+            (await f.Store.ReadAsync(f.Subject, default))!,
+            enrollment.SharedSecret
+        );
+    }
+
+    private static PasskeyCredential Passkey(
+        StrongAuthenticationTests.AuthenticationFixture f,
+        string id
+    ) =>
+        new(
+            id,
+            "Key " + id,
+            "public",
+            f.Clock.GetUtcNow(),
+            0,
+            [],
+            true,
+            false,
+            false,
+            "attestation",
+            "client-data"
+        );
+
+    private static StrongAuthenticationService Service(
+        StrongAuthenticationTests.AuthenticationFixture f,
+        IStrongAuthenticationStore store
+    ) =>
+        new(
+            store,
+            f.Authority,
+            Microsoft.Extensions.Options.Options.Create(
+                new StrongAuthenticationOptions
+                {
+                    Authority = f.Subject.Authority,
+                    Issuer = "Test product",
+                    Methods =
+                        StrongAuthenticationMethods.Totp
+                        | StrongAuthenticationMethods.Recovery
+                        | StrongAuthenticationMethods.Passkey,
+                }
+            ),
+            f.Clock
+        );
+
+    // Runs one trusted reset after the service has read the account and
+    // before its commit, the window a concurrent operator reset can hit.
+    private sealed class ResetBeforeCommitStore(
+        IStrongAuthenticationStore inner,
+        AuthenticationSubject subject
+    ) : IStrongAuthenticationStore
+    {
+        private bool _armed = true;
+
+        public void Arm() => _armed = true;
+
+        public Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject value,
+            CancellationToken cancellationToken
+        ) => inner.ReadAsync(value, cancellationToken);
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        ) =>
+            inner.FindByPasskeyAsync(
+                authority,
+                credentialId,
+                cancellationToken
+            );
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => inner.CreateChallengeAsync(challenge, cancellationToken);
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => inner.ReadChallengeAsync(challengeId, cancellationToken);
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) =>
+            inner.TryReserveAttemptAsync(
+                challenge,
+                now,
+                maximumAttempts,
+                cancellationToken
+            );
+
+        public async Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        )
+        {
+            if (_armed)
+            {
+                _armed = false;
+                await inner.ResetFactorsAsync(
+                    new(
+                        subject,
+                        Guid.NewGuid(),
+                        FactorResetScope.All,
+                        "operator:race",
+                        commit.Now
+                    ),
+                    cancellationToken
+                );
+            }
+            return await inner.TryCommitAsync(commit, cancellationToken);
+        }
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) =>
+            inner.RegisterFailureAsync(
+                challenge,
+                now,
+                maximumAttempts,
+                cancellationToken
+            );
+    }
 }

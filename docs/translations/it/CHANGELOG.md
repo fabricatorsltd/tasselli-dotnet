@@ -9,6 +9,15 @@
   gli indirizzi email, vengono rifiutate. Modifica dello schema: genera una migrazione
   per la nuova colonna nullable (vedi la guida all'autenticazione forte,
   "Aggiornamento dalla 0.21.x").
+- Aggiunti `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
+  scope, actorKey)` e `IStrongAuthenticationStore.ResetFactorsAsync` per reset
+  attendibili da parte di un operatore, senza sessione dell'attore. Un solo
+  commit CAS rimuove TOTP, passkey e codici di recupero inclusi nell'ambito,
+  incrementa `CredentialVersion` e `SecurityVersion` una volta, cancella le
+  completion e scrive un solo audit `Authentication.FactorsReset` con la chiave
+  dell'attore. Un ID evento ripetuto non ha effetto e restituisce false. Gli
+  store personalizzati continuano a compilare grazie a un metodo di interfaccia
+  predefinito che genera `NotSupportedException`.
 - Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio

@@ -46,6 +46,25 @@ public enum FactorChangeSessionEffect
 
 public sealed record AuthenticationSubject(string Authority, string UserId);
 
+[Flags]
+public enum FactorResetScope
+{
+    None = 0,
+    Totp = 1,
+    Passkeys = 2,
+    Recovery = 4,
+    All = Totp | Passkeys | Recovery,
+}
+
+/// <summary>A trusted, idempotent factor reset keyed by a stable event ID; never built from caller input.</summary>
+public sealed record AuthenticationFactorReset(
+    AuthenticationSubject Subject,
+    Guid EventId,
+    FactorResetScope Scope,
+    string ActorKey,
+    DateTimeOffset Now
+);
+
 // Created by the host from verified primary/session identity, never bound from JSON.
 public sealed record AuthenticationActor(
     AuthenticationSubject? Subject,

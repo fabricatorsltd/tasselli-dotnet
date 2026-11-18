@@ -8,6 +8,14 @@
   `:` or `-`; keys with `@` or spaces, such as email addresses, are rejected. Schema change:
   generate a migration for the new nullable column (see the strong
   authentication guide, "Upgrade from 0.21.x").
+- Add `StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope,
+  actorKey)` and `IStrongAuthenticationStore.ResetFactorsAsync` for trusted
+  operator resets without an actor session. One CAS commit removes the scoped
+  TOTP, passkeys and recovery codes, bumps `CredentialVersion` and
+  `SecurityVersion` once, clears completions and writes a single
+  `Authentication.FactorsReset` audit with the actor key. A repeated event ID is
+  a no-op that returns false. Custom stores keep compiling through a default
+  interface method that throws `NotSupportedException`.
 - Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any

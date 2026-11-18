@@ -57,6 +57,15 @@ public interface IStrongAuthenticationStore
         int maximumAttempts,
         CancellationToken cancellationToken
     );
+
+    /// <summary>Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied.</summary>
+    Task<bool> ResetFactorsAsync(
+        AuthenticationFactorReset reset,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement trusted factor reset."
+        );
 }
 
 public interface IAuthenticationStateProtector

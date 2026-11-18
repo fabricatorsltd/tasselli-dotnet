@@ -122,6 +122,37 @@ personal data beyond that key. Self-service commits leave it null. Foundation
 still has no public audit sink: products keep their own audit trail and
 correlate it with Foundation rows through the event ID or the account key.
 
+### Reset a subject's factors
+
+StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope, actorKey)
+is the trusted operator path, for example a manager-triggered MFA reset or a
+support CLI. It does not read an actor session or call
+IStrongAuthenticationAuthority, so the host needs no faked Recovery actor. The
+host authorizes the operator itself and never binds this call to anonymous or
+self-service input.
+
+FactorResetScope selects Totp, Passkeys, Recovery or All. In one account commit
+the store removes the selected factors, clears recovery codes when no TOTP or
+passkey is left, drops pending completions, removes the passkey index rows and
+increments CredentialVersion and SecurityVersion exactly once. The new
+SecurityVersion invalidates every existing session and refresh token of the
+subject on both profiles; the CredentialVersion fences enrollment or
+verification challenges started before the reset. The commit writes one
+Authentication.FactorsReset audit row carrying the actor key, not one row per
+factor.
+
+The account row lock serializes the reset with concurrent enrollment, removal
+or verification: whichever commits second fails with Authentication.Conflict or
+Authentication.InvalidProof and must restart. Pass a stable security-event ID.
+Redelivering the same ID returns false without another version bump, so a
+replay does not kill sessions created after the reset. The same ID can also
+drive InvalidateSubjectAsync for that event; reusing it for another subject
+throws. Retain the audit rows for the redelivery window.
+
+A custom IStrongAuthenticationStore keeps compiling: the new member is a
+default interface method that throws NotSupportedException until the store
+implements it.
+
 ## Upgrade from 0.21.x
 
 Apply the updated configurations and generate a migration in the consuming
