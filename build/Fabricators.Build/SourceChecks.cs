@@ -19,6 +19,7 @@ internal static class SourceChecks
         "tools",
         "build",
         "src/Fabricators.Kernel/Common/Pagination",
+        "src/Fabricators.Infrastructure/Mailing",
     ];
     private static readonly string[] PortFolders =
     [

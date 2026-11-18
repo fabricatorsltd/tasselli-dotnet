@@ -161,6 +161,17 @@
   SQLite. Modifica dello schema: applica
   `ActionLimitConfiguration` e genera una migrazione per la nuova tabella
   `action_limits`.
+- Aggiunti template di posta localizzati nel database: `MailTemplateContent`,
+  `IMailTemplateStore` con l'adattatore `EfMailTemplateStore` in
+  `Fabricators.Infrastructure`, `MailTemplateLocales` e
+  `LocalizedMailTemplates`, registrati con `AddFabricatorsMailTemplates`. Le righe
+  hanno come chiave app, chiave e locale; la revisione è uno SHA-256 del
+  contenuto impostato dallo store. Un'allowlist obbligatoria limita ogni
+  ricerca, la catena di fallback è il tag richiesto, i suoi genitori e il locale
+  predefinito, e la generazione passa da `ITemplateRenderer` a `OutgoingMail`,
+  incluse le immagini inline CID. Non esiste una cache di ricerca. Modifica dello
+  schema: applica `MailTemplateConfiguration` e genera una migrazione per la
+  nuova tabella `mail_templates`.
 
 ## 0.21.4 (2026-11-18)
 

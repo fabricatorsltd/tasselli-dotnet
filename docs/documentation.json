@@ -239,6 +239,20 @@
       "keywords": []
     },
     {
+      "id": "mail-templates",
+      "title": "Store localized mail templates",
+      "summary": "Resolve database templates through an allowlisted locale fallback chain and render them into OutgoingMail.",
+      "group": "Integrations",
+      "kind": "guide",
+      "status": "preview",
+      "source": "docs/content/mail-templates.md",
+      "keywords": [
+        "templates",
+        "localization",
+        "Scriban"
+      ]
+    },
+    {
       "id": "connected-mail",
       "title": "Submit mail through authorized connections",
       "summary": "Compose SMTP and Graph sending, current authority, token sources and explicit outcomes.",

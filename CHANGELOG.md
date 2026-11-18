@@ -140,6 +140,16 @@
   stored only inside an unkeyed SHA-256 row key, which can be reversed for
   emails or IPs, so the table remains personal data. PostgreSQL and SQLite only. Schema change: apply `ActionLimitConfiguration`
   and generate a migration for the new `action_limits` table.
+- Add localized database mail templates: `MailTemplateContent`,
+  `IMailTemplateStore` with the `EfMailTemplateStore` adapter in
+  `Fabricators.Infrastructure`, `MailTemplateLocales` and
+  `LocalizedMailTemplates`, registered with `AddFabricatorsMailTemplates`. Rows
+  are keyed by app, key and locale; the revision is a SHA-256 of the content set
+  by the store. A mandatory allowlist bounds every lookup, the fallback chain is
+  the requested tag, its parents and the default, and rendering goes through
+  `ITemplateRenderer` into `OutgoingMail`, including CID inline images. There is
+  no lookup cache. Schema change: apply `MailTemplateConfiguration` and generate
+  a migration for the new `mail_templates` table.
 
 ## 0.21.4 (2026-11-18)
 

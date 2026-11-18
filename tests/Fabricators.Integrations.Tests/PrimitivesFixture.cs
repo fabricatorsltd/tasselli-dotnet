@@ -1,4 +1,5 @@
 using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Infrastructure.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -12,6 +13,7 @@ internal sealed class PrimitivesContext(
     {
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
+        modelBuilder.ApplyConfiguration(new MailTemplateConfiguration());
     }
 }
 
