@@ -4,6 +4,10 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.21.4** requires signed, well-formed ID tokens in web and runtime
+OIDC flows, with `azp` equal to the client ID for several audiences. IdPs that
+send unsigned or malformed tokens are now rejected.
+
 Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
 authentication ticket expires and requires `azp` on native OIDC tokens when
 `ValidAuthorizedParties` is configured. Both are behavior changes.
@@ -168,7 +172,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.3
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.4
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

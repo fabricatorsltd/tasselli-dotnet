@@ -1,7 +1,16 @@
 # Foundation capability status
 
-Updated 2026-11-18. Release version: **0.21.3**. Consumer upgrades and product deployment remain
+Updated 2026-11-18. Release version: **0.21.4**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.21.4** requires web and runtime OIDC ID tokens to carry a verified
+signature with an allowed algorithm, a well-formed payload (fractional
+timestamps allowed, native still integers) and, for several audiences, `azp`
+equal to the client ID. The runtime handler rejects front-channel `id_token` and
+`access_token`, and Microsoft multi-tenant validation rejects unsigned tokens.
+IdPs sending such tokens now fail before the intent is consumed. The complete
+test suites pass **1107 SDK-only and 20 real PostgreSQL cases (1129 distinct
+tests)**; 2 attack tests remain skipped as recorded open findings.
 
 Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
 authentication ticket's `ExpiresUtc` passes, for any scheme that sets it.
