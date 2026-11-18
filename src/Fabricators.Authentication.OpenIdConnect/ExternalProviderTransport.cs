@@ -1,8 +1,7 @@
-using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
+using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.Protocols;
@@ -26,7 +25,11 @@ internal sealed class ExternalProviderTransport : IDisposable
     > _clients = [];
 
     public ExternalProviderTransport(ExternalLoginHost host)
-        : this(host, CreateHandler) { }
+        : this(host, driver =>
+            ExternalHttpClientFactory.CreateNetworkHandler(
+                NetworkPolicy(driver)
+            )
+        ) { }
 
     internal ExternalProviderTransport(
         ExternalLoginHost host,
@@ -35,10 +38,12 @@ internal sealed class ExternalProviderTransport : IDisposable
     {
         foreach (ExternalProviderDriver driver in host.Drivers.Values)
         {
-            foreach (
-                ExternalDestination role in Enum.GetValues<ExternalDestination>()
-            )
+            foreach (ExternalDestination role in Roles(driver))
             {
+                if (Policy(driver, role).AllowedOrigins.IsDefaultOrEmpty)
+                {
+                    continue;
+                }
                 _clients.Add(
                     (driver.Id, role),
                     CreateClient(driver, role, createHandler)
@@ -58,115 +63,80 @@ internal sealed class ExternalProviderTransport : IDisposable
     internal HttpClient Client(
         ExternalProviderDriver driver,
         ExternalDestination role
-    ) => _clients[(driver.Id, role)];
+    ) =>
+        _clients.TryGetValue((driver.Id, role), out HttpClient? client)
+            ? client
+            : throw ExternalLoginRules.Rejected();
 
-    internal static bool PublicAddress(IPAddress address)
+    private static IEnumerable<ExternalDestination> Roles(
+        ExternalProviderDriver driver
+    )
     {
-        if (address.IsIPv4MappedToIPv6)
+        yield return ExternalDestination.Token;
+        if (driver.Protocol == ExternalLoginProtocol.OpenIdConnect)
         {
-            address = address.MapToIPv4();
+            yield return ExternalDestination.Metadata;
+            yield return ExternalDestination.Keys;
         }
-
-        byte[] b = address.GetAddressBytes();
-        if (address.AddressFamily == AddressFamily.InterNetwork)
+        else
         {
-            return b[0] is not (0 or 10 or 127)
-                && b[0] < 224
-                && !(b[0] == 169 && b[1] == 254)
-                && !(b[0] == 172 && b[1] is >= 16 and <= 31)
-                && !(b[0] == 192 && b[1] == 168)
-                && !(b[0] == 100 && b[1] is >= 64 and <= 127)
-                && !(b[0] == 198 && b[1] is 18 or 19);
+            yield return ExternalDestination.UserInfo;
         }
-        // Permit only IPv6 global unicast; embedded/transition addresses fail closed.
-        return b[0] is >= 0x20 and <= 0x3f
-            && !(b[0] == 0x20 && b[1] == 0x02)
-            && !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Reliability",
         "CA2000:Dispose objects before losing scope",
-        Justification = "HttpClient owns and disposes its delegating handler and inner transport."
+        Justification = "HttpClient owns and disposes the handler chain."
     )]
     private static HttpClient CreateClient(
         ExternalProviderDriver driver,
         ExternalDestination role,
         Func<ExternalProviderDriver, HttpMessageHandler> factory
+    )
+    {
+        ExternalHttpClientPolicy policy = Policy(driver, role);
+        HttpClient client = ExternalHttpClientFactory.Create(
+            policy,
+            new DestinationHandler(driver, role, factory(driver))
+        );
+        client.DefaultRequestHeaders.UserAgent.Add(
+            new ProductInfoHeaderValue("Foundation-ExternalLogin", "1.0")
+        );
+        client.DefaultRequestHeaders.Accept.Add(
+            new MediaTypeWithQualityHeaderValue("application/json")
+        );
+        return client;
+    }
+
+    private static ExternalHttpClientPolicy Policy(
+        ExternalProviderDriver driver,
+        ExternalDestination role = ExternalDestination.Metadata
     ) =>
-        new(new DestinationHandler(driver, role, factory(driver)))
+        new()
         {
-            Timeout = TimeSpan.FromSeconds(15),
-            MaxResponseContentBufferSize = 1_048_576,
-            DefaultRequestHeaders =
+            AllowedOrigins = role switch
             {
-                UserAgent =
-                {
-                    new ProductInfoHeaderValue(
-                        "Foundation-ExternalLogin",
-                        "1.0"
-                    ),
-                },
-                Accept =
-                {
-                    new MediaTypeWithQualityHeaderValue("application/json"),
-                },
+                ExternalDestination.Metadata => driver.MetadataOrigins,
+                ExternalDestination.Keys => driver.KeyOrigins,
+                ExternalDestination.Token => driver.TokenOrigins,
+                _ => driver.UserInfoOrigins,
             },
+            PinnedEndpoints = role switch
+            {
+                ExternalDestination.Token => driver.TokenEndpoints,
+                _ => [],
+            },
+            AllowPrivateNetwork = driver.AllowPrivateNetwork,
         };
 
-    private static HttpMessageHandler CreateHandler(
+    private static ExternalHttpClientPolicy NetworkPolicy(
         ExternalProviderDriver driver
     ) =>
-        new SocketsHttpHandler
+        new()
         {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            MaxResponseHeadersLength = 32,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            ConnectCallback = async (context, ct) =>
-            {
-                IPAddress[] addresses = await Dns.GetHostAddressesAsync(
-                    context.DnsEndPoint.Host,
-                    ct
-                );
-                if (
-                    addresses.Length == 0
-                    || !driver.AllowPrivateNetwork
-                        && addresses.Any(a => !PublicAddress(a))
-                )
-                {
-                    throw ExternalLoginRules.Rejected();
-                }
-
-                foreach (IPAddress address in addresses)
-                {
-                    var socket = new Socket(
-                        address.AddressFamily,
-                        SocketType.Stream,
-                        ProtocolType.Tcp
-                    );
-                    try
-                    {
-                        await socket.ConnectAsync(
-                            new IPEndPoint(address, context.DnsEndPoint.Port),
-                            ct
-                        );
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch (SocketException)
-                    {
-                        socket.Dispose();
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                }
-                throw ExternalLoginRules.Rejected();
-            },
+            AllowedOrigins = driver.AuthorizationOrigins,
+            AllowPrivateNetwork = driver.AllowPrivateNetwork,
         };
 
     private sealed class DestinationHandler(
@@ -180,18 +150,6 @@ internal sealed class ExternalProviderTransport : IDisposable
             CancellationToken cancellationToken
         )
         {
-            ImmutableArray<Uri> allowed = role switch
-            {
-                ExternalDestination.Metadata => driver.MetadataOrigins,
-                ExternalDestination.Keys => driver.KeyOrigins,
-                ExternalDestination.Token => driver.TokenOrigins,
-                _ => driver.UserInfoOrigins,
-            };
-            if (!ExternalLoginRules.Allowed(request.RequestUri, allowed))
-            {
-                throw ExternalLoginRules.Rejected();
-            }
-
             if (
                 role == ExternalDestination.Token
                 && driver.ClientAuthentication
@@ -241,28 +199,7 @@ internal sealed class ExternalProviderTransport : IDisposable
                     ))
                 );
             }
-            HttpResponseMessage response = await base.SendAsync(
-                request,
-                cancellationToken
-            );
-            try
-            {
-                if ((int)response.StatusCode is >= 300 and < 400)
-                {
-                    throw ExternalLoginRules.Rejected();
-                }
-
-                await response.Content.LoadIntoBufferAsync(
-                    1_048_576,
-                    cancellationToken
-                );
-                return response;
-            }
-            catch
-            {
-                response.Dispose();
-                throw;
-            }
+            return await base.SendAsync(request, cancellationToken);
         }
     }
 }

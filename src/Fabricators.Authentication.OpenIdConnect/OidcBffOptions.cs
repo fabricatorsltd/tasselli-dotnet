@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -12,6 +13,9 @@ public sealed record OidcBffOptions(
     string PublicPathBase = ""
 )
 {
+    /// <summary>Additional trusted public BFF origins sharing PublicPathBase.</summary>
+    public ImmutableArray<Uri> AdditionalPublicOrigins { get; init; } = [];
+
     internal void Validate()
     {
         if (
@@ -23,11 +27,56 @@ public sealed record OidcBffOptions(
             || PublicOrigin.Query.Length != 0
             || PublicOrigin.Fragment.Length != 0
             || !ValidPathBase(PublicPathBase)
+            || !ValidOrigins(PublicOrigin, AdditionalPublicOrigins)
         )
         {
             throw new ArgumentException("Invalid public BFF origin or prefix.");
         }
     }
+
+    internal static bool ValidOrigins(
+        Uri primary,
+        ImmutableArray<Uri> additional
+    ) =>
+        !additional.IsDefault
+        && additional.Length <= 31
+        && additional.All(ValidOrigin)
+        && additional
+            .Prepend(primary)
+            .Select(origin => origin.AbsoluteUri)
+            .Distinct(StringComparer.Ordinal)
+            .Count()
+            == additional.Length + 1;
+
+    internal Uri ResolvePublicOrigin(HttpContext http)
+    {
+        Uri? origin = AdditionalPublicOrigins
+            .Prepend(PublicOrigin)
+            .FirstOrDefault(candidate =>
+                string.Equals(
+                    http.Request.Host.Value,
+                    candidate.Authority,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
+        if (
+            !http.Request.IsHttps
+            || (http.Request.PathBase.Value ?? "") != PublicPathBase
+            || origin is null
+        )
+        {
+            throw new InvalidOperationException(
+                "Authentication.ExternalRejected"
+            );
+        }
+        return origin;
+    }
+
+    internal bool Contains(Uri? origin) =>
+        origin is not null
+        && AdditionalPublicOrigins
+            .Prepend(PublicOrigin)
+            .Any(allowed => allowed.AbsoluteUri == origin.AbsoluteUri);
 
     internal static bool ValidPathBase(string? value) =>
         value is not null
@@ -44,6 +93,15 @@ public sealed record OidcBffOptions(
                         || character is '/' or '-' or '_'
                     )
         );
+
+    private static bool ValidOrigin(Uri? origin) =>
+        origin is { IsAbsoluteUri: true }
+        && origin.Scheme == Uri.UriSchemeHttps
+        && origin.UserInfo.Length == 0
+        && origin.AbsolutePath == "/"
+        && origin.Query.Length == 0
+        && origin.Fragment.Length == 0
+        && origin.AbsoluteUri.Length <= 2048;
 }
 
 public static class OidcBffRegistration
@@ -59,22 +117,47 @@ public static class OidcBffRegistration
         this IApplicationBuilder app,
         OidcBffOptions options,
         Func<HttpContext, CancellationToken, ValueTask<bool>> authenticateProxy
+    ) =>
+        app.UseFoundationOidcBff(options, authenticateProxy, (_, _) =>
+            ValueTask.FromResult(options.PublicOrigin)
+        );
+
+    /// <summary>
+    /// Select an allowlisted public origin only after authenticating the proxy.
+    /// Map each verified BFF credential to its own origin; forwarded browser
+    /// headers alone must never choose the public site.
+    /// </summary>
+    public static IApplicationBuilder UseFoundationOidcBff(
+        this IApplicationBuilder app,
+        OidcBffOptions options,
+        Func<HttpContext, CancellationToken, ValueTask<bool>> authenticateProxy,
+        Func<HttpContext, CancellationToken, ValueTask<Uri>> resolvePublicOrigin
     )
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(authenticateProxy);
+        ArgumentNullException.ThrowIfNull(resolvePublicOrigin);
         options.Validate();
         return app.Use(
             async (http, next) =>
             {
                 bool admitted;
+                Uri? selected = null;
                 try
                 {
                     admitted = await authenticateProxy(
                         http,
                         http.RequestAborted
                     );
+                    if (admitted)
+                    {
+                        selected = await resolvePublicOrigin(
+                            http,
+                            http.RequestAborted
+                        );
+                        admitted = options.Contains(selected);
+                    }
                 }
                 catch (Exception error)
                     when (error is not OperationCanceledException)
@@ -97,9 +180,7 @@ public static class OidcBffRegistration
                 try
                 {
                     http.Request.Scheme = Uri.UriSchemeHttps;
-                    http.Request.Host = new HostString(
-                        options.PublicOrigin.Authority
-                    );
+                    http.Request.Host = new HostString(selected!.Authority);
                     http.Request.PathBase = new PathString(
                         options.PublicPathBase
                     );

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -257,7 +257,7 @@
     {
       "id": "oidc-login",
       "title": "Validate external login before product admission",
-      "summary": "Configure Google, Apple and explicit Microsoft directory profiles with durable intent and product completion ports.",
+      "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports.",
       "group": "Security",
       "kind": "guide",
       "status": "released",

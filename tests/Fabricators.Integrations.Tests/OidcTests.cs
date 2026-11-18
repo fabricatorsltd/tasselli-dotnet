@@ -228,7 +228,7 @@ public sealed class OidcTests
     }
 
     [Fact]
-    public void ProfilesRejectArbitraryAuthoritiesAndImplicitMicrosoftTenantTrust()
+    public void ProfilesRejectArbitraryAuthoritiesAndMalformedMicrosoftTenants()
     {
         Assert.Throws<ArgumentException>(() =>
             new ServiceCollection().AddFoundationOidc(
@@ -247,7 +247,7 @@ public sealed class OidcTests
                     OidcProviderProfile.Microsoft,
                     "client",
                     new("https://login.example.test"),
-                    "common"
+                    "untrusted.example.test"
                 )
             )
         );

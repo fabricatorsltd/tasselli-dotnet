@@ -13,6 +13,7 @@ public sealed partial class ExternalLoginBridge
 {
     private const string IntentProperty = "foundation.external.intent";
     private const string BindingProperty = "foundation.external.provider";
+    private const string OriginProperty = "foundation.external.origin";
     private const string CookiePrefix = "__Host-foundation.external.";
     private const string Scheme = "foundation.external";
     private static readonly object IdentityKey = new();
@@ -51,13 +52,13 @@ public sealed partial class ExternalLoginBridge
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(context);
-        RequireOrigin(http);
+        Uri origin = RequireOrigin(http);
         if (
             !HttpMethods.IsPost(http.Request.Method)
             || !http.Request.HasJsonContentType()
             || http.Request.Headers.Origin.Count != 1
             || http.Request.Headers.Origin.ToString()
-                != _host.Public.PublicOrigin.GetLeftPart(UriPartial.Authority)
+                != origin.GetLeftPart(UriPartial.Authority)
         )
         {
             throw ExternalLoginRules.Rejected();
@@ -109,6 +110,7 @@ public sealed partial class ExternalLoginBridge
             ExpiresUtc = now + ExternalLoginRules.Lifetime,
         };
         properties.Items[IntentProperty] = id;
+        properties.Items[OriginProperty] = origin.AbsoluteUri;
         properties.Items[BindingProperty] = JsonSerializer.Serialize(binding);
         properties.Items[OidcLoginBridge.ReauthenticationProperty] =
             context.Purpose == OidcLoginPurpose.Reauthenticate ? "1" : "0";
@@ -207,6 +209,16 @@ public sealed partial class ExternalLoginBridge
 
             AuthenticationProperties properties = _host.State.Unprotect(state!)
                 ?? throw ExternalLoginRules.Rejected();
+            if (
+                !properties.Items.TryGetValue(
+                    OriginProperty,
+                    out string? origin
+                )
+                || origin != RequireOrigin(http).AbsoluteUri
+            )
+            {
+                throw ExternalLoginRules.Rejected();
+            }
             reauthentication = OidcLoginBridge.IsReauthentication(properties);
             DateTimeOffset now = _clock.GetUtcNow().ToUniversalTime();
             if (
@@ -386,22 +398,8 @@ public sealed partial class ExternalLoginBridge
         http.Response.Redirect(intent.Context.ReturnPath);
     }
 
-    private void RequireOrigin(HttpContext http)
-    {
-        if (
-            !http.Request.IsHttps
-            || !string.Equals(
-                http.Request.Host.Value,
-                _host.Public.PublicOrigin.Authority,
-                StringComparison.OrdinalIgnoreCase
-            )
-            || (http.Request.PathBase.Value ?? "")
-                != _host.Public.PublicPathBase
-        )
-        {
-            throw ExternalLoginRules.Rejected();
-        }
-    }
+    private Uri RequireOrigin(HttpContext http) =>
+        _host.Public.ResolvePublicOrigin(http);
 
     private static void ValidateContext(OidcLoginContext context)
     {

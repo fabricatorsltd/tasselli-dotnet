@@ -59,6 +59,10 @@ internal sealed partial class OidcFixture
             ["amr"] = new[] { "mfa" },
             ["auth_time"] = Clock.Now.ToUnixTimeSeconds(),
         };
+        if (IsMicrosoftMultiTenant && !ProfileClaims.ContainsKey("tid"))
+        {
+            claims["tid"] = MicrosoftDirectoryTenant;
+        }
         foreach (KeyValuePair<string, object> claim in ProfileClaims)
         {
             claims.Add(claim.Key, claim.Value);
@@ -93,7 +97,7 @@ internal sealed partial class OidcFixture
             Issuer =
                 failure == "issuer"
                     ? "https://attacker.example.test"
-                    : Origin.AbsoluteUri.TrimEnd('/'),
+                    : TokenIssuer,
             Claims = claims,
             IssuedAt = failure == "future-iat" ? now.AddMinutes(2) : now,
             NotBefore =

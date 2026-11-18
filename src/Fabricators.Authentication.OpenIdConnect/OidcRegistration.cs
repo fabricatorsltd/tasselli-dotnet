@@ -104,6 +104,10 @@ public static class OidcRegistration
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             NameClaimType = "sub",
         };
+        MicrosoftOidcValidation.Configure(
+            options.TokenValidationParameters,
+            provider
+        );
         options.Events = new OpenIdConnectEvents
         {
             OnMessageReceived = context =>
@@ -124,9 +128,10 @@ public static class OidcRegistration
             },
             OnRedirectToIdentityProvider = context =>
             {
-                context.ProtocolMessage.RedirectUri = provider
-                    .PublicCallbackUri
-                    .AbsoluteUri;
+                context.ProtocolMessage.RedirectUri = new Uri(
+                    OidcLoginBridge.PublicOrigin(context.HttpContext, provider),
+                    provider.PublicPathBase + provider.CallbackPath
+                ).AbsoluteUri;
                 if (OidcLoginBridge.IsReauthentication(context.Properties))
                 {
                     context.ProtocolMessage.Prompt = "login";
@@ -140,6 +145,11 @@ public static class OidcRegistration
             },
             OnAuthorizationCodeReceived = async context =>
             {
+                OidcLoginBridge.ValidateFlowOrigin(
+                    context.HttpContext,
+                    provider,
+                    context.Properties
+                );
                 string secret = await context
                     .HttpContext.RequestServices.GetRequiredService<IOidcClientSecretSource>()
                     .GetAsync(provider.Id, context.HttpContext.RequestAborted);
@@ -154,9 +164,10 @@ public static class OidcRegistration
                     );
                 }
                 context.TokenEndpointRequest!.ClientSecret = secret;
-                context.TokenEndpointRequest.RedirectUri = provider
-                    .PublicCallbackUri
-                    .AbsoluteUri;
+                context.TokenEndpointRequest.RedirectUri = new Uri(
+                    OidcLoginBridge.PublicOrigin(context.HttpContext, provider),
+                    provider.PublicPathBase + provider.CallbackPath
+                ).AbsoluteUri;
             },
             OnTokenValidated = context =>
             {

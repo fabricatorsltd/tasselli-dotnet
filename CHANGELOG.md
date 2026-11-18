@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.1 (2026-11-18)
+
+- Accept explicit Microsoft `common`, `organizations` and `consumers` profiles
+  using official issuer and signing-key issuer validation, with strict signed
+  tenant/issuer binding and unchanged single-directory defaults.
+- Support multiple explicitly allowlisted public frontend/BFF origins with an
+  authenticated origin resolver and per-flow protected origin binding. Reject
+  cross-origin callbacks before credential retrieval or token exchange.
+- Expose reusable closed HTTP policies and clients for SSRF protection and exact
+  endpoint pinning; use the same implementation for runtime provider requests.
+- Document existing identity-key adapters and BFF forwarding of intent,
+  correlation and nonce cookies without requiring product data migration.
+
 ## 0.21.0 (2026-11-18)
 
 - Add generic OIDC and OAuth code-flow drivers with startup or per-tenant runtime

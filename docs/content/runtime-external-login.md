@@ -139,6 +139,27 @@ local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
 ## Network and supported-protocol boundaries
 
+From **0.21.1**, consumers can reuse the same HTTP protections outside Foundation
+login through public `ExternalHttpClientPolicy` and
+`ExternalHttpClientFactory.Create(policy)`. Explicit HTTPS `AllowedOrigins` are
+required; optional `PinnedEndpoints` restrict every request to exact URLs.
+The returned client is caller-owned and keeps DNS/socket SSRF checks, redirect,
+proxy and cookie restrictions, TLS validation, and the same response/time budgets.
+Policies belong to trusted host configuration. Host/SNI overrides, HTTP/3 and
+protocol-upgrade policies are rejected so requests cannot bypass the approved
+origin or TCP connection guard. HTTP/1.1 and HTTP/2 remain supported.
+Runtime OAuth requests use this same HTTP layer. Initial self-profile selection
+stays pinned in the provider definition; extra API reads from a trusted adapter
+retain their origin policy and may run in the adapter's required order.
+Discovery/JWKS remain bounded by dedicated origin policies because their URLs
+come from discovery. An approved origin alone must not authorize an arbitrary
+public profile path as the initial signing-in identity.
+
+For multiple public frontends, see [the BFF origin and cookie contract](doc:bff-authentication#serve-several-public-frontends).
+Existing external-link persistence remains product-owned: an explicit adapter can
+retain a reviewed legacy key format without a migration, provided it preserves
+the approved provider/client/issuer separation and never links by email alone.
+
 All destinations require HTTPS and role-specific host allowlists. Redirects and
 automatic proxies are disabled. DNS results are checked and the selected IP is
 used for the actual connection; private destinations require a trusted-host

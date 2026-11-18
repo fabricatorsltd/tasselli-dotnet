@@ -26,6 +26,9 @@ public sealed record OidcProvider(
     /// <summary>Public BFF prefix, already removed from Request.Path by the proxy.</summary>
     public string PublicPathBase { get; init; } = "";
 
+    /// <summary>Additional explicitly admitted browser/BFF origins using the same callback prefix.</summary>
+    public ImmutableArray<Uri> AdditionalPublicOrigins { get; init; } = [];
+
     public const string MicrosoftConsumerTenant =
         "9188040d-6c67-4c5b-b112-36a304b66dad";
 
@@ -69,6 +72,10 @@ public sealed record OidcProvider(
             || PublicOrigin.Fragment.Length != 0
             || !Enum.IsDefined(Profile)
             || !OidcBffOptions.ValidPathBase(PublicPathBase)
+            || !OidcBffOptions.ValidOrigins(
+                PublicOrigin,
+                AdditionalPublicOrigins
+            )
             || Scopes.IsDefaultOrEmpty
             || Scopes.Length > 64
             || !Scopes.Contains("openid", StringComparer.Ordinal)
@@ -95,9 +102,10 @@ public sealed record OidcProvider(
     }
 
     private static bool IsTenantId(string? value) =>
-        Guid.TryParseExact(value, "D", out Guid tenant)
-        && tenant != Guid.Empty
-        && tenant.ToString("D") == value;
+        value is "common" or "organizations" or "consumers"
+        || Guid.TryParseExact(value, "D", out Guid tenant)
+            && tenant != Guid.Empty
+            && tenant.ToString("D") == value;
 
     private static bool ValidScope(string? value) =>
         !string.IsNullOrEmpty(value)

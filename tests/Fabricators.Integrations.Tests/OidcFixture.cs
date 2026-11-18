@@ -35,6 +35,14 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     private HttpClient? _browser;
     public OidcProvider Provider { get; }
     public Uri Origin { get; private set; } = new("https://127.0.0.1");
+    public string MicrosoftDirectoryTenant { get; set; } =
+        "2f453bd6-e97e-4835-9b56-65e1bdd059d0";
+    public string TokenIssuer =>
+        IsMicrosoftMultiTenant
+            ? "https://login.microsoftonline.com/"
+                + MicrosoftDirectoryTenant
+                + "/v2.0"
+            : Origin.AbsoluteUri.TrimEnd('/');
     public HttpClient IssuerClient { get; }
     public HttpClient Browser =>
         _browser ?? throw new InvalidOperationException();
@@ -52,6 +60,12 @@ internal sealed partial class OidcFixture : IAsyncDisposable
     public Dictionary<string, object> ProfileClaims { get; } = [];
     public OidcLoginContext Context { get; set; } =
         new("trusted-product-intent", OidcLoginPurpose.Login, "/done");
+    private bool IsMicrosoftMultiTenant =>
+        Provider.Profile == OidcProviderProfile.Microsoft
+        && Provider.MicrosoftTenantId
+            is "common"
+                or "organizations"
+                or "consumers";
 
     private OidcFixture(
         OidcProviderProfile profile,
@@ -60,7 +74,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         bool bff,
         OidcNonceMode nonceMode,
         IOidcLoginIntentStore? intentStore,
-        ImmutableArray<string>? scopes
+        ImmutableArray<string>? scopes,
+        ImmutableArray<Uri>? additionalOrigins,
+        string? microsoftTenantId
     )
     {
         Provider = new(
@@ -69,12 +85,13 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             "test-client",
             new("https://login.example.test"),
             profile == OidcProviderProfile.Microsoft
-                ? OidcProvider.MicrosoftConsumerTenant
+                ? microsoftTenantId ?? OidcProvider.MicrosoftConsumerTenant
                 : null
         )
         {
             SupportsReauthentication = reauthentication,
             PublicPathBase = bff ? "/api" : "",
+            AdditionalPublicOrigins = additionalOrigins ?? [],
             NativeClients =
             [
                 new("mobile", ["native-client", "second-native-client"])
@@ -85,6 +102,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 new("other-mobile", ["other-client"]),
             ],
         };
+        if (microsoftTenantId == "consumers")
+        {
+            MicrosoftDirectoryTenant = OidcProvider.MicrosoftConsumerTenant;
+        }
         if (scopes is { } scopeList)
         {
             Provider = Provider with { Scopes = scopeList };
@@ -107,7 +128,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         _issuer = issuerBuilder.Build();
         _issuer.MapGet("/.well-known/openid-configuration", () => new
             {
-                issuer = Origin.AbsoluteUri.TrimEnd('/'),
+                issuer = IsMicrosoftMultiTenant
+                    ? "https://login.microsoftonline.com/{tenantid}/v2.0"
+                    : Origin.AbsoluteUri.TrimEnd('/'),
                 authorization_endpoint = new Uri(
                     Origin,
                     "authorize"
@@ -118,26 +141,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 subject_types_supported = PublicSubjects,
                 id_token_signing_alg_values_supported = RsaAlgorithms,
             });
-        _issuer.MapGet("/keys", () =>
-            new
-            {
-                keys = new[]
-                {
-                    JsonWebKeyConverter.ConvertFromRSASecurityKey(
-                        new RsaSecurityKey(
-                            (
-                                NativeKeyRotated ? _wrongSigning : _signing
-                            ).ExportParameters(false)
-                        )
-                        {
-                            KeyId = NativeKeyRotated
-                                ? "rotated-fixture-key"
-                                : "fixture-key",
-                        }
-                    ),
-                },
-            }
-        );
+        _issuer.MapGet("/keys", () => new { keys = new[] { IssuerKey() } });
         _issuer.MapGet("/authorize", (HttpContext http) =>
         {
             IQueryCollection query = http.Request.Query;
@@ -182,8 +186,11 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                     Origin,
                     ".well-known/openid-configuration"
                 ).AbsoluteUri;
-                options.TokenValidationParameters.ValidIssuer =
-                    Origin.AbsoluteUri.TrimEnd('/');
+                if (!IsMicrosoftMultiTenant)
+                {
+                    options.TokenValidationParameters.ValidIssuer =
+                        Origin.AbsoluteUri.TrimEnd('/');
+                }
                 options.Backchannel = IssuerClient;
                 Func<
                     Microsoft.AspNetCore.Authentication.RemoteFailureContext,
@@ -200,10 +207,23 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         if (bff)
         {
             _product.UseFoundationOidcBff(
-                new(Provider.PublicOrigin, Provider.PublicPathBase),
+                new(Provider.PublicOrigin, Provider.PublicPathBase)
+                {
+                    AdditionalPublicOrigins = Provider.AdditionalPublicOrigins,
+                },
                 (http, _) =>
                     ValueTask.FromResult(
                         http.Request.Headers["X-Test-Proxy"] == "fixture-proxy"
+                            || Provider.AdditionalPublicOrigins.Length > 0
+                                && http.Request.Headers["X-Test-Proxy"]
+                                    == "fixture-second-proxy"
+                    ),
+                (http, _) =>
+                    ValueTask.FromResult(
+                        http.Request.Headers["X-Test-Proxy"]
+                        == "fixture-second-proxy"
+                            ? Provider.AdditionalPublicOrigins[0]
+                            : Provider.PublicOrigin
                     )
             );
         }
@@ -233,7 +253,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         bool bff = false,
         OidcNonceMode nonceMode = OidcNonceMode.Raw,
         IOidcLoginIntentStore? intentStore = null,
-        ImmutableArray<string>? scopes = null
+        ImmutableArray<string>? scopes = null,
+        ImmutableArray<Uri>? additionalOrigins = null,
+        string? microsoftTenantId = null
     )
     {
         var fixture = new OidcFixture(
@@ -243,7 +265,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             bff,
             nonceMode,
             intentStore,
-            scopes
+            scopes,
+            additionalOrigins,
+            microsoftTenantId
         );
         try
         {
@@ -270,9 +294,11 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         }
     }
 
-    public async Task<OidcBrowserStart> BeginAsync()
+    public async Task<OidcBrowserStart> BeginAsync(
+        string origin = "https://login.example.test"
+    )
     {
-        using HttpResponseMessage response = await RequestStartAsync();
+        using HttpResponseMessage response = await RequestStartAsync(origin);
         Assert.True(
             response.StatusCode == HttpStatusCode.Redirect,
             StartFailure
@@ -368,6 +394,28 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         _wrongSigning.Dispose();
     }
 
+    private JsonWebKey IssuerKey()
+    {
+        JsonWebKey key = JsonWebKeyConverter.ConvertFromRSASecurityKey(
+            new RsaSecurityKey(
+                (NativeKeyRotated ? _wrongSigning : _signing).ExportParameters(
+                    false
+                )
+            )
+            {
+                KeyId = NativeKeyRotated
+                    ? "rotated-fixture-key"
+                    : "fixture-key",
+            }
+        );
+        if (IsMicrosoftMultiTenant)
+        {
+            key.AdditionalData["issuer"] =
+                "https://login.microsoftonline.com/{tenantid}/v2.0";
+        }
+        return key;
+    }
+
     private async Task<HttpResponseMessage> SendAndDisposeAsync(
         HttpRequestMessage request
     )
@@ -443,6 +491,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             ["amr"] = new[] { "mfa" },
             ["auth_time"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
         };
+        if (IsMicrosoftMultiTenant && !ProfileClaims.ContainsKey("tid"))
+        {
+            claims["tid"] = MicrosoftDirectoryTenant;
+        }
         foreach (KeyValuePair<string, object> claim in ProfileClaims)
         {
             claims.Add(claim.Key, claim.Value);
@@ -477,7 +529,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 Issuer =
                     TokenFailure == "issuer"
                         ? "https://wrong.example.test"
-                        : Origin.AbsoluteUri.TrimEnd('/'),
+                        : TokenIssuer,
                 Audience =
                     TokenFailure == "audience"
                         ? "other-client"

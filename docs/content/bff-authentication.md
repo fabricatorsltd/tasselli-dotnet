@@ -2,7 +2,7 @@
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
-uses Foundation 0.21.0; the exact API contract is in [external login](doc:oidc-login).
+uses Foundation 0.21.1; the exact API contract is in [external login](doc:oidc-login).
 
 ## Establish the topology first
 
@@ -14,8 +14,9 @@ For example, the browser reaches `https://app.example.test` and the BFF proxies
 Register the exact public URL with the provider:
 `https://app.example.test/api/auth/oidc/callback/google`. The Microsoft and Apple
 profiles use their own final provider ID. Register Google's/Apple's client IDs and
-Microsoft's exact tenant deliberately; Foundation does not configure consoles or
-accept arbitrary Microsoft directories.
+Microsoft's tenant mode deliberately; Foundation does not configure consoles.
+Version 0.21.1 supports the explicit `common`, `organizations` and `consumers`
+Microsoft profiles with maintained multi-tenant issuer/key validation.
 
 ## Authenticate the BFF-to-API transport
 
@@ -28,6 +29,34 @@ The delegate is a required application integration point. Do not copy a
 `return true` implementation into a host. With conventional ASP.NET forwarding,
 configure exact trusted proxies/networks instead of accepting all forwarded hosts.
 See [request security](doc:request-security) for the rest of the private transport.
+
+## Serve several public frontends
+
+From **0.21.1**, add the explicitly admitted HTTPS origins to
+`AdditionalPublicOrigins` on both `OidcProvider` and `OidcBffOptions` (or the
+options passed to `AddFoundationExternalProviders`). They share `PublicPathBase`;
+register the exact derived callback for each origin in the provider console.
+Keep provider IDs and client namespaces stable when adding a frontend.
+
+The four-argument `UseFoundationOidcBff` overload authenticates the proxy first,
+then calls the product's origin resolver. Map a verified BFF credential or mTLS
+identity to its configured public origin. The selected origin must belong to the
+allowlist; a forwarded host, browser Origin or shared unverified site label alone
+cannot select it. The original overload continues to select the primary origin.
+
+Each flow stores the selected origin in protected protocol state. Redirect and
+code exchange use that origin's callback. A callback on another allowed frontend
+fails before token exchange, even if somebody copies the original state/cookies.
+This applies to the fixed OIDC profiles and the runtime OIDC/OAuth bridges.
+
+All start and callback responses must preserve individual `Set-Cookie` headers:
+not only local access/refresh cookies, but also Foundation intent, correlation
+and nonce cookies, including deletions. Forward their cookies back only through
+the matching public frontend. Retain Secure, HttpOnly, SameSite and host-only
+semantics; never combine several Set-Cookie headers into a comma-separated value.
+An interceptor forwarding only `__access` and `__refresh` is insufficient. Test
+two independent frontend cookie jars and Apple's cross-site form POST before
+switching traffic; Foundation cannot configure the product's BFF routes.
 
 ## Implement the product ports
 

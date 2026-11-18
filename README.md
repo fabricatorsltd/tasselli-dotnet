@@ -4,6 +4,9 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.21.1** supports Microsoft multi-tenant login, explicitly allowlisted
+public BFF origins per flow and reusable SSRF/endpoint-pinning HTTP clients.
+
 Version **0.21.0** adds generic OIDC/OAuth code-flow drivers with startup and
 tenant-runtime provider configuration, revision-bound intents and credentials,
 approved OAuth profile adapters and authenticated BFF callbacks. Existing login,
@@ -93,8 +96,10 @@ Version **0.9.0** adds
 `Fabricators.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
 handler, mandatory durable intent/product-completion ports and Google, Apple and
 explicit Microsoft directory profiles. See [external login](docs/oidc-login.md).
-Microsoft common/organizations aliases remain outside this release. Consumers
-upgrade through explicit package versions and product-owned admission adapters.
+Version **0.21.1** adds explicit Microsoft `common`/`organizations`/`consumers`
+profiles with official issuer/key validation, multiple allowlisted public BFF
+origins bound to each flow, and reusable HTTP SSRF/endpoint-pinning policies.
+Consumers upgrade through explicit versions and product-owned admission adapters.
 
 Version **0.8.0** adds `Fabricators.Mailing` and
 `Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
@@ -155,7 +160,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.1
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

@@ -26,7 +26,7 @@ public sealed partial class ExternalLoginBridge
         IDataProtectionProvider protection =
             http.RequestServices.GetRequiredService<IDataProtectionProvider>();
         string callback = new Uri(
-            _host.Public.PublicOrigin,
+            RequireOrigin(http),
             _host.Public.PublicPathBase + _host.CallbackPath
         ).AbsoluteUri;
         async Task<string> SecretAsync()

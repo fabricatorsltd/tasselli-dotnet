@@ -22,6 +22,11 @@ An external key includes the configured provider/client namespace, validated iss
 and stable subject. Keep that namespace stable across deployments and client-ID
 changes, or perform an explicitly reviewed identity migration.
 
+Existing products can keep their current external-link keys in their completion
+adapter. Map only the explicitly approved provider/client/issuer namespace to the
+existing key format; reject ambiguous mappings. Foundation does not require its
+transport records to become product database keys or force a data migration.
+
 ## Register the bridge
 
 ```csharp
@@ -100,11 +105,15 @@ Native handoff/client UX and physical-device acceptance remain product work.
   AppleClientSecret.Create helper signs ES256 with a server-owned P-256 key, explicit
   team/client/key IDs and a lifetime of one minute to one day; the caller owns key
   loading, protection and rotation. No key is serialized into login state.
-- Microsoft requires a specific canonical directory GUID. Register approved
-  directories separately; use OidcProvider.MicrosoftConsumerTenant for personal
-  accounts. Each configuration has its own provider/client namespace. The generic
-  common/organizations aliases and arbitrary tenant discovery are intentionally
-  unsupported until a separate maintained multitenant issuer policy is implemented.
+- Microsoft accepts a canonical directory GUID. From **0.21.1**, its explicit
+  `MicrosoftTenantId` can also be `common` (organizational and personal accounts),
+  `organizations` (organizational accounts) or `consumers` (personal accounts).
+  These profiles use the official Microsoft issuer and signing-key issuer
+  validators, require the signed canonical `tid` to match the exact tenant issuer,
+  and retain signature, audience, lifetime, nonce and correlation validation.
+  The returned issuer is the actual tenant issuer, never the `common` alias.
+  Account admission remains the completion adapter's responsibility. Existing
+  explicit-GUID profiles and their namespaces remain unchanged.
 
 All redirect profiles require confidential-client credentials at runtime, fixed HTTPS
 PublicOrigin and derived callback paths `/auth/oidc/callback/{providerId}`. Token

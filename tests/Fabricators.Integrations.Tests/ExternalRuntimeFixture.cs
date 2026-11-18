@@ -36,8 +36,10 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
     private readonly ExternalClientAuthentication _clientAuthentication;
     private readonly bool _oidcReauthentication;
     private readonly bool _oidcFormPost;
+    private readonly bool _multipleOrigins;
 
     public Uri Origin { get; private set; } = new("https://127.0.0.1");
+    public Uri PublicOrigin { get; set; } = new("https://login.example.test");
     public HttpClient Browser =>
         _browser ?? throw new InvalidOperationException();
     public RuntimeCompletion Completion => CompletionStore;
@@ -69,12 +71,14 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
     private ExternalRuntimeFixture(
         ExternalClientAuthentication clientAuthentication,
         bool oidcReauthentication,
-        bool oidcFormPost
+        bool oidcFormPost,
+        bool multipleOrigins
     )
     {
         _clientAuthentication = clientAuthentication;
         _oidcReauthentication = oidcReauthentication;
         _oidcFormPost = oidcFormPost;
+        _multipleOrigins = multipleOrigins;
         CompletionStore = new RuntimeCompletion(SourceStore);
         _certificate = Certificate(_signing);
         _tls = new HttpClientHandler
@@ -163,13 +167,15 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
         ExternalClientAuthentication clientAuthentication =
             ExternalClientAuthentication.ClientSecretBasic,
         bool oidcReauthentication = false,
-        bool oidcFormPost = false
+        bool oidcFormPost = false,
+        bool multipleOrigins = false
     )
     {
         var fixture = new ExternalRuntimeFixture(
             clientAuthentication,
             oidcReauthentication,
-            oidcFormPost
+            oidcFormPost,
+            multipleOrigins
         );
         try
         {
@@ -235,12 +241,12 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         foreach (string cookie in response.Headers.GetValues("Set-Cookie"))
         {
-            _cookies.SetCookies(Browser.BaseAddress!, cookie);
+            _cookies.SetCookies(PublicOrigin, cookie);
         }
         return new(
             response.Headers.Location!,
             _cookies.GetCookieHeader(
-                new Uri(Browser.BaseAddress!, "/auth/external/callback")
+                new Uri(PublicOrigin, "/auth/external/callback")
             )
         );
     }
@@ -252,7 +258,7 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            "/start/" + tenant + "/" + provider
+            new Uri(PublicOrigin, "/start/" + tenant + "/" + provider)
         )
         {
             Content = new StringContent(
@@ -261,7 +267,10 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
                 "application/json"
             ),
         };
-        request.Headers.Add("Origin", "https://login.example.test");
+        request.Headers.Add(
+            "Origin",
+            PublicOrigin.GetLeftPart(UriPartial.Authority)
+        );
         return await Browser.SendAsync(request);
     }
 
@@ -345,7 +354,10 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
             {
                 throw new InvalidOperationException();
             }
-            request = new(HttpMethod.Post, "/auth/external/callback")
+            request = new(
+                HttpMethod.Post,
+                new Uri(PublicOrigin, "/auth/external/callback")
+            )
             {
                 Content = new FormUrlEncodedContent(values),
             };
@@ -360,7 +372,7 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
             {
                 path += "&state=" + Uri.EscapeDataString(callback.State);
             }
-            request = new(HttpMethod.Get, path);
+            request = new(HttpMethod.Get, new Uri(PublicOrigin, path));
         }
         using (request)
         {
@@ -415,7 +427,12 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
             CompletionStore
         );
         productBuilder.Services.AddFoundationExternalProviders(
-            new(new Uri("https://login.example.test")),
+            new(new Uri("https://login.example.test"))
+            {
+                AdditionalPublicOrigins = _multipleOrigins
+                    ? [new Uri("https://second.example.test")]
+                    : [],
+            },
             oidcDriver,
             oauthDriver
         );

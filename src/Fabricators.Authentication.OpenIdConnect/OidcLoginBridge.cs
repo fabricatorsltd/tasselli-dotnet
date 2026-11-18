@@ -16,6 +16,7 @@ public sealed partial class OidcLoginBridge(
 )
 {
     private const string IntentProperty = "foundation.oidc.intent";
+    private const string OriginProperty = "foundation.oidc.origin";
     private const string CookiePrefix = "__Host-foundation.oidc.";
     private static readonly object IdentityKey = new();
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
@@ -35,13 +36,13 @@ public sealed partial class OidcLoginBridge(
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(context);
         provider.Validate();
-        RequireOrigin(http, provider);
+        Uri origin = PublicOrigin(http, provider);
         ValidateContext(context);
         if (
             !HttpMethods.IsPost(http.Request.Method)
             || http.Request.Headers.Origin.Count != 1
             || http.Request.Headers.Origin.ToString()
-                != provider.PublicOrigin.GetLeftPart(UriPartial.Authority)
+                != origin.GetLeftPart(UriPartial.Authority)
             || !http.Request.HasJsonContentType()
         )
         {
@@ -78,6 +79,7 @@ public sealed partial class OidcLoginBridge(
             }
             : new AuthenticationProperties();
         properties.Items[IntentProperty] = id;
+        properties.Items[OriginProperty] = origin.AbsoluteUri;
         if (reauth)
         {
             properties.Items[ReauthenticationProperty] = "1";
@@ -127,6 +129,7 @@ public sealed partial class OidcLoginBridge(
         HttpContext http = context.HttpContext;
         bool reauth = IsReauthentication(context.Properties);
         ValidateCallback(http, provider);
+        ValidateFlowOrigin(http, provider, context.Properties);
         if (
             context.Properties is null
             || !context.Properties.Items.TryGetValue(
@@ -221,6 +224,28 @@ public sealed partial class OidcLoginBridge(
         );
     }
 
+    internal static Uri PublicOrigin(HttpContext http, OidcProvider provider) =>
+        new OidcBffOptions(provider.PublicOrigin, provider.PublicPathBase)
+        {
+            AdditionalPublicOrigins = provider.AdditionalPublicOrigins,
+        }.ResolvePublicOrigin(http);
+
+    internal static void ValidateFlowOrigin(
+        HttpContext http,
+        OidcProvider provider,
+        AuthenticationProperties? properties
+    )
+    {
+        if (
+            properties?.Items.TryGetValue(OriginProperty, out string? origin)
+                != true
+            || origin != PublicOrigin(http, provider).AbsoluteUri
+        )
+        {
+            throw Rejected();
+        }
+    }
+
     private OidcExternalIdentity ReadIdentity(
         ClaimsPrincipal principal,
         string issuer,
@@ -283,25 +308,10 @@ public sealed partial class OidcLoginBridge(
         };
     }
 
-    private static void RequireOrigin(HttpContext http, OidcProvider provider)
-    {
-        if (
-            !http.Request.IsHttps
-            || http.Request.PathBase.Value != provider.PublicPathBase
-                && !(
-                    provider.PublicPathBase.Length == 0
-                    && !http.Request.PathBase.HasValue
-                )
-            || !string.Equals(
-                http.Request.Host.Value,
-                provider.PublicOrigin.Authority,
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
-        {
-            throw Rejected();
-        }
-    }
+    private static void RequireOrigin(
+        HttpContext http,
+        OidcProvider provider
+    ) => _ = PublicOrigin(http, provider);
 
     private static void ValidateContext(OidcLoginContext context)
     {

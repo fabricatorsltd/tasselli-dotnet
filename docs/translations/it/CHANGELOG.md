@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.21.1 (2026-11-18)
+
+- Accettati profili Microsoft espliciti `common`, `organizations` e `consumers`
+  tramite convalida ufficiale dell'emittente e dell'emittente delle chiavi di
+  firma, con binding rigoroso tenant/emittente firmato e default invariati per la
+  singola directory.
+- Supportate più origini pubbliche frontend/BFF esplicitamente in allowlist, con
+  resolver dell'origine autenticato e binding protetto dell'origine per flusso.
+  Le callback tra origini vengono rifiutate prima della lettura delle credenziali o
+  dello scambio del token.
+- Esportate policy e client HTTP chiusi e riusabili per la protezione SSRF e il
+  pinning esatto degli endpoint; le richieste dei provider runtime usano la stessa
+  implementazione.
+- Documentati gli adattatori per chiavi d'identità esistenti e l'inoltro BFF dei
+  cookie di intento, correlazione e nonce, senza richiedere la migrazione dei dati
+  del prodotto.
+
 ## 0.21.0 (2026-11-18)
 
 - Aggiunti driver generici OIDC e OAuth con authorization code, definizioni dei

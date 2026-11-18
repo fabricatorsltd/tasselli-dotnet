@@ -14,9 +14,9 @@ The source repository is not required: the application references NuGet packages
 
 ```sh
 dotnet new web --framework net10.0 --name FirstApi
-dotnet add FirstApi package Fabricators.Kernel.AspNetCore --version 0.21.0
-dotnet add FirstApi package Fabricators.OpenApi --version 0.21.0
-dotnet add FirstApi package Fabricators.Observability --version 0.21.0
+dotnet add FirstApi package Fabricators.Kernel.AspNetCore --version 0.21.1
+dotnet add FirstApi package Fabricators.OpenApi --version 0.21.1
+dotnet add FirstApi package Fabricators.Observability --version 0.21.1
 ```
 
 Replace `FirstApi/Program.cs` with this complete program:

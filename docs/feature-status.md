@@ -1,7 +1,18 @@
 # Foundation capability status
 
-Updated 2026-11-18. Release version: **0.21.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-18. Release version: **0.21.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.21.1** supports explicit Microsoft `common`, `organizations` and
+`consumers` modes through the official issuer/key validators plus strict signed
+tenant and raw-JWK issuer binding. Multiple public frontend/BFF origins are
+explicitly allowlisted and bound to protected browser-flow state. Consumers can
+reuse the closed HTTP SSRF/endpoint-pinning client policy, including guards
+against Host/SNI overrides and HTTP/3 bypasses. Existing identity keys remain
+product-owned; the BFF must preserve intent, nonce and correlation cookies.
+The complete test suites pass **880 SDK-only and 19 real PostgreSQL cases
+(899 distinct tests)**. Live provider consent, app consoles and downstream
+consumer activation remain separate acceptance gates.
 
 Version **0.20.0** adds explicit per-provider OIDC scopes, preserving the default
 `openid email`, and optional signed `DisplayName`/`PictureUrl` values in web and
