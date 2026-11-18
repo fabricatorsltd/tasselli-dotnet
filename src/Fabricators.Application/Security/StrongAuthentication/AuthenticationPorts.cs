@@ -58,6 +58,16 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>Returns one summary per distinct user ID, at most AuthenticationFactorSummary.MaximumBatchSize, in one query; users without state report no factors.</summary>
+    Task<IReadOnlyList<AuthenticationFactorSummary>> ReadFactorSummariesAsync(
+        string authority,
+        IReadOnlyCollection<string> userIds,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement factor summaries."
+        );
+
     /// <summary>Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied.</summary>
     Task<bool> ResetFactorsAsync(
         AuthenticationFactorReset reset,

@@ -16,6 +16,15 @@
   `Authentication.FactorsReset` audit with the actor key. A repeated event ID is
   a no-op that returns false. Custom stores keep compiling through a default
   interface method that throws `NotSupportedException`.
+- Add `IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds)`,
+  returning `HasTotp`, `PasskeyCount`, `HasRecovery` and `CredentialVersion` for
+  up to 500 distinct users in one query, without decrypting account payloads.
+  Schema change: four nullable summary columns on `authentication_accounts`,
+  kept in step by every account write; run the new
+  `EfStrongAuthenticationStore.BackfillFactorSummariesAsync` after migrating,
+  otherwise rows untouched since 0.21.x are decrypted on read. Custom stores keep
+  compiling through a default interface method that throws
+  `NotSupportedException`.
 - Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any

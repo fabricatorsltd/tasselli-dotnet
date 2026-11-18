@@ -840,6 +840,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         row.SecurityVersion = changed.SecurityVersion;
         row.SessionVersion = changed.SessionVersion;
         row.ProtectedPayload = Protect("account:" + row.Key, changed);
+        Summarize(row, changed);
     }
 
     private SessionGrant ReplayResponse(

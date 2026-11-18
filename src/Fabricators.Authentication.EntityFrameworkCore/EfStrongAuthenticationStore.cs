@@ -273,20 +273,23 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         {
             if (commit.ExpectedAccountVersion == -1)
             {
-                context.Add(
-                    new AuthenticationAccountRecord
-                    {
-                        Key = key,
-                        Version = 0,
-                        SecurityVersion = changed.SecurityVersion,
-                        SessionVersion = changed.SessionVersion,
-                        ProtectedPayload = payload,
-                    }
-                );
+                var created = new AuthenticationAccountRecord
+                {
+                    Key = key,
+                    Version = 0,
+                    SecurityVersion = changed.SecurityVersion,
+                    SessionVersion = changed.SessionVersion,
+                    ProtectedPayload = payload,
+                };
+                Summarize(created, changed);
+                context.Add(created);
                 await context.SaveChangesAsync(cancellationToken);
             }
             else
             {
+                bool? hasTotp = changed.Totp is not null;
+                int? passkeyCount = changed.Passkeys.Length;
+                bool? hasRecovery = !changed.RecoveryHashes.IsEmpty;
                 int claimed = await context
                     .Set<AuthenticationAccountRecord>()
                     .Where(row =>
@@ -311,6 +314,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                                 .SetProperty(
                                     row => row.ProtectedPayload,
                                     payload
+                                )
+                                .SetProperty(row => row.HasTotp, hasTotp)
+                                .SetProperty(
+                                    row => row.PasskeyCount,
+                                    passkeyCount
+                                )
+                                .SetProperty(
+                                    row => row.HasRecovery,
+                                    hasRecovery
+                                )
+                                .SetProperty(
+                                    row => row.CredentialVersion,
+                                    (long?)changed.CredentialVersion
                                 ),
                         cancellationToken
                     );
@@ -528,6 +544,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         }
 
         return account;
+    }
+
+    private static void Summarize(
+        AuthenticationAccountRecord row,
+        AuthenticationAccount account
+    )
+    {
+        row.HasTotp = account.Totp is not null;
+        row.PasskeyCount = account.Passkeys.Length;
+        row.HasRecovery = !account.RecoveryHashes.IsEmpty;
+        row.CredentialVersion = account.CredentialVersion;
     }
 
     private string Protect<T>(string purpose, T value)

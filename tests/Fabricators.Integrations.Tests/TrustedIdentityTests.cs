@@ -406,6 +406,256 @@ public sealed class TrustedIdentityTests
         Assert.Null((await f.Store.ReadAsync(f.Subject, default))!.Totp);
     }
 
+    [Fact]
+    public async Task SummariesReadEveryUserInOneCommandWithoutDecrypting()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        for (int index = 2; index <= 60; index++)
+        {
+            AuthenticationSubject subject = new("cloud", "user-" + index);
+            AuthenticationAccount empty = AuthenticationRules.Empty(subject);
+            Assert.True(
+                await f.Store.TryCommitAsync(
+                    new(
+                        index % 2 == 0
+                            ? empty with
+                            {
+                                Totp = new(
+                                    "t" + index,
+                                    "Phone",
+                                    "secret",
+                                    0,
+                                    f.Clock.GetUtcNow()
+                                ),
+                                CredentialVersion = index,
+                            }
+                            : empty,
+                        -1,
+                        null,
+                        f.Clock.GetUtcNow(),
+                        1,
+                        "Test.Seeded"
+                    ),
+                    default
+                )
+            );
+        }
+        var commands = new CommandCounter();
+        var protector = new CountingProtector(f.StateProtector);
+        var store = new EfStrongAuthenticationStore<AuthenticationContext>(
+            new StrongAuthenticationTests.AuthenticationFactory(
+                new DbContextOptionsBuilder<AuthenticationContext>()
+                    .UseSqlite("Data Source=" + f.Path + ";Pooling=False")
+                    .AddInterceptors(commands)
+                    .Options
+            ),
+            protector
+        );
+        string[] users =
+        [
+            "user-1",
+            .. Enumerable.Range(2, 59).Select(index => "user-" + index),
+            "missing",
+            "user-1",
+        ];
+        IReadOnlyList<AuthenticationFactorSummary> summaries =
+            await store.ReadFactorSummariesAsync("cloud", users, default);
+        Assert.Equal(1, commands.Count);
+        Assert.Equal(0, protector.Unprotected);
+        Assert.Equal(61, summaries.Count);
+        Assert.Equal(
+            new AuthenticationFactorSummary(
+                "user-1",
+                true,
+                2,
+                true,
+                seeded.CredentialVersion
+            ),
+            summaries[0]
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary("user-4", true, 0, false, 4),
+            Assert.Single(summaries, value => value.UserId == "user-4")
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary("user-5", false, 0, false, 0),
+            Assert.Single(summaries, value => value.UserId == "user-5")
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary("missing", false, 0, false, 0),
+            summaries[^1]
+        );
+
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.All,
+            "operator:7"
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary(
+                "user-1",
+                false,
+                0,
+                false,
+                seeded.CredentialVersion + 1
+            ),
+            Assert.Single(
+                await store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+        Assert.Equal(0, protector.Unprotected);
+    }
+
+    [Fact]
+    public async Task SummaryBatchesAreBoundedAndValidated()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        string[] limit =
+        [
+            .. Enumerable
+                .Range(0, AuthenticationFactorSummary.MaximumBatchSize)
+                .Select(index => "u" + index),
+        ];
+        Assert.Equal(
+            500,
+            (
+                await f.Store.ReadFactorSummariesAsync(
+                    "cloud",
+                    [.. limit, .. limit],
+                    default
+                )
+            ).Count
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            f.Store.ReadFactorSummariesAsync(
+                "cloud",
+                [.. limit, "u500"],
+                default
+            )
+        );
+        Assert.Empty(
+            await f.Store.ReadFactorSummariesAsync("cloud", [], default)
+        );
+        foreach (
+            string invalid in new[] { "", " ", "bad\nid", new string('x', 257) }
+        )
+        {
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Store.ReadFactorSummariesAsync("cloud", [invalid], default)
+            );
+        }
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Store.ReadFactorSummariesAsync("", ["user-1"], default)
+        );
+    }
+
+    [Fact]
+    public async Task LegacyRowsAreSummarizedByDecryptingUntilBackfilledAndDriftIsRepaired()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.HasTotp, (bool?)null)
+                        .SetProperty(row => row.PasskeyCount, (int?)null)
+                        .SetProperty(row => row.HasRecovery, (bool?)null)
+                        .SetProperty(row => row.CredentialVersion, (long?)null)
+                );
+        }
+        var protector = new CountingProtector(f.StateProtector);
+        var store = new EfStrongAuthenticationStore<AuthenticationContext>(
+            f.Factory,
+            protector
+        );
+        var expected = new AuthenticationFactorSummary(
+            "user-1",
+            true,
+            2,
+            true,
+            seeded.CredentialVersion
+        );
+        Assert.Equal(
+            expected,
+            Assert.Single(
+                await store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+        Assert.Equal(1, protector.Unprotected);
+        Assert.Equal(1, await store.BackfillFactorSummariesAsync(100, default));
+        Assert.Equal(0, await store.BackfillFactorSummariesAsync(100, default));
+        int decrypted = protector.Unprotected;
+        Assert.Equal(
+            expected,
+            Assert.Single(
+                await store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+        Assert.Equal(decrypted, protector.Unprotected);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            store.BackfillFactorSummariesAsync(0, default)
+        );
+
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.HasTotp, (bool?)false)
+                );
+        }
+        // Mixed-version writers can leave stale columns; the account stays
+        // usable and the next write from this version repairs them.
+        Assert.NotNull(await f.Store.ReadAsync(f.Subject, default));
+        await f.Service.ResetFactorsAsync(
+            f.Subject,
+            Guid.NewGuid(),
+            FactorResetScope.Passkeys,
+            "operator:7"
+        );
+        Assert.Equal(
+            expected with
+            {
+                PasskeyCount = 0,
+                CredentialVersion = seeded.CredentialVersion + 1,
+            },
+            Assert.Single(
+                await f.Store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+    }
+
     internal static async Task<AuthenticationAccount> SeedAsync(
         StrongAuthenticationTests.AuthenticationFixture f
     ) => (await SeedWithSecretAsync(f)).Account;
@@ -567,5 +817,78 @@ public sealed class TrustedIdentityTests
                 maximumAttempts,
                 cancellationToken
             );
+    }
+
+    private sealed class CommandCounter
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => _count;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<object>> ScalarExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<object> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Interlocked.Increment(ref _count);
+            return base.ScalarExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    private sealed class CountingProtector(IAuthenticationStateProtector inner)
+        : IAuthenticationStateProtector
+    {
+        private int _unprotected;
+
+        public int Unprotected => _unprotected;
+
+        public string Protect(string purpose, string plaintext) =>
+            inner.Protect(purpose, plaintext);
+
+        public string Unprotect(string purpose, string protectedValue)
+        {
+            Interlocked.Increment(ref _unprotected);
+            return inner.Unprotect(purpose, protectedValue);
+        }
     }
 }

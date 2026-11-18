@@ -179,6 +179,28 @@ Un IStrongAuthenticationStore personalizzato continua a compilare: il nuovo
 membro è un metodo di interfaccia predefinito che genera NotSupportedException
 finché lo store non lo implementa.
 
+### Leggere i riepiloghi dei fattori in blocco
+
+IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds)
+restituisce HasTotp, PasskeyCount, HasRecovery e CredentialVersion per ogni ID
+utente distinto, nell'ordine di input, per viste di directory come lo stato MFA
+di ciascun membro. Accetta al massimo AuthenticationFactorSummary.MaximumBatchSize
+(500) ID distinti e rifiuta quelli non validi. Gli utenti senza stato salvato
+risultano senza fattori e con versione 0. Lo store EF risponde con una sola query
+sulle colonne di riepilogo non segrete di authentication_accounts e non decifra i
+payload degli account. Ogni scrittura dell'account mantiene quelle colonne
+allineate al payload, e una lettura che le trova disallineate fallisce come stato
+non valido. Il riepilogo è una vista di stato: le decisioni di autorizzazione
+continuano a leggere l'account tramite il servizio.
+
+Le righe non più scritte dalla 0.21.x hanno colonne di riepilogo vuote. Lo store
+decifra solo quelle righe, in una seconda query limitata, finché non vengono
+riscritte. Dopo la migrazione esegui
+EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) finché non
+restituisce 0 per eliminare questo fallback. Uno store personalizzato continua a
+compilare: il nuovo membro è un metodo di interfaccia predefinito che genera
+NotSupportedException.
+
 ## Aggiornamento dalla 0.21.x
 
 Applica le configurazioni aggiornate e genera una migrazione nel contesto del
@@ -186,6 +208,10 @@ prodotto. Ogni modifica è una colonna nullable aggiuntiva senza valore
 predefinito, quindi righe, chiavi e payload cifrati esistenti restano invariati:
 
 - authentication_audit.ActorKey, stringa di al massimo 128 caratteri.
+- authentication_accounts.HasTotp, PasskeyCount, HasRecovery e
+  CredentialVersion, il riepilogo non segreto dei fattori. Popolale con
+  BackfillFactorSummariesAsync dopo la migrazione; fino ad allora le letture dei
+  riepiloghi decifrano le righe ancora vuote.
 
 Applica la migrazione prima di distribuire i nuovi pacchetti. La suite di
 accettazione genera la differenza rispetto al modello 0.21.4 con il model differ

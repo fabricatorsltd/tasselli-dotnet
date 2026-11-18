@@ -230,6 +230,18 @@ public sealed record AuthenticationFactor(
     DateTimeOffset CreatedAt
 );
 
+/// <summary>Non-secret factor state for directory views, read from summary columns rather than the protected account payload.</summary>
+public sealed record AuthenticationFactorSummary(
+    string UserId,
+    bool HasTotp,
+    int PasskeyCount,
+    bool HasRecovery,
+    long CredentialVersion
+)
+{
+    public const int MaximumBatchSize = 500;
+}
+
 public sealed record PasskeyOptions(string PublicKeyJson, string State);
 
 public sealed record VerifiedPasskey(

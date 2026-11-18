@@ -18,6 +18,16 @@
   dell'attore. Un ID evento ripetuto non ha effetto e restituisce false. Gli
   store personalizzati continuano a compilare grazie a un metodo di interfaccia
   predefinito che genera `NotSupportedException`.
+- Aggiunto `IStrongAuthenticationStore.ReadFactorSummariesAsync(authority,
+  userIds)`, che restituisce `HasTotp`, `PasskeyCount`, `HasRecovery` e
+  `CredentialVersion` per un massimo di 500 utenti distinti in una sola query,
+  senza decifrare i payload degli account. Modifica dello schema: quattro colonne
+  di riepilogo nullable in `authentication_accounts`, mantenute allineate da ogni
+  scrittura dell'account; esegui il nuovo
+  `EfStrongAuthenticationStore.BackfillFactorSummariesAsync` dopo la migrazione,
+  altrimenti le righe non toccate dalla 0.21.x vengono decifrate in lettura. Gli
+  store personalizzati continuano a compilare grazie a un metodo di interfaccia
+  predefinito che genera `NotSupportedException`.
 - Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio

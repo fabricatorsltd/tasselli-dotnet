@@ -36,9 +36,13 @@ public sealed class SessionSchemaTests
     public Task PostgresUpgradeFrom0214AddsOnlyNullableIdentityColumns() =>
         UpgradeFrom0214Async(true);
 
-    private static readonly (string Table, string Column)[] Added0220 =
+    private static readonly (string Table, string Column)[] AddedSince0214 =
     [
         ("authentication_audit", "ActorKey"),
+        ("authentication_accounts", "HasTotp"),
+        ("authentication_accounts", "PasskeyCount"),
+        ("authentication_accounts", "HasRecovery"),
+        ("authentication_accounts", "CredentialVersion"),
     ];
 
     private static async Task UpgradeFrom0214Async(bool postgres)
@@ -115,7 +119,7 @@ public sealed class SessionSchemaTests
             )
         );
         Assert.Equal(
-            Added0220.Order().ToArray(),
+            AddedSince0214.Order().ToArray(),
             operations
                 .Cast<AddColumnOperation>()
                 .Select(value => (value.Table, value.Name))
@@ -144,6 +148,34 @@ public sealed class SessionSchemaTests
         Assert.All(
             await read.Set<AuthenticationAuditRecord>().ToArrayAsync(),
             row => Assert.Null(row.ActorKey)
+        );
+        Assert.Null(
+            (
+                await read.Set<AuthenticationAccountRecord>()
+                    .AsNoTracking()
+                    .SingleAsync()
+            ).HasTotp
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary("user-1", false, 0, false, 0),
+            Assert.Single(
+                await f.Base.Store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+        Assert.Equal(
+            1,
+            await f.Base.Store.BackfillFactorSummariesAsync(100, default)
+        );
+        Assert.False(
+            (
+                await read.Set<AuthenticationAccountRecord>()
+                    .AsNoTracking()
+                    .SingleAsync()
+            ).HasTotp
         );
     }
 
@@ -379,7 +411,7 @@ public sealed class SessionSchemaTests
         ) => Task.FromResult(CreateDbContext());
     }
 
-    // The 0.21.4 model: current configurations minus every 0.22.0 column.
+    // The 0.21.4 model: current configurations minus every column added since.
     private sealed class Version0214Context(
         DbContextOptions<Version0214Context> options
     ) : DbContext(options)
@@ -407,6 +439,12 @@ public sealed class SessionSchemaTests
             modelBuilder
                 .Entity<AuthenticationAuditRecord>()
                 .Ignore(value => value.ActorKey);
+            modelBuilder
+                .Entity<AuthenticationAccountRecord>()
+                .Ignore(value => value.HasTotp)
+                .Ignore(value => value.PasskeyCount)
+                .Ignore(value => value.HasRecovery)
+                .Ignore(value => value.CredentialVersion);
         }
     }
 

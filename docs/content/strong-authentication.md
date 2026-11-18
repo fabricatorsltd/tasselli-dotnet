@@ -153,6 +153,26 @@ A custom IStrongAuthenticationStore keeps compiling: the new member is a
 default interface method that throws NotSupportedException until the store
 implements it.
 
+### Read factor summaries in bulk
+
+IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds) returns
+HasTotp, PasskeyCount, HasRecovery and CredentialVersion for each distinct user
+ID, in input order, for directory views such as per-member MFA status. It
+accepts at most AuthenticationFactorSummary.MaximumBatchSize (500) distinct IDs
+and rejects invalid ones. Users without stored state report no factors and
+version 0. The EF store answers with one query over non-secret summary columns
+of authentication_accounts and does not decrypt account payloads. Every account
+write keeps those columns in step with the payload, and a read that finds them
+out of step fails as invalid state. The summary is a status view: authorization
+decisions still read the account through the service.
+
+Rows not written since 0.21.x have empty summary columns. The store decrypts
+only those rows, in a second bounded query, until they are rewritten. Run
+EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) after the
+migration until it returns 0 to remove that fallback. A custom store keeps
+compiling: the new member is a default interface method that throws
+NotSupportedException.
+
 ## Upgrade from 0.21.x
 
 Apply the updated configurations and generate a migration in the consuming
@@ -160,6 +180,10 @@ context. Every change is an additive nullable column with no default, so
 existing rows, keys and encrypted payloads stay as they are:
 
 - authentication_audit.ActorKey, string of at most 128 characters.
+- authentication_accounts.HasTotp, PasskeyCount, HasRecovery and
+  CredentialVersion, the non-secret factor summary. Backfill them with
+  BackfillFactorSummariesAsync after the migration; until then summary reads
+  decrypt the rows that are still empty.
 
 Apply the migration before deploying the new packages. The acceptance suite
 generates the difference from the 0.21.4 model through EF's model differ and

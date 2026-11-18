@@ -10,6 +10,12 @@ public sealed class AuthenticationAccountRecord
     public long SecurityVersion { get; set; }
     public long SessionVersion { get; set; }
     public string ProtectedPayload { get; set; } = "";
+
+    // Non-secret factor summary; null on rows not rewritten since 0.21.x.
+    public bool? HasTotp { get; set; }
+    public int? PasskeyCount { get; set; }
+    public bool? HasRecovery { get; set; }
+    public long? CredentialVersion { get; set; }
 }
 
 public sealed class AuthenticationCredentialRecord
