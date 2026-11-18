@@ -56,5 +56,26 @@ apply its own outbound destination, size, media-type and privacy restrictions;
 a signed image URL does not authorize server-side access to that destination.
 Provider tokens remain excluded from completion, responses and diagnostic strings.
 
+## Read optional email claims
+
+From **0.21.2**, `OidcExternalIdentity.EmailDomainOwnerVerified` carries the
+signed `xms_edov` claim and `IsPrivateEmail` carries the signed `is_private_email`
+claim, in both web and native completion. Foundation reads both from the
+validated ID token whichever provider signed it. An absent claim produces null.
+
+Microsoft emits `xms_edov` only when the app registration enables it as an
+optional ID token claim together with `email`; Foundation cannot make Microsoft
+send it. Apple sets `is_private_email` to true for a private relay address.
+
+Each claim may occur at most once, as a JSON boolean or the lowercase string `true` or
+`false`. Any other value or a duplicate rejects authentication before consuming
+the intent or completing login. As with profile claims, these checks apply after
+the official handler normalizes JSON claims, not to raw JSON scalar syntax.
+Neither claim changes `EmailVerified`, which still reflects only `email_verified`.
+Both are provider data, not account authority. Each value is meaningful only for
+the issuer that defines it: Microsoft for `xms_edov`, Apple for `is_private_email`.
+Any other issuer can send the same claim names, so check `Issuer` or `ProviderId`
+before using a value. The product decides whether and how to use them.
+
 The scope grammar follows [OAuth 2.0 section 3.3](https://www.rfc-editor.org/rfc/rfc6749#section-3.3);
 profile names follow [OpenID Connect standard claims](https://openid.net/specs/openid-connect-core-1_0.html#StandardClaims).

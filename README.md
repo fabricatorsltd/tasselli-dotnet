@@ -4,6 +4,10 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.21.2** exposes optional signed Microsoft `xms_edov` and Apple
+`is_private_email` claims on validated OIDC identities. Existing constructors
+and `EmailVerified` are unchanged.
+
 Version **0.21.1** supports Microsoft multi-tenant login, explicitly allowlisted
 public BFF origins per flow and reusable SSRF/endpoint-pinning HTTP clients.
 
@@ -160,7 +164,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.1
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.2
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

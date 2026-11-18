@@ -157,7 +157,92 @@ public sealed class OidcProfileTests
             new Uri("https://images.example.test/ada.png"),
             identity.PictureUrl
         );
+        Assert.Null(identity.EmailDomainOwnerVerified);
+        Assert.Null(identity.IsPrivateEmail);
         Assert.Equal(0, fixture.TokenRequests);
+    }
+
+    [Theory]
+    [InlineData("xms_edov", true, true, false)]
+    [InlineData("xms_edov", true, true, true)]
+    [InlineData("xms_edov", false, false, false)]
+    [InlineData("xms_edov", false, false, true)]
+    [InlineData("xms_edov", "true", true, false)]
+    [InlineData("xms_edov", "true", true, true)]
+    [InlineData("xms_edov", "yes", null, false)]
+    [InlineData("xms_edov", "yes", null, true)]
+    [InlineData("xms_edov", "True", null, false)]
+    [InlineData("xms_edov", "True", null, true)]
+    [InlineData("xms_edov", 1, null, false)]
+    [InlineData("xms_edov", 1, null, true)]
+    [InlineData("xms_edov", new[] { "true", "false" }, null, false)]
+    [InlineData("xms_edov", new[] { "true", "false" }, null, true)]
+    [InlineData("is_private_email", true, true, false)]
+    [InlineData("is_private_email", true, true, true)]
+    [InlineData("is_private_email", false, false, false)]
+    [InlineData("is_private_email", false, false, true)]
+    [InlineData("is_private_email", "true", true, false)]
+    [InlineData("is_private_email", "true", true, true)]
+    [InlineData("is_private_email", "yes", null, false)]
+    [InlineData("is_private_email", "yes", null, true)]
+    [InlineData("is_private_email", "True", null, false)]
+    [InlineData("is_private_email", "True", null, true)]
+    [InlineData("is_private_email", 1, null, false)]
+    [InlineData("is_private_email", 1, null, true)]
+    [InlineData("is_private_email", new[] { "true", "false" }, null, false)]
+    [InlineData("is_private_email", new[] { "true", "false" }, null, true)]
+    public async Task SignedBooleanEmailClaimsAreStrictTriState(
+        string claim,
+        object value,
+        bool? expected,
+        bool native
+    )
+    {
+        await using OidcFixture fixture = await OidcFixture.StartAsync(
+            claim == "xms_edov"
+                ? OidcProviderProfile.Microsoft
+                : OidcProviderProfile.Apple
+        );
+        fixture.ProfileClaims.Add(claim, value);
+        HttpResponseMessage response;
+        if (native)
+        {
+            OidcNativeChallenge challenge = await fixture.BeginNativeAsync();
+            response = await fixture.ExchangeNativeAsync(
+                challenge,
+                fixture.NativeToken(challenge)
+            );
+        }
+        else
+        {
+            OidcBrowserStart start = await fixture.BeginAsync();
+            OidcCallback callback = await fixture.AuthorizeAsync(start);
+            response = await fixture.CallbackAsync(start, callback);
+        }
+        using (response)
+        {
+            if (expected is null)
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+                Assert.Empty(fixture.Completion.Logins);
+                Assert.Equal(0, fixture.Store.Consumed);
+                return;
+            }
+            Assert.Equal(
+                native ? HttpStatusCode.NoContent : HttpStatusCode.Redirect,
+                response.StatusCode
+            );
+            OidcExternalIdentity identity = Assert
+                .Single(fixture.Completion.Logins)
+                .Identity;
+            Assert.Equal(
+                expected,
+                claim == "xms_edov"
+                    ? identity.EmailDomainOwnerVerified
+                    : identity.IsPrivateEmail
+            );
+            Assert.True(identity.EmailVerified);
+        }
     }
 
     [Theory]

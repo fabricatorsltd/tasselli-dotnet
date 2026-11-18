@@ -1,7 +1,19 @@
 # Foundation capability status
 
-Updated 2026-11-18. Release version: **0.21.1**. Consumer upgrades and product deployment remain
+Updated 2026-11-18. Release version: **0.21.2**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.21.2** exposes optional signed `xms_edov` and `is_private_email` ID
+token claims as `EmailDomainOwnerVerified` and `IsPrivateEmail` on web, native
+and runtime OIDC identities; OAuth identities leave them null. Malformed or
+duplicate values reject login before the intent is consumed, so a provider
+sending another shape (for example `"True"`, a number or an array) now fails
+logins that 0.21.1 accepted, mainly with custom runtime OIDC issuers. Each value
+is meaningful only for its defining issuer (Microsoft or Apple), never account
+authority, and `EmailVerified` is unchanged. Local release
+verification passes **920 SDK-only tests**; the 19 real PostgreSQL cases
+(939 distinct tests) were skipped without a local database. Enabling `xms_edov`
+in an Entra app registration remains a product deployment step.
 
 Version **0.21.1** supports explicit Microsoft `common`, `organizations` and
 `consumers` modes through the official issuer/key validators plus strict signed

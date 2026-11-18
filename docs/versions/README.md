@@ -1,7 +1,7 @@
 # Released documentation snapshots
 
 These authored Markdown snapshots supply the English and Italian portal content
-for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0 and 0.21.1. Each snapshot documents its package
+for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1 and 0.21.2. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
 
@@ -21,6 +21,7 @@ incoming Graph/IMAP adapters remain explicitly outside the supplied reading port
 | foundation-documentation-0.20.0.zip | 48e036b1031a018e08ba0b91e6ed1e5b461d708acde445af68a3a0a92d6ed3a7 |
 | foundation-documentation-0.21.0.zip | 9c11e3d5c0252dba22b1796b35724de9b86434381587d31976c9ca2394c93333 |
 | foundation-documentation-0.21.1.zip | 82a2a6a0eb7aa946b5e5b2be4e1b82fb2a27611be0053b60a36a095ba57623c2 |
+| foundation-documentation-0.21.2.zip | ac883187d2be4b87b5701cfec8cba272f6e8a8d4c3e889bf087f1728dbe97ed1 |
 
 Download originals from their matching `v<version>` GitHub release. Preserve their
 bytes and hashes. The private `the documentation portal` publisher prepares editorial

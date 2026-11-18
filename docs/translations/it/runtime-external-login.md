@@ -59,6 +59,13 @@ all'ID del driver. `ExternalOAuthIdentityContext.GetAsync` consente ulteriori
 letture delle API approvate con limiti di rete e risposta, senza esporre il token.
 Le richieste hanno uno User-Agent Foundation; le immagini non vengono scaricate.
 Un driver OIDC generico usa invece issuer esatto, discovery e claim firmate.
+Dalla **0.21.2** espone anche i claim firmati `xms_edov` e `is_private_email` in
+`ExternalLoginIdentity.EmailDomainOwnerVerified` e `IsPrivateEmail`, con le
+[stesse regole](doc:oidc-scopes-profile#read-optional-email-claims). Le identità
+OAuth lasciano entrambi i valori a null. Un emittente configurato dal tenant può
+inviare claim con gli stessi nomi, quindi controlla prima l'`Issuer`
+dell'identità: `xms_edov` ha significato solo da Microsoft e `is_private_email`
+solo da Apple.
 
 ## Flusso BFF e completamento
 

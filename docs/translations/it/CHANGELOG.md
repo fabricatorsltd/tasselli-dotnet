@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.21.2 (2026-11-18)
+
+- Esposti i claim facoltativi e firmati `xms_edov` e `is_private_email` dell'ID
+  token come `EmailDomainOwnerVerified` e `IsPrivateEmail` nelle identità OIDC
+  web, native e runtime. I claim assenti restano null; valori non validi o
+  duplicati rifiutano l'accesso prima che l'intento venga consumato.
+  `EmailVerified` e i costruttori restano invariati. Un provider che invia questi
+  claim in un altro formato (per esempio `"True"`, un numero o un array) viene
+  ora rifiutato, quindi accessi accettati nella 0.21.1 possono fallire; il caso
+  riguarda soprattutto gli emittenti OIDC runtime personalizzati.
+
 ## 0.21.1 (2026-11-18)
 
 - Accettati profili Microsoft espliciti `common`, `organizations` e `consumers`

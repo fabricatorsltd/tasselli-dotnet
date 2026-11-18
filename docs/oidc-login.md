@@ -101,6 +101,8 @@ Native handoff/client UX and physical-device acceptance remain product work.
 - Apple uses its fixed authority, code flow and form_post callback. PKCE is explicitly
   disabled for this profile, rather than inferred from another provider. Only signed
   identity claims are returned; Apple's unsigned first-login profile is ignored.
+  From **0.21.2**, a signed `is_private_email` claim is exposed as
+  [`IsPrivateEmail`](doc:oidc-scopes-profile#read-optional-email-claims).
   IOidcClientSecretSource supplies a runtime signed client-secret JWT. The
   AppleClientSecret.Create helper signs ES256 with a server-owned P-256 key, explicit
   team/client/key IDs and a lifetime of one minute to one day; the caller owns key
@@ -114,6 +116,9 @@ Native handoff/client UX and physical-device acceptance remain product work.
   The returned issuer is the actual tenant issuer, never the `common` alias.
   Account admission remains the completion adapter's responsibility. Existing
   explicit-GUID profiles and their namespaces remain unchanged.
+  From **0.21.2**, a signed `xms_edov` claim is exposed as
+  [`EmailDomainOwnerVerified`](doc:oidc-scopes-profile#read-optional-email-claims);
+  Microsoft emits it only when the app registration enables that optional claim.
 
 All redirect profiles require confidential-client credentials at runtime, fixed HTTPS
 PublicOrigin and derived callback paths `/auth/oidc/callback/{providerId}`. Token

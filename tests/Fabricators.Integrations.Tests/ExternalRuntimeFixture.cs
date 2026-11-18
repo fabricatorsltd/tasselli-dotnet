@@ -43,6 +43,7 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
     public HttpClient Browser =>
         _browser ?? throw new InvalidOperationException();
     public RuntimeCompletion Completion => CompletionStore;
+    public int PendingIntents => IntentStore.Count;
     public RuntimeProviderSource Source => SourceStore;
     public HttpClient IssuerClient { get; }
     public int TokenRequests { get; private set; }
@@ -50,6 +51,7 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
     public string? LastTokenUserAgent { get; private set; }
     public bool TokenErrorWithCanary { get; set; }
     public string TokenFailure { get; set; } = "";
+    public Dictionary<string, object> ProfileClaims { get; } = [];
     public Action? DuringToken { get; set; }
     public Action? DuringCompletionAuthorization
     {
@@ -569,6 +571,19 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
             return Results.BadRequest();
         }
         DateTime now = DateTime.UtcNow;
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = "oidc-subject",
+            ["email"] = "oidc@example.test",
+            ["email_verified"] = true,
+            ["name"] = "OIDC User",
+            ["picture"] = "https://images.example.test/oidc.png",
+            ["nonce"] = TokenFailure == "nonce" ? "other-nonce" : code.Nonce,
+        };
+        foreach (KeyValuePair<string, object> claim in ProfileClaims)
+        {
+            claims.Add(claim.Key, claim.Value);
+        }
         string token = new JsonWebTokenHandler().CreateToken(
             new SecurityTokenDescriptor
             {
@@ -577,16 +592,7 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
                 IssuedAt = now.AddMinutes(-1),
                 NotBefore = now.AddMinutes(-1),
                 Expires = now.AddMinutes(5),
-                Claims = new Dictionary<string, object>
-                {
-                    ["sub"] = "oidc-subject",
-                    ["email"] = "oidc@example.test",
-                    ["email_verified"] = true,
-                    ["name"] = "OIDC User",
-                    ["picture"] = "https://images.example.test/oidc.png",
-                    ["nonce"] =
-                        TokenFailure == "nonce" ? "other-nonce" : code.Nonce,
-                },
+                Claims = claims,
                 SigningCredentials = new SigningCredentials(
                     new RsaSecurityKey(
                         TokenFailure == "signature" ? _wrongSigning : _signing
@@ -830,6 +836,8 @@ internal sealed class RuntimeIntentStore : IExternalLoginIntentStore
 {
     private readonly ConcurrentDictionary<string, ExternalLoginIntent> _values =
         new();
+
+    public int Count => _values.Count;
 
     public Task CreateAsync(
         ExternalLoginIntent intent,

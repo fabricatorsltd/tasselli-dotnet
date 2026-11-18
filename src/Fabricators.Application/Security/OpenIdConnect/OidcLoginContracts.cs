@@ -62,6 +62,12 @@ public sealed record OidcExternalIdentity(
     /// </summary>
     public Uri? PictureUrl { get; init; }
 
+    /// <summary>Optional signed xms_edov claim, null when absent; meaningful only for a Microsoft issuer, never account authority.</summary>
+    public bool? EmailDomainOwnerVerified { get; init; }
+
+    /// <summary>Optional signed is_private_email claim, null when absent; meaningful only for an Apple issuer, never account authority.</summary>
+    public bool? IsPrivateEmail { get; init; }
+
     public override string ToString() => "[OIDC external identity]";
 }
 

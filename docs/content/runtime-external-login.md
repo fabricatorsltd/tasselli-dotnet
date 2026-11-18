@@ -87,7 +87,13 @@ For a generic OIDC driver, configure metadata, key, authorization and token orig
 policies and set the tenant definition's exact `Issuer` and `MetadataAddress`.
 Discovery must return that exact issuer and approved endpoints. A scope list such
 as `openid profile email` requests optional signed name/picture data. Scope and
-profile availability remain provider-specific.
+profile availability remain provider-specific. From **0.21.2**, the driver also
+maps signed `xms_edov` and `is_private_email` claims to
+`ExternalLoginIdentity.EmailDomainOwnerVerified` and `IsPrivateEmail` under the
+[same rules](doc:oidc-scopes-profile#read-optional-email-claims). OAuth
+identities leave both null. A tenant-configured issuer can send either claim
+name, so check the identity's `Issuer` first: `xms_edov` is meaningful only from
+Microsoft and `is_private_email` only from Apple.
 
 ## Bind the BFF flow and complete locally
 

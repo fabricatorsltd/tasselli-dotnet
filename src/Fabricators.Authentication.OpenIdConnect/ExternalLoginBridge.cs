@@ -491,6 +491,14 @@ public sealed partial class ExternalLoginBridge
 
             return claims.Length == 0 ? null : claims[0].Value;
         }
+        bool? Boolean(string name) =>
+            Read(name) switch
+            {
+                null => null,
+                "true" => true,
+                "false" => false,
+                _ => throw ExternalLoginRules.Rejected(),
+            };
         string? name = Read("name"),
             picture = Read("picture"),
             authTime = Read("auth_time");
@@ -535,7 +543,11 @@ public sealed partial class ExternalLoginBridge
             name,
             picture is null ? null : new Uri(picture),
             at
-        );
+        )
+        {
+            EmailDomainOwnerVerified = Boolean("xms_edov"),
+            IsPrivateEmail = Boolean("is_private_email"),
+        };
     }
 
     private static CookieOptions Cookie(DateTimeOffset expires) =>

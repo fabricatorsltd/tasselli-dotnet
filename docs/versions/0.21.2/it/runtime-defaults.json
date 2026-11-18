@@ -1,0 +1,5 @@
+{
+  "title": "Mantenere invarianti i valori tecnici e usare UTC",
+  "summary": "Configura esplicitamente processo e JSON in modo indipendente dalla cultura e dal fuso orario dell'ambiente.",
+  "group": "Contratti applicativi"
+}

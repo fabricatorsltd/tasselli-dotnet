@@ -305,6 +305,8 @@ public sealed partial class OidcLoginBridge(
         {
             DisplayName = name,
             PictureUrl = pictureUri,
+            EmailDomainOwnerVerified = BooleanClaim(principal, "xms_edov"),
+            IsPrivateEmail = BooleanClaim(principal, "is_private_email"),
         };
     }
 
@@ -339,6 +341,15 @@ public sealed partial class OidcLoginBridge(
         }
         return value;
     }
+
+    private static bool? BooleanClaim(ClaimsPrincipal principal, string name) =>
+        Claim(principal, name) switch
+        {
+            null => null,
+            "true" => true,
+            "false" => false,
+            _ => throw Rejected(),
+        };
 
     private static string? Claim(ClaimsPrincipal principal, string name)
     {

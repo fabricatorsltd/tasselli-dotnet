@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.21.2 (2026-11-18)
+
+- Expose optional signed `xms_edov` and `is_private_email` ID token claims as
+  `EmailDomainOwnerVerified` and `IsPrivateEmail` on web, native and runtime OIDC
+  identities. Absent claims stay null; malformed or duplicate values reject login
+  before the intent is consumed. `EmailVerified` and constructors are unchanged.
+  A provider that sends these claims in another shape (for example `"True"`, a
+  number or an array) is now rejected, so logins accepted in 0.21.1 can fail;
+  this mainly affects custom runtime OIDC issuers.
+
 ## 0.21.1 (2026-11-18)
 
 - Accept explicit Microsoft `common`, `organizations` and `consumers` profiles

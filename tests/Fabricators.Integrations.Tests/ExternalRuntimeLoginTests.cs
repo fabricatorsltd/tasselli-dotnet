@@ -6,6 +6,8 @@ namespace Fabricators.Integrations.Tests;
 
 public sealed class ExternalRuntimeLoginTests
 {
+    private static readonly string[] DuplicateFlags = ["true", "false"];
+
     [Fact]
     public async Task RuntimeOidcCompletesWithTenantScopedProviderBinding()
     {
@@ -30,7 +32,72 @@ public sealed class ExternalRuntimeLoginTests
             new Uri("https://images.example.test/oidc.png"),
             login.Identity.PictureUrl
         );
+        Assert.Null(login.Identity.EmailDomainOwnerVerified);
+        Assert.Null(login.Identity.IsPrivateEmail);
         Assert.Equal(1, fixture.TokenRequests);
+    }
+
+    [Theory]
+    [InlineData("xms_edov", true, true)]
+    [InlineData("xms_edov", false, false)]
+    [InlineData("xms_edov", "true", true)]
+    [InlineData("is_private_email", true, true)]
+    [InlineData("is_private_email", false, false)]
+    [InlineData("is_private_email", "true", true)]
+    [InlineData("xms_edov", "yes", null)]
+    [InlineData("xms_edov", 1, null)]
+    [InlineData("is_private_email", "True", null)]
+    [InlineData("is_private_email", 0, null)]
+    public async Task RuntimeOidcReadsSignedBooleanEmailClaims(
+        string claim,
+        object value,
+        bool? expected
+    )
+    {
+        await using ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync();
+        fixture.ProfileClaims.Add(claim, value);
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        if (expected is null)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Empty(fixture.Completion.Logins);
+            Assert.Equal(1, fixture.PendingIntents);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(0, fixture.PendingIntents);
+        ExternalLoginIdentity identity = Assert
+            .Single(fixture.Completion.Logins)
+            .Identity;
+        Assert.Equal(
+            expected,
+            claim == "xms_edov"
+                ? identity.EmailDomainOwnerVerified
+                : identity.IsPrivateEmail
+        );
+    }
+
+    [Theory]
+    [InlineData("xms_edov")]
+    [InlineData("is_private_email")]
+    public async Task RuntimeOidcRejectsDuplicatedBooleanEmailClaim(
+        string claim
+    )
+    {
+        await using ExternalRuntimeFixture fixture =
+            await ExternalRuntimeFixture.StartAsync();
+        fixture.ProfileClaims.Add(claim, DuplicateFlags);
+        ExternalStart start = await fixture.BeginAsync("tenant-a", "same");
+
+        using HttpResponseMessage response = await fixture.CompleteAsync(start);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(fixture.Completion.Logins);
+        Assert.Equal(1, fixture.PendingIntents);
     }
 
     [Fact]
@@ -224,6 +291,8 @@ public sealed class ExternalRuntimeLoginTests
         Assert.True(login.Identity.EmailVerified);
         Assert.Null(login.Identity.ProviderAuthenticatedAt);
         Assert.Equal("OAuth User", login.Identity.DisplayName);
+        Assert.Null(login.Identity.EmailDomainOwnerVerified);
+        Assert.Null(login.Identity.IsPrivateEmail);
     }
 
     [Theory]
