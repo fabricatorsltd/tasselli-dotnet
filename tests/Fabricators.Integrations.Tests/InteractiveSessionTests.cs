@@ -110,13 +110,13 @@ public sealed class InteractiveSessionTests
         await f.InitializeAsync();
         SessionGrant first = await f.LoginAsync(profile);
         SessionClient client = f.Client(first);
-        Assert.Equal(
-            f.Base.Subject,
-            (await f.Sessions.AuthenticateAsync(first.AccessToken, client))
-                .Session
-                .Authentication
-                .Subject
+        SessionIdentity identity = await f.Sessions.AuthenticateAsync(
+            first.AccessToken,
+            client
         );
+        Assert.Equal(f.Base.Subject, identity.Session.Authentication.Subject);
+        Assert.Equal(first.AccessExpiresAt, identity.Session.TokenExpiresAt);
+        Assert.Null(first.Session.TokenExpiresAt);
         f.Base.Clock.Advance(TimeSpan.FromMinutes(6));
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             f.Sessions.AuthenticateAsync(first.AccessToken, client)
@@ -129,7 +129,12 @@ public sealed class InteractiveSessionTests
         Assert.Equal(first.Session.Id, next.Session.Id);
         Assert.Equal(first.Session.Authentication, next.Session.Authentication);
         Assert.NotEqual(first.AccessToken, next.AccessToken);
-        await f.Sessions.AuthenticateAsync(next.AccessToken, client);
+        Assert.Equal(
+            next.AccessExpiresAt,
+            (await f.Sessions.AuthenticateAsync(next.AccessToken, client))
+                .Session
+                .TokenExpiresAt
+        );
         await f.Sessions.LogoutAsync(next.RefreshToken, client);
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             f.Sessions.AuthenticateAsync(next.AccessToken, client)

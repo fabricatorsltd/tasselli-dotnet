@@ -4,6 +4,7 @@ using System.Text.Json;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.AspNetCore;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -697,6 +698,39 @@ public sealed class SessionHttpTests
     }
 
     [Fact]
+    public async Task SessionTicketExpiresWithThePresentedAccessToken()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        string binding = await host.NativeContextAsync("ios");
+        JsonElement proof = await host.JsonAsync(
+            "/fixture/native/primary",
+            new { },
+            binding
+        );
+        JsonElement grant = await host.JsonAsync(
+            "/auth/session/native/login",
+            new
+            {
+                userId = "user-1",
+                proof = proof.GetProperty("token").GetString(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            },
+            binding
+        );
+        using HttpResponseMessage response = await host.SendAsync(
+            "/fixture/ticket-expiry",
+            binding: grant.GetProperty("binding").GetString(),
+            access: grant.GetProperty("accessToken").GetString()
+        );
+        response.EnsureSuccessStatusCode();
+        Assert.Equal(
+            grant.GetProperty("accessExpiresAt").GetDateTimeOffset(),
+            await response.Content.ReadFromJsonAsync<DateTimeOffset>()
+        );
+    }
+
+    [Fact]
     public async Task AssociationDocumentsContainOnlyConfiguredAppsAndCertificatePins()
     {
         await using var host = new HttpFixture();
@@ -923,6 +957,16 @@ public sealed class SessionHttpTests
                     Writes++;
                     return Results.Ok();
                 })
+                .RequireAuthorization();
+            App.MapGet("/fixture/ticket-expiry", async (HttpContext http) =>
+                    (
+                        await http.AuthenticateAsync(
+                            InteractiveSessionDefaults.Scheme
+                        )
+                    )
+                        .Properties
+                        ?.ExpiresUtc
+                )
                 .RequireAuthorization();
             // These fixture endpoints simulate a separately verified primary identity.
             // Production hosts must bind their real directory/OIDC/password authority.

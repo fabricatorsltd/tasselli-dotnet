@@ -472,7 +472,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         );
         string binding = AuthenticationRules.Hash(client.Binding);
         int kind = refresh ? RefreshTokenKind : AccessTokenKind;
-        InteractiveSessionRecord? session = await (
+        var session = await (
             from token in context.Set<InteractiveSessionTokenRecord>()
             join family in context.Set<InteractiveSessionRecord>()
                 on token.SessionId equals family.Id
@@ -493,11 +493,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 && family.ClientId == client.ClientId
                 && family.SecurityVersion == account.SecurityVersion
                 && family.SessionVersion == account.SessionVersion
-            select family
+            select new { family, token.ExpiresUtcTicks }
         )
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
-        return session is null ? null : DecodeSession(session);
+        return session is null
+            ? null
+            : DecodeSession(session.family) with
+            {
+                TokenExpiresAt = Instant(session.ExpiresUtcTicks),
+            };
     }
 
     public Task RevokeSessionAsync(

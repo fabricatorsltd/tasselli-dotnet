@@ -87,6 +87,26 @@ pending proofs atomically. AllowRecoverySessions explicitly admits degraded reco
 proofs; products must deny credential issuance/linking and other sensitive actions
 until appropriate reauthentication. Recovery is never silently promoted to MFA.
 
+## Realtime connections in 0.22.0
+
+The FoundationSession ticket carries the presented access token's expiry, and
+hubs mapped with MapFabricatorsRealtime close when it passes. A revoked
+session's socket therefore survives at most one access lifetime (default 5
+minutes, maximum 15). Immediate close on revocation is not provided.
+
+Every connection reconnects at least once per access lifetime. Each
+reconnect gets a new connection id, so the hub rejoins its groups in
+OnConnectedAsync. Pushes sent during the gap are lost; clients refresh current
+state after reconnecting. Use SignalR automatic reconnect with an
+accessTokenFactory, which is awaited before negotiate: browser clients refresh
+the cookie session inside it (not in onreconnecting), native clients return a
+refreshed access token from it. Refresh before connecting when the token is
+close to expiry.
+
+A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
+ReadSessionAsync to get this behavior; without it the connection stays open as
+before.
+
 ## Related integration guides
 
 Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.

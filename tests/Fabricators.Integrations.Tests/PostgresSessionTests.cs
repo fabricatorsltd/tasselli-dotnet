@@ -218,6 +218,25 @@ public sealed class PostgresSessionTests
             value => Assert.NotNull(value.RevokedUtcTicks)
         );
     }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task AccessTokenReadReportsTheTokenExpiry()
+    {
+        await using var f = new SessionFixture(postgres: true);
+        await f.InitializeAsync();
+        SessionGrant grant = await f.LoginAsync(SessionProfile.Native);
+        Assert.Equal(
+            grant.AccessExpiresAt,
+            (
+                await f.Sessions.AuthenticateAsync(
+                    grant.AccessToken,
+                    f.Client(grant)
+                )
+            )
+                .Session
+                .TokenExpiresAt
+        );
+    }
 }
 
 internal sealed class PostgresFactAttribute : FactAttribute

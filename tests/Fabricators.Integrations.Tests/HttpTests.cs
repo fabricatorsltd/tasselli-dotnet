@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -284,6 +285,49 @@ public sealed class HttpTests
                     .WaitAsync(TimeSpan.FromSeconds(5))
             ).EventId
         );
+    }
+
+    [Theory]
+    [InlineData(HttpTransportType.LongPolling)]
+    [InlineData(HttpTransportType.WebSockets)]
+    public async Task SignalRClosesConnectionsWhenTheAuthenticationTicketExpires(
+        HttpTransportType transport
+    )
+    {
+        WebApplicationBuilder builder = Builder(Environments.Production);
+        // WebSockets run without a default scheme, so only the policy authenticates.
+        Authenticate(
+            builder,
+            defaultScheme: transport == HttpTransportType.LongPolling
+        );
+        builder.Services.AddFabricatorsRealtime<ProbeHub>();
+        await using WebApplication app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapFabricatorsRealtime<ProbeHub>("/events", "trusted");
+        await app.StartAsync();
+        await using HubConnection expiring = Hub(
+            app,
+            "a",
+            DateTimeOffset.UtcNow.AddSeconds(5),
+            transport
+        );
+        await using HubConnection open = Hub(app, "b", transport: transport);
+        var closed = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        expiring.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await expiring.StartAsync();
+        await open.StartAsync();
+        Assert.Equal(HubConnectionState.Connected, expiring.State);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(HubConnectionState.Disconnected, expiring.State);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.Equal(HubConnectionState.Connected, open.State);
     }
 
     [Fact]
@@ -623,14 +667,19 @@ public sealed class HttpTests
         return builder;
     }
 
-    private static void Authenticate(WebApplicationBuilder builder)
+    private static void Authenticate(
+        WebApplicationBuilder builder,
+        bool defaultScheme = true
+    )
     {
-        builder
-            .Services.AddAuthentication("fixture")
-            .AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>(
-                "fixture",
-                _ => { }
-            );
+        (
+            defaultScheme
+                ? builder.Services.AddAuthentication("fixture")
+                : builder.Services.AddAuthentication()
+        ).AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>(
+            "fixture",
+            _ => { }
+        );
         builder
             .Services.AddAuthorizationBuilder()
             .AddPolicy("trusted", policy =>
@@ -640,14 +689,49 @@ public sealed class HttpTests
             );
     }
 
-    private static HubConnection Hub(WebApplication app, string company) =>
+    private static HubConnection Hub(
+        WebApplication app,
+        string company,
+        DateTimeOffset? expires = null,
+        HttpTransportType transport = HttpTransportType.LongPolling
+    ) =>
         new HubConnectionBuilder()
             .WithUrl("http://localhost/events", options =>
             {
                 options.HttpMessageHandlerFactory = _ =>
                     app.GetTestServer().CreateHandler();
-                options.Transports = HttpTransportType.LongPolling;
+                options.Transports = transport;
                 options.Headers["X-Fixture-User"] = company;
+                if (expires is { } value)
+                {
+                    options.Headers["X-Fixture-Expires"] = value
+                        .ToUnixTimeMilliseconds()
+                        .ToString(CultureInfo.InvariantCulture);
+                }
+                if (transport == HttpTransportType.WebSockets)
+                {
+                    options.SkipNegotiation = true;
+                    options.WebSocketFactory = (context, cancellationToken) =>
+                    {
+                        WebSocketClient client = app.GetTestServer()
+                            .CreateWebSocketClient();
+                        client.ConfigureRequest = request =>
+                        {
+                            foreach (
+                                KeyValuePair<
+                                    string,
+                                    string
+                                > header in options.Headers
+                            )
+                            {
+                                request.Headers[header.Key] = header.Value;
+                            }
+                        };
+                        return new(
+                            client.ConnectAsync(context.Uri, cancellationToken)
+                        );
+                    };
+                }
             })
             .Build();
 
@@ -683,6 +767,7 @@ public sealed class HttpTests
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             string company = Request.Headers["X-Fixture-User"].ToString();
+            string expires = Request.Headers["X-Fixture-Expires"].ToString();
             return Task.FromResult(
                 string.IsNullOrEmpty(company)
                     ? AuthenticateResult.NoResult()
@@ -694,6 +779,17 @@ public sealed class HttpTests
                                     "fixture"
                                 )
                             ),
+                            new AuthenticationProperties
+                            {
+                                ExpiresUtc = string.IsNullOrEmpty(expires)
+                                    ? null
+                                    : DateTimeOffset.FromUnixTimeMilliseconds(
+                                        long.Parse(
+                                            expires,
+                                            CultureInfo.InvariantCulture
+                                        )
+                                    ),
+                            },
                             "fixture"
                         )
                     )

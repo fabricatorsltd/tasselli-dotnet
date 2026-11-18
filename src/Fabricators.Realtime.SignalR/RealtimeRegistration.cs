@@ -38,7 +38,9 @@ public static class RealtimeRegistration
         ArgumentException.ThrowIfNullOrWhiteSpace(route);
         ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
         return endpoints
-            .MapHub<THub>(route)
+            .MapHub<THub>(route, options =>
+                options.CloseOnAuthenticationExpiration = true
+            )
             .RequireAuthorization(authorizationPolicy);
     }
 

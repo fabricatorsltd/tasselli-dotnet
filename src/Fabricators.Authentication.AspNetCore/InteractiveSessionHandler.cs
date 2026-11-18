@@ -115,6 +115,10 @@ public sealed class InteractiveSessionHandler(
             return AuthenticateResult.Success(
                 new Microsoft.AspNetCore.Authentication.AuthenticationTicket(
                     principal,
+                    new AuthenticationProperties
+                    {
+                        ExpiresUtc = identity.Session.TokenExpiresAt,
+                    },
                     Scheme.Name
                 )
             );

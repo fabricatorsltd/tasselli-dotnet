@@ -282,6 +282,17 @@ Publish through the product outbox after commit, and let clients refresh current
 authorized state after reconnect. A group hash is routing, not authorization.
 Scale-out and revocation of established subscriptions need product acceptance.
 
+From 0.22.0 the mapping sets `CloseOnAuthenticationExpiration`, so a connection
+closes once its authentication ticket's `ExpiresUtc` passes. Schemes that leave
+it unset, such as a custom `IInteractiveSessionStore` that does not set
+`SessionState.TokenExpiresAt`, keep the previous behavior. With Foundation
+sessions every connection reconnects at least once per access lifetime (default
+5 minutes). Each reconnect has a new connection id, so rejoin groups in
+`OnConnectedAsync`; pushes sent during the gap are lost, so clients refresh state
+after reconnecting. Use SignalR automatic reconnect and refresh credentials
+inside `accessTokenFactory`, which is awaited before negotiate. See
+[strong authentication](content/strong-authentication.md) for Foundation sessions.
+
 OpenAPI composes Swashbuckle with Scalar at `/openapi/v1.json` and `/scalar/v1`.
 In production the mappings require an explicit named authorization policy;
 without one, the routes are absent. Actual business schemas and authentication

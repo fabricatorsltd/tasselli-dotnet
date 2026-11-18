@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.22.0 (2026-11-18)
+
+- Close `MapFabricatorsRealtime` connections when the ticket's `ExpiresUtc`
+  passes, for any scheme that sets it: FoundationSession access tokens (new
+  `SessionState.TokenExpiresAt`, set by the EF store), JwtBearer `exp` and
+  cookies, which keep the expiry seen at connect even when sliding. Behavior
+  change: sockets that stayed open past expiry now close; clients reconnect
+  with fresh credentials. Revocation is not immediate. Custom session stores
+  that leave the property unset keep the previous behavior.
+
 ## 0.21.2 (2026-11-18)
 
 - Expose optional signed `xms_edov` and `is_private_email` ID token claims as

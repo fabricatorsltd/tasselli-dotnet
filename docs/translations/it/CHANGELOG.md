@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0 (2026-11-18)
+
+- Chiuse le connessioni `MapFabricatorsRealtime` quando scade `ExpiresUtc` del
+  ticket, per ogni schema che lo imposta: access token FoundationSession (nuova
+  `SessionState.TokenExpiresAt`, valorizzata dallo store EF), `exp` JwtBearer e
+  cookie, che mantengono la scadenza vista alla connessione anche se sliding.
+  Cambio di comportamento: i socket aperti oltre la scadenza ora vengono chiusi;
+  i client si riconnettono con credenziali nuove. La revoca non è immediata. Gli
+  store di sessione personalizzati che non valorizzano la proprietà mantengono
+  il comportamento precedente.
+
 ## 0.21.2 (2026-11-18)
 
 - Esposti i claim facoltativi e firmati `xms_edov` e `is_private_email` dell'ID

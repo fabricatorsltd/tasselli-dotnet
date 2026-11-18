@@ -83,6 +83,9 @@ public sealed record SessionState(
 )
 {
     public SessionLoginInformation? LoginInformation { get; init; }
+
+    /// <summary>Expiry of the access or refresh token presented to ReadSessionAsync, depending on the read; null when unknown.</summary>
+    public DateTimeOffset? TokenExpiresAt { get; init; }
 }
 
 public sealed record SessionGrant(
