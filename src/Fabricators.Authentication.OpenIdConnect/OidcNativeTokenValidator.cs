@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
@@ -76,7 +75,10 @@ internal sealed class OidcNativeTokenValidator(
             );
         }
         var principal = new ClaimsPrincipal(result.ClaimsIdentity);
-        ValidatePayload(token);
+        OidcTokenRules.ValidatePayload(
+            token.EncodedPayload,
+            integerTimes: true
+        );
         string[] audiences = [.. token.Audiences];
         string? party = Single(principal, "azp");
         string? nonce = Single(principal, "nonce");
@@ -120,32 +122,6 @@ internal sealed class OidcNativeTokenValidator(
             );
         }
         return (principal, token.Issuer);
-    }
-
-    private static void ValidatePayload(JsonWebToken token)
-    {
-        using var payload = JsonDocument.Parse(
-            Base64UrlEncoder.DecodeBytes(token.EncodedPayload)
-        );
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (JsonProperty property in payload.RootElement.EnumerateObject())
-        {
-            if (
-                !names.Add(property.Name)
-                || property.Name is "exp" or "iat" or "nbf"
-                    && (
-                        property.Value.ValueKind != JsonValueKind.Number
-                        || !property.Value.TryGetInt64(out _)
-                    )
-                || property.Name is "nonce" or "sub" or "iss" or "azp"
-                    && property.Value.ValueKind != JsonValueKind.String
-            )
-            {
-                throw new InvalidOperationException(
-                    "Authentication.ExternalRejected"
-                );
-            }
-        }
     }
 
     private static string? Single(ClaimsPrincipal principal, string type)

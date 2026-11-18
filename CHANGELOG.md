@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.21.4 (2026-11-18)
+
+- Require web and runtime OIDC ID tokens to carry a signature segment with an
+  allowed algorithm (RS256 for the fixed profiles, the definition's
+  `ValidAlgorithms` at runtime), which the handler then verifies; `azp` equal to
+  the client ID when they have several audiences; and a well-formed payload
+  without duplicate members, non-string `sub`, `iss`, `nonce` or `azp`, or
+  non-numeric `exp`, `iat` or `nbf`, as native tokens already do. Web and
+  runtime accept fractional timestamps; native tokens still require integers. The
+  runtime OIDC handler also rejects callbacks carrying `id_token` or
+  `access_token`, like the fixed profiles. The code-flow handler previously
+  accepted an unsigned ID token from the token endpoint. Behavior change: an IdP
+  sending such tokens is now rejected before the intent is consumed.
+
 ## 0.21.3 (2026-11-18)
 
 - Close `MapFabricatorsRealtime` connections when the ticket's `ExpiresUtc`

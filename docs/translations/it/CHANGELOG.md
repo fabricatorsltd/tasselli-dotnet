@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.21.4 (2026-11-18)
+
+- Richiesti ID token OIDC web e runtime con un segmento di firma e un algoritmo
+  ammesso (RS256 per i profili fissi, `ValidAlgorithms` della definizione a
+  runtime), che il gestore poi verifica; `azp` uguale al client ID quando hanno
+  più audience; e un payload ben formato, senza membri duplicati, `sub`, `iss`,
+  `nonce` o `azp` non stringa, né `exp`, `iat` o `nbf` non numerici, come già
+  avviene per i token nativi. Web e runtime accettano timestamp frazionari; i
+  token nativi richiedono ancora interi. Il gestore OIDC runtime rifiuta inoltre
+  le callback che contengono `id_token` o `access_token`, come i profili fissi. In
+  precedenza il gestore del code flow accettava un ID token non firmato
+  restituito dal token endpoint. Cambio di comportamento: un IdP che invia
+  questi token ora viene rifiutato prima che l'intento venga consumato.
+
 ## 0.21.3 (2026-11-18)
 
 - Chiuse le connessioni `MapFabricatorsRealtime` quando scade `ExpiresUtc` del

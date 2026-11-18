@@ -19,7 +19,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Fabricators.Integrations.Tests;
 
-internal sealed class ExternalRuntimeFixture : IAsyncDisposable
+internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
 {
     private static readonly string[] CodeResponses = ["code"];
     private static readonly string[] PublicSubjects = ["public"];
@@ -646,6 +646,10 @@ internal sealed class ExternalRuntimeFixture : IAsyncDisposable
                 }
             );
         }
+        if (RawIdToken is { } raw)
+        {
+            token = raw(code.Nonce, code.ClientId);
+        }
         return Results.Json(
             new
             {
@@ -797,6 +801,17 @@ internal sealed class RuntimeProviderSource : IExternalProviderSource
         lock (_gate)
         {
             _values[value.Key] = value;
+        }
+    }
+
+    public void SetUnder(
+        ExternalProviderKey key,
+        ExternalProviderDefinition value
+    )
+    {
+        lock (_gate)
+        {
+            _values[key] = value;
         }
     }
 

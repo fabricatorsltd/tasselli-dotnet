@@ -46,7 +46,8 @@ internal static class MicrosoftOidcValidation
             validation,
             configuration
         ) =>
-            officialKeyValidator(key, token, validation, configuration)
+            key is not null
+            && officialKeyValidator(key, token, validation, configuration)
             && MatchesKeyIssuer(key, token, configuration);
     }
 

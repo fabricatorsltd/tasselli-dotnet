@@ -122,8 +122,9 @@ Native handoff/client UX and physical-device acceptance remain product work.
 
 All redirect profiles require confidential-client credentials at runtime, fixed HTTPS
 PublicOrigin and derived callback paths `/auth/oidc/callback/{providerId}`. Token
-validation accepts RS256 ID tokens; Apple's ES256 client secret is a different
-credential. Native and web client audiences must be configured explicitly.
+validation accepts only signed RS256 ID tokens with a well-formed payload (numeric
+`exp`/`iat`/`nbf`, fractional allowed) and, for several audiences, `azp` equal to
+the ClientId; Apple's ES256 client secret is a different credential. Native and web client audiences must be configured explicitly.
 Microsoft sign-in requests no Graph grant: mailbox OAuth consent remains separate.
 
 ## Evidence and limits

@@ -112,6 +112,17 @@ public sealed partial class ExternalLoginBridge
 
             options.Events = new OpenIdConnectEvents
             {
+                OnMessageReceived = context =>
+                {
+                    if (
+                        context.ProtocolMessage.IdToken is not null
+                        || context.ProtocolMessage.AccessToken is not null
+                    )
+                    {
+                        throw ExternalLoginRules.Rejected();
+                    }
+                    return Task.CompletedTask;
+                },
                 OnRedirectToIdentityProvider = context =>
                 {
                     context.ProtocolMessage.RedirectUri = callback;
@@ -134,6 +145,11 @@ public sealed partial class ExternalLoginBridge
                 },
                 OnTokenValidated = context =>
                 {
+                    OidcTokenRules.ValidateCodeFlow(
+                        context.SecurityToken,
+                        definition.ValidAlgorithms,
+                        definition.ClientId
+                    );
                     ExternalLoginIdentity identity = ReadIdentity(
                         context.Principal
                             ?? throw ExternalLoginRules.Rejected(),

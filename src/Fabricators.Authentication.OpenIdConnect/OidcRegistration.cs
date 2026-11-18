@@ -171,6 +171,12 @@ public static class OidcRegistration
             },
             OnTokenValidated = context =>
             {
+                OidcTokenRules.ValidateCodeFlow(
+                    context.SecurityToken,
+                    context.Options.TokenValidationParameters.ValidAlgorithms
+                        ?? [],
+                    provider.ClientId
+                );
                 Bridge(context.HttpContext.RequestServices)
                     .ReadIdentity(context, provider);
                 return Task.CompletedTask;

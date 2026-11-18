@@ -552,6 +552,10 @@ internal sealed partial class OidcFixture : IAsyncDisposable
                 ),
             }
         );
+        if (RawIdToken is { } raw)
+        {
+            token = raw(code.Nonce);
+        }
         return Results.Json(
             new
             {
