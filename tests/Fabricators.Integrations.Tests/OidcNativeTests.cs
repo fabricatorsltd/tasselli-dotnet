@@ -99,6 +99,33 @@ public sealed class OidcNativeTests
     }
 
     [Fact]
+    public async Task ConfiguredAuthorizedPartiesRequireAzpForASingleAudience()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge, "missing-azp")
+        );
+        await RejectedAsync(response);
+        Assert.Equal(0, f.Store.Consumed);
+        Assert.Empty(f.Completion.Logins);
+    }
+
+    [Fact]
+    public async Task EmptyAuthorizedPartiesKeepAzpOptionalForASingleAudience()
+    {
+        await using OidcFixture f = await OidcFixture.StartAsync();
+        f.NativeClient = "other-mobile";
+        OidcNativeChallenge challenge = await f.BeginNativeAsync();
+        using HttpResponseMessage response = await f.ExchangeNativeAsync(
+            challenge,
+            f.NativeToken(challenge, "missing-azp")
+        );
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    [Fact]
     public async Task HashedNonceDoesNotFallBackToRaw()
     {
         await using OidcFixture f = await OidcFixture.StartAsync(

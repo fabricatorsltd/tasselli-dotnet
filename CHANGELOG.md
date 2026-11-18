@@ -9,6 +9,10 @@
   change: sockets that stayed open past expiry now close; clients reconnect
   with fresh credentials. Revocation is not immediate. Custom session stores
   that leave the property unset keep the previous behavior.
+- Require `azp` on native OIDC ID tokens whenever the client profile configures
+  `ValidAuthorizedParties`. Behavior change: a single-audience token without
+  `azp` is now rejected for such profiles; profiles with an empty list, such as
+  typical Apple setups, are unchanged.
 
 ## 0.21.2 (2026-11-18)
 

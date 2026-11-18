@@ -83,11 +83,7 @@ internal sealed partial class OidcFixture
         {
             claims["sub"] = "different-user-with-same-email";
         }
-        if (failure is "azp" or "good-azp" || multiAudience)
-        {
-            claims["azp"] =
-                failure == "azp" ? "attacker-client" : "ios-presenter";
-        }
+        claims["azp"] = failure == "azp" ? "attacker-client" : "ios-presenter";
         if (failure == "missing-azp")
         {
             claims.Remove("azp");
@@ -123,7 +119,12 @@ internal sealed partial class OidcFixture
         foreach (
             string audience in multiAudience
                 ? new[] { "native-client", "second-native-client" }
-                : [failure == "audience" ? "attacker-client" : "native-client"]
+                :
+                [
+                    failure == "audience" ? "attacker-client"
+                    : NativeClient == "other-mobile" ? "other-client"
+                    : "native-client",
+                ]
         )
         {
             descriptor.Audiences.Add(audience);

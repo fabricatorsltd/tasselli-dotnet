@@ -10,6 +10,10 @@
   i client si riconnettono con credenziali nuove. La revoca non è immediata. Gli
   store di sessione personalizzati che non valorizzano la proprietà mantengono
   il comportamento precedente.
+- Richiesto `azp` negli ID token OIDC nativi quando il profilo client configura
+  `ValidAuthorizedParties`. Cambio di comportamento: un token con un solo
+  audience e senza `azp` ora viene rifiutato per questi profili; i profili con
+  lista vuota, come le configurazioni Apple tipiche, restano invariati.
 
 ## 0.21.2 (2026-11-18)
 

@@ -196,8 +196,9 @@ services.AddFoundationOidc(apple, google);
 
 `NativeClients` defaults to empty. Each profile's `ValidAudiences` is a nonempty,
 case-sensitive allowlist. Every audience in the token must be approved; multiple
-audiences require `azp`. An `azp`, when present, must occur in the explicit
-`ValidAuthorizedParties` list (or the audience list when that list is empty).
+audiences require `azp`. A nonempty `ValidAuthorizedParties` list always requires
+`azp` and must contain it. When that list is empty, `azp` stays optional for a
+single audience and, when present, must occur in the audience list.
 Use exact client IDs issued to your product, never audiences read from a request
 or unvalidated token. The web code-flow audience remains its original `ClientId`.
 Microsoft retains its explicitly configured directory issuer. Do not accept

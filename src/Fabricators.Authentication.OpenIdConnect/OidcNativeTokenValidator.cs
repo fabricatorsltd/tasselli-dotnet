@@ -95,7 +95,9 @@ internal sealed class OidcNativeTokenValidator(
             || audiences.Any(audience =>
                 !client.ValidAudiences.Contains(audience)
             )
-            || audiences.Length > 1 && party is null
+            || (
+                audiences.Length > 1 || client.ValidAuthorizedParties.Length > 0
+            ) && party is null
             || party is not null
                 && !parties.Contains(party, StringComparer.Ordinal)
             || nonce is null
