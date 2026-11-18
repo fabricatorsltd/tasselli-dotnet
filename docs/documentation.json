@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -286,6 +286,24 @@
         "Google",
         "Apple",
         "Microsoft"
+      ]
+    },
+    {
+      "id": "runtime-external-login",
+      "title": "Configure external login providers at runtime",
+      "summary": "Integrate generic OIDC/OAuth drivers with tenant-isolated runtime definitions and current product admission.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/runtime-external-login.md",
+      "keywords": [
+        "OIDC",
+        "OAuth",
+        "runtime",
+        "tenant",
+        "GitHub",
+        "Discord",
+        "LinkedIn"
       ]
     },
     {

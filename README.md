@@ -4,6 +4,13 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.21.0** adds generic OIDC/OAuth code-flow drivers with startup and
+tenant-runtime provider configuration, revision-bound intents and credentials,
+approved OAuth profile adapters and authenticated BFF callbacks. Existing login,
+session and native-provider defaults are unchanged. See the
+[runtime provider guide](docs/content/runtime-external-login.md) and
+[the changelog](CHANGELOG.md). These APIs are not in published 0.20.0.
+
 Version **0.20.0** adds explicit per-provider OIDC scopes and optional signed
 profile data for web and native completion; see [the changelog](CHANGELOG.md)
 and [the scope/profile guide](docs/content/oidc-scopes-profile.md). These additions
@@ -148,7 +155,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.20.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

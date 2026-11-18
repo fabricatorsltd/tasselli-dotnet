@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.21.0 (2026-11-18)
+
+- Add generic OIDC and OAuth code-flow drivers with startup or per-tenant runtime
+  provider definitions, revision-scoped credentials and consumer-owned durable
+  one-use intents and atomic admission/completion. Keep existing providers and
+  native APIs unchanged.
+- Bind flows to tenant/provider/client namespace/revision and effective host
+  policy; isolate bounded public-metadata caches and request-local handlers.
+  Recheck enabled configuration before network, secrets and completion.
+- Add approved OAuth identity readers, exact scope overrides and optional profile
+  data without invented email verification, provider freshness or local MFA.
+  Support confidential-client secret POST/Basic and authenticated BFF callbacks.
+- Pin OAuth authorization/token/self-profile endpoints to trusted host policy,
+  preventing same-origin public-profile substitution. Include driver identity in
+  stable account bindings, independently of credential-rotation revisions.
+- Restrict outbound destinations by role, validate discovery issuer/endpoints,
+  block private DNS/socket destinations unless host-approved, and reject redirects
+  and oversized responses. Suppress sensitive framework protocol logs.
+
 ## 0.20.0 (2026-11-17)
 
 - Allow an explicit OIDC scope list per provider, replacing the unchanged

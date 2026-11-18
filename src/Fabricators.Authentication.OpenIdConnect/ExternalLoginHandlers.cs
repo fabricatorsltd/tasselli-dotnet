@@ -1,0 +1,304 @@
+using System.Text.Encodings.Web;
+using Fabricators.Application.Security.OpenIdConnect;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Fabricators.Authentication.OpenIdConnect;
+
+public sealed partial class ExternalLoginBridge
+{
+    private async Task<IAuthenticationHandler> HandlerAsync(
+        HttpContext http,
+        ExternalProviderDefinition definition,
+        ExternalProviderDriver driver,
+        ExternalProviderBinding binding
+    )
+    {
+        IAuthenticationHandler handler;
+        IDataProtectionProvider protection =
+            http.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        string callback = new Uri(
+            _host.Public.PublicOrigin,
+            _host.Public.PublicPathBase + _host.CallbackPath
+        ).AbsoluteUri;
+        async Task<string> SecretAsync()
+        {
+            (
+                ExternalProviderDefinition _,
+                ExternalProviderDriver _,
+                ExternalProviderBinding? current
+            ) = await ResolveAsync(http, binding.Key);
+            if (current != binding)
+            {
+                throw ExternalLoginRules.Rejected();
+            }
+
+            string secret = await _secrets.GetAsync(
+                binding,
+                http.RequestAborted
+            );
+            if (!ExternalLoginRules.Text(secret, 16_384))
+            {
+                throw ExternalLoginRules.Rejected();
+            }
+
+            return secret;
+        }
+        if (driver.Protocol == ExternalLoginProtocol.OpenIdConnect)
+        {
+            var options = new OpenIdConnectOptions
+            {
+                ClientId = definition.ClientId,
+                CallbackPath = _host.CallbackPath,
+                SignInScheme = "foundation.external.no-session",
+                SignOutScheme = "foundation.external.no-session",
+                RemoteSignOutPath = "",
+                SignedOutCallbackPath = "",
+                ResponseType = OpenIdConnectResponseType.Code,
+                ResponseMode = definition.UseFormPost
+                    ? OpenIdConnectResponseMode.FormPost
+                    : OpenIdConnectResponseMode.Query,
+                UsePkce = definition.UsePkce,
+                PushedAuthorizationBehavior =
+                    PushedAuthorizationBehavior.Disable,
+                SaveTokens = false,
+                GetClaimsFromUserInfoEndpoint = false,
+                MapInboundClaims = false,
+                DisableTelemetry = true,
+                UseTokenLifetime = false,
+                RemoteAuthenticationTimeout = ExternalLoginRules.Lifetime,
+                TimeProvider = _clock,
+                StateDataFormat = _host.State,
+                Backchannel = _transport.Client(
+                    driver,
+                    ExternalDestination.Token
+                ),
+                ConfigurationManager = _host.Configuration(
+                    definition,
+                    driver,
+                    _transport,
+                    binding
+                ),
+                TokenValidationParameters = new TokenValidationParameters
+                {
+                    RequireSignedTokens = true,
+                    RequireExpirationTime = true,
+                    ValidateIssuer = true,
+                    ValidIssuer = definition.Issuer.OriginalString,
+                    ValidateAudience = true,
+                    ValidAudience = definition.ClientId,
+                    ValidateLifetime = true,
+                    ClockSkew = TimeSpan.FromSeconds(30),
+                    ValidAlgorithms = definition.ValidAlgorithms,
+                    NameClaimType = "sub",
+                },
+            };
+            ConfigureCookies(options);
+            options.ProtocolValidator.NonceLifetime =
+                ExternalLoginRules.Lifetime;
+            options.Scope.Clear();
+            foreach (string scope in definition.Scopes)
+            {
+                options.Scope.Add(scope);
+            }
+
+            options.Events = new OpenIdConnectEvents
+            {
+                OnRedirectToIdentityProvider = context =>
+                {
+                    context.ProtocolMessage.RedirectUri = callback;
+                    if (OidcLoginBridge.IsReauthentication(context.Properties))
+                    {
+                        context.ProtocolMessage.Prompt = "login";
+                        context.ProtocolMessage.MaxAge = "0";
+                        context.ProtocolMessage.SetParameter(
+                            "claims",
+                            "{\"id_token\":{\"auth_time\":{\"essential\":true}}}"
+                        );
+                    }
+                    return Task.CompletedTask;
+                },
+                OnAuthorizationCodeReceived = async context =>
+                {
+                    context.TokenEndpointRequest!.ClientSecret =
+                        await SecretAsync();
+                    context.TokenEndpointRequest.RedirectUri = callback;
+                },
+                OnTokenValidated = context =>
+                {
+                    ExternalLoginIdentity identity = ReadIdentity(
+                        context.Principal
+                            ?? throw ExternalLoginRules.Rejected(),
+                        context.SecurityToken.Issuer
+                    );
+                    ValidateIdentity(identity, definition, driver);
+                    if (
+                        identity.ProviderAuthenticatedAt
+                        > _clock.GetUtcNow().AddSeconds(30)
+                    )
+                    {
+                        throw ExternalLoginRules.Rejected();
+                    }
+
+                    context.HttpContext.Items[IdentityKey] = identity;
+                    return Task.CompletedTask;
+                },
+                OnTicketReceived = context =>
+                    CompleteAsync(context, definition, driver, binding),
+                OnRemoteFailure = context =>
+                {
+                    context.HandleResponse();
+                    return OidcLoginBridge.FailAsync(
+                        context.HttpContext,
+                        OidcLoginBridge.IsReauthentication(context.Properties)
+                    );
+                },
+            };
+            new OpenIdConnectPostConfigureOptions(protection).PostConfigure(
+                Scheme,
+                options
+            );
+            options.Validate(Scheme);
+            handler = new OpenIdConnectHandler(
+                new SnapshotOptions<OpenIdConnectOptions>(options),
+                NullLoggerFactory.Instance,
+                HtmlEncoder.Default,
+                UrlEncoder.Default
+            );
+        }
+        else
+        {
+            var options = new OAuthOptions
+            {
+                ClientId = definition.ClientId,
+                ClientSecret = "resolved-at-code-exchange",
+                CallbackPath = _host.CallbackPath,
+                SignInScheme = "foundation.external.no-session",
+                AuthorizationEndpoint = definition
+                    .AuthorizationEndpoint!
+                    .AbsoluteUri,
+                TokenEndpoint = definition.TokenEndpoint!.AbsoluteUri,
+                UserInformationEndpoint = definition
+                    .UserInfoEndpoint!
+                    .AbsoluteUri,
+                UsePkce = definition.UsePkce,
+                SaveTokens = false,
+                TimeProvider = _clock,
+                RemoteAuthenticationTimeout = ExternalLoginRules.Lifetime,
+                StateDataFormat = _host.State,
+                Backchannel = _transport.Client(
+                    driver,
+                    ExternalDestination.Token
+                ),
+            };
+            ConfigureCookies(options);
+            foreach (string scope in definition.Scopes)
+            {
+                options.Scope.Add(scope);
+            }
+
+            options.Events = new OAuthEvents
+            {
+                OnCreatingTicket = async context =>
+                {
+                    if (!ExternalLoginRules.Text(context.AccessToken, 16_384))
+                    {
+                        throw ExternalLoginRules.Rejected();
+                    }
+
+                    IExternalOAuthIdentityReader reader =
+                        http.RequestServices.GetRequiredKeyedService<IExternalOAuthIdentityReader>(
+                            driver.Id
+                        );
+                    ExternalLoginIdentity identity = await reader.ReadAsync(
+                        new(
+                            definition,
+                            _transport.Client(
+                                driver,
+                                ExternalDestination.UserInfo
+                            ),
+                            context.AccessToken!
+                        ),
+                        http.RequestAborted
+                    );
+                    ValidateIdentity(identity, definition, driver);
+                    http.Items[IdentityKey] = identity;
+                },
+                OnTicketReceived = context =>
+                    CompleteAsync(context, definition, driver, binding),
+                OnRemoteFailure = context =>
+                {
+                    context.HandleResponse();
+                    return OidcLoginBridge.FailAsync(context.HttpContext);
+                },
+            };
+            new OAuthPostConfigureOptions<OAuthOptions, ExternalOAuthHandler>(
+                protection
+            ).PostConfigure(Scheme, options);
+            options.Validate(Scheme);
+            handler = new ExternalOAuthHandler(options, SecretAsync);
+        }
+        // The framework's verbose challenge/error logs can contain state/cookies or
+        // provider response bodies. These request-local handlers use a silent logger.
+        await handler.InitializeAsync(
+            new AuthenticationScheme(Scheme, Scheme, handler.GetType()),
+            http
+        );
+        return handler;
+    }
+
+    private static void ConfigureCookies(RemoteAuthenticationOptions options)
+    {
+        options.CorrelationCookie.Name =
+            "__Host-foundation.external.correlation.";
+        options.CorrelationCookie.Path = "/";
+        options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.CorrelationCookie.HttpOnly = true;
+        options.CorrelationCookie.SameSite = SameSiteMode.None;
+        if (options is OpenIdConnectOptions oidc)
+        {
+            oidc.NonceCookie.Name = "__Host-foundation.external.nonce.";
+            oidc.NonceCookie.Path = "/";
+            oidc.NonceCookie.SecurePolicy = CookieSecurePolicy.Always;
+            oidc.NonceCookie.HttpOnly = true;
+            oidc.NonceCookie.SameSite = SameSiteMode.None;
+        }
+    }
+}
+
+internal sealed class SnapshotOptions<T>(T value) : IOptionsMonitor<T>
+    where T : class
+{
+    public T CurrentValue => value;
+
+    public T Get(string? name) => value;
+
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
+}
+
+internal sealed class ExternalOAuthHandler(
+    OAuthOptions options,
+    Func<Task<string>> secret
+)
+    : OAuthHandler<OAuthOptions>(
+        new SnapshotOptions<OAuthOptions>(options),
+        NullLoggerFactory.Instance,
+        UrlEncoder.Default
+    )
+{
+    protected override async Task<OAuthTokenResponse> ExchangeCodeAsync(
+        OAuthCodeExchangeContext context
+    )
+    {
+        Options.ClientSecret = await secret();
+        return await base.ExchangeCodeAsync(context);
+    }
+}

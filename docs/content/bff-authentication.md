@@ -2,7 +2,7 @@
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
-uses Foundation 0.20.0; the exact API contract is in [external login](doc:oidc-login).
+uses Foundation 0.21.0; the exact API contract is in [external login](doc:oidc-login).
 
 ## Establish the topology first
 

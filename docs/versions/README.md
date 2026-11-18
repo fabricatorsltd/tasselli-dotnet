@@ -1,7 +1,7 @@
 # Released documentation snapshots
 
 These authored Markdown snapshots supply the English and Italian portal content
-for Foundation 0.17.0, 0.18.0, 0.19.0 and 0.20.0. Each snapshot documents its package
+for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0 and 0.21.0. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
 
@@ -18,6 +18,8 @@ incoming Graph/IMAP adapters remain explicitly outside the supplied reading port
 | foundation-documentation-0.17.0.zip | 34cb2699244f359808f357c721ab03cf0559a67cfe1c03f8150e642e90f326fa |
 | foundation-documentation-0.18.0.zip | 2c39c807073248c8831b27849e3544bbe8bccbe49b26a493ce94fe5e486f644a |
 | foundation-documentation-0.19.0.zip | 4c0a7ff428de56a217a715a774dd2782901ac6e776397f0a532ac895f79f1dad |
+| foundation-documentation-0.20.0.zip | 48e036b1031a018e08ba0b91e6ed1e5b461d708acde445af68a3a0a92d6ed3a7 |
+| foundation-documentation-0.21.0.zip | 9c11e3d5c0252dba22b1796b35724de9b86434381587d31976c9ca2394c93333 |
 
 Download originals from their matching `v<version>` GitHub release. Preserve their
 bytes and hashes. The private `the documentation portal` publisher prepares editorial
@@ -25,6 +27,9 @@ bundles using `scripts/prepare-foundation.mjs`, then imports the English and
 Italian outputs. It reads public API metadata from the verified release bundle,
 never from unrelated development assemblies. Configurable OIDC scopes and optional
 profile APIs first ship in 0.20.0 and must not appear as available in 0.19.0.
+Generic runtime OIDC/OAuth drivers first ship in 0.21.0 and must not appear as
+available in 0.20.0. The release archive is built from the verified export;
+its file inventory must match the exact release CI artifact before publication.
 
 Each `en/pages.json` selects that version's public authored pages and metadata.
 Every Italian page has a matching Markdown file and metadata JSON with translated

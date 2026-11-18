@@ -1,0 +1,100 @@
+namespace Fabricators.Application.Security.OpenIdConnect;
+
+public enum ExternalLoginProtocol
+{
+    OpenIdConnect,
+    OAuth2,
+}
+
+/// <summary>Server-owned scope; an empty tenant identifies host-wide configuration.</summary>
+public sealed record ExternalProviderKey(string TenantId, string ProviderId);
+
+/// <summary>Immutable configuration identity, also used by the product's external-account key.</summary>
+public sealed record ExternalProviderBinding(
+    ExternalProviderKey Key,
+    string DriverId,
+    string ClientNamespace,
+    string Revision,
+    string Fingerprint
+);
+
+public sealed record ExternalLoginIntent(
+    string Id,
+    ExternalProviderBinding Provider,
+    string BrowserBindingHash,
+    OidcLoginContext Context,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[external login intent]";
+}
+
+/// <summary>Validated provider identity. OAuth API data is not a signed OIDC claim or MFA proof.</summary>
+public sealed record ExternalLoginIdentity(
+    ExternalLoginProtocol Protocol,
+    string Issuer,
+    string Subject,
+    string? Email = null,
+    bool EmailVerified = false,
+    string? DisplayName = null,
+    Uri? PictureUrl = null,
+    DateTimeOffset? ProviderAuthenticatedAt = null
+)
+{
+    public override string ToString() => "[external login identity]";
+}
+
+public sealed record ValidatedExternalLogin(
+    ExternalLoginIntent Intent,
+    ExternalLoginIdentity Identity,
+    DateTimeOffset VerifiedAt
+)
+{
+    public override string ToString() => "[validated external login]";
+}
+
+/// <summary>Durable, bounded and shared across instances. No in-memory production fallback.</summary>
+public interface IExternalLoginIntentStore
+{
+    Task CreateAsync(
+        ExternalLoginIntent intent,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Atomically match provider, browser binding, UTC lifetime and unused state before consumption.</summary>
+    Task<ExternalLoginIntent?> TryConsumeAsync(
+        string intentId,
+        ExternalProviderBinding provider,
+        string browserBindingHash,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface IExternalLoginCompletion
+{
+    /// <summary>
+    /// Recheck current tenant/user/link/action admission. The context is supplied
+    /// by trusted product code after CSRF and, for linking, fresh authentication.
+    /// Reauthentication must also check the current session and existing link.
+    /// </summary>
+    Task AuthorizeAsync(
+        ExternalProviderBinding provider,
+        OidcLoginContext context,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Atomically recheck provider enablement/revision and current admission with
+    /// local completion/audit. Key accounts by protocol/driver/tenant/provider/client namespace,
+    /// issuer and stable subject, never matching email. Issue the existing local
+    /// session/MFA handoff; provider tokens and amr/acr are not local assurance.
+    /// Failure requires a new intent. Persistence and the administrative UI belong
+    /// to the consumer, including serialization against disable/rotation races.
+    /// </summary>
+    Task CompleteAsync(
+        ValidatedExternalLogin login,
+        CancellationToken cancellationToken
+    );
+}

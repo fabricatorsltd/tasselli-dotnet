@@ -1,0 +1,68 @@
+using System.Collections.Immutable;
+using Fabricators.Application.Security.OpenIdConnect;
+
+namespace Fabricators.Authentication.OpenIdConnect;
+
+/// <summary>Versioned runtime data from an authorized product configuration source; contains no secret.</summary>
+public sealed record ExternalProviderDefinition(
+    ExternalProviderKey Key,
+    string DriverId,
+    string ClientNamespace,
+    string Revision,
+    string ClientId,
+    Uri Issuer
+)
+{
+    public bool Enabled { get; init; } = true;
+    public ImmutableArray<string> Scopes { get; init; }
+    public Uri? MetadataAddress { get; init; }
+    public Uri? AuthorizationEndpoint { get; init; }
+    public Uri? TokenEndpoint { get; init; }
+    public Uri? UserInfoEndpoint { get; init; }
+    public bool UsePkce { get; init; } = true;
+    public bool UseFormPost { get; init; }
+    public bool SupportsReauthentication { get; init; }
+    public ImmutableArray<string> ValidAlgorithms { get; init; } = ["RS256"];
+
+    public override string ToString() => "[external provider definition]";
+}
+
+public interface IExternalProviderSource
+{
+    /// <summary>Resolve current enabled configuration for an already admitted server-owned scope.</summary>
+    Task<ExternalProviderDefinition?> GetAsync(
+        ExternalProviderKey key,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface IExternalProviderSecretSource
+{
+    /// <summary>Resolve a credential for this exact tenant/client/revision; never use cross-revision fallback.</summary>
+    Task<string> GetAsync(
+        ExternalProviderBinding provider,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>Optional startup source. Runtime products implement IExternalProviderSource instead.</summary>
+public sealed class StaticExternalProviderSource : IExternalProviderSource
+{
+    private readonly Dictionary<
+        ExternalProviderKey,
+        ExternalProviderDefinition
+    > _providers;
+
+    public StaticExternalProviderSource(
+        params ExternalProviderDefinition[] providers
+    )
+    {
+        ArgumentNullException.ThrowIfNull(providers);
+        _providers = providers.ToDictionary(value => value.Key);
+    }
+
+    public Task<ExternalProviderDefinition?> GetAsync(
+        ExternalProviderKey key,
+        CancellationToken cancellationToken
+    ) => Task.FromResult(_providers.GetValueOrDefault(key));
+}

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.21.0 (2026-11-18)
+
+- Aggiunti driver generici OIDC e OAuth con authorization code, definizioni dei
+  provider all'avvio o a runtime per tenant, credenziali vincolate alla revisione
+  e intenti monouso durevoli e gestiti dal consumer, con ammissione e completamento
+  atomici. I provider esistenti e le API native restano invariati.
+- I flussi sono vincolati a tenant, provider, namespace client, revisione e policy
+  effettiva dell'host. Cache dei metadata pubblici e handler sono limitati e
+  isolati; configurazione abilitata, segreti e completamento sono ricontrollati.
+- Aggiunti reader OAuth approvati, scope esatti e dati di profilo facoltativi senza
+  dedurre verifica email, autenticazione recente o MFA locale. Supportati client
+  confidenziali con secret POST o Basic e callback BFF autenticate.
+- Gli endpoint OAuth di autorizzazione, token e profilo proprio sono fissati alla
+  policy attendibile dell'host, evitando la sostituzione con profili pubblici sullo
+  stesso dominio. L'identità del driver partecipa al collegamento stabile degli
+  account, indipendentemente dalla revisione usata per la rotazione delle credenziali.
+- Le destinazioni in uscita sono limitate per ruolo; discovery, issuer ed endpoint
+  vengono convalidati. DNS/socket privati richiedono consenso dell'host, redirect e
+  risposte troppo grandi sono rifiutati e i log di protocollo potenzialmente sensibili
+  sono soppressi.
+
 ## 0.20.0 (2026-11-17)
 
 - Ogni provider OIDC può configurare una lista esplicita di scope, che

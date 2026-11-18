@@ -1,8 +1,12 @@
 # Extensible external login providers
 
-Status: planned, outside Foundation 0.20.0. Version 0.20.0 adds configurable
+Status: supplied in Foundation 0.21.0. Version 0.20.0 adds configurable
 scopes and optional signed profile claims to the existing Google, Apple and
 Microsoft profiles; it does not yet register arbitrary OAuth/OIDC platforms.
+
+See the [integration guide](../content/runtime-external-login.md) and
+[Italian guide](../translations/it/runtime-external-login.md). The 0.20.0 package behavior is unchanged. Consumers upgrade explicitly and
+retain ownership of runtime configuration persistence and final admission.
 
 ## Confirmed product requirement
 
@@ -20,7 +24,8 @@ Keep Google/Apple/Microsoft as convenience presets, not a closed provider list.
 LinkedIn's sign-in product exposes OIDC and can use the same generic path.
 
 Provide an OAuth 2.0 code-flow driver for services such as GitHub and Discord.
-The host supplies approved endpoints, scopes, client-authentication/PKCE policy
+The host supplies exact approved authorization/token/self-profile endpoints,
+role-specific origins, scopes, client-authentication/PKCE policy
 and a typed identity reader. Common profile formats can use bounded declarative
 field mapping; extra API requests and provider-specific semantics belong in a
 small consumer plugin, not a script or growing enum inside Foundation.
@@ -35,7 +40,8 @@ separately and use the system-browser/BFF code path where supported for OAuth.
 
 Both drivers must reuse bounded, durable one-use intents, current product
 admission, explicit account linking and BFF completion. Stable external keys
-include a trusted provider/client namespace and stable subject/API user ID,
+include protocol, trusted driver/identity authority, tenant/provider/client
+namespace and stable subject/API user ID,
 never a display username or matching email address. Email verification and
 reauthentication capabilities require explicit provider evidence; refreshing
 an OAuth token or forcing account selection is not fresh authentication.

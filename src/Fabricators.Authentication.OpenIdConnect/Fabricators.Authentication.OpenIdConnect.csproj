@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Maintained OIDC code-flow bridge, bounded login intents and Google, Apple and Microsoft profiles.</Description>
+    <Description>Maintained OIDC and OAuth code-flow bridges, tenant-scoped runtime provider configuration, bounded login intents and Google, Apple and Microsoft profiles.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

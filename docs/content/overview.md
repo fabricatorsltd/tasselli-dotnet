@@ -19,8 +19,10 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.20.0**. It adds configurable OIDC scopes and optional
-signed profile data to the existing native/web login and BFF integration. Earlier
+This bundle describes **0.21.0**. It adds generic OIDC/OAuth drivers with
+tenant-runtime provider configuration and revision-bound admission, extending
+the existing native/web login and BFF integration. See
+[runtime external providers](doc:runtime-external-login) for the new contract. Earlier
 host, presentation, mail, persistence and observability capabilities remain
 available without changing their defaults.
 Consumers retain their explicitly selected release line. The exported version

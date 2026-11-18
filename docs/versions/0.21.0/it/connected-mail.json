@@ -1,0 +1,5 @@
+{
+  "title": "Inviare posta tramite connessioni autorizzate",
+  "summary": "Configura l'invio SMTP e Graph, l'autorità corrente, le fonti dei token e gli esiti espliciti.",
+  "group": "Integrazioni"
+}
