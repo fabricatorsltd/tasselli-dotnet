@@ -36,6 +36,14 @@
   `InteractiveSessionService.LiftRestrictionAsync` removes it. New default
   interface member `IInteractiveSessionStore.LiftSessionRestrictionAsync`. No
   schema change.
+- Add `PermissionOwnerRouter`, an `IPermissionAuthorizer` that sends each request
+  only to the authorizer registered for the permission's exact `Owner` and denies
+  owners without one, with `AddFoundationPermissionOwner<T>(owner)` and the
+  explicit opt-in `AddFoundationPermissionFallback<T>()`. A dedicated owner's
+  decision is final. Duplicate owners, a second fallback or a plain
+  `IPermissionAuthorizer` next to the router fail at startup. The authorization
+  guide now recommends one grants-as-data authorizer for most products and
+  distinct IDs for grades such as read and edit.
 - Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any

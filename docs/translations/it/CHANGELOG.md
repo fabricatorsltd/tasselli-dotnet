@@ -39,6 +39,15 @@
   solo `InteractiveSessionService.LiftRestrictionAsync` la rimuove. Nuovo membro
   di interfaccia predefinito `IInteractiveSessionStore.LiftSessionRestrictionAsync`.
   Nessuna modifica dello schema.
+- Aggiunto `PermissionOwnerRouter`, un `IPermissionAuthorizer` che invia ogni
+  richiesta solo all'authorizer registrato per l'`Owner` esatto del permesso e
+  nega gli owner che non ne hanno uno, con `AddFoundationPermissionOwner<T>(owner)`
+  e l'adesione esplicita `AddFoundationPermissionFallback<T>()`. La decisione di
+  un owner dedicato è definitiva. Owner duplicati, un secondo fallback o un
+  `IPermissionAuthorizer` semplice accanto al router causano un errore all'avvio.
+  La guida all'autorizzazione ora consiglia un solo authorizer con permessi come
+  dati per la maggior parte dei prodotti e ID distinti per livelli come lettura e
+  modifica.
 - Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio

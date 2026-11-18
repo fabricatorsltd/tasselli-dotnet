@@ -86,6 +86,48 @@ The checker validates bounded keys but cannot establish their provenance.
 Resource `Kind`, `Id` and optional `Scope` are opaque product keys, not an example product
 tenant model. A product must not silently ignore resource scope or actor kind.
 
+## Several modules, one host
+
+This guidance is unreleased and ships with the next version. A host registers
+exactly one IPermissionAuthorizer. Pick one of two shapes.
+
+**One grants-as-data authorizer (recommended).** Each module declares its
+permission IDs with Owner set to the module, for example
+`new PermissionDefinition("acme.sales.order.read", "acme.sales", "Read an
+order.")`. A single product authorizer reads current grants for exact IDs
+from the product store. This covers most products: roles, assignments and
+tenancy stay in one place, and modules add only definitions.
+
+**An owner-keyed router, for modules with their own logic.** Register one
+authorizer per owner:
+
+```csharp
+services.AddFoundationAuthorization(SalesPermissions.All);
+services.AddScoped<IPermissionRequestBinder, ProductPermissionBinder>();
+services.AddFoundationPermissionOwner<SalesAuthorizer>("acme.sales");
+services.AddFoundationPermissionOwner<PayrollAuthorizer>("acme.payroll");
+// Optional and explicit: owners without a dedicated authorizer.
+services.AddFoundationPermissionFallback<ProductGrantAuthorizer>();
+```
+
+PermissionOwnerRouter matches PermissionDefinition.Owner exactly and ordinally;
+`acme.sales.reports` does not reach the `acme.sales` authorizer. Each module
+authorizer only ever receives requests for its own owner, and its answer is
+final: the fallback is not consulted when the dedicated authorizer denies.
+Without a dedicated authorizer or a fallback the request is denied. The
+`foundation` owner (foundation.diagnostics.read) also needs its own authorizer
+or the fallback. Registering an owner twice, a second fallback, or a plain
+IPermissionAuthorizer next to the router fails at startup. There is no chain
+in which any authorizer's yes is enough, because a permissive module could
+then grant another module's permissions. The router is a plain
+IPermissionAuthorizer in Fabricators.Kernel, so workers can construct it
+directly.
+
+**Grades are separate IDs.** Foundation has no levels concept. Model read and
+edit as distinct IDs, such as `acme.sales.order.read` and
+`acme.sales.order.edit`, and let the authorizer decide that an edit grant also
+satisfies read. A hidden section is simply the absence of any grant.
+
 ## Gate diagnostic timing
 
 ```csharp
