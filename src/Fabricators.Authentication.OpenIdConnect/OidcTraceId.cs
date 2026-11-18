@@ -9,6 +9,13 @@ internal static class OidcTraceId
 {
     public static string Get(HttpContext context)
     {
+        if (
+            context.Items.TryGetValue("Fabricators.TraceId", out object? pinned)
+            && pinned is string value
+        )
+        {
+            return value;
+        }
         ActivityTraceId id = Activity.Current?.TraceId ?? default;
         if (id == default)
         {

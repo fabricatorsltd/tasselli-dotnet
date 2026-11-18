@@ -25,7 +25,10 @@ AddFabricatorsHttpDiagnostics o AddFoundationRequestCorrelation contiene
 `X-Fabricators-TraceId`. Ogni corpo di errore di Foundation contiene lo stesso
 valore nel membro di primo livello `traceId`. Il valore è il trace id W3C di 32
 caratteri esadecimali dell'activity corrente. Se la richiesta non ha una traccia
-W3C, si usa `HttpContext.TraceIdentifier`. Mostralo nelle pagine di errore e
+W3C, si usa `HttpContext.TraceIdentifier`. Il middleware di correlazione lo
+fissa con `FoundationTraceId.Pin` all'inizio della richiesta, così un handler
+eseguito sotto un'altra traccia non può rendere diversi corpo e intestazione.
+Mostralo nelle pagine di errore e
 chiedi agli utenti di citarlo, come un Ray ID di Cloudflare. Identifica una sola
 traccia e non contiene dati dell'utente.
 
@@ -77,21 +80,26 @@ chiamante di unire le nostre tracce alle sue, decidere il campionamento e
 allegare baggage che il codice a valle potrebbe registrare nei log. Un
 `traceparent` non attendibile, malformato o ripetuto viene scartato, e
 Foundation rimuove dalla richiesta `traceparent`, `tracestate`, `baggage`,
-`Correlation-Context` e `Request-Id`. La rimozione impedisce anche alla
-strumentazione OpenTelemetry di ASP.NET Core di rileggerli. È accettato solo il
+`Correlation-Context` e `Request-Id`, oltre a ogni intestazione letta dal
+propagator OpenTelemetry predefinito corrente. La rimozione impedisce alla
+strumentazione OpenTelemetry di ASP.NET Core di rileggere un parent. È accettato solo il
 formato W3C versione `00` con id minuscoli diversi da zero; un `tracestate` più
 lungo di 512 caratteri viene scartato.
 
 `TrustedNetworks` elenca reti CIDR, e `/0` viene rifiutato. Le reti vengono
 confrontate con il peer TCP prima dei middleware di inoltro, quindi
 `X-Forwarded-For` e `X-Bff-Client-IP` non concedono mai la fiducia. Fidati di un
-proxy solo se sovrascrive `traceparent` con il proprio. "Client autenticato"
-indica il secret condiviso in `TrustedClientSecretHeaderName`, confrontato in
-tempo costante quando viene creata l'activity. Gli schemi di autenticazione di
-ASP.NET Core vengono eseguiti dopo, quindi non possono decidere la fiducia.
-L'intestazione predefinita è `X-Bff-Secret`, che `UseBffClientIp` rimuove;
-Foundation la legge senza rimuoverla. Se scegli un'altra intestazione, rimuovila
-prima che il codice applicativo legga le intestazioni.
+proxy solo se sovrascrive `traceparent` con il proprio. Se il BFF e il traffico
+pubblico condividono un ingress, un load balancer o un sidecar, la rete
+corrisponde a ogni chiamante: usa invece il secret. Più reti che insieme coprono
+l'intero spazio di indirizzi, come due reti `/1`, non vengono rifiutate. "Client
+autenticato" indica il secret condiviso in `TrustedClientSecretHeaderName`
+(predefinita `X-Fabricators-Trace-Secret`), confrontato in tempo costante quando
+viene creata l'activity. Gli schemi di autenticazione di ASP.NET Core vengono
+eseguiti dopo, quindi non possono decidere la fiducia. Foundation rimuove questa
+intestazione da ogni richiesta, quindi non deve coincidere con quella verificata
+da `UseBffClientIp`. Un chiamante attendibile decide anche il campionamento
+tramite i flag di `traceparent`.
 
 `RecordUntrustedParent` aggiunge il parent scartato come link dello span e
 imposta `fabricators.trace.untrusted_parent` sul nuovo span radice. È disattivato

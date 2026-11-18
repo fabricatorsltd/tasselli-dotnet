@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using OpenTelemetry.Context.Propagation;
 
 namespace Fabricators.Observability.AspNetCore;
 
@@ -45,10 +46,11 @@ public sealed class RequestCorrelationOptions
     public string? TrustedClientSecret { get; set; }
 
     /// <summary>
-    /// Header carrying TrustedClientSecret. Defaults to the BFF IP secret header, which UseBffClientIp removes;
-    /// this policy reads the header and never removes it.
+    /// Header carrying TrustedClientSecret. Removed from every request once read, so it must differ from the
+    /// header UseBffClientIp authenticates.
     /// </summary>
-    public string TrustedClientSecretHeaderName { get; set; } = "X-Bff-Secret";
+    public string TrustedClientSecretHeaderName { get; set; } =
+        "X-Fabricators-Trace-Secret";
 
     /// <summary>Links a dropped well-formed parent to the new root span and tags it; off by default.</summary>
     public bool RecordUntrustedParent { get; set; }
@@ -126,6 +128,10 @@ internal sealed class TraceContextPolicy
     private readonly System.Net.IPNetwork[] _networks;
     private readonly byte[]? _secretHash;
 
+    public TraceContextTrust Mode { get; }
+    public string SecretHeader { get; }
+    public bool RecordUntrustedParent { get; }
+
     private TraceContextPolicy(
         TraceContextTrust mode,
         System.Net.IPNetwork[] networks,
@@ -140,10 +146,6 @@ internal sealed class TraceContextPolicy
         SecretHeader = secretHeader;
         RecordUntrustedParent = recordUntrustedParent;
     }
-
-    public TraceContextTrust Mode { get; }
-    public string SecretHeader { get; }
-    public bool RecordUntrustedParent { get; }
 
     public static TraceContextPolicy Create(RequestCorrelationOptions options)
     {
@@ -241,13 +243,29 @@ internal sealed class TraceContextPolicy
 
     public TraceContextDecision Apply(HttpContext context)
     {
-        IHeaderDictionary headers = context.Request.Headers;
+        TraceContextDecision decision = Apply(
+            context.Request.Headers,
+            context.Connection.RemoteIpAddress
+        );
+        context.Features.Set(decision);
+        return decision;
+    }
+
+    public TraceContextDecision Apply(
+        IHeaderDictionary headers,
+        IPAddress? peer
+    )
+    {
         TraceContextDecision decision = Decide(
             headers.TraceParent,
             headers.TraceState,
             headers[SecretHeader],
-            context.Connection.RemoteIpAddress
+            peer
         );
+        if (_secretHash is not null)
+        {
+            headers.Remove(SecretHeader);
+        }
         if (decision.Accepted)
         {
             headers.Remove("Request-Id");
@@ -262,12 +280,17 @@ internal sealed class TraceContextPolicy
         }
         else
         {
-            foreach (string name in UntrustedHeaders)
+            // OpenTelemetry instrumentation re-extracts with its own propagator, which may read other headers.
+            foreach (
+                string name in UntrustedHeaders.Concat(
+                    Propagators.DefaultTextMapPropagator.Fields
+                        ?? Enumerable.Empty<string>()
+                )
+            )
             {
                 headers.Remove(name);
             }
         }
-        context.Features.Set(decision);
         return decision;
     }
 
@@ -342,7 +365,7 @@ internal sealed class TrustedTraceContextPropagator(
             );
             return;
         }
-        TraceContextDecision decision = Resolve(carrier, getter);
+        TraceContextDecision decision = Resolve(carrier, getter, fresh: true);
         traceId = decision.Accepted ? decision.TraceParent : null;
         traceState = decision.Accepted ? decision.TraceState : null;
     }
@@ -352,7 +375,7 @@ internal sealed class TrustedTraceContextPropagator(
         PropagatorGetterCallback? getter
     ) =>
         policy.Mode == TraceContextTrust.Any
-        || Resolve(carrier, getter).Accepted
+        || Resolve(carrier, getter, fresh: false).Accepted
             ? inner.ExtractBaggage(carrier, getter)
             : null;
 
@@ -379,7 +402,8 @@ internal sealed class TrustedTraceContextPropagator(
 
     private TraceContextDecision Resolve(
         object? carrier,
-        PropagatorGetterCallback? getter
+        PropagatorGetterCallback? getter,
+        bool fresh
     )
     {
         // Hosting passes the request headers as the carrier; only that exact request is trusted for its peer.
@@ -388,8 +412,14 @@ internal sealed class TrustedTraceContextPropagator(
             && ReferenceEquals(context.Request.Headers, carrier)
         )
         {
-            return context.Features.Get<TraceContextDecision>()
-                ?? policy.Apply(context);
+            return fresh
+                ? policy.Apply(context)
+                : context.Features.Get<TraceContextDecision>()
+                    ?? policy.Apply(context);
+        }
+        if (carrier is IHeaderDictionary headers)
+        {
+            return policy.Apply(headers, null);
         }
         return policy.Decide(
             Read(carrier, getter, "traceparent"),
@@ -450,7 +480,7 @@ internal sealed class CorrelationMiddleware(
                 activity.SetTag(RequestCorrelation.UntrustedParentTag, true);
             }
         }
-        string traceId = FoundationTraceId.Get(context);
+        string traceId = FoundationTraceId.Pin(context);
         context.Response.OnStarting(
             static state =>
             {

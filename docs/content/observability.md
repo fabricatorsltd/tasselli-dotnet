@@ -22,7 +22,9 @@ AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
 `X-Fabricators-TraceId`. Every Foundation error body carries the same value in a
 top-level `traceId` member. The value is the 32-hex W3C trace id of the current
 activity. When the request has no W3C trace, it falls back to
-`HttpContext.TraceIdentifier`. Show it on error pages and ask users to quote it,
+`HttpContext.TraceIdentifier`. The correlation middleware pins it with
+`FoundationTraceId.Pin` when the request starts, so a handler running under
+another trace cannot make the body and header differ. Show it on error pages and ask users to quote it,
 as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
 
 | Error body | Shape |
@@ -67,20 +69,24 @@ The default is `None` because an untrusted parent lets a caller join our traces
 to its own, choose the sampling decision and attach baggage that downstream code
 may log. An untrusted, malformed or repeated `traceparent` is dropped, and
 Foundation removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context`
-and `Request-Id` from the request. Removing them also stops the OpenTelemetry
-ASP.NET Core instrumentation from re-reading them. Only the W3C version `00`
+and `Request-Id` from the request, plus every header read by the current
+OpenTelemetry default propagator. Removing them stops the OpenTelemetry ASP.NET
+Core instrumentation from re-reading a parent. Only the W3C version `00`
 format with non-zero lowercase ids is accepted; `tracestate` longer than 512
 characters is dropped.
 
 `TrustedNetworks` lists CIDR networks, and `/0` is rejected. They match the TCP
 peer before forwarding middleware runs, so `X-Forwarded-For` and
 `X-Bff-Client-IP` never grant trust. Trust a proxy only when it overwrites
-`traceparent` with its own. "Authenticated client" means the shared secret in
-`TrustedClientSecretHeaderName`, compared in constant time when the activity is
-created. ASP.NET Core authentication schemes run later, so they cannot decide
-trust. The default header is `X-Bff-Secret`, which `UseBffClientIp` removes;
-Foundation reads it and does not remove it. If you choose another header, remove
-it before application code reads headers.
+`traceparent` with its own. If the BFF and public traffic share an ingress, load
+balancer or sidecar, the network matches every caller: use the secret instead.
+Several networks that together cover the address space, such as two `/1`
+networks, are not rejected. "Authenticated client" means the shared secret in
+`TrustedClientSecretHeaderName` (default `X-Fabricators-Trace-Secret`), compared
+in constant time when the activity is created. ASP.NET Core authentication
+schemes run later, so they cannot decide trust. Foundation removes that header
+from every request, so it must not be the header `UseBffClientIp` checks. A
+trusted caller also decides sampling through the `traceparent` flags.
 
 `RecordUntrustedParent` adds the dropped parent as a span link and sets
 `fabricators.trace.untrusted_parent` on the new root span. It is off by default

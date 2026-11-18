@@ -110,7 +110,8 @@
   defaults to `None`, so incoming `traceparent`, `tracestate` and `baggage` no
   longer continue a trace and are removed from the request. A BFF or proxy that
   forwards its own trace must be trusted with `Trusted` and `TrustedNetworks` (CIDR,
-  matched against the TCP peer) or `TrustedClientSecret`. `Any` restores the
+  matched against the TCP peer) or `TrustedClientSecret` (sent in
+  `X-Fabricators-Trace-Secret` and removed from the request). `Any` restores the
   previous behavior. `RecordUntrustedParent` links a dropped parent to the new
   root span.
 

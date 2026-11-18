@@ -126,7 +126,8 @@
   predefinita, quindi `traceparent`, `tracestate` e `baggage` in ingresso non
   continuano più una traccia e vengono rimossi dalla richiesta. Un BFF o un proxy
   che inoltra la propria traccia deve essere reso attendibile con `Trusted` e
-  `TrustedNetworks` (CIDR, confrontate con il peer TCP) oppure `TrustedClientSecret`.
+  `TrustedNetworks` (CIDR, confrontate con il peer TCP) oppure `TrustedClientSecret`
+  (inviato in `X-Fabricators-Trace-Secret` e rimosso dalla richiesta).
   `Any` ripristina il comportamento precedente. `RecordUntrustedParent` collega un
   parent scartato al nuovo span radice.
 

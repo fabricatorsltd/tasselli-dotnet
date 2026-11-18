@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
+using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 using Serilog.Core;
@@ -32,7 +33,15 @@ public sealed class RequestCorrelationTests
     private static readonly IPAddress Outsider = IPAddress.Parse("203.0.113.9");
 
     public static TheoryData<string> ErrorPaths =>
-        ["/mapped", "/validation", "/throw", "/challenge", "/forbid"];
+        [
+            "/mapped",
+            "/validation",
+            "/throw",
+            "/bad-request",
+            "/challenge",
+            "/forbid",
+            "/foreign",
+        ];
 
     [Theory]
     [InlineData(false)]
@@ -137,6 +146,7 @@ public sealed class RequestCorrelationTests
         );
         TraceProbe probe = await ProbeAsync(context);
         Assert.Equal(honoured, probe.TraceId == SpoofedTrace);
+        Assert.False(probe.SawSecret);
         Assert.Equal(probe.TraceId, Header(context));
     }
 
@@ -183,6 +193,65 @@ public sealed class RequestCorrelationTests
             });
         TraceProbe probe = await ProbeAsync(context);
         Assert.NotEqual(SpoofedTrace, probe.TraceId);
+    }
+
+    [Fact]
+    public async Task OverlongTraceStateIsDroppedButTheTrustedParentIsKept()
+    {
+        await using WebApplication app = await StartAsync(TrustProxyNetwork);
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Proxy,
+            ("traceparent", SpoofedParent),
+            ("tracestate", "lab=" + new string('a', 600))
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.Equal(SpoofedTrace, probe.TraceId);
+        Assert.Null(probe.TraceState);
+    }
+
+    [Fact]
+    public async Task Ipv4MappedPeerMatchesItsIpv4Network()
+    {
+        await using WebApplication app = await StartAsync(TrustProxyNetwork);
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Proxy.MapToIPv6(),
+            ("traceparent", SpoofedParent)
+        );
+        Assert.Equal(SpoofedTrace, (await ProbeAsync(context)).TraceId);
+    }
+
+    [Fact]
+    public async Task HeadersReadByTheOpenTelemetryPropagatorAreAlsoDropped()
+    {
+        TextMapPropagator previous = Propagators.DefaultTextMapPropagator;
+        Sdk.SetDefaultTextMapPropagator(
+            new CompositeTextMapPropagator([
+                new TraceContextPropagator(),
+                new BaggagePropagator(),
+                new FixturePropagator(),
+            ])
+        );
+        try
+        {
+            await using WebApplication app = await StartAsync(null);
+            HttpContext context = await SendAsync(
+                app,
+                "/trace",
+                Outsider,
+                (FixturePropagator.Header, SpoofedTrace + SpoofedSpan)
+            );
+            TraceProbe probe = await ProbeAsync(context);
+            Assert.NotEqual(SpoofedTrace, probe.TraceId);
+            Assert.Equal(probe.TraceId, Header(context));
+        }
+        finally
+        {
+            Sdk.SetDefaultTextMapPropagator(previous);
+        }
     }
 
     [Fact]
@@ -470,6 +539,7 @@ public sealed class RequestCorrelationTests
                         activity.ParentSpanId.ToHexString(),
                         activity.TraceStateString,
                         http.Request.Headers.ContainsKey("traceparent"),
+                        http.Request.Headers.ContainsKey("X-Trace-Secret"),
                         http.GetClientIp(),
                         [
                             .. activity.Baggage.Select(item =>
@@ -500,6 +570,17 @@ public sealed class RequestCorrelationTests
         app.MapGet("/throw", string () =>
             throw new InvalidOperationException("secret-exception-detail")
         );
+        app.MapGet("/bad-request", string () =>
+            throw new BadHttpRequestException("secret-exception-detail")
+        );
+        app.MapGet("/foreign", () =>
+        {
+            Activity.Current = null;
+            new Activity("fixture-foreign-root").Start();
+            return Result
+                .Failure(Error.Conflict("Fixture.Foreign", "Foreign."))
+                .ToApiResult();
+        });
         app.MapGet("/challenge", () => "never").RequireAuthorization();
         app.MapGet("/forbid", () => "never")
             .RequireAuthorization("unreachable");
@@ -547,9 +628,44 @@ public sealed class RequestCorrelationTests
         string ParentSpanId,
         string? TraceState,
         bool SawTraceParent,
+        bool SawSecret,
         string? ClientIp,
         string[] Baggage
     );
+
+    private sealed class FixturePropagator : TextMapPropagator
+    {
+        public const string Header = "x-fixture-trace";
+
+        public override ISet<string> Fields { get; } =
+            new HashSet<string> { Header };
+
+        public override PropagationContext Extract<T>(
+            PropagationContext context,
+            T carrier,
+            Func<T, string, IEnumerable<string>?> getter
+        )
+        {
+            string? value = getter(carrier, Header)?.FirstOrDefault();
+            return value is { Length: 48 }
+                ? new PropagationContext(
+                    new ActivityContext(
+                        ActivityTraceId.CreateFromString(value.AsSpan(0, 32)),
+                        ActivitySpanId.CreateFromString(value.AsSpan(32)),
+                        ActivityTraceFlags.Recorded,
+                        isRemote: true
+                    ),
+                    default
+                )
+                : context;
+        }
+
+        public override void Inject<T>(
+            PropagationContext context,
+            T carrier,
+            Action<T, string, string> setter
+        ) { }
+    }
 
     private sealed class CaptureSink : ILogEventSink
     {

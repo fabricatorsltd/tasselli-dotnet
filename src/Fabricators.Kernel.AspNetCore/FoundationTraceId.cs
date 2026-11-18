@@ -16,10 +16,29 @@ public static class FoundationTraceId
     /// <summary>Response header carrying the same correlation id on every response.</summary>
     public const string HeaderName = "X-Fabricators-TraceId";
 
+    // Shared by name with Fabricators.Authentication.OpenIdConnect.
+    private const string ItemKey = "Fabricators.TraceId";
+
     /// <summary>Returns the correlation id for the request; never null or empty.</summary>
     public static string Get(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        return context.Items.TryGetValue(ItemKey, out object? pinned) && pinned is string value
+            ? value
+            : Compute(context);
+    }
+
+    /// <summary>Fixes the correlation id for the rest of the request so headers, bodies and logs agree.</summary>
+    public static string Pin(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        string id = Compute(context);
+        context.Items[ItemKey] = id;
+        return id;
+    }
+
+    private static string Compute(HttpContext context)
+    {
         ActivityTraceId id = Activity.Current?.TraceId ?? default;
         if (id == default)
         {
