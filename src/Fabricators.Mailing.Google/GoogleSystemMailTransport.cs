@@ -1,0 +1,192 @@
+using System.Collections.Immutable;
+using System.Net;
+using Fabricators.Application.Mailing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using MimeKit;
+
+namespace Fabricators.Mailing.Google;
+
+public sealed class GmailOptions
+{
+    /// <summary>The documented messages.send media upload maxSize (35 MiB).</summary>
+    public const long MaximumUploadBytes = 36_700_160;
+
+    public Uri ServiceRoot { get; set; } = new("https://gmail.googleapis.com/");
+    public bool AllowUnencryptedLoopback { get; set; }
+    public int TimeoutMilliseconds { get; set; } = 30000;
+
+    /// <summary>The host MIME budget; the Gmail upload limit still applies when this is larger.</summary>
+    public long MaximumMimeBytes { get; set; } =
+        MailSizeLimit.DefaultMaximumMimeBytes;
+
+    public bool IsValid() =>
+        ServiceRoot is { IsAbsoluteUri: true }
+        && ServiceRoot.UserInfo.Length == 0
+        && ServiceRoot.Query.Length == 0
+        && ServiceRoot.Fragment.Length == 0
+        && ServiceRoot.AbsolutePath == "/"
+        && TimeoutMilliseconds is >= 1000 and <= 120000
+        && MaximumMimeBytes > 0
+        && (
+            ServiceRoot.Scheme == "https"
+                && ServiceRoot.Host == "gmail.googleapis.com"
+                && ServiceRoot.IsDefaultPort
+            || AllowUnencryptedLoopback
+                && ServiceRoot.Scheme == "http"
+                && IPAddress.TryParse(ServiceRoot.Host, out IPAddress? address)
+                && IPAddress.IsLoopback(address)
+        );
+}
+
+/// <summary>One host-configured Google Workspace mailbox sending through a delegated service account.</summary>
+public sealed class GoogleSystemMailOptions
+{
+    /// <summary>The delegated user's primary address: the assertion sub and the Gmail userId.</summary>
+    public string MailboxId { get; set; } = "";
+
+    /// <summary>Exact From addresses; any other sender fails before token acquisition or HTTP.</summary>
+    public IList<string> AllowedSenders { get; set; } = [];
+    public GmailOptions Gmail { get; set; } = new();
+    public GoogleServiceAccountOptions ServiceAccount { get; set; } = new();
+
+    public bool IsValid() =>
+        GmailSend.IsMailbox(MailboxId)
+        && AllowedSenders is { Count: > 0 and <= 50 }
+        && AllowedSenders.All(sender =>
+            sender is { Length: > 0 and <= 320 }
+            && !sender.Any(char.IsControl)
+            && MailboxAddress.TryParse(sender, out _)
+        )
+        && Gmail?.IsValid() == true
+        && ServiceAccount?.IsValid() == true;
+
+    public override string ToString() => "[Google system mail options]";
+}
+
+public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
+{
+    private readonly GoogleServiceAccountTokenSource _tokens;
+    private readonly TimeProvider _clock;
+    private readonly string _mailboxId;
+    private readonly ImmutableArray<string> _allowedSenders;
+    private readonly Uri _root;
+    private readonly HttpClient _http;
+    private readonly long _maximumMimeBytes;
+
+    public GoogleSystemMailTransport(
+        IOptions<GoogleSystemMailOptions> options,
+        GoogleServiceAccountTokenSource tokens,
+        TimeProvider clock
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(tokens);
+        GoogleSystemMailOptions settings = options.Value;
+        if (
+            !settings.IsValid()
+            || !string.Equals(
+                tokens.DelegatedUser,
+                settings.MailboxId,
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+        {
+            throw new OptionsValidationException(
+                nameof(GoogleSystemMailOptions),
+                typeof(GoogleSystemMailOptions),
+                ["Invalid Google system mail configuration."]
+            );
+        }
+        _tokens = tokens;
+        _clock = clock;
+        _mailboxId = settings.MailboxId;
+        _allowedSenders = [.. settings.AllowedSenders];
+        _root = settings.Gmail.ServiceRoot;
+        _maximumMimeBytes = settings.Gmail.MaximumMimeBytes;
+        _http = new HttpClient(GmailSend.Handler, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromMilliseconds(
+                settings.Gmail.TimeoutMilliseconds
+            ),
+        };
+    }
+
+    public async Task<MailSubmission> SubmitAsync(
+        OutgoingMail message,
+        CancellationToken cancellationToken = default
+    )
+    {
+        MailMessageComposer.RequireSender(_allowedSenders, message);
+        GoogleServiceAccountToken? used = null;
+        try
+        {
+            return await GmailSend.SubmitAsync(
+                _http,
+                _root,
+                _mailboxId,
+                message,
+                new MailSizeLimit(_maximumMimeBytes).Restrict(
+                    GmailOptions.MaximumUploadBytes,
+                    MailSizeLimitKind.ProviderMime
+                ),
+                _clock,
+                async token =>
+                {
+                    used = await _tokens.GetAsync(token);
+                    return used.Reveal();
+                },
+                cancellationToken
+            );
+        }
+        catch (MailSubmissionException error)
+            when (error.Failure == MailFailure.AuthenticationRequired
+                && used is not null
+            )
+        {
+            _tokens.Invalidate(used);
+            throw;
+        }
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+    }
+}
+
+public static class GoogleSystemMailRegistration
+{
+    /// <summary>Registers delegated Gmail API sending as the IMailTransport; use instead of AddFabricatorsMail.</summary>
+    public static IServiceCollection AddFabricatorsGoogleSystemMail(
+        this IServiceCollection services,
+        Action<GoogleSystemMailOptions> configure
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<GoogleSystemMailOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Invalid Google system mail configuration."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(provider =>
+        {
+            GoogleSystemMailOptions options = provider
+                .GetRequiredService<IOptions<GoogleSystemMailOptions>>()
+                .Value;
+            return new GoogleServiceAccountTokenSource(
+                options.ServiceAccount,
+                options.MailboxId,
+                provider.GetRequiredService<TimeProvider>()
+            );
+        });
+        services.AddSingleton<IMailTransport, GoogleSystemMailTransport>();
+        return services;
+    }
+}

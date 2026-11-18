@@ -33,6 +33,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Fabricators.Mailing.MicrosoftGraph\Fabricators.Mailing.MicrosoftGraph.csproj" />
+    <ProjectReference Include="..\..\src\Fabricators.Mailing.Google\Fabricators.Mailing.Google.csproj" />
     <ProjectReference Include="..\..\src\Fabricators.Authentication.OpenIdConnect\Fabricators.Authentication.OpenIdConnect.csproj" />
   </ItemGroup>
 </Project>

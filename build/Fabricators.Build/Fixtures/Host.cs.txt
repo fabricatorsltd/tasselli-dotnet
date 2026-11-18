@@ -3,6 +3,7 @@ using Fabricators.Application.Mailing;
 using Fabricators.Application.Scheduling;
 using Fabricators.Infrastructure.Persistence;
 using Fabricators.Caching.FusionCache;
+using Fabricators.Mailing.Google;
 using Fabricators.Mailing.MailKit;
 using Fabricators.Mailing.MicrosoftGraph;
 using Fabricators.Observability;
@@ -116,6 +117,11 @@ builder.Services.AddFabricatorsMail(x =>
 _ = new ServiceCollection().AddFabricatorsGraphMail();
 if (!new GraphMailOptions().IsValid()) throw new Exception();
 if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
+    throw new Exception();
+_ = new ServiceCollection().AddFabricatorsGoogleSystemMail(_ => { });
+if (!new GmailOptions().IsValid() || new GoogleSystemMailOptions().IsValid())
+    throw new Exception();
+if (new MailSubmission("id", DateTimeOffset.UtcNow) { ProviderMessageId = "1" }.ProviderMessageId != "1")
     throw new Exception();
 var sizePolicy = new MailSizeLimit(5000).Restrict(1000, MailSizeLimitKind.ConnectionMime);
 if (sizePolicy.MaximumBytes != 1000) throw new Exception();

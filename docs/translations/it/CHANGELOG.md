@@ -31,6 +31,24 @@
   maiuscole e minuscole invece che in modo ordinale, e un From o un destinatario con
   una source route obsoleta viene rifiutato. Il nome visualizzato e Reply-To non
   vengono controllati.
+- Aggiunto `Fabricators.Mailing.Google` con `AddFabricatorsGoogleSystemMail`, un
+  `IMailTransport` API Gmail solo applicazione associato a una sola casella
+  Google Workspace, con lo stesso controllo di `AllowedSenders` prima di
+  qualsiasi chiamata di rete. `GoogleServiceAccountTokenSource` richiede token
+  `gmail.send` per quella casella con una concessione JWT bearer RS256
+  (RFC 7523) firmata con una chiave del service account che l'host passa come PEM
+  o come testo della chiave JSON, e li memorizza in cache come la fonte dei token
+  Graph. Gli host del token e di Gmail sono fissi. I messaggi vengono caricati
+  come MIME `message/rfc822` con CRLF entro il limite MIME dell'host e il limite
+  Gmail di 35 MiB; gli stati sono classificati come per `sendMail` di Graph, con
+  un `reason` o uno `status` Gmail limitato come `ProviderErrorCode`, salvo che
+  un 403 con motivo `userRateLimitExceeded`, `rateLimitExceeded` o
+  `dailyLimitExceeded` è `Throttled`.
+- Aggiunto `MailTokenCache<TToken>` a `Fabricators.Mailing`, la cache dei token
+  con una sola richiesta ora condivisa dalle fonti dei token Graph e Google. Il
+  comportamento di Graph e la sua API pubblica restano invariati.
+- Aggiunto `MailSubmission.ProviderMessageId`, valorizzato con l'`id` del
+  messaggio Gmail quando Gmail lo restituisce.
 
 ## 0.21.4 (2026-11-18)
 

@@ -45,6 +45,9 @@ public sealed record MailInlineImage(
 public sealed record MailSubmission(string MessageId, DateTimeOffset AcceptedAt)
 {
     public Guid? ProviderRequestId { get; init; }
+
+    /// <summary>A bounded provider message ID such as a Gmail message id; not a delivery receipt.</summary>
+    public string? ProviderMessageId { get; init; }
 }
 
 public interface IMailTransport

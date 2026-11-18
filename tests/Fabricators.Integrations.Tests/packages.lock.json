@@ -458,6 +458,12 @@
           "MimeKit": "[5.0.0, )"
         }
       },
+      "fabricators.mailing.google": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Mailing": "[0.21.4, )"
+        }
+      },
       "fabricators.mailing.mailkit": {
         "type": "Project",
         "dependencies": {

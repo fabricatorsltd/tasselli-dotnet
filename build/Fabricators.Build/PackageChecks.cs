@@ -343,6 +343,7 @@ internal static class PackageChecks
                 "Fabricators.Caching.FusionCache",
                 "Fabricators.Mailing.MailKit",
                 "Fabricators.Mailing.MicrosoftGraph",
+                "Fabricators.Mailing.Google",
                 "Fabricators.Observability.AspNetCore",
                 "Fabricators.Observability.EntityFrameworkCore",
                 "Fabricators.OpenApi",

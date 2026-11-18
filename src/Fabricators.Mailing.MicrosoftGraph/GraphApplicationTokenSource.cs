@@ -151,12 +151,7 @@ public sealed class GraphApplicationTokenSource : IDisposable
     private readonly Uri _endpoint;
     private readonly TimeProvider _clock;
     private readonly HttpClient _http;
-    private readonly Lock _sync = new();
-    private static readonly TimeSpan UsableMargin = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan MaximumBlock = TimeSpan.FromMinutes(10);
-    private Cached? _current;
-    private Task<GraphApplicationToken>? _pending;
-    private Blocked? _blocked;
+    private readonly MailTokenCache<GraphApplicationToken> _cache;
     private bool _disposed;
 
     public GraphApplicationTokenSource(
@@ -192,42 +187,18 @@ public sealed class GraphApplicationTokenSource : IDisposable
         {
             Timeout = TimeSpan.FromMilliseconds(_options.TimeoutMilliseconds),
         };
+        _cache = new(
+            RequestAsync,
+            token => token.ExpiresAt,
+            clock,
+            _options.RefreshBeforeExpiry
+        );
     }
 
     /// <summary>Waiters share one bounded request and its outcome; cancellation only stops the caller's wait.</summary>
     public Task<GraphApplicationToken> GetAsync(
         CancellationToken cancellationToken = default
-    )
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        Task<GraphApplicationToken> pending;
-        lock (_sync)
-        {
-            DateTimeOffset now = _clock.GetUtcNow();
-            Cached? current = _current;
-            if (current is not null && now < current.RefreshAt)
-            {
-                return Task.FromResult(current.Token);
-            }
-            bool blocked = _blocked is { } block && now < block.Until;
-            if (!blocked)
-            {
-                Start();
-            }
-            if (Usable(current, now) is { } early)
-            {
-                return Task.FromResult(early);
-            }
-            if (blocked)
-            {
-                return Task.FromException<GraphApplicationToken>(
-                    _blocked!.Exception(now)
-                );
-            }
-            pending = _pending!;
-        }
-        return pending.WaitAsync(cancellationToken);
-    }
+    ) => _cache.GetAsync(cancellationToken);
 
     public void Dispose()
     {
@@ -238,100 +209,10 @@ public sealed class GraphApplicationTokenSource : IDisposable
     public override string ToString() => "[Graph application token source]";
 
     /// <summary>Drops the cached token only when it is still the given instance.</summary>
-    internal void Invalidate(GraphApplicationToken token)
-    {
-        lock (_sync)
-        {
-            if (ReferenceEquals(_current?.Token, token))
-            {
-                _current = null;
-            }
-        }
-    }
+    internal void Invalidate(GraphApplicationToken token) =>
+        _cache.Invalidate(token);
 
-    private static GraphApplicationToken? Usable(
-        Cached? current,
-        DateTimeOffset now
-    ) =>
-        current is not null && now < current.Token.ExpiresAt - UsableMargin
-            ? current.Token
-            : null;
-
-    private void Start()
-    {
-        if (_pending is not null)
-        {
-            return;
-        }
-        _pending = RefreshAsync();
-        // Observe failures that every waiter abandoned or never awaited.
-        _pending.ContinueWith(
-            task => _ = task.Exception,
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted
-                | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default
-        );
-    }
-
-    private async Task<GraphApplicationToken> RefreshAsync()
-    {
-        // Leave the caller's lock before any work so _pending is published first.
-        await Task.CompletedTask.ConfigureAwait(
-            ConfigureAwaitOptions.ForceYielding
-        );
-        DateTimeOffset now = _clock.GetUtcNow();
-        try
-        {
-            (GraphApplicationToken token, TimeSpan lifetime) =
-                await RequestAsync(now);
-            TimeSpan skew =
-                _options.RefreshBeforeExpiry < lifetime / 2
-                    ? _options.RefreshBeforeExpiry
-                    : lifetime / 2;
-            lock (_sync)
-            {
-                _current = new Cached(token, token.ExpiresAt - skew);
-                _blocked = null;
-            }
-            return token;
-        }
-        catch (MailSubmissionException error)
-        {
-            lock (_sync)
-            {
-                if (
-                    error.Failure
-                        is MailFailure.Throttled
-                            or MailFailure.Unavailable
-                    && error.RetryAfter is { } after
-                    && after > TimeSpan.Zero
-                )
-                {
-                    _blocked = new Blocked(
-                        now + (after < MaximumBlock ? after : MaximumBlock),
-                        error
-                    );
-                }
-                if (Usable(_current, _clock.GetUtcNow()) is { } fallback)
-                {
-                    return fallback;
-                }
-            }
-            throw;
-        }
-        finally
-        {
-            lock (_sync)
-            {
-                _pending = null;
-            }
-        }
-    }
-
-    private async Task<(GraphApplicationToken, TimeSpan)> RequestAsync(
-        DateTimeOffset now
-    )
+    private async Task<GraphApplicationToken> RequestAsync(DateTimeOffset now)
     {
         var form = new List<KeyValuePair<string, string>>
         {
@@ -452,10 +333,7 @@ public sealed class GraphApplicationTokenSource : IDisposable
         }
     }
 
-    private static async Task<(
-        GraphApplicationToken,
-        TimeSpan
-    )?> ReadTokenAsync(
+    private static async Task<GraphApplicationToken?> ReadTokenAsync(
         HttpResponseMessage response,
         DateTimeOffset now,
         CancellationToken cancellationToken
@@ -512,8 +390,10 @@ public sealed class GraphApplicationTokenSource : IDisposable
             {
                 return null;
             }
-            var lifetime = TimeSpan.FromSeconds(seconds);
-            return (new GraphApplicationToken(now + lifetime, value), lifetime);
+            return new GraphApplicationToken(
+                now + TimeSpan.FromSeconds(seconds),
+                value
+            );
         }
         catch (Exception error)
             when (error
@@ -590,23 +470,5 @@ public sealed class GraphApplicationTokenSource : IDisposable
                 : RSASignaturePadding.Pss
         );
         return signed + "." + Base64Url.EncodeToString(signature);
-    }
-
-    private sealed record Cached(
-        GraphApplicationToken Token,
-        DateTimeOffset RefreshAt
-    );
-
-    private sealed record Blocked(
-        DateTimeOffset Until,
-        MailSubmissionException Source
-    )
-    {
-        public MailSubmissionException Exception(DateTimeOffset now) =>
-            new(Source.Failure, Until - now, Source.StatusCode)
-            {
-                Diagnostics = Source.Diagnostics,
-                ProviderErrorCode = Source.ProviderErrorCode,
-            };
     }
 }

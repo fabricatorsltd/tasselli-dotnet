@@ -17,6 +17,7 @@
     <Project Path="src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj" />
     <Project Path="src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />
     <Project Path="src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj" />
+    <Project Path="src/Fabricators.Mailing.Google/Fabricators.Mailing.Google.csproj" />
     <Project Path="src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj" />
     <Project Path="src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj" />
     <Project Path="src/Fabricators.Validation/Fabricators.Validation.csproj" />

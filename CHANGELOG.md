@@ -26,6 +26,22 @@
   compares the full parsed address ignoring case instead of ordinally, and a From
   or recipient with an obsolete source route is rejected. Display names and
   Reply-To are not checked.
+- Add `Fabricators.Mailing.Google` with `AddFabricatorsGoogleSystemMail`, an
+  app-only Gmail API `IMailTransport` bound to one Google Workspace mailbox, with
+  the same `AllowedSenders` check before any network call. `GoogleServiceAccountTokenSource`
+  requests `gmail.send` tokens for that mailbox with an RS256 JWT bearer grant
+  (RFC 7523) signed by a service-account key that the host passes as PEM or as
+  JSON key text, and caches them like the Graph token source. The token and
+  Gmail hosts are fixed. Messages are uploaded as CRLF `message/rfc822` MIME
+  within the host MIME budget and the 35 MiB Gmail limit; statuses map like Graph
+  `sendMail`, with a bounded Gmail `reason` or `status` as `ProviderErrorCode`,
+  except that a 403 with a `userRateLimitExceeded`, `rateLimitExceeded` or
+  `dailyLimitExceeded` reason is `Throttled`.
+- Add `MailTokenCache<TToken>` to `Fabricators.Mailing`, the single-flight token
+  cache now shared by the Graph and Google token sources. Graph behavior and its
+  public API are unchanged.
+- Add `MailSubmission.ProviderMessageId`, set to the Gmail message `id` when
+  Gmail returns one.
 
 ## 0.21.4 (2026-11-18)
 

@@ -522,6 +522,10 @@
       "project": "src/Fabricators.Mailing.MicrosoftGraph/Fabricators.Mailing.MicrosoftGraph.csproj"
     },
     {
+      "id": "Fabricators.Mailing.Google",
+      "project": "src/Fabricators.Mailing.Google/Fabricators.Mailing.Google.csproj"
+    },
+    {
       "id": "Fabricators.Mailing.MailKit",
       "project": "src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj"
     },
