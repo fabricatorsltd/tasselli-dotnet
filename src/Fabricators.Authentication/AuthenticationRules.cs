@@ -36,6 +36,25 @@ public static class AuthenticationRules
         return value;
     }
 
+    /// <summary>Validates an opaque audit actor key: 1-128 ASCII letters, digits, '.', '_', ':' or '-'.</summary>
+    public static string ActorKey(string value)
+    {
+        if (
+            string.IsNullOrEmpty(value)
+            || value.Length > 128
+            || value.Any(c =>
+                !char.IsAsciiLetterOrDigit(c)
+                && c is not ('.' or '_' or ':' or '-')
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        return value;
+    }
+
     public static bool Meets(
         AuthenticationAssurance actual,
         AuthenticationAssurance required

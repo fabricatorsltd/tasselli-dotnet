@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Aggiunti `AuthenticationCommit.ActorKey` e una colonna nullable `ActorKey` in
+  `authentication_audit`, così le operazioni attendibili registrano quale
+  operatore o servizio le ha avviate. La chiave è opaca: 1-128 caratteri tra
+  lettere e cifre ASCII, `.`, `_`, `:` o `-`; le chiavi con `@` o spazi, come
+  gli indirizzi email, vengono rifiutate. Modifica dello schema: genera una migrazione
+  per la nuova colonna nullable (vedi la guida all'autenticazione forte,
+  "Aggiornamento dalla 0.21.x").
 - Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio

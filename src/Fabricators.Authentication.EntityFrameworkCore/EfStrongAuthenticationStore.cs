@@ -254,6 +254,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
     {
         ArgumentNullException.ThrowIfNull(commit);
         AuthenticationRules.Text(commit.EventCode, 100);
+        if (commit.ActorKey is { } actor)
+        {
+            AuthenticationRules.ActorKey(actor);
+        }
         string key = AuthenticationRules.SubjectKey(commit.Account.Subject);
         AuthenticationAccount changed = commit.Account with
         {
@@ -372,7 +376,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                     changed.Subject.Authority,
                     key,
                     commit.EventCode,
-                    commit.Now
+                    commit.Now,
+                    commit.ActorKey
                 )
             );
             await context.SaveChangesAsync(cancellationToken);
@@ -544,7 +549,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
         string authority,
         string? key,
         string code,
-        DateTimeOffset now
+        DateTimeOffset now,
+        string? actorKey = null
     ) =>
         new()
         {
@@ -553,6 +559,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             AccountKey = key,
             EventCode = code,
             OccurredUtcTicks = now.UtcTicks,
+            ActorKey = actorKey,
         };
 
     private static InvalidOperationException InvalidState() =>

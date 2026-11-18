@@ -107,6 +107,34 @@ A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
 ReadSessionAsync to get this behavior; without it the connection stays open as
 before.
 
+## Trusted factor operations
+
+These operations are unreleased and ship with the next version.
+
+### Audit actor
+
+AuthenticationCommit.ActorKey and the nullable ActorKey column on
+authentication_audit record which trusted operator or service triggered a
+change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
+`-`, such as a directory ID or a service name. Email addresses, display names
+and other text with spaces or `@` are rejected, so the audit row holds no
+personal data beyond that key. Self-service commits leave it null. Foundation
+still has no public audit sink: products keep their own audit trail and
+correlate it with Foundation rows through the event ID or the account key.
+
+## Upgrade from 0.21.x
+
+Apply the updated configurations and generate a migration in the consuming
+context. Every change is an additive nullable column with no default, so
+existing rows, keys and encrypted payloads stay as they are:
+
+- authentication_audit.ActorKey, string of at most 128 characters.
+
+Apply the migration before deploying the new packages. The acceptance suite
+generates the difference from the 0.21.4 model through EF's model differ and
+SQL generator, rolls the DDL back, applies it and then authenticates and
+refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
+
 ## Related integration guides
 
 Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.

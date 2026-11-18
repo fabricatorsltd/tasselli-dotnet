@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add `AuthenticationCommit.ActorKey` and a nullable `ActorKey` column on
+  `authentication_audit`, so trusted operations record which operator or service
+  triggered them. The key is opaque: 1 to 128 ASCII letters, digits, `.`, `_`,
+  `:` or `-`; keys with `@` or spaces, such as email addresses, are rejected. Schema change:
+  generate a migration for the new nullable column (see the strong
+  authentication guide, "Upgrade from 0.21.x").
 - Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any

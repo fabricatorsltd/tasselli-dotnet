@@ -165,7 +165,11 @@ public sealed record AuthenticationCommit(
     DateTimeOffset Now,
     int MaximumAttempts,
     string EventCode
-);
+)
+{
+    /// <summary>Opaque key of the trusted operator or service that triggered the change, never an email or name.</summary>
+    public string? ActorKey { get; init; }
+}
 
 public sealed record AuthenticationOptions(
     string ChallengeId,

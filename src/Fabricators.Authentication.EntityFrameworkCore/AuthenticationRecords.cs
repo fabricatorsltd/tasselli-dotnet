@@ -38,6 +38,7 @@ public sealed class AuthenticationAuditRecord
     public string? AccountKey { get; set; }
     public string EventCode { get; set; } = "";
     public long OccurredUtcTicks { get; set; }
+    public string? ActorKey { get; set; }
 }
 
 public sealed class AuthenticationAccountConfiguration(string? schema = null)
@@ -114,6 +115,7 @@ public sealed class AuthenticationAuditConfiguration(string? schema = null)
             .HasMaxLength(64);
         builder.Property(row => row.AccountKey).HasMaxLength(64);
         builder.Property(row => row.EventCode).IsRequired().HasMaxLength(100);
+        builder.Property(row => row.ActorKey).HasMaxLength(128);
         builder.HasIndex(row => new { row.AccountKey, row.OccurredUtcTicks });
     }
 }
