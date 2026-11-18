@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
+using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -98,6 +99,8 @@ public static class RequestDiagnostics
                             context.Response.StatusCode
                         )
                     );
+                    context.Response.Headers[FoundationTraceId.HeaderName] =
+                        FoundationTraceId.Get(context);
                     if (!AllowsDiagnosticHeaders(context.Response))
                     {
                         return;
@@ -164,11 +167,6 @@ public static class RequestDiagnostics
                         context.Response.Headers.CacheControl = "no-store";
                     }
                     context.Response.Headers["Server-Timing"] = header;
-                    if (Activity.Current is { } activity)
-                    {
-                        context.Response.Headers["X-Fabricators-TraceId"] =
-                            activity.TraceId.ToString();
-                    }
                     if (options.JsonHeaderName is not null)
                     {
                         var report = new RequestTimingReport(
@@ -227,6 +225,7 @@ public static class RequestDiagnostics
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddFoundationRequestCorrelation();
         services
             .AddOpenTelemetry()
             .WithTracing(tracing =>

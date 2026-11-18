@@ -204,7 +204,11 @@ public static class CredentialHttpExtensions
             )
             {
                 return Results.Json(
-                    new { error = "invalid_request" },
+                    new
+                    {
+                        error = "invalid_request",
+                        traceId = FoundationTraceId.Get(context),
+                    },
                     statusCode: 400
                 );
             }
@@ -231,14 +235,22 @@ public static class CredentialHttpExtensions
             )
             {
                 return Results.Json(
-                    new { error = "invalid_request" },
+                    new
+                    {
+                        error = "invalid_request",
+                        traceId = FoundationTraceId.Get(context),
+                    },
                     statusCode: 400
                 );
             }
             if (form["grant_type"] != "client_credentials")
             {
                 return Results.Json(
-                    new { error = "unsupported_grant_type" },
+                    new
+                    {
+                        error = "unsupported_grant_type",
+                        traceId = FoundationTraceId.Get(context),
+                    },
                     statusCode: 400
                 );
             }
@@ -317,14 +329,22 @@ public static class CredentialHttpExtensions
         {
             context.Response.Headers.WWWAuthenticate = "Basic";
             return Results.Json(
-                new { error = "invalid_client" },
+                new
+                {
+                    error = "invalid_client",
+                    traceId = FoundationTraceId.Get(context),
+                },
                 statusCode: 401
             );
         }
         catch (InvalidDataException)
         {
             return Results.Json(
-                new { error = "invalid_request" },
+                new
+                {
+                    error = "invalid_request",
+                    traceId = FoundationTraceId.Get(context),
+                },
                 statusCode: 400
             );
         }

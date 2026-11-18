@@ -56,7 +56,7 @@ public sealed class DiagnosticCachingTests
         );
         Assert.Equal("Accept-Language", result.Headers.Vary.Single());
         Assert.False(result.Headers.Contains("Server-Timing"));
-        Assert.False(result.Headers.Contains("X-Fabricators-TraceId"));
+        Assert.True(result.Headers.Contains("X-Fabricators-TraceId"));
         Assert.False(result.Headers.Contains("X-Test-Timing"));
         Assert.Equal(0, rendered);
     }

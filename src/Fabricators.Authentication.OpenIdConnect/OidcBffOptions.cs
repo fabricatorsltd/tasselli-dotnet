@@ -169,7 +169,11 @@ public static class OidcBffRegistration
                     http.Response.StatusCode = StatusCodes.Status403Forbidden;
                     http.Response.Headers.CacheControl = "no-store";
                     await http.Response.WriteAsJsonAsync(
-                        new { code = "Authentication.BffRejected" },
+                        new
+                        {
+                            code = "Authentication.BffRejected",
+                            traceId = OidcTraceId.Get(http),
+                        },
                         http.RequestAborted
                     );
                     return;

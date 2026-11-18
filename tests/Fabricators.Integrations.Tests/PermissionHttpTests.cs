@@ -392,10 +392,7 @@ public sealed class PermissionHttpTests
         {
             Assert.True(response.Headers.CacheControl!.NoStore);
         }
-        if (!expected)
-        {
-            Assert.False(response.Headers.Contains("X-Fabricators-TraceId"));
-        }
+        Assert.True(response.Headers.Contains("X-Fabricators-TraceId"));
     }
 
     private sealed class CaptureSink : ILogEventSink

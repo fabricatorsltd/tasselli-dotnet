@@ -92,6 +92,28 @@
   Applications (recommended), or tenant-wide `Mail.Send` with admin consent, and
   how to move from the second to the first.
 
+- Add request correlation. Every Foundation error body carries a top-level
+  `traceId`: `ToApiResult` failures including validation, API key challenge and
+  forbid, antiforgery, session, credential, OIDC and presentation rejections. The
+  value is the 32-hex W3C trace id of the current activity, or
+  `HttpContext.TraceIdentifier` when there is none. `ResultEnvelope<T>.TraceId`
+  is a new init property, omitted when null. Add `UseFoundationExceptionHandler`,
+  which answers unhandled exceptions with a 500 `General.Unexpected` envelope
+  carrying `traceId` and no exception detail.
+- Behavior change: `X-Fabricators-TraceId` is now set on every response of a host
+  that calls `AddFabricatorsHttpDiagnostics` or `UseFabricatorsRequestDiagnostics`,
+  including denied disclosure and cacheable responses. Server-Timing and the timing
+  JSON header stay gated. Each request also opens a log scope with `TraceId`.
+- Breaking: `AddFabricatorsHttpDiagnostics` now registers
+  `AddFoundationRequestCorrelation`, which replaces the ASP.NET Core hosting
+  `DistributedContextPropagator`. `RequestCorrelationOptions.IncomingTraceContext`
+  defaults to `None`, so incoming `traceparent`, `tracestate` and `baggage` no
+  longer continue a trace and are removed from the request. A BFF or proxy that
+  forwards its own trace must be trusted with `Trusted` and `TrustedNetworks` (CIDR,
+  matched against the TCP peer) or `TrustedClientSecret`. `Any` restores the
+  previous behavior. `RecordUntrustedParent` links a dropped parent to the new
+  root span.
+
 ## 0.21.4 (2026-11-18)
 
 - Require web and runtime OIDC ID tokens to carry a signature segment with an

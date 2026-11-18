@@ -363,8 +363,13 @@ public sealed class OidcTests
         Assert.Equal(HttpStatusCode.Unauthorized, result.StatusCode);
         Assert.Null(result.Headers.Location);
         Assert.Equal(
-            "{\"code\":\"Authentication.ExternalRejected\"}",
-            await result.Content.ReadAsStringAsync()
+            "Authentication.ExternalRejected",
+            System
+                .Text.Json.JsonDocument.Parse(
+                    await result.Content.ReadAsStringAsync()
+                )
+                .RootElement.GetProperty("code")
+                .GetString()
         );
         Assert.Equal("no-store", result.Headers.CacheControl!.ToString());
     }

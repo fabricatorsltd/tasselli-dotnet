@@ -12,33 +12,32 @@ public static class ResultExtensions
     /// table plus the product override), so handler authors return a
     /// <c>Result.Failure(Error.NotFound(...))</c> and never reach for inline
     /// status wrappers. A <see cref="RetryAfterError"/> answered with 429 or 503
-    /// also sets the <c>Retry-After</c> header (seconds).
+    /// also sets the <c>Retry-After</c> header (seconds). The written body carries
+    /// the request <see cref="FoundationTraceId"/> as <c>traceId</c>.
     /// </summary>
-    private static IResult FailureToHttp<T>(Error error, T? value = default)
-    {
-        ResultEnvelope<T> envelope = new(false, value, error);
-        int status = ErrorHttpStatus.Resolve(error);
-        IResult result = Results.Json(envelope, statusCode: status);
-        return error is RetryAfterError retry
-            && status is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable
-                ? new RetryAfterResult(result, retry.RetryAfterSeconds)
-                : result;
-    }
+    private static FailureResult<T> FailureToHttp<T>(Error error, T? value = default) =>
+        new FailureResult<T>(new ResultEnvelope<T>(false, value, error), ErrorHttpStatus.Resolve(error));
 
-    private sealed class RetryAfterResult(IResult inner, int seconds)
+    private sealed class FailureResult<T>(ResultEnvelope<T> envelope, int status)
         : IResult, IStatusCodeHttpResult, IValueHttpResult, IContentTypeHttpResult
     {
-        public int? StatusCode => (inner as IStatusCodeHttpResult)?.StatusCode;
+        public int? StatusCode => status;
 
-        public object? Value => (inner as IValueHttpResult)?.Value;
+        public object? Value => envelope;
 
-        public string? ContentType => (inner as IContentTypeHttpResult)?.ContentType;
+        public string? ContentType => null;
 
         public Task ExecuteAsync(HttpContext httpContext)
         {
             ArgumentNullException.ThrowIfNull(httpContext);
-            httpContext.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-            return inner.ExecuteAsync(httpContext);
+            if (envelope.Error is RetryAfterError retry
+                && status is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable)
+            {
+                httpContext.Response.Headers.RetryAfter = retry.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+            }
+
+            ResultEnvelope<T> body = envelope with { TraceId = FoundationTraceId.Get(httpContext) };
+            return Results.Json(body, statusCode: status).ExecuteAsync(httpContext);
         }
     }
 

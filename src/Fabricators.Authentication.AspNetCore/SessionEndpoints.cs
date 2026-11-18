@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -537,13 +538,24 @@ public static class SessionEndpoints
                         or "Authentication.SessionRestricted"
                     ? 403
                 : 401;
-            return Results.Json(new { code = error.Code }, statusCode: status);
+            return Results.Json(
+                new
+                {
+                    code = error.Code,
+                    traceId = FoundationTraceId.Get(http),
+                },
+                statusCode: status
+            );
         }
         catch (Exception error)
             when (error is JsonException or BadHttpRequestException)
         {
             return Results.Json(
-                new { code = "Authentication.InvalidInput" },
+                new
+                {
+                    code = "Authentication.InvalidInput",
+                    traceId = FoundationTraceId.Get(http),
+                },
                 statusCode: 400
             );
         }

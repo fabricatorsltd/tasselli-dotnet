@@ -80,7 +80,10 @@ public sealed partial class AntiforgeryEnforcementMiddleware(
     {
         LogInvalid(logger, context.Request.Method);
         var envelope = new ResultEnvelope<object>(false, null,
-            Error.Validation(ErrorCode, "The antiforgery token is missing or invalid."));
+            Error.Validation(ErrorCode, "The antiforgery token is missing or invalid."))
+        {
+            TraceId = FoundationTraceId.Get(context),
+        };
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         context.Response.Headers.CacheControl = "no-store";
         await context.Response.WriteAsJsonAsync(envelope, JsonOptions, context.RequestAborted);

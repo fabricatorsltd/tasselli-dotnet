@@ -119,7 +119,11 @@ public static class PresentationRegistration
                     else
                     {
                         await http.Response.WriteAsJsonAsync(
-                            new { code = "Presentation.InvalidPreferences" },
+                            new
+                            {
+                                code = "Presentation.InvalidPreferences",
+                                traceId = FoundationTraceId.Get(http),
+                            },
                             http.RequestAborted
                         );
                     }

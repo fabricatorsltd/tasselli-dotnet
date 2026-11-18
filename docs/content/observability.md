@@ -15,6 +15,92 @@ measurements. The optional EF interceptor measures command duration without
 collecting SQL text or parameters. Add domain spans for meaningful product work;
 do not put document bodies, credentials or customer identifiers into span names.
 
+## Correlate requests
+
+Status: **unreleased**. Every response from a host that calls
+AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
+`X-Fabricators-TraceId`. Every Foundation error body carries the same value in a
+top-level `traceId` member. The value is the 32-hex W3C trace id of the current
+activity. When the request has no W3C trace, it falls back to
+`HttpContext.TraceIdentifier`. Show it on error pages and ask users to quote it,
+as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
+
+| Error body | Shape |
+| --- | --- |
+| `ToApiResult` failures, including validation | `{ "isSuccess": false, "value": null, "error": { ... }, "traceId": "..." }` |
+| API key challenge and forbid, antiforgery rejection | the same envelope |
+| `UseFoundationExceptionHandler` | the same envelope, 500 `General.Unexpected` or 4xx `General.BadRequest` |
+| Session, credential, OIDC and presentation rejections | their existing `code` or `error` member plus `traceId` |
+
+Call `app.UseFoundationExceptionHandler()` first in the pipeline for unhandled
+exceptions. The body never contains the exception message or type; ASP.NET Core
+still logs the exception. A credential bearer challenge keeps its empty 401 body;
+the header still identifies it.
+
+Foundation keeps `X-Fabricators-TraceId` rather than the W3C `traceresponse`
+header. `traceresponse` is still a Trace Context Level 2 draft, it exposes the
+server span id and sampling flag, and existing BFFs already read the Foundation
+header. The header is no longer gated by diagnostic disclosure: a trace id grants
+no access to telemetry. A shared cache that stores a response also replays the
+trace id of the request that filled it, so correlate cached pages with care.
+
+Each request opens a log scope with `TraceId` set to the same value, and the
+Serilog enricher adds `TraceId` and `SpanId` to every event. OpenTelemetry log
+records carry the trace id natively. Foundation keeps `IncludeScopes` disabled
+for OTLP because the ASP.NET Core hosting scope contains the raw request path.
+
+## Trust incoming trace context
+
+ASP.NET Core creates the request activity from `traceparent`, `tracestate` and
+`baggage` before any middleware runs. Plain ASP.NET Core trusts every caller, so
+a browser or attacker can choose the trace id, force sampling and inject baggage.
+Foundation replaces the hosting `DistributedContextPropagator` and applies
+`RequestCorrelationOptions.IncomingTraceContext`:
+
+| Mode | Behavior |
+| --- | --- |
+| `None` (default) | every request starts a new root trace |
+| `Trusted` | only a TCP peer in `TrustedNetworks`, or a caller presenting `TrustedClientSecret`, continues its trace |
+| `Any` | every caller continues its trace, as plain ASP.NET Core does |
+
+The default is `None` because an untrusted parent lets a caller join our traces
+to its own, choose the sampling decision and attach baggage that downstream code
+may log. An untrusted, malformed or repeated `traceparent` is dropped, and
+Foundation removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context`
+and `Request-Id` from the request. Removing them also stops the OpenTelemetry
+ASP.NET Core instrumentation from re-reading them. Only the W3C version `00`
+format with non-zero lowercase ids is accepted; `tracestate` longer than 512
+characters is dropped.
+
+`TrustedNetworks` lists CIDR networks, and `/0` is rejected. They match the TCP
+peer before forwarding middleware runs, so `X-Forwarded-For` and
+`X-Bff-Client-IP` never grant trust. Trust a proxy only when it overwrites
+`traceparent` with its own. "Authenticated client" means the shared secret in
+`TrustedClientSecretHeaderName`, compared in constant time when the activity is
+created. ASP.NET Core authentication schemes run later, so they cannot decide
+trust. The default header is `X-Bff-Secret`, which `UseBffClientIp` removes;
+Foundation reads it and does not remove it. If you choose another header, remove
+it before application code reads headers.
+
+`RecordUntrustedParent` adds the dropped parent as a span link and sets
+`fabricators.trace.untrusted_parent` on the new root span. It is off by default
+because the linked ids are caller-controlled. Registering another
+`DistributedContextPropagator` after Foundation fails at startup unless the mode
+is `Any`.
+
+```csharp
+builder.Services.AddFabricatorsHttpDiagnostics();
+builder.Services.AddFoundationRequestCorrelation(options =>
+{
+    options.IncomingTraceContext = TraceContextTrust.Trusted;
+    options.TrustedNetworks = ["10.0.4.0/24"];
+});
+```
+
+A SvelteKit BFF that mints its own `traceparent` must be trusted this way after
+the upgrade. Otherwise the API starts a new trace and the id shown by the BFF
+differs from `X-Fabricators-TraceId`.
+
 ## Response timing contract
 
 Server-Timing describes backend work up to **response start**. It is not total
@@ -27,7 +113,7 @@ Timing-Allow-Origin and propagation through a BFF require explicit product polic
 
 ## Disclosure is intentional
 
-Starting in 0.14.0, timing and trace disclosure defaults to disabled,
+Starting in 0.14.0, timing disclosure defaults to disabled,
 including in Development. Use the [public authorization gate](doc:authorization)
 to require both explicit environment enablement and current diagnostic permission.
 The low-level API retains an explicit Development bypass or a product-owned
@@ -44,7 +130,8 @@ permission adapters remain enforced. The low-level middleware also
 accepts `DisclosurePredicate`; when present, false never falls back to the
 Development opt-in or the legacy policy.
 
-The middleware omits timing, trace and JSON headers when the response declares
+The trace id header is always present; see [correlate requests](#correlate-requests).
+The middleware omits timing and JSON headers when the response declares
 caching/revalidation or carries validators/cache metadata. It preserves those
 headers, including public CDN caching, rather than replacing them with no-store.
 An existing no-store policy is preserved; a permitted diagnostic response with

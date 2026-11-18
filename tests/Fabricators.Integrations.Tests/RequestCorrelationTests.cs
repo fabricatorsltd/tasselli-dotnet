@@ -1,0 +1,630 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
+using Fabricators.Observability;
+using Fabricators.Observability.AspNetCore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using OpenTelemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
+using Serilog.Core;
+using Serilog.Events;
+
+namespace Fabricators.Integrations.Tests;
+
+[Collection("Process-wide Serilog")]
+public sealed class RequestCorrelationTests
+{
+    private const string SpoofedTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+    private const string SpoofedSpan = "00f067aa0ba902b7";
+    private const string SpoofedParent =
+        "00-" + SpoofedTrace + "-" + SpoofedSpan + "-01";
+    private const string Secret = "synthetic-trace-secret-not-for-production";
+    private static readonly IPAddress Proxy = IPAddress.Parse("10.0.4.5");
+    private static readonly IPAddress Outsider = IPAddress.Parse("203.0.113.9");
+
+    public static TheoryData<string> ErrorPaths =>
+        ["/mapped", "/validation", "/throw", "/challenge", "/forbid"];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpoofedParentFromUntrustedNetworkStartsNewRoot(
+        bool trustedModeConfigured
+    )
+    {
+        await using WebApplication app = await StartAsync(
+            trustedModeConfigured ? TrustProxyNetwork : null
+        );
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Outsider,
+            ("traceparent", SpoofedParent),
+            ("tracestate", "vendor=attacker"),
+            ("baggage", "tenant=attacker")
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.NotEqual(SpoofedTrace, probe.TraceId);
+        Assert.Matches("^[0-9a-f]{32}$", probe.TraceId);
+        Assert.Equal(default(ActivitySpanId).ToHexString(), probe.ParentSpanId);
+        Assert.Null(probe.TraceState);
+        Assert.False(probe.SawTraceParent);
+        Assert.Empty(probe.Baggage);
+        Assert.Equal(probe.TraceId, Header(context));
+    }
+
+    [Fact]
+    public async Task ForwardedAddressHeadersCannotImpersonateATrustedProxy()
+    {
+        await using WebApplication app = await StartAsync(
+            TrustProxyNetwork,
+            bffClientIp: true
+        );
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Outsider,
+            ("traceparent", SpoofedParent),
+            ("X-Forwarded-For", Proxy.ToString()),
+            ("X-Bff-Client-IP", Proxy.ToString())
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.NotEqual(SpoofedTrace, probe.TraceId);
+        Assert.Equal(Outsider.ToString(), probe.ClientIp);
+        Assert.Equal(probe.TraceId, Header(context));
+    }
+
+    [Fact]
+    public async Task TrustedProxyBehindBffForwardingContinuesItsTrace()
+    {
+        await using WebApplication app = await StartAsync(
+            TrustProxyNetwork,
+            bffClientIp: true
+        );
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Proxy,
+            ("traceparent", SpoofedParent),
+            ("tracestate", "lab=bff"),
+            ("baggage", "release=canary"),
+            ("X-Bff-Client-IP", "198.51.100.7"),
+            ("X-Bff-Secret", Secret)
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.Equal(SpoofedTrace, probe.TraceId);
+        Assert.Equal(SpoofedSpan, probe.ParentSpanId);
+        Assert.Equal("lab=bff", probe.TraceState);
+        Assert.Equal("198.51.100.7", probe.ClientIp);
+        Assert.Contains("release=canary", probe.Baggage);
+        Assert.Equal(SpoofedTrace, Header(context));
+    }
+
+    [Theory]
+    [InlineData(Secret, true)]
+    [InlineData("wrong-secret-of-sufficient-length-0000000", false)]
+    [InlineData(null, false)]
+    public async Task AuthenticatedClientSecretDecidesTrust(
+        string? presented,
+        bool honoured
+    )
+    {
+        await using WebApplication app = await StartAsync(options =>
+        {
+            options.IncomingTraceContext = TraceContextTrust.Trusted;
+            options.TrustedClientSecret = Secret;
+            options.TrustedClientSecretHeaderName = "X-Trace-Secret";
+        });
+        List<(string, string)> headers = [("traceparent", SpoofedParent)];
+        if (presented is not null)
+        {
+            headers.Add(("X-Trace-Secret", presented));
+        }
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Outsider,
+            [.. headers]
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.Equal(honoured, probe.TraceId == SpoofedTrace);
+        Assert.Equal(probe.TraceId, Header(context));
+    }
+
+    [Theory]
+    [InlineData("garbage")]
+    [InlineData("00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01")]
+    [InlineData("00-00000000000000000000000000000000-00f067aa0ba902b7-01")]
+    [InlineData("00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01")]
+    [InlineData("ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")]
+    [InlineData("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-x")]
+    [InlineData("|4bf92f3577b34da6.1.")]
+    public async Task MalformedParentFromTrustedProxyStartsNewRoot(
+        string traceParent
+    )
+    {
+        await using WebApplication app = await StartAsync(TrustProxyNetwork);
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Proxy,
+            ("traceparent", traceParent),
+            ("Request-Id", traceParent)
+        );
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.Matches("^[0-9a-f]{32}$", probe.TraceId);
+        Assert.NotEqual(new string('0', 32), probe.TraceId);
+        Assert.NotEqual(SpoofedTrace, probe.TraceId);
+        Assert.Equal(probe.TraceId, Header(context));
+    }
+
+    [Fact]
+    public async Task RepeatedTraceParentHeadersAreRejected()
+    {
+        await using WebApplication app = await StartAsync(TrustProxyNetwork);
+        HttpContext context = await app.GetTestServer()
+            .SendAsync(http =>
+            {
+                http.Request.Path = "/trace";
+                http.Connection.RemoteIpAddress = Proxy;
+                http.Request.Headers.TraceParent = new([
+                    SpoofedParent,
+                    SpoofedParent,
+                ]);
+            });
+        TraceProbe probe = await ProbeAsync(context);
+        Assert.NotEqual(SpoofedTrace, probe.TraceId);
+    }
+
+    [Fact]
+    public async Task AnyModeKeepsTheFrameworkBehaviour()
+    {
+        await using WebApplication app = await StartAsync(options =>
+            options.IncomingTraceContext = TraceContextTrust.Any
+        );
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Outsider,
+            ("traceparent", SpoofedParent)
+        );
+        Assert.Equal(SpoofedTrace, (await ProbeAsync(context)).TraceId);
+    }
+
+    [Fact]
+    public async Task DroppedParentIsRecordedAsALinkOnlyWhenEnabled()
+    {
+        using var spans = new CaptureSpans();
+        await using WebApplication app = await StartAsync(
+            options => options.RecordUntrustedParent = true,
+            spans: spans
+        );
+        HttpContext context = await SendAsync(
+            app,
+            "/trace",
+            Outsider,
+            ("traceparent", SpoofedParent)
+        );
+        string traceId = Header(context);
+        await app.StopAsync();
+        Activity server = Assert.Single(spans.Spans, span =>
+            span.Kind == ActivityKind.Server
+            && span.TraceId.ToHexString() == traceId
+        );
+        ActivityLink link = Assert.Single(server.Links);
+        Assert.Equal(SpoofedTrace, link.Context.TraceId.ToHexString());
+        Assert.Equal(
+            true,
+            server.GetTagItem(RequestCorrelation.UntrustedParentTag)
+        );
+        Assert.Equal(default, server.ParentSpanId);
+    }
+
+    [Theory]
+    [MemberData(nameof(ErrorPaths))]
+    public async Task EveryErrorBodyCarriesTheTraceIdOfTheResponseHeader(
+        string path
+    )
+    {
+        await using WebApplication app = await StartAsync(null);
+        HttpContext context = await SendAsync(
+            app,
+            path,
+            Outsider,
+            ("traceparent", SpoofedParent),
+            ("X-Api-Key", path == "/forbid" ? "fixture-key-0123456789" : "")
+        );
+        Assert.True(context.Response.StatusCode >= 400);
+        using JsonDocument body = await JsonDocument.ParseAsync(
+            context.Response.Body
+        );
+        string traceId = body
+            .RootElement.GetProperty(FoundationTraceId.FieldName)
+            .GetString()!;
+        Assert.Matches("^[0-9a-f]{32}$", traceId);
+        Assert.NotEqual(SpoofedTrace, traceId);
+        Assert.Equal(traceId, Header(context));
+        Assert.False(body.RootElement.GetProperty("isSuccess").GetBoolean());
+        Assert.DoesNotContain(
+            "secret-exception-detail",
+            body.RootElement.GetRawText()
+        );
+    }
+
+    [Fact]
+    public async Task ExistingTraceHeaderIsPresentOnSuccessAndUnmatchedResponses()
+    {
+        await using WebApplication app = await StartAsync(null);
+        app.GetTestServer();
+        using HttpClient client = app.GetTestClient();
+        foreach (string path in new[] { "/trace", "/missing" })
+        {
+            using HttpResponseMessage response = await client.GetAsync(path);
+            string header = response
+                .Headers.GetValues(FoundationTraceId.HeaderName)
+                .Single();
+            Assert.Matches("^[0-9a-f]{32}$", header);
+            Assert.False(response.Headers.Contains("Server-Timing"));
+        }
+    }
+
+    [Fact]
+    public async Task EveryRequestLogCarriesTheResponseTraceId()
+    {
+        var sink = new CaptureSink();
+        using var records = new CaptureLogs();
+        await using WebApplication app = await StartAsync(
+            null,
+            sink: sink,
+            logs: records
+        );
+        HttpContext context = await SendAsync(app, "/trace", Outsider);
+        string traceId = Header(context);
+        LogEvent endpoint = Assert.Single(sink.Events, item =>
+            item.MessageTemplate.Text == "Probe {Kind}"
+        );
+        Assert.Equal(
+            traceId,
+            ((ScalarValue)endpoint.Properties["TraceId"]).Value
+        );
+        Assert.Contains(sink.Events, item =>
+            item.Properties.TryGetValue(
+                "SourceContext",
+                out LogEventPropertyValue? category
+            )
+            && category.ToString() == "\"Fabricators.Http\""
+            && ((ScalarValue)item.Properties["TraceId"]).Value as string
+                == traceId
+        );
+        Assert.Contains(records.TraceIds, id => id == traceId);
+    }
+
+    [Fact]
+    public async Task LogScopeCarriesTheTraceIdWithoutSerilog()
+    {
+        using var scopes = new CaptureScopes();
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(
+            new WebApplicationOptions
+            {
+                EnvironmentName = Environments.Production,
+            }
+        );
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders().AddProvider(scopes);
+        builder.Services.AddFoundationRequestCorrelation();
+        await using WebApplication app = builder.Build();
+        app.MapGet("/log", (ILogger<RequestCorrelationTests> logger) =>
+        {
+            logger.LogWarning("Probe");
+            return "ok";
+        });
+        await app.StartAsync();
+        HttpContext context = await SendAsync(app, "/log", Outsider);
+        Assert.Contains(Header(context), scopes.TraceIds);
+    }
+
+    [Fact]
+    public void TraceIdentifierIsTheFallbackWithoutAW3CTrace()
+    {
+        Activity? previous = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            var context = new DefaultHttpContext
+            {
+                TraceIdentifier = "0HN7:00000001",
+            };
+            Assert.Equal("0HN7:00000001", FoundationTraceId.Get(context));
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+    }
+
+    [Theory]
+    [InlineData(TraceContextTrust.Trusted, new string[0], null)]
+    [InlineData(TraceContextTrust.Trusted, new[] { "0.0.0.0/0" }, null)]
+    [InlineData(TraceContextTrust.Trusted, new[] { "10.0.4.5" }, null)]
+    [InlineData(TraceContextTrust.Trusted, new string[0], "too-short")]
+    [InlineData(TraceContextTrust.None, new[] { "10.0.4.0/24" }, null)]
+    [InlineData(TraceContextTrust.Any, new string[0], Secret)]
+    public async Task InvalidTrustConfigurationFailsAtStartup(
+        TraceContextTrust mode,
+        string[] networks,
+        string? secret
+    )
+    {
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+        {
+            await using WebApplication app = await StartAsync(options =>
+            {
+                options.IncomingTraceContext = mode;
+                options.TrustedNetworks = networks;
+                options.TrustedClientSecret = secret;
+            });
+        });
+    }
+
+    private static void TrustProxyNetwork(RequestCorrelationOptions options)
+    {
+        options.IncomingTraceContext = TraceContextTrust.Trusted;
+        options.TrustedNetworks = ["10.0.4.0/24"];
+    }
+
+    private static async Task<WebApplication> StartAsync(
+        Action<RequestCorrelationOptions>? configure,
+        bool bffClientIp = false,
+        CaptureSink? sink = null,
+        CaptureSpans? spans = null,
+        CaptureLogs? logs = null
+    )
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder(
+            new WebApplicationOptions
+            {
+                EnvironmentName = Environments.Production,
+            }
+        );
+        builder.WebHost.UseTestServer();
+        builder.AddFabricatorsObservability(
+            options =>
+            {
+                options.ServiceName = "correlation-fixture";
+                options.EnableConsoleSink = false;
+                if (logs is not null)
+                {
+                    options.OtlpEndpoint = new Uri("http://127.0.0.1:9");
+                }
+            },
+            logger =>
+            {
+                if (sink is not null)
+                {
+                    logger.WriteTo.Sink(sink);
+                }
+            }
+        );
+        builder.Services.AddFabricatorsHttpDiagnostics();
+        if (configure is not null)
+        {
+            builder.Services.AddFoundationRequestCorrelation(configure);
+        }
+        if (spans is not null)
+        {
+            builder
+                .Services.AddOpenTelemetry()
+                .WithTracing(tracing => tracing.AddProcessor(spans));
+        }
+        if (logs is not null)
+        {
+            builder.Logging.AddOpenTelemetry(options =>
+                options.AddProcessor(logs)
+            );
+        }
+        builder
+            .Services.AddAuthentication(ApiKeyDefaults.AuthenticationScheme)
+            .AddApiKey(options => options.Keys = ["fixture-key-0123456789"]);
+        builder
+            .Services.AddAuthorizationBuilder()
+            .AddPolicy("unreachable", policy =>
+                policy.RequireClaim("fixture-unreachable")
+            );
+        WebApplication app = builder.Build();
+        app.UseFoundationExceptionHandler();
+        if (bffClientIp)
+        {
+            app.UseBffClientIp(
+                new BffClientIpOptions
+                {
+                    TrustBffClientIpHeader = true,
+                    BffClientIpSecret = Secret,
+                }
+            );
+        }
+        app.UseRouting();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseFabricatorsRequestDiagnostics();
+        app.MapGet(
+            "/trace",
+            (HttpContext http, ILogger<RequestCorrelationTests> logger) =>
+            {
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation("Probe {Kind}", "trace");
+                }
+                Activity activity = Activity.Current!;
+                return Results.Json(
+                    new TraceProbe(
+                        activity.TraceId.ToHexString(),
+                        activity.ParentSpanId.ToHexString(),
+                        activity.TraceStateString,
+                        http.Request.Headers.ContainsKey("traceparent"),
+                        http.GetClientIp(),
+                        [
+                            .. activity.Baggage.Select(item =>
+                                item.Key + "=" + item.Value
+                            ),
+                            .. Baggage
+                                .Current.GetBaggage()
+                                .Select(item => item.Key + "=" + item.Value),
+                        ]
+                    )
+                );
+            }
+        );
+        app.MapGet("/mapped", () =>
+            Result
+                .Failure(Error.NotFound("Fixture.Missing", "Missing."))
+                .ToApiResult()
+        );
+        app.MapGet("/validation", () =>
+            Result
+                .Failure(
+                    new ValidationError([
+                        Error.Validation("Fixture.Name", "Required."),
+                    ])
+                )
+                .ToApiResult()
+        );
+        app.MapGet("/throw", string () =>
+            throw new InvalidOperationException("secret-exception-detail")
+        );
+        app.MapGet("/challenge", () => "never").RequireAuthorization();
+        app.MapGet("/forbid", () => "never")
+            .RequireAuthorization("unreachable");
+        await app.StartAsync();
+        return app;
+    }
+
+    private static async Task<HttpContext> SendAsync(
+        WebApplication app,
+        string path,
+        IPAddress peer,
+        params (string Name, string Value)[] headers
+    ) =>
+        await app.GetTestServer()
+            .SendAsync(context =>
+            {
+                context.Request.Method = HttpMethods.Get;
+                context.Request.Path = path;
+                context.Connection.RemoteIpAddress = peer;
+                foreach ((string name, string value) in headers)
+                {
+                    if (value.Length > 0)
+                    {
+                        context.Request.Headers[name] = value;
+                    }
+                }
+            });
+
+    private static async Task<TraceProbe> ProbeAsync(HttpContext context)
+    {
+        Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+        return (
+            await JsonSerializer.DeserializeAsync<TraceProbe>(
+                context.Response.Body,
+                JsonSerializerOptions.Web
+            )
+        )!;
+    }
+
+    private static string Header(HttpContext context) =>
+        context.Response.Headers[FoundationTraceId.HeaderName].Single()!;
+
+    private sealed record TraceProbe(
+        string TraceId,
+        string ParentSpanId,
+        string? TraceState,
+        bool SawTraceParent,
+        string? ClientIp,
+        string[] Baggage
+    );
+
+    private sealed class CaptureSink : ILogEventSink
+    {
+        public ConcurrentQueue<LogEvent> Events { get; } = new();
+
+        public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
+    }
+
+    private sealed class CaptureSpans : BaseProcessor<Activity>
+    {
+        public ConcurrentQueue<Activity> Spans { get; } = new();
+
+        public override void OnEnd(Activity data) => Spans.Enqueue(data);
+    }
+
+    private sealed class CaptureLogs : BaseProcessor<LogRecord>
+    {
+        public ConcurrentQueue<string> TraceIds { get; } = new();
+
+        public override void OnEnd(LogRecord data) =>
+            TraceIds.Enqueue(data.TraceId.ToHexString());
+    }
+
+    private sealed class CaptureScopes : ILoggerProvider, ISupportExternalScope
+    {
+        private IExternalScopeProvider _scopes =
+            new LoggerExternalScopeProvider();
+
+        public ConcurrentQueue<string> TraceIds { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this);
+
+        public void SetScopeProvider(IExternalScopeProvider scopeProvider) =>
+            _scopes = scopeProvider;
+
+        public void Dispose() { }
+
+        private sealed class Logger(CaptureScopes owner) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => owner._scopes.Push(state);
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            ) =>
+                owner._scopes.ForEachScope(
+                    (scope, queue) =>
+                    {
+                        if (
+                            scope
+                            is IEnumerable<KeyValuePair<string, object?>> pairs
+                        )
+                        {
+                            foreach (
+                                KeyValuePair<string, object?> pair in pairs
+                            )
+                            {
+                                if (
+                                    pair.Key == "TraceId"
+                                    && pair.Value is string id
+                                )
+                                {
+                                    queue.Enqueue(id);
+                                }
+                            }
+                        }
+                    },
+                    owner.TraceIds
+                );
+        }
+    }
+}

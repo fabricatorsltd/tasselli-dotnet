@@ -104,6 +104,32 @@
   con RBAC for Applications (consigliata) oppure `Mail.Send` su tutto il tenant
   con consenso amministratore, e come passare dalla seconda alla prima.
 
+- Aggiunta la correlazione delle richieste. Ogni corpo di errore di Foundation
+  contiene il membro di primo livello `traceId`: errori di `ToApiResult` inclusa la
+  convalida, challenge e forbid della chiave API, rifiuti antiforgery, di sessione,
+  delle credenziali, OIDC e della presentazione. Il valore è il trace id W3C di 32
+  caratteri esadecimali dell'activity corrente, oppure `HttpContext.TraceIdentifier`
+  se manca. `ResultEnvelope<T>.TraceId` è una nuova proprietà init, omessa se null.
+  Aggiunto `UseFoundationExceptionHandler`, che risponde alle eccezioni non gestite
+  con un'envelope 500 `General.Unexpected` con `traceId` e senza dettagli
+  dell'eccezione.
+- Cambio di comportamento: `X-Fabricators-TraceId` ora è presente in ogni risposta
+  di un host che chiama `AddFabricatorsHttpDiagnostics` o
+  `UseFabricatorsRequestDiagnostics`, anche quando l'esposizione è negata e nelle
+  risposte memorizzabili in cache. Server-Timing e l'intestazione JSON dei tempi
+  restano soggetti al controllo. Ogni richiesta apre anche uno scope di log con
+  `TraceId`.
+- Modifica incompatibile: `AddFabricatorsHttpDiagnostics` ora registra
+  `AddFoundationRequestCorrelation`, che sostituisce il
+  `DistributedContextPropagator` di hosting di ASP.NET Core.
+  `RequestCorrelationOptions.IncomingTraceContext` vale `None` per impostazione
+  predefinita, quindi `traceparent`, `tracestate` e `baggage` in ingresso non
+  continuano più una traccia e vengono rimossi dalla richiesta. Un BFF o un proxy
+  che inoltra la propria traccia deve essere reso attendibile con `Trusted` e
+  `TrustedNetworks` (CIDR, confrontate con il peer TCP) oppure `TrustedClientSecret`.
+  `Any` ripristina il comportamento precedente. `RecordUntrustedParent` collega un
+  parent scartato al nuovo span radice.
+
 ## 0.21.4 (2026-11-18)
 
 - Richiesti ID token OIDC web e runtime con un segmento di firma e un algoritmo

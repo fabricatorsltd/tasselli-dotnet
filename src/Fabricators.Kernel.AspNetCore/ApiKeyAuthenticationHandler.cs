@@ -128,7 +128,7 @@ public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAu
         JsonSerializerOptions serializerOptions = Context.RequestServices
             .GetService<IOptions<JsonOptions>>()?.Value.SerializerOptions
             ?? DefaultSerializerOptions;
-        ResultEnvelope<object> envelope = new(false, null, error);
+        ResultEnvelope<object> envelope = new(false, null, error) { TraceId = FoundationTraceId.Get(Context) };
         await JsonSerializer.SerializeAsync(
             Response.Body,
             envelope,

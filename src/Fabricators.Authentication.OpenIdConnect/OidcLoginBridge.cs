@@ -219,6 +219,7 @@ public sealed partial class OidcLoginBridge(
                 code = reauthentication
                     ? "Authentication.ReauthenticationRejected"
                     : "Authentication.ExternalRejected",
+                traceId = OidcTraceId.Get(http),
             },
             http.RequestAborted
         );

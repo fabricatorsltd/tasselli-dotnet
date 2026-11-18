@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
 using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -180,6 +181,9 @@ public sealed class InteractiveSessionHandler(
     {
         Response.StatusCode = status;
         Response.Headers.CacheControl = "no-store";
-        return Response.WriteAsJsonAsync(new { code }, Context.RequestAborted);
+        return Response.WriteAsJsonAsync(
+            new { code, traceId = FoundationTraceId.Get(Context) },
+            Context.RequestAborted
+        );
     }
 }

@@ -1027,8 +1027,13 @@ public sealed class SecurityOidcAttackTests
     {
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal(
-            "{\"code\":\"Authentication.ExternalRejected\"}",
-            await response.Content.ReadAsStringAsync()
+            "Authentication.ExternalRejected",
+            System
+                .Text.Json.JsonDocument.Parse(
+                    await response.Content.ReadAsStringAsync()
+                )
+                .RootElement.GetProperty("code")
+                .GetString()
         );
         Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
         Assert.Null(response.Headers.Location);
