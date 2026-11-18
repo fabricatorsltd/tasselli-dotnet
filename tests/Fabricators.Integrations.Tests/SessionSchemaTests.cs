@@ -12,6 +12,15 @@ namespace Fabricators.Integrations.Tests;
 
 public sealed class SessionSchemaTests
 {
+    private static readonly (string Table, string Column)[] AddedSince0214 =
+    [
+        ("authentication_audit", "ActorKey"),
+        ("authentication_accounts", "HasTotp"),
+        ("authentication_accounts", "PasskeyCount"),
+        ("authentication_accounts", "HasRecovery"),
+        ("authentication_accounts", "CredentialVersion"),
+    ];
+
     [Fact]
     public Task SqliteUpgradeFrom070KeepsLiveSessionsAndRollsBackMetadataDdl() =>
         UpgradeFrom070Async(false);
@@ -35,15 +44,6 @@ public sealed class SessionSchemaTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresUpgradeFrom0214AddsOnlyNullableIdentityColumns() =>
         UpgradeFrom0214Async(true);
-
-    private static readonly (string Table, string Column)[] AddedSince0214 =
-    [
-        ("authentication_audit", "ActorKey"),
-        ("authentication_accounts", "HasTotp"),
-        ("authentication_accounts", "PasskeyCount"),
-        ("authentication_accounts", "HasRecovery"),
-        ("authentication_accounts", "CredentialVersion"),
-    ];
 
     private static async Task UpgradeFrom0214Async(bool postgres)
     {
@@ -137,6 +137,7 @@ public sealed class SessionSchemaTests
             f.Client(grant)
         );
         Assert.Equal(grant.Session.Id, upgraded.Session.Id);
+        Assert.Null(upgraded.Session.Restriction);
         SessionGrant refreshed = await f.Sessions.RefreshAsync(
             grant.RefreshToken,
             InteractiveSessionService.NewRequestId(),

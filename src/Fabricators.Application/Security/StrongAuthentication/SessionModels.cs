@@ -44,11 +44,33 @@ public sealed record SessionRevocationPolicy(
         new(AuthenticationAssurance.Primary, TimeSpan.FromMinutes(10));
 }
 
+public enum SessionRestrictionKind
+{
+    SetupRequired = 1,
+    EnrollmentOnly = 2,
+}
+
+/// <summary>Product request to issue a restricted session whose absolute lifetime is capped at MaximumLifetime (1 minute to 1 day).</summary>
+public sealed record SessionRestrictionPolicy(
+    SessionRestrictionKind Kind,
+    TimeSpan MaximumLifetime
+);
+
+/// <summary>A restriction persisted with the session; refresh keeps it and only an explicit server-side lift removes it.</summary>
+public sealed record SessionRestriction(
+    SessionRestrictionKind Kind,
+    DateTimeOffset ExpiresAt
+);
+
 public sealed record SessionPrincipal(
     AuthenticationSubject Subject,
     ImmutableArray<string> Roles,
     SessionPolicy Policy
-);
+)
+{
+    /// <summary>Restricts new sessions; on existing sessions it can add a restriction but never removes a persisted one.</summary>
+    public SessionRestrictionPolicy? Restriction { get; init; }
+}
 
 /// <summary>Product-owned current user/role/policy lookup. Null denies admission.</summary>
 public interface ISessionPrincipalSource
@@ -86,6 +108,8 @@ public sealed record SessionState(
 
     /// <summary>Expiry of the access or refresh token presented to ReadSessionAsync, depending on the read; null when unknown.</summary>
     public DateTimeOffset? TokenExpiresAt { get; init; }
+
+    public SessionRestriction? Restriction { get; init; }
 }
 
 public sealed record SessionGrant(
@@ -126,6 +150,8 @@ public sealed record SessionStart(
 )
 {
     public SessionLoginInformation? LoginInformation { get; init; }
+
+    public SessionRestrictionPolicy? Restriction { get; init; }
 }
 
 public sealed record SessionRefresh(
@@ -146,6 +172,17 @@ public sealed record SessionIdentity(
     ImmutableArray<string> Roles
 )
 {
+    /// <summary>For hosts that call InteractiveSessionService directly instead of the FoundationSession handler.</summary>
+    public void RequireUnrestricted()
+    {
+        if (Session.Restriction is not null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.SessionRestricted"
+            );
+        }
+    }
+
     public void RequireAssurance(
         AuthenticationAssurance required,
         TimeSpan maximumAge,
@@ -233,6 +270,16 @@ public interface IInteractiveSessionStore
     ) =>
         throw new NotSupportedException(
             "The store must implement other-session revocation."
+        );
+
+    /// <summary>Trusted transition that removes a persisted restriction without extending the session lifetime. False when none was stored.</summary>
+    Task<bool> LiftSessionRestrictionAsync(
+        SessionState session,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement session restriction lifting."
         );
 
     Task<int> PruneSessionsAsync(

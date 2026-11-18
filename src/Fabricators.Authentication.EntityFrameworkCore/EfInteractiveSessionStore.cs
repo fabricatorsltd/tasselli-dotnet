@@ -222,8 +222,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         "Authentication.SessionLimit"
                     );
                 }
-                DateTimeOffset absolute =
-                    request.Now + request.AbsoluteLifetime;
+                SessionRules.ValidateRestriction(request.Restriction);
+                DateTimeOffset absolute = request.Restriction is { } limited
+                    ? Earlier(
+                        request.Now + request.AbsoluteLifetime,
+                        request.Now + limited.MaximumLifetime
+                    )
+                    : request.Now + request.AbsoluteLifetime;
                 DateTimeOffset refresh = Earlier(
                     request.Now + request.RefreshLifetime,
                     absolute
@@ -242,6 +247,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 )
                 {
                     LoginInformation = request.LoginInformation,
+                    Restriction = request.Restriction is { } kind
+                        ? new(kind.Kind, absolute)
+                        : null,
                 };
                 var created = new InteractiveSessionRecord
                 {
@@ -258,7 +266,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     RefreshExpiresUtcTicks = refresh.UtcTicks,
                     ProtectedAuthentication = Protect(
                         "session:" + state.Id.ToString("N"),
-                        authentication
+                        Stored(authentication, state.Restriction)
                     ),
                     ProtectedLoginInformation = request.LoginInformation is null
                         ? null
@@ -597,6 +605,65 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .ExecuteDeleteAsync(cancellationToken);
     }
 
+    public Task<bool> LiftSessionRestrictionAsync(
+        SessionState session,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync(
+            async context =>
+            {
+                string key = AuthenticationRules.SubjectKey(
+                    session.Authentication.Subject
+                );
+                AuthenticationAccountRecord row = await LockAccountAsync(
+                    context,
+                    key,
+                    cancellationToken
+                );
+                AuthenticationAccount account = DecodeAccount(row);
+                InteractiveSessionRecord family = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == session.Id,
+                        cancellationToken
+                    )
+                    ?? throw InvalidSession();
+                RequireSession(
+                    family,
+                    account,
+                    session.ApplicationId,
+                    session.Profile,
+                    session.ClientId,
+                    now
+                );
+                if (family.BindingHash != session.BindingHash)
+                {
+                    throw InvalidSession();
+                }
+                SessionState current = DecodeSession(family);
+                if (current.Restriction is null)
+                {
+                    return false;
+                }
+                family.ProtectedAuthentication = Protect(
+                    "session:" + family.Id.ToString("N"),
+                    Stored(current.Authentication, null)
+                );
+                context.Add(
+                    Audit(
+                        account.Subject.Authority,
+                        key,
+                        "Authentication.SessionRestrictionLifted",
+                        now
+                    )
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken
+        );
+
     private Task<bool> RevokeSessionsAsync(
         SessionState initiator,
         Guid targetSessionId,
@@ -791,12 +858,46 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         }
     }
 
+    private static StoredAuthentication Stored(
+        SessionAuthentication proof,
+        SessionRestriction? restriction
+    ) =>
+        new(
+            proof.Subject,
+            proof.Method,
+            proof.Assurance,
+            proof.AuthenticatedAt,
+            proof.SecurityVersion,
+            proof.SessionVersion
+        )
+        {
+            Restriction = restriction,
+        };
+
     private SessionState DecodeSession(InteractiveSessionRecord row)
     {
-        SessionAuthentication proof = Unprotect<SessionAuthentication>(
+        StoredAuthentication stored = Unprotect<StoredAuthentication>(
             "session:" + row.Id.ToString("N"),
             row.ProtectedAuthentication
         );
+        var proof = new SessionAuthentication(
+            stored.Subject,
+            stored.Method,
+            stored.Assurance,
+            stored.AuthenticatedAt,
+            stored.SecurityVersion,
+            stored.SessionVersion
+        );
+        if (
+            stored.Restriction is { } restriction
+            && (
+                !Enum.IsDefined(restriction.Kind)
+                || restriction.ExpiresAt.UtcTicks > row.AbsoluteExpiresUtcTicks
+            )
+        )
+        {
+            throw InvalidState();
+        }
         if (
             AuthenticationRules.SubjectKey(proof.Subject) != row.AccountKey
             || proof.SecurityVersion != row.SecurityVersion
@@ -824,6 +925,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     "session-login:" + row.Id.ToString("N"),
                     row.ProtectedLoginInformation
                 ),
+            Restriction = stored.Restriction,
         };
     }
 
@@ -921,4 +1023,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     private static StrongAuthenticationException InvalidSession() =>
         new("Authentication.InvalidSession");
+
+    // Same JSON shape as SessionAuthentication, so rows from 0.21.x decode
+    // with no restriction.
+    private sealed record StoredAuthentication(
+        AuthenticationSubject Subject,
+        StrongAuthenticationMethods Method,
+        AuthenticationAssurance Assurance,
+        DateTimeOffset AuthenticatedAt,
+        long SecurityVersion,
+        long SessionVersion
+    )
+    {
+        public SessionRestriction? Restriction { get; init; }
+    }
 }

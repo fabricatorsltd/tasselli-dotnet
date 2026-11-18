@@ -23,6 +23,7 @@ public static class InteractiveSessionDefaults
     public const string SecurityVersionClaim =
         "fabricators:strong_security_version";
     public const string SessionIdClaim = "fabricators:session_id";
+    public const string RestrictionClaim = "fabricators:session_restriction";
 }
 
 public sealed record SessionHttpIdentityFeature(
@@ -38,6 +39,8 @@ public sealed class InteractiveSessionHandler(
     SessionHttpTransport transport
 ) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    private static readonly object RestrictedKey = new();
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (
@@ -61,6 +64,14 @@ public sealed class InteractiveSessionHandler(
             )
             {
                 transport.ValidateBrowserWrite(Context, client);
+            }
+            if (
+                identity.Session.Restriction is { } restriction
+                && !Admits(restriction.Kind)
+            )
+            {
+                Context.Items[RestrictedKey] = true;
+                return AuthenticateResult.Fail("Restricted session.");
             }
             Context.Features.Set(
                 new SessionHttpIdentityFeature(identity, client)
@@ -103,6 +114,15 @@ public sealed class InteractiveSessionHandler(
                     FabricatorsClaimTypes.Role,
                     role
                 )),
+                .. identity.Session.Restriction is { } kind
+                    ? new[]
+                    {
+                        new Claim(
+                            InteractiveSessionDefaults.RestrictionClaim,
+                            kind.Kind.ToString()
+                        ),
+                    }
+                    : [],
             ];
             var principal = new ClaimsPrincipal(
                 new ClaimsIdentity(
@@ -131,19 +151,35 @@ public sealed class InteractiveSessionHandler(
 
     protected override Task HandleChallengeAsync(
         AuthenticationProperties properties
-    ) => RejectAsync(401);
+    ) =>
+        Context.Items.ContainsKey(RestrictedKey)
+            ? RejectAsync(403, "Authentication.SessionRestricted")
+            : RejectAsync(401);
 
     protected override Task HandleForbiddenAsync(
         AuthenticationProperties properties
-    ) => RejectAsync(403);
+    ) =>
+        Context.Features.Get<SessionHttpIdentityFeature>()
+            is { Identity.Session.Restriction: not null }
+            ? RejectAsync(403, "Authentication.SessionRestricted")
+            : RejectAsync(403);
 
-    private Task RejectAsync(int status)
+    // Restricted sessions are rejected unless the routed endpoint opts in;
+    // no endpoint (authentication before routing) also rejects.
+    private bool Admits(SessionRestrictionKind kind) =>
+        Context
+            .GetEndpoint()
+            ?.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
+            is { } allowed
+        && (allowed.Kinds.Count == 0 || allowed.Kinds.Contains(kind));
+
+    private Task RejectAsync(
+        int status,
+        string code = "Authentication.InvalidSession"
+    )
     {
         Response.StatusCode = status;
         Response.Headers.CacheControl = "no-store";
-        return Response.WriteAsJsonAsync(
-            new { code = "Authentication.InvalidSession" },
-            Context.RequestAborted
-        );
+        return Response.WriteAsJsonAsync(new { code }, Context.RequestAborted);
     }
 }

@@ -116,9 +116,9 @@ These operations are unreleased and ship with the next version.
 AuthenticationCommit.ActorKey and the nullable ActorKey column on
 authentication_audit record which trusted operator or service triggered a
 change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
-`-`, such as a directory ID or a service name. Email addresses, display names
-and other text with spaces or `@` are rejected, so the audit row holds no
-personal data beyond that key. Self-service commits leave it null. Foundation
+`-`, such as a directory ID or a service name. Text with spaces or `@`, such as
+an email address or a full display name, is rejected. The charset cannot detect
+every personal name, so keep keys opaque by convention. Self-service commits leave it null. Foundation
 still has no public audit sink: products keep their own audit trail and
 correlate it with Foundation rows through the event ID or the account key.
 
@@ -162,8 +162,10 @@ accepts at most AuthenticationFactorSummary.MaximumBatchSize (500) distinct IDs
 and rejects invalid ones. Users without stored state report no factors and
 version 0. The EF store answers with one query over non-secret summary columns
 of authentication_accounts and does not decrypt account payloads. Every account
-write keeps those columns in step with the payload, and a read that finds them
-out of step fails as invalid state. The summary is a status view: authorization
+write keeps those columns in step with the payload. A 0.21.x node still running
+during a rollout rewrites the payload without them, so summaries can be stale
+until an upgraded node writes that account again; finish the rollout before
+relying on them. The summary is a status view: authorization
 decisions still read the account through the service.
 
 Rows not written since 0.21.x have empty summary columns. The store decrypts
@@ -172,6 +174,53 @@ EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) after the
 migration until it returns 0 to remove that fallback. A custom store keeps
 compiling: the new member is a default interface method that throws
 NotSupportedException.
+
+## Restricted sessions
+
+Use a restricted session when a user may sign in but must finish a setup step
+first, for example enrolling a new factor after a reset. Set
+SessionPrincipal.Restriction to a SessionRestrictionPolicy with the kind
+(SetupRequired or EnrollmentOnly) and a maximum lifetime of 1 minute to 1 day.
+At login the store caps the session's absolute expiry at that lifetime and
+persists the restriction inside the protected session record.
+SessionState.Restriction carries the kind and the capped expiry.
+
+The FoundationSession handler rejects a restricted session on every endpoint
+that does not opt in, before any authorization policy runs: plain
+RequireAuthorization, custom policies, RequireFoundationPermission and realtime
+hubs all see an unauthenticated request and answer 403
+Authentication.SessionRestricted. The check uses the routed endpoint, so
+UseRouting must precede UseAuthentication; without an endpoint a restricted
+session is always rejected. Opt endpoints in with
+AllowRestrictedSession(kinds), or with no kinds for any restriction. Of
+Foundation's own routes, GET /me opts in and returns the restriction, and
+refresh and logout work because they use the refresh credential. Revocation
+routes do not opt in. Foundation has no factor-enrollment HTTP routes, so the
+host maps its enrollment endpoints and opts them in. On allowed endpoints the
+principal carries the fabricators:session_restriction claim and
+SessionHttpIdentityFeature exposes the restriction.
+RequireUnrestrictedSession() on an endpoint, or on an AuthorizationPolicyBuilder,
+denies restricted sessions even inside an allowed group.
+
+Refresh keeps the persisted restriction and never extends the capped expiry,
+on both the browser cookie and the native bearer profile, and the client
+binding expires with it. The principal source can add a restriction to an
+existing session on any request but cannot remove a persisted one. The only way
+to remove it is InteractiveSessionService.LiftRestrictionAsync, a trusted
+server-side transition the host calls once its own condition is cleared: it
+fails with Authentication.SessionRestricted while the principal still reports a
+restriction, writes an Authentication.SessionRestrictionLifted audit and keeps
+the capped lifetime. Sign in again for a session with the normal lifetime.
+Hosts that call InteractiveSessionService.AuthenticateAsync directly instead of
+the handler must call SessionIdentity.RequireUnrestricted themselves; the
+service's own revocation methods already reject restricted sessions. If a
+custom store returns a login grant without the requested restriction or with a
+longer lifetime, the service revokes it and rejects the login.
+
+The restriction lives in the existing protected session column, so no schema
+change is needed, and sessions created by 0.21.x read as unrestricted. Do not
+issue restricted sessions until every node runs this version: an older node
+ignores the restriction.
 
 ## Upgrade from 0.21.x
 

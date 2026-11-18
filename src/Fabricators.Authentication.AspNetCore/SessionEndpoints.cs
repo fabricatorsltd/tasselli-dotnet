@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Fabricators.Authentication.AspNetCore;
@@ -87,6 +88,12 @@ public static class SessionEndpoints
             .ValidateOnStart();
         services.AddProtectedAuthenticationState();
         services.AddScoped<SessionHttpTransport>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                Microsoft.AspNetCore.Authorization.IAuthorizationHandler,
+                UnrestrictedSessionHandler
+            >()
+        );
         services
             .AddAuthentication()
             .AddScheme<
@@ -164,7 +171,8 @@ public static class SessionEndpoints
                 {
                     AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
                 }
-            );
+            )
+            .AllowRestrictedSession();
         return group;
     }
 
@@ -501,6 +509,7 @@ public static class SessionEndpoints
             state.Authentication.AuthenticatedAt,
             state.AbsoluteExpiresAt,
             state.LoginInformation,
+            state.Restriction,
         };
 
     private static async Task<IResult> HandleAsync(
@@ -525,6 +534,7 @@ public static class SessionEndpoints
                     is "Authentication.ClientRejected"
                         or "Authentication.CsrfRejected"
                         or "Authentication.RevocationDenied"
+                        or "Authentication.SessionRestricted"
                     ? 403
                 : 401;
             return Results.Json(new { code = error.Code }, statusCode: status);

@@ -25,6 +25,17 @@
   otherwise rows untouched since 0.21.x are decrypted on read. Custom stores keep
   compiling through a default interface method that throws
   `NotSupportedException`.
+- Add restricted sessions: `SessionPrincipal.Restriction` (`SetupRequired` or
+  `EnrollmentOnly`, maximum lifetime 1 minute to 1 day) caps the session's
+  absolute expiry at login and persists the restriction, exposed as
+  `SessionState.Restriction`. The FoundationSession handler rejects restricted
+  sessions with 403 `Authentication.SessionRestricted` on every endpoint that
+  does not opt in with `AllowRestrictedSession`, whatever its policy; `/me` opts
+  in. `RequireUnrestrictedSession()` denies them inside allowed groups. Refresh
+  keeps the restriction and the capped expiry; only
+  `InteractiveSessionService.LiftRestrictionAsync` removes it. New default
+  interface member `IInteractiveSessionStore.LiftSessionRestrictionAsync`. No
+  schema change.
 - Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any

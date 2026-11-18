@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Fabricators.Integrations.Tests;
 
-public sealed class SessionHttpTests
+public sealed partial class SessionHttpTests
 {
     [Theory]
     [InlineData(SessionProfile.Browser)]
@@ -899,6 +899,7 @@ public sealed class SessionHttpTests
                 InteractiveSessionDefaults.Scheme
             );
             builder.Services.AddAuthorization();
+            AddRestrictionFixtures(builder.Services);
             builder.Services.AddFoundationSessionHttp(options =>
             {
                 options.BrowserOrigins = ["https://example.test"];
@@ -958,6 +959,7 @@ public sealed class SessionHttpTests
                     return Results.Ok();
                 })
                 .RequireAuthorization();
+            MapRestrictionFixtures(App);
             App.MapGet("/fixture/ticket-expiry", async (HttpContext http) =>
                     (
                         await http.AuthenticateAsync(

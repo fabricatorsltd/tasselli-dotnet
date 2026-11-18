@@ -28,6 +28,17 @@
   altrimenti le righe non toccate dalla 0.21.x vengono decifrate in lettura. Gli
   store personalizzati continuano a compilare grazie a un metodo di interfaccia
   predefinito che genera `NotSupportedException`.
+- Aggiunte le sessioni con restrizioni: `SessionPrincipal.Restriction`
+  (`SetupRequired` o `EnrollmentOnly`, durata massima da 1 minuto a 1 giorno)
+  limita la scadenza assoluta della sessione al login e salva la restrizione,
+  esposta come `SessionState.Restriction`. Il gestore FoundationSession rifiuta
+  le sessioni con restrizioni con 403 `Authentication.SessionRestricted` su ogni
+  endpoint che non le ammette con `AllowRestrictedSession`, qualunque sia la sua
+  policy; `/me` le ammette. `RequireUnrestrictedSession()` le nega all'interno
+  dei gruppi ammessi. Il refresh mantiene la restrizione e la scadenza limitata;
+  solo `InteractiveSessionService.LiftRestrictionAsync` la rimuove. Nuovo membro
+  di interfaccia predefinito `IInteractiveSessionStore.LiftSessionRestrictionAsync`.
+  Nessuna modifica dello schema.
 - Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio

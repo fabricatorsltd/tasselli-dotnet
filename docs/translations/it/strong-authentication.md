@@ -140,9 +140,10 @@ AuthenticationCommit.ActorKey e la colonna nullable ActorKey di
 authentication_audit registrano quale operatore o servizio attendibile ha
 avviato una modifica. Passa una chiave opaca di 1-128 caratteri tra lettere e
 cifre ASCII, `.`, `_`, `:` o `-`, come un ID di directory o il nome di un
-servizio. Indirizzi email, nomi visualizzati e altri testi con spazi o `@`
-vengono rifiutati, quindi la riga di audit non contiene dati personali oltre a
-quella chiave. I commit avviati dall'utente stesso la lasciano null. Foundation
+servizio. I testi con spazi o `@`, come un indirizzo email o un nome
+visualizzato completo, vengono rifiutati. Il set di caratteri non può
+riconoscere ogni nome di persona, quindi mantieni le chiavi opache per
+convenzione. I commit avviati dall'utente stesso la lasciano null. Foundation
 continua a non avere un sink di audit pubblico: i prodotti mantengono il proprio
 registro di audit e lo correlano alle righe di Foundation tramite l'ID
 dell'evento o la chiave dell'account.
@@ -189,8 +190,10 @@ di ciascun membro. Accetta al massimo AuthenticationFactorSummary.MaximumBatchSi
 risultano senza fattori e con versione 0. Lo store EF risponde con una sola query
 sulle colonne di riepilogo non segrete di authentication_accounts e non decifra i
 payload degli account. Ogni scrittura dell'account mantiene quelle colonne
-allineate al payload, e una lettura che le trova disallineate fallisce come stato
-non valido. Il riepilogo è una vista di stato: le decisioni di autorizzazione
+allineate al payload. Un nodo 0.21.x ancora attivo durante un rilascio riscrive
+il payload senza aggiornarle, quindi i riepiloghi possono essere obsoleti finché
+un nodo aggiornato non scrive di nuovo quell'account; completa il rilascio prima
+di farvi affidamento. Il riepilogo è una vista di stato: le decisioni di autorizzazione
 continuano a leggere l'account tramite il servizio.
 
 Le righe non più scritte dalla 0.21.x hanno colonne di riepilogo vuote. Lo store
@@ -200,6 +203,57 @@ EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) finché non
 restituisce 0 per eliminare questo fallback. Uno store personalizzato continua a
 compilare: il nuovo membro è un metodo di interfaccia predefinito che genera
 NotSupportedException.
+
+## Sessioni con restrizioni
+
+Usa una sessione con restrizioni quando un utente può accedere ma deve prima
+completare un passaggio di configurazione, per esempio registrare un nuovo
+fattore dopo un reset. Imposta SessionPrincipal.Restriction su una
+SessionRestrictionPolicy con il tipo (SetupRequired o EnrollmentOnly) e una
+durata massima compresa tra 1 minuto e 1 giorno. Al login lo store limita la
+scadenza assoluta della sessione a quella durata e salva la restrizione nel
+record protetto della sessione. SessionState.Restriction riporta il tipo e la
+scadenza limitata.
+
+Il gestore FoundationSession rifiuta una sessione con restrizioni su ogni
+endpoint che non la ammette esplicitamente, prima che venga eseguita qualsiasi
+policy di autorizzazione: RequireAuthorization semplice, policy personalizzate,
+RequireFoundationPermission e hub realtime vedono tutti una richiesta non
+autenticata e rispondono 403 Authentication.SessionRestricted. Il controllo usa
+l'endpoint risolto dal routing, quindi UseRouting deve precedere
+UseAuthentication; senza endpoint una sessione con restrizioni viene sempre
+rifiutata. Ammetti gli endpoint con AllowRestrictedSession(kinds), oppure senza
+tipi per qualsiasi restrizione. Tra le route di Foundation, GET /me la ammette e
+restituisce la restrizione, mentre refresh e logout funzionano perché usano la
+credenziale di refresh. Le route di revoca non la ammettono. Foundation non ha
+route HTTP per la registrazione dei fattori, quindi l'host mappa i propri
+endpoint di registrazione e li ammette esplicitamente. Sugli endpoint ammessi il
+principal contiene il claim fabricators:session_restriction e
+SessionHttpIdentityFeature espone la restrizione. RequireUnrestrictedSession()
+su un endpoint, o su un AuthorizationPolicyBuilder, nega le sessioni con
+restrizioni anche all'interno di un gruppo ammesso.
+
+Il refresh mantiene la restrizione salvata e non estende mai la scadenza
+limitata, sia con il profilo browser a cookie sia con il profilo nativo bearer,
+e il binding del client scade insieme alla sessione. La fonte del principal può
+aggiungere una restrizione a una sessione esistente a ogni richiesta, ma non può
+rimuovere quella salvata. L'unico modo per rimuoverla è
+InteractiveSessionService.LiftRestrictionAsync, una transizione attendibile lato
+server che l'host chiama quando la propria condizione è soddisfatta: fallisce
+con Authentication.SessionRestricted finché il principal riporta ancora una
+restrizione, scrive un audit Authentication.SessionRestrictionLifted e mantiene
+la durata limitata. Per una sessione con la durata normale serve un nuovo
+accesso. Gli host che chiamano direttamente
+InteractiveSessionService.AuthenticateAsync invece del gestore devono chiamare
+loro stessi SessionIdentity.RequireUnrestricted; i metodi di revoca del servizio
+rifiutano già le sessioni con restrizioni. Se uno store personalizzato
+restituisce una concessione di login senza la restrizione richiesta o con una
+durata maggiore, il servizio la revoca e rifiuta il login.
+
+La restrizione è salvata nella colonna protetta esistente della sessione, quindi
+non serve una modifica dello schema, e le sessioni create dalla 0.21.x risultano
+senza restrizioni. Non emettere sessioni con restrizioni finché tutti i nodi non
+eseguono questa versione: un nodo precedente ignora la restrizione.
 
 ## Aggiornamento dalla 0.21.x
 

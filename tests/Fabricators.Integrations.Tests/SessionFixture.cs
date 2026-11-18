@@ -102,6 +102,8 @@ internal sealed class SessionPrincipalSource(AuthenticationSubject subject)
             TimeSpan.FromDays(30)
         );
 
+    public SessionRestrictionPolicy? Restriction { get; set; }
+
     public Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject requested,
         string applicationId,
@@ -110,6 +112,9 @@ internal sealed class SessionPrincipalSource(AuthenticationSubject subject)
         Task.FromResult(
             Enabled && requested == subject
                 ? new SessionPrincipal(subject, Roles, Policy)
+                {
+                    Restriction = Restriction,
+                }
                 : null
         );
 }

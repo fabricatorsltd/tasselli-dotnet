@@ -83,7 +83,7 @@ public sealed class InteractiveSessionService(
             subject,
             cancellationToken
         );
-        return await store.StartSessionAsync(
+        SessionGrant grant = await store.StartSessionAsync(
             new(
                 subject,
                 _options.ApplicationId,
@@ -101,9 +101,30 @@ public sealed class InteractiveSessionService(
             )
             {
                 LoginInformation = loginInformation,
+                Restriction = principal.Restriction,
             },
             cancellationToken
         );
+        // A store that drops the restriction must not yield a full session.
+        if (
+            principal.Restriction is { } requested
+            && (
+                grant.Session.Restriction is null
+                || grant.Session.AbsoluteExpiresAt
+                    > grant.Session.CreatedAt + requested.MaximumLifetime
+            )
+        )
+        {
+            await store.RevokeSessionAsync(
+                grant.Session,
+                grant.Session.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+            throw Invalid();
+        }
+        return grant;
     }
 
     public async Task<SessionGrant> RefreshAsync(
@@ -127,7 +148,7 @@ public sealed class InteractiveSessionService(
             state.Authentication.Subject,
             cancellationToken
         );
-        return await store.RefreshSessionAsync(
+        SessionGrant grant = await store.RefreshSessionAsync(
             new(
                 hash,
                 SecretHash(requestId),
@@ -142,6 +163,7 @@ public sealed class InteractiveSessionService(
             ),
             cancellationToken
         ) ?? throw Invalid();
+        return grant with { Session = Restrict(grant.Session, principal) };
     }
 
     public async Task<SessionIdentity> AuthenticateAsync(
@@ -168,7 +190,36 @@ public sealed class InteractiveSessionService(
             principal.Policy,
             clock.GetUtcNow()
         );
-        return new(state, principal.Roles);
+        return new(Restrict(state, principal), principal.Roles);
+    }
+
+    /// <summary>Trusted transition after the product has cleared the restriction condition; the session keeps its capped lifetime.</summary>
+    public async Task<bool> LiftRestrictionAsync(
+        string accessToken,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        SessionPrincipal principal = await PrincipalAsync(
+            identity.Session.Authentication.Subject,
+            cancellationToken
+        );
+        if (principal.Restriction is not null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.SessionRestricted"
+            );
+        }
+        return await store.LiftSessionRestrictionAsync(
+            identity.Session,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
     }
 
     public async Task LogoutAsync(
@@ -211,6 +262,7 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, false, all, cancellationToken);
         await store.RevokeSessionAsync(
             identity.Session,
@@ -232,6 +284,7 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, true, false, cancellationToken);
         await store.RevokeOtherSessionsAsync(
             identity.Session,
@@ -304,7 +357,31 @@ public sealed class InteractiveSessionService(
             throw Invalid();
         }
         SessionRules.ValidatePolicy(value.Policy);
+        SessionRules.ValidateRestriction(value.Restriction);
         return value;
+    }
+
+    private SessionState Restrict(
+        SessionState state,
+        SessionPrincipal principal
+    )
+    {
+        if (
+            state.Restriction is { } stored
+            && (
+                !Enum.IsDefined(stored.Kind)
+                || stored.ExpiresAt <= clock.GetUtcNow()
+            )
+        )
+        {
+            throw Invalid();
+        }
+        return state.Restriction is null && principal.Restriction is { } added
+            ? state with
+            {
+                Restriction = new(added.Kind, state.AbsoluteExpiresAt),
+            }
+            : state;
     }
 
     private static void ValidateClient(SessionClient client)
@@ -360,6 +437,23 @@ public static class SessionRules
                     || revocation.MaximumAuthenticationAge
                         > TimeSpan.FromDays(90)
                 )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidPolicy"
+            );
+        }
+    }
+
+    public static void ValidateRestriction(SessionRestrictionPolicy? value)
+    {
+        if (
+            value is not null
+            && (
+                !Enum.IsDefined(value.Kind)
+                || value.MaximumLifetime < TimeSpan.FromMinutes(1)
+                || value.MaximumLifetime > TimeSpan.FromDays(1)
+            )
         )
         {
             throw new StrongAuthenticationException(
