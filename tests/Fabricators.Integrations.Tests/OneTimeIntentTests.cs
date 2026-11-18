@@ -1,0 +1,349 @@
+using System.Buffers.Text;
+using System.Text;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class OneTimeIntentTests
+{
+    private static readonly AuthenticationSubject Subject = new(
+        "cloud",
+        "user-1"
+    );
+
+    [Fact]
+    public Task SqliteConcurrentConsumptionHasExactlyOneWinner() =>
+        ConcurrentConsumptionAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentConsumptionHasExactlyOneWinner() =>
+        ConcurrentConsumptionAsync(postgres: true);
+
+    [Fact]
+    public async Task ExpiredIntentIsRejectedAndNotConsumed()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, ManualClock clock) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            3,
+            TimeSpan.FromMinutes(15)
+        );
+        clock.Now += TimeSpan.FromMinutes(15);
+
+        OneTimeIntentRedemption result = await service.ConsumeAsync(
+            issued.Token,
+            "recovery",
+            3
+        );
+
+        Assert.Equal(OneTimeIntentStatus.Expired, result.Status);
+        Assert.Null(result.Intent);
+        await using PrimitivesContext db = f.CreateDbContext();
+        Assert.Null(
+            (await db.Set<OneTimeIntentRecord>().SingleAsync()).ConsumedUtcTicks
+        );
+    }
+
+    [Fact]
+    public async Task CredentialVersionMismatchRejects()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "security-reset",
+            Subject,
+            3,
+            TimeSpan.FromHours(1)
+        );
+
+        OneTimeIntentRedemption changed = await service.ConsumeAsync(
+            issued.Token,
+            "security-reset",
+            4
+        );
+
+        Assert.Equal(OneTimeIntentStatus.CredentialChanged, changed.Status);
+        Assert.Null(changed.Intent);
+        OneTimeIntentRedemption redeemed = await service.ConsumeAsync(
+            issued.Token,
+            "security-reset",
+            3
+        );
+        Assert.Equal(OneTimeIntentStatus.Redeemed, redeemed.Status);
+        Assert.Equal(Subject, redeemed.Intent!.Subject);
+        Assert.Equal(issued.Id, redeemed.Intent.Id);
+    }
+
+    [Fact]
+    public async Task VersionResolverRunsOnlyAfterTheSecretMatched()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            5,
+            TimeSpan.FromHours(1)
+        );
+        var versions = new Dictionary<AuthenticationSubject, long>
+        {
+            [Subject] = 6,
+        };
+        var asked = new List<AuthenticationSubject>();
+        ValueTask<long> Current(
+            AuthenticationSubject subject,
+            CancellationToken _
+        )
+        {
+            asked.Add(subject);
+            return ValueTask.FromResult(versions[subject]);
+        }
+        string unknown =
+            Base64Url.EncodeToString(Guid.NewGuid().ToByteArray())
+            + issued.Token[22..];
+
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (await service.ConsumeAsync(unknown, "recovery", Current)).Status
+        );
+        Assert.Empty(asked);
+        Assert.Equal(
+            OneTimeIntentStatus.CredentialChanged,
+            (
+                await service.ConsumeAsync(issued.Token, "recovery", Current)
+            ).Status
+        );
+        versions[Subject] = 5;
+        Assert.Equal(
+            OneTimeIntentStatus.Redeemed,
+            (
+                await service.ConsumeAsync(issued.Token, "recovery", Current)
+            ).Status
+        );
+        Assert.Equal([Subject, Subject], asked);
+    }
+
+    [Fact]
+    public async Task TokenIsNeverStoredRaw()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "magic-login",
+            Subject,
+            0,
+            TimeSpan.FromMinutes(10)
+        );
+        string secret = issued.Token[23..];
+
+        await using (PrimitivesContext db = f.CreateDbContext())
+        {
+            OneTimeIntentRecord row = await db.Set<OneTimeIntentRecord>()
+                .AsNoTracking()
+                .SingleAsync();
+            Assert.Equal(64, row.TokenHash.Length);
+            string[] columns =
+            [
+                row.Purpose,
+                row.Authority,
+                row.UserId,
+                row.TokenHash,
+            ];
+            Assert.All(columns, value =>
+            {
+                Assert.DoesNotContain(secret, value, StringComparison.Ordinal);
+                Assert.DoesNotContain(
+                    issued.Token,
+                    value,
+                    StringComparison.Ordinal
+                );
+            });
+            Assert.NotEqual(AuthenticationRules.Hash(secret), row.TokenHash);
+        }
+        byte[] file = await File.ReadAllBytesAsync(f.Path);
+        Assert.Equal(-1, IndexOf(file, Encoding.UTF8.GetBytes(secret)));
+        Assert.Equal("[issued one-time intent]", issued.ToString());
+    }
+
+    [Fact]
+    public async Task MalformedTamperedAndWrongPurposeTokensAreInvalid()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            1,
+            TimeSpan.FromMinutes(10)
+        );
+        char last = issued.Token[^2] == 'A' ? 'B' : 'A';
+        string tampered = issued.Token[..^2] + last + issued.Token[^1];
+        string[] invalid =
+        [
+            "",
+            issued.Token + "A",
+            issued.Token.Replace('.', '-'),
+            tampered,
+            Guid.NewGuid().ToString("N") + issued.Token[32..],
+        ];
+
+        foreach (string token in invalid)
+        {
+            Assert.Equal(
+                OneTimeIntentStatus.Invalid,
+                (await service.ConsumeAsync(token, "recovery", 1)).Status
+            );
+        }
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (await service.ConsumeAsync(issued.Token, "magic-login", 1)).Status
+        );
+        Assert.True(OneTimeIntentService.IsWellFormed(issued.Token));
+        Assert.False(OneTimeIntentService.IsWellFormed(issued.Token[1..]));
+        Assert.Equal(
+            OneTimeIntentStatus.Redeemed,
+            (await service.ConsumeAsync(issued.Token, "recovery", 1)).Status
+        );
+        Assert.Equal(
+            OneTimeIntentStatus.AlreadyUsed,
+            (await service.ConsumeAsync(issued.Token, "recovery", 1)).Status
+        );
+    }
+
+    [Fact]
+    public async Task ConsumedIntentFinishesOnceAndExpiredIntentsArePurged()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, ManualClock clock) = Create(f);
+        IssuedOneTimeIntent first = await service.IssueAsync(
+            "recovery",
+            Subject,
+            1,
+            TimeSpan.FromMinutes(10)
+        );
+        IssuedOneTimeIntent second = await service.IssueAsync(
+            "recovery",
+            Subject,
+            1,
+            TimeSpan.FromHours(2)
+        );
+
+        Assert.False(await service.FinishAsync(first.Id));
+        await service.ConsumeAsync(first.Token, "recovery", 1);
+        Assert.True(await service.FinishAsync(first.Id));
+        Assert.False(await service.FinishAsync(first.Id));
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(f);
+        Assert.NotNull((await store.FindAsync(first.Id, default))!.FinishedAt);
+        clock.Now += TimeSpan.FromHours(1);
+        Assert.Equal(1, await store.PurgeAsync(clock.Now, default));
+        Assert.Null(await store.FindAsync(first.Id, default));
+        Assert.NotNull(await store.FindAsync(second.Id, default));
+    }
+
+    [Fact]
+    public async Task IssueRejectsInvalidInput()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.IssueAsync("Recovery", Subject, 0, TimeSpan.FromMinutes(5))
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.IssueAsync(
+                "recovery\n",
+                Subject,
+                0,
+                TimeSpan.FromMinutes(5)
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.IssueAsync("recovery", Subject, -1, TimeSpan.FromMinutes(5))
+        );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.IssueAsync("recovery", Subject, 0, TimeSpan.FromDays(31))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            service.IssueAsync(
+                "recovery",
+                Subject with
+                {
+                    UserId = new string('u', 257),
+                },
+                0,
+                TimeSpan.FromMinutes(5)
+            )
+        );
+    }
+
+    private static async Task ConcurrentConsumptionAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            7,
+            TimeSpan.FromMinutes(30)
+        );
+
+        OneTimeIntentRedemption[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 16)
+                .Select(_ =>
+                    Task.Run(() =>
+                        service.ConsumeAsync(issued.Token, "recovery", 7)
+                    )
+                )
+        );
+
+        Assert.Single(results, value =>
+            value.Status == OneTimeIntentStatus.Redeemed
+        );
+        Assert.All(
+            results.Where(value =>
+                value.Status != OneTimeIntentStatus.Redeemed
+            ),
+            value => Assert.Equal(OneTimeIntentStatus.AlreadyUsed, value.Status)
+        );
+    }
+
+    private static (OneTimeIntentService Service, ManualClock Clock) Create(
+        PrimitivesFixture fixture
+    )
+    {
+        var clock = new ManualClock();
+        return (
+            new OneTimeIntentService(
+                new EfOneTimeIntentStore<PrimitivesContext>(fixture),
+                clock
+            ),
+            clock
+        );
+    }
+
+    private static int IndexOf(byte[] haystack, byte[] needle)
+    {
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            if (haystack.AsSpan(i, needle.Length).SequenceEqual(needle))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+}

@@ -140,6 +140,15 @@
   Nuove API pubbliche: `FoundationTraceId` (`FieldName`, `HeaderName`, `Get`,
   `Pin`), `UseFoundationExceptionHandler`, `RequestCorrelationOptions` e
   `TraceContextTrust`.
+- Aggiunto `OneTimeIntentService` con la porta `IOneTimeIntentStore` e
+  l'adattatore `EfOneTimeIntentStore` per link monouso inviati per email, come
+  recupero, accesso magico e reset della sicurezza. I token sono un selettore di
+  22 caratteri e un segreto di 256 bit; viene salvato solo un digest SHA-256,
+  confrontato in tempo costante. Il consumo è un singolo aggiornamento
+  condizionale su PostgreSQL e SQLite, vincolato allo scopo e alla versione delle
+  credenziali del prodotto, con una seconda fase facoltativa `FinishAsync`.
+  Modifica dello schema: applica `OneTimeIntentConfiguration` e genera una
+  migrazione per la nuova tabella `one_time_intents`.
 
 ## 0.21.4 (2026-11-18)
 

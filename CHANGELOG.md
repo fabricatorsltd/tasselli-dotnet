@@ -123,6 +123,14 @@
   API: `FoundationTraceId` (`FieldName`, `HeaderName`, `Get`, `Pin`),
   `UseFoundationExceptionHandler`, `RequestCorrelationOptions` and
   `TraceContextTrust`.
+- Add `OneTimeIntentService` with the `IOneTimeIntentStore` port and the
+  `EfOneTimeIntentStore` adapter for single-use emailed links such as recovery,
+  magic login and security reset. Tokens are a 22-character selector and a
+  256-bit secret; only a SHA-256 digest is stored and compared in constant time.
+  Consumption is one conditional update on PostgreSQL and SQLite, bound to the
+  purpose and the product's credential version, with an optional `FinishAsync`
+  second phase. Schema change: apply `OneTimeIntentConfiguration` and generate a
+  migration for the new `one_time_intents` table.
 
 ## 0.21.4 (2026-11-18)
 

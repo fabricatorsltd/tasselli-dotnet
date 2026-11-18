@@ -30,6 +30,7 @@ internal static class SourceChecks
         "Security/OpenIdConnect",
         "Security/Credentials",
         "Security/Secrets",
+        "Security/OneTimeIntents",
     ];
     private static readonly string[] CompatibilitySources =
     [

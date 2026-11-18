@@ -1,0 +1,259 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Fabricators.Application.Security.OneTimeIntents;
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Fabricators.Authentication;
+
+public enum OneTimeIntentStatus
+{
+    Redeemed,
+    Invalid,
+    Expired,
+    AlreadyUsed,
+    CredentialChanged,
+}
+
+/// <summary>The token is returned once, for the link; it is never stored.</summary>
+public sealed record IssuedOneTimeIntent(
+    Guid Id,
+    string Token,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[issued one-time intent]";
+}
+
+/// <summary>
+/// Intent is set only when Status is Redeemed. Expired, AlreadyUsed and
+/// CredentialChanged are reported only after the token secret matched.
+/// </summary>
+public sealed record OneTimeIntentRedemption(
+    OneTimeIntentStatus Status,
+    OneTimeIntent? Intent
+);
+
+/// <summary>
+/// Issues and redeems single-use emailed links such as recovery, magic login
+/// and security reset. Tokens are a random selector and a 256-bit secret.
+/// </summary>
+public sealed partial class OneTimeIntentService(
+    IOneTimeIntentStore store,
+    TimeProvider clock
+)
+{
+    public const int TokenLength = 66;
+    public static readonly TimeSpan MinimumLifetime = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(30);
+
+    public async Task<IssuedOneTimeIntent> IssueAsync(
+        string purpose,
+        AuthenticationSubject subject,
+        long credentialVersion,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken = default
+    )
+    {
+        RequirePurpose(purpose);
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.Text(subject.Authority, 128);
+        AuthenticationRules.Text(subject.UserId, 256);
+        ArgumentOutOfRangeException.ThrowIfNegative(credentialVersion);
+        if (lifetime < MinimumLifetime || lifetime > MaximumLifetime)
+        {
+            throw new ArgumentOutOfRangeException(nameof(lifetime));
+        }
+        var id = Guid.NewGuid();
+        string secret = AuthenticationRules.Token();
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset expires = now + lifetime;
+        await store.AddAsync(
+            new(
+                id,
+                purpose,
+                subject,
+                credentialVersion,
+                Hash(secret),
+                now,
+                expires
+            ),
+            cancellationToken
+        );
+        return new(
+            id,
+            Base64Url.EncodeToString(id.ToByteArray()) + "." + secret,
+            expires
+        );
+    }
+
+    public Task<OneTimeIntentRedemption> ConsumeAsync(
+        string token,
+        string purpose,
+        long credentialVersion,
+        CancellationToken cancellationToken = default
+    ) =>
+        ConsumeAsync(
+            token,
+            purpose,
+            (_, _) => ValueTask.FromResult(credentialVersion),
+            cancellationToken
+        );
+
+    /// <summary>
+    /// For links that carry the only subject reference: currentVersion reads the
+    /// subject's current credential version after the secret and purpose matched.
+    /// </summary>
+    public async Task<OneTimeIntentRedemption> ConsumeAsync(
+        string token,
+        string purpose,
+        Func<
+            AuthenticationSubject,
+            CancellationToken,
+            ValueTask<long>
+        > currentVersion,
+        CancellationToken cancellationToken = default
+    )
+    {
+        RequirePurpose(purpose);
+        ArgumentNullException.ThrowIfNull(currentVersion);
+        var invalid = new OneTimeIntentRedemption(
+            OneTimeIntentStatus.Invalid,
+            null
+        );
+        if (!TryParse(token, out Guid id, out string secret))
+        {
+            return invalid;
+        }
+        string hash = Hash(secret);
+        OneTimeIntent? intent = await store.FindAsync(id, cancellationToken);
+        if (
+            intent is null
+            || !CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(intent.TokenHash),
+                Encoding.ASCII.GetBytes(hash)
+            )
+            || intent.Purpose != purpose
+        )
+        {
+            return invalid;
+        }
+        long credentialVersion = await currentVersion(
+            intent.Subject,
+            cancellationToken
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        if (
+            await store.TryConsumeAsync(
+                id,
+                hash,
+                purpose,
+                credentialVersion,
+                now,
+                cancellationToken
+            )
+        )
+        {
+            return new(
+                OneTimeIntentStatus.Redeemed,
+                intent with
+                {
+                    ConsumedAt = now,
+                }
+            );
+        }
+        OneTimeIntent? current = await store.FindAsync(id, cancellationToken);
+        OneTimeIntentStatus status =
+            current is null ? OneTimeIntentStatus.Invalid
+            : current.ConsumedAt is not null ? OneTimeIntentStatus.AlreadyUsed
+            : current.ExpiresAt <= now ? OneTimeIntentStatus.Expired
+            : current.CredentialVersion != credentialVersion
+                ? OneTimeIntentStatus.CredentialChanged
+            : OneTimeIntentStatus.Invalid;
+        return new(status, null);
+    }
+
+    /// <summary>Marks a redeemed intent's follow-up as done; false if not consumed or already finished.</summary>
+    public Task<bool> FinishAsync(
+        Guid intentId,
+        CancellationToken cancellationToken = default
+    ) => store.TryFinishAsync(intentId, clock.GetUtcNow(), cancellationToken);
+
+    public static bool IsWellFormed(string? token) =>
+        TryParse(token, out _, out _);
+
+    private static bool TryParse(string? token, out Guid id, out string secret)
+    {
+        id = Guid.Empty;
+        secret = "";
+        if (
+            token is null
+            || token.Length != TokenLength
+            || !TokenFormat().IsMatch(token)
+        )
+        {
+            return false;
+        }
+        Span<byte> selector = stackalloc byte[16];
+        Span<byte> value = stackalloc byte[32];
+        if (
+            !Base64Url.TryDecodeFromChars(
+                token.AsSpan(0, 22),
+                selector,
+                out int selectorLength
+            )
+            || selectorLength != 16
+            || Base64Url.EncodeToString(selector) != token[..22]
+            || !Base64Url.TryDecodeFromChars(
+                token.AsSpan(23),
+                value,
+                out int valueLength
+            )
+            || valueLength != 32
+            || Base64Url.EncodeToString(value) != token[23..]
+        )
+        {
+            return false;
+        }
+        id = new Guid(selector);
+        secret = token[23..];
+        return id != Guid.Empty;
+    }
+
+    private static string Hash(string secret) =>
+        AuthenticationRules.Hash("one-time-intent:" + secret);
+
+    private static void RequirePurpose(string purpose)
+    {
+        if (purpose is null || !PurposeFormat().IsMatch(purpose))
+        {
+            throw new ArgumentException(
+                "Intent purposes are lower-case identifiers of at most 64 characters.",
+                nameof(purpose)
+            );
+        }
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}\\z")]
+    private static partial Regex TokenFormat();
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,63}\\z")]
+    private static partial Regex PurposeFormat();
+}
+
+public static class OneTimeIntentRegistration
+{
+    /// <summary>Registers the service; the host registers an IOneTimeIntentStore.</summary>
+    public static IServiceCollection AddOneTimeIntents(
+        this IServiceCollection services
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<OneTimeIntentService>();
+        return services;
+    }
+}

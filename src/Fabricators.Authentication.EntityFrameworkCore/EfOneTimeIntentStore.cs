@@ -1,0 +1,200 @@
+using Fabricators.Application.Security.OneTimeIntents;
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Fabricators.Authentication.EntityFrameworkCore;
+
+public sealed class OneTimeIntentRecord
+{
+    public Guid Id { get; set; }
+    public string Purpose { get; set; } = "";
+    public string Authority { get; set; } = "";
+    public string UserId { get; set; } = "";
+    public long CredentialVersion { get; set; }
+    public string TokenHash { get; set; } = "";
+    public long CreatedUtcTicks { get; set; }
+    public long ExpiresUtcTicks { get; set; }
+    public long? ConsumedUtcTicks { get; set; }
+    public long? FinishedUtcTicks { get; set; }
+}
+
+public sealed class OneTimeIntentConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<OneTimeIntentRecord>
+{
+    public void Configure(EntityTypeBuilder<OneTimeIntentRecord> builder)
+    {
+        builder.ToTable("one_time_intents", schema);
+        builder.HasKey(row => row.Id);
+        builder.Property(row => row.Id).ValueGeneratedNever();
+        builder.Property(row => row.Purpose).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.Authority).IsRequired().HasMaxLength(128);
+        builder.Property(row => row.UserId).IsRequired().HasMaxLength(256);
+        builder.Property(row => row.TokenHash).IsRequired().HasMaxLength(64);
+        builder.HasIndex(row => row.ExpiresUtcTicks);
+    }
+}
+
+public sealed class EfOneTimeIntentStore<TContext>(
+    IDbContextFactory<TContext> factory
+) : IOneTimeIntentStore
+    where TContext : DbContext
+{
+    public async Task AddAsync(
+        OneTimeIntent intent,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        if (
+            intent.TokenHash.Length != 64
+            || intent.ExpiresAt <= intent.CreatedAt
+            || intent.ConsumedAt is not null
+            || intent.FinishedAt is not null
+        )
+        {
+            throw new ArgumentException("Invalid one-time intent.");
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(
+            new OneTimeIntentRecord
+            {
+                Id = intent.Id,
+                Purpose = intent.Purpose,
+                Authority = intent.Subject.Authority,
+                UserId = intent.Subject.UserId,
+                CredentialVersion = intent.CredentialVersion,
+                TokenHash = intent.TokenHash,
+                CreatedUtcTicks = intent.CreatedAt.UtcTicks,
+                ExpiresUtcTicks = intent.ExpiresAt.UtcTicks,
+            }
+        );
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<OneTimeIntent?> FindAsync(
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        OneTimeIntentRecord? row = await context
+            .Set<OneTimeIntentRecord>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
+        return row is null
+            ? null
+            : new(
+                row.Id,
+                row.Purpose,
+                new AuthenticationSubject(row.Authority, row.UserId),
+                row.CredentialVersion,
+                row.TokenHash,
+                Utc(row.CreatedUtcTicks),
+                Utc(row.ExpiresUtcTicks)
+            )
+            {
+                ConsumedAt = row.ConsumedUtcTicks is { } consumed
+                    ? Utc(consumed)
+                    : null,
+                FinishedAt = row.FinishedUtcTicks is { } finished
+                    ? Utc(finished)
+                    : null,
+            };
+    }
+
+    public async Task<bool> TryConsumeAsync(
+        Guid id,
+        string tokenHash,
+        string purpose,
+        long credentialVersion,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        int changed = await context
+            .Set<OneTimeIntentRecord>()
+            .Where(row =>
+                row.Id == id
+                && row.TokenHash == tokenHash
+                && row.Purpose == purpose
+                && row.CredentialVersion == credentialVersion
+                && row.ConsumedUtcTicks == null
+                && row.ExpiresUtcTicks > ticks
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.ConsumedUtcTicks, ticks),
+                cancellationToken
+            );
+        return changed == 1;
+    }
+
+    public async Task<bool> TryFinishAsync(
+        Guid id,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        long ticks = now.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        int changed = await context
+            .Set<OneTimeIntentRecord>()
+            .Where(row =>
+                row.Id == id
+                && row.ConsumedUtcTicks != null
+                && row.FinishedUtcTicks == null
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.FinishedUtcTicks, ticks),
+                cancellationToken
+            );
+        return changed == 1;
+    }
+
+    public async Task<int> PurgeAsync(
+        DateTimeOffset expiredBefore,
+        CancellationToken cancellationToken
+    )
+    {
+        long ticks = expiredBefore.UtcTicks;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<OneTimeIntentRecord>()
+            .Where(row => row.ExpiresUtcTicks < ticks)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
+}
+
+public static class OneTimeIntentStoreRegistration
+{
+    public static IServiceCollection AddOneTimeIntentStore<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddScoped<
+            IOneTimeIntentStore,
+            EfOneTimeIntentStore<TContext>
+        >();
+        return services;
+    }
+}
