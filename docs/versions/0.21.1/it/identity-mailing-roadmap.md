@@ -26,7 +26,7 @@ restano requisiti separati.
 
 | Area | Estensione riusabile | Responsabilità del prodotto |
 | --- | --- | --- |
-| OIDC | Bridge 0.9.0 con gestore ASP.NET Core mantenuto, profili Google, Apple e directory Microsoft esplicite e porte obbligatorie con limiti per intenti e completamento | Creazione e collegamento utente, directory attendibile, mappatura di prove primarie e MFA, passaggio nativo e distribuzioni consentite. La policy dell'emittente common/organizations rimane separata |
+| OIDC | Bridge ASP.NET Core per Google e Apple, convalida Microsoft ufficiale per directory esplicite e alias multitenant in 0.21.1, porte obbligatorie con limiti per intenti e completamento | Creazione e collegamento utente, tenant ammessi, mappatura di prove primarie e MFA, passaggio nativo e distribuzioni consentite |
 | Hashing delle password | Hashing Argon2id tramite Infrastructure | Normalizzazione, policy delle password, tentativi, reset e ciclo di vita degli account |
 | Connessioni di posta | Riferimenti indipendenti dai provider, funzionalità, ciclo di vita di autorizzazioni e token e porte per archivi protetti | Titolarità, autorizzazione corrente, persistenza delle credenziali, consenso e flusso di disconnessione |
 | Invio | Invio SMTP legato alla connessione e adattatore Microsoft Graph selezionabile separatamente | Ammissione del mittente, selezione della connessione di sistema o cliente, outbox persistente e nuovi tentativi |
