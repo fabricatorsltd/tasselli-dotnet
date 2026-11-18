@@ -126,7 +126,7 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.21.2, )"
+          "Fabricators.Kernel": "[0.21.3, )"
         }
       },
       "fabricators.kernel": {
@@ -135,7 +135,7 @@
       "fabricators.security.dataprotection": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.21.2, )",
+          "Fabricators.Application": "[0.21.3, )",
           "Microsoft.AspNetCore.DataProtection": "[10.0.15, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )"
         }

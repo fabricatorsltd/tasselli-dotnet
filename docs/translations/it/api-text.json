@@ -73,6 +73,7 @@
   "Evaluates Fabricators.Kernel.AspNetCore.ApiScopeRequirement against foundation scope claims.": "Valuta Fabricators.Kernel.AspNetCore.ApiScopeRequirement rispetto ai claim di scope di Foundation.",
   "Exact OAuth endpoints trusted to establish the signing-in user's identity.": "Endpoint OAuth esatti e attendibili per stabilire l’identità dell’utente che accede.",
   "Exact authorization scopes; replaces the defaults and must include openid. Configure native SDK consent separately with the provider-supported scopes.": "Scope di autorizzazione esatti. La lista sostituisce i valori predefiniti e deve includere openid. Configura separatamente il consenso dell'SDK nativo con gli scope supportati dal provider.",
+  "Expiry of the access or refresh token presented to ReadSessionAsync, depending on the read; null when unknown.": "Scadenza dell'access token o del refresh token presentato a ReadSessionAsync, a seconda della lettura; null se non nota.",
   "Explicit degraded recovery sessions; products must restrict sensitive operations.": "Sessioni di recupero esplicitamente a funzionalità ridotta. I prodotti devono limitare le operazioni sensibili.",
   "Explicit host defaults for culture-independent technical contracts.": "Impostazioni predefinite esplicite dell'host per contratti tecnici indipendenti dalla cultura.",
   "Explicit host enablement; Development alone never permits disclosure.": "Abilitazione esplicita da parte dell'host. Il solo ambiente Development non autorizza l'esposizione dei dati.",

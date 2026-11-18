@@ -87,7 +87,7 @@ pending proofs atomically. AllowRecoverySessions explicitly admits degraded reco
 proofs; products must deny credential issuance/linking and other sensitive actions
 until appropriate reauthentication. Recovery is never silently promoted to MFA.
 
-## Realtime connections in 0.22.0
+## Realtime connections in 0.21.3
 
 The FoundationSession ticket carries the presented access token's expiry, and
 hubs mapped with MapFabricatorsRealtime close when it passes. A revoked

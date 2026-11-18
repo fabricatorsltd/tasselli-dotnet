@@ -282,7 +282,7 @@ Publish through the product outbox after commit, and let clients refresh current
 authorized state after reconnect. A group hash is routing, not authorization.
 Scale-out and revocation of established subscriptions need product acceptance.
 
-From 0.22.0 the mapping sets `CloseOnAuthenticationExpiration`, so a connection
+From 0.21.3 the mapping sets `CloseOnAuthenticationExpiration`, so a connection
 closes once its authentication ticket's `ExpiresUtc` passes. Schemes that leave
 it unset, such as a custom `IInteractiveSessionStore` that does not set
 `SessionState.TokenExpiresAt`, keep the previous behavior. With Foundation

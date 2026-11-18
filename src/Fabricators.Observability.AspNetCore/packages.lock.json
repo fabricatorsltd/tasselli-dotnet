@@ -65,7 +65,7 @@
       "fabricators.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.21.2, )"
+          "Fabricators.Kernel": "[0.21.3, )"
         }
       },
       "fabricators.observability": {

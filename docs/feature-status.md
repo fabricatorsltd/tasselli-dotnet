@@ -1,7 +1,17 @@
 # Foundation capability status
 
-Updated 2026-11-18. Release version: **0.21.2**. Consumer upgrades and product deployment remain
+Updated 2026-11-18. Release version: **0.21.3**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
+authentication ticket's `ExpiresUtc` passes, for any scheme that sets it.
+FoundationSession tickets expire with the presented access token through the new
+`SessionState.TokenExpiresAt`, so a revoked session's socket survives at most one
+access lifetime; clients reconnect with fresh credentials and rejoin groups.
+Native OIDC tokens now require `azp` whenever `ValidAuthorizedParties` is
+configured. Both are behavior changes. The complete test suites pass **925
+SDK-only and 20 real PostgreSQL cases (945 distinct tests)**. Immediate socket
+close on revocation is not provided.
 
 Version **0.21.2** exposes optional signed `xms_edov` and `is_private_email` ID
 token claims as `EmailDomainOwnerVerified` and `IsPrivateEmail` on web, native

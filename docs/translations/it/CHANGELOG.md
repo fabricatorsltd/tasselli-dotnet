@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.22.0 (2026-11-18)
+## 0.21.3 (2026-11-18)
 
 - Chiuse le connessioni `MapFabricatorsRealtime` quando scade `ExpiresUtc` del
   ticket, per ogni schema che lo imposta: access token FoundationSession (nuova

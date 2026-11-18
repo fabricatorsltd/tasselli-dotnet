@@ -73,6 +73,7 @@
   "Evaluates Fabricators.Kernel.AspNetCore.ApiScopeRequirement against foundation scope claims.",
   "Exact OAuth endpoints trusted to establish the signing-in user's identity.",
   "Exact authorization scopes; replaces the defaults and must include openid. Configure native SDK consent separately with the provider-supported scopes.",
+  "Expiry of the access or refresh token presented to ReadSessionAsync, depending on the read; null when unknown.",
   "Explicit degraded recovery sessions; products must restrict sensitive operations.",
   "Explicit host defaults for culture-independent technical contracts.",
   "Explicit host enablement; Development alone never permits disclosure.",

@@ -4,6 +4,10 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
+authentication ticket expires and requires `azp` on native OIDC tokens when
+`ValidAuthorizedParties` is configured. Both are behavior changes.
+
 Version **0.21.2** exposes optional signed Microsoft `xms_edov` and Apple
 `is_private_email` claims on validated OIDC identities. Existing constructors
 and `EmailVerified` are unchanged.
@@ -164,7 +168,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.2
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.3
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

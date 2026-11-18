@@ -1,0 +1,5 @@
+{
+  "title": "Convalidare l'accesso esterno prima dell'ammissione al prodotto",
+  "summary": "Configura Google, Apple e profili Microsoft con GUID di directory, common, organizations o consumers, intenti persistenti e porte di completamento del prodotto.",
+  "group": "Sicurezza"
+}
