@@ -123,6 +123,7 @@ internal static class GraphSendMail
             return new MailSubmission(message.MessageId, clock.GetUtcNow())
             {
                 ProviderRequestId = requestId,
+                Transport = MailTransportNames.Graph,
             };
         }
     }

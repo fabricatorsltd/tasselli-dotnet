@@ -541,12 +541,14 @@ esterno non dimostra che il messaggio non sia partito. Conserva questo
 esito tramite un flusso di chiusura che prosegue anche dopo l'annullamento.
 
 Una nuova verifica delle autorizzazioni non può annullare atomicamente
-l'elaborazione SMTP o Graph già in corso. I prodotti devono gestire
-intenti outbox persistenti, audit, nuovi tentativi, riconciliazione e
-comunicazione degli esiti ambigui. SMTP e Graph non possono partecipare
-alla transazione del database del prodotto o garantire un recapito
-esattamente una volta. La sola registrazione dei servizi non esegue
-chiamate di rete.
+l'elaborazione SMTP o Graph già in corso. SMTP e Graph non possono
+partecipare alla transazione del database del prodotto o garantire un
+recapito esattamente una volta. Dalla 0.24.0 la outbox di Foundation salva
+gli intenti, ripete gli errori noti, lascia sconosciuti gli esiti sconosciuti
+salvo che l'host abiliti il nuovo invio e registra ogni tentativo; consulta
+[l'outbox](doc:background-work#persist-before-delivery). I prodotti
+gestiscono ancora audit, riconciliazione e comunicazione degli esiti ambigui.
+La sola registrazione dei servizi non esegue chiamate di rete.
 
 ## Contratti di lettura disponibili
 

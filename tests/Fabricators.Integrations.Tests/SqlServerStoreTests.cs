@@ -38,7 +38,7 @@ public sealed class SqlServerStoreTests
             StringComparison.Ordinal
         );
         Assert.Contains(
-            "[TextSource] nvarchar(max) NOT NULL",
+            "[TextSource] nvarchar(max) NULL",
             sql,
             StringComparison.Ordinal
         );

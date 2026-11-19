@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 
 namespace Fabricators.Application.Mailing;
 
@@ -69,6 +70,12 @@ public interface IMailConnectionAuthority
 
 public interface IConnectedMailTransport
 {
+    /// <summary>
+    /// Throws MailSubmissionException for a known outcome. A failure other
+    /// than UnknownOutcome must mean the mail was not sent. Report anything
+    /// that might have reached the server, a cancellation or timeout after
+    /// sending started included, as UnknownOutcome.
+    /// </summary>
     Task<MailSubmission> SubmitAsync(
         string connectionId,
         OutgoingMail message,
@@ -152,4 +159,38 @@ public sealed class MailSubmissionException(
 
     /// <summary>A bounded provider error code such as a Graph error.code; never a response body.</summary>
     public string? ProviderErrorCode { get; init; }
+
+    /// <summary>The adapter that reported the failure, such as MailTransportNames.Graph; null when a custom transport sets none.</summary>
+    public string? Transport { get; init; }
+
+    /// <summary>
+    /// This failure named after an adapter: the same instance when Transport
+    /// is already set, otherwise a copy with every field and the original
+    /// stack trace.
+    /// </summary>
+    public MailSubmissionException WithTransport(string transport)
+    {
+        if (!MailTransportNames.IsValid(transport))
+        {
+            throw new ArgumentException(
+                "Invalid transport name.",
+                nameof(transport)
+            );
+        }
+        if (Transport is not null)
+        {
+            return this;
+        }
+        var copy = new MailSubmissionException(Failure, RetryAfter, StatusCode)
+        {
+            Diagnostics = Diagnostics,
+            SizeViolation = SizeViolation,
+            ProviderErrorCode = ProviderErrorCode,
+            Transport = transport,
+        };
+        return StackTrace is { } trace
+            ? (MailSubmissionException)
+                ExceptionDispatchInfo.SetRemoteStackTrace(copy, trace)
+            : copy;
+    }
 }

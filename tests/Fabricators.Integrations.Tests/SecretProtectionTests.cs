@@ -163,6 +163,96 @@ public sealed class SecretProtectionTests
         );
     }
 
+    [Fact]
+    public async Task BinarySecretsRoundTripWithinTheCallerBound()
+    {
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        using ServiceProvider provider = database.Provider(certificate);
+        IBinarySecretProtector protector =
+            provider.GetRequiredService<IBinarySecretProtector>();
+        byte[] payload = RandomNumberGenerator.GetBytes(64 * 1024);
+        byte[] ciphertext = protector.Protect(Scope(), payload, payload.Length);
+        Assert.Equal(
+            payload,
+            protector.Unprotect(Scope(), ciphertext, payload.Length)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            protector.Unprotect(Scope(), ciphertext, 1024)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            protector.Protect(Scope(), payload, payload.Length - 1)
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            protector.Protect(
+                Scope(),
+                payload,
+                IBinarySecretProtector.MaximumPlaintextBytes + 1
+            )
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            protector.Unprotect(
+                new("cloud", ["tenant-b"]),
+                ciphertext,
+                payload.Length
+            )
+        );
+    }
+
+    [Fact]
+    public async Task LegacyReaderUnprotectsOnlyAllowlistedRawPurposes()
+    {
+        await using var database = new KeyRingDatabase(false);
+        await database.CreateAsync();
+        using X509Certificate2 certificate = Certificate();
+        using ServiceProvider without = database.Provider(certificate);
+        Assert.Null(without.GetService<ILegacySecretReader>());
+        using ServiceProvider provider = database
+            .Services(certificate, configure: options =>
+                options.LegacyReadPurposes = ["Contoso.Mail.Rendered.v1"]
+            )
+            .BuildServiceProvider();
+        string legacy = provider
+            .GetRequiredService<IDataProtectionProvider>()
+            .CreateProtector("Contoso.Mail.Rendered.v1")
+            .Protect("{\"subject\":\"Ciao\"}");
+        ILegacySecretReader reader =
+            provider.GetRequiredService<ILegacySecretReader>();
+        Assert.Equal(
+            "{\"subject\":\"Ciao\"}",
+            reader.Unprotect("Contoso.Mail.Rendered.v1", legacy, 1000)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect("Contoso.Mail.Model.v1", legacy, 1000)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect("Contoso.Mail.Rendered.v1", legacy, 4)
+        );
+        string foundation = provider
+            .GetRequiredService<ISecretProtector>()
+            .Protect(Scope(), "private-secret-canary");
+        foreach (
+            string purpose in new[]
+            {
+                "foundation.secrets.v1",
+                "Foundation.secrets.v1",
+            }
+        )
+        {
+            Assert.Throws<ArgumentException>(() =>
+                database
+                    .Services(certificate, configure: options =>
+                        options.LegacyReadPurposes = [purpose]
+                    )
+                    .BuildServiceProvider()
+            );
+        }
+        Assert.Throws<ArgumentException>(() =>
+            reader.Unprotect("foundation.secrets.v1", foundation, 1000)
+        );
+    }
+
     [Theory]
     [InlineData("Production", false)]
     [InlineData("Production", true)]
@@ -451,7 +541,8 @@ public sealed class SecretProtectionTests
         public ServiceCollection Services(
             X509Certificate2 certificate,
             X509Certificate2? old = null,
-            string application = "foundation-secret-fixture"
+            string application = "foundation-secret-fixture",
+            Action<SecretProtectionOptions>? configure = null
         )
         {
             var services = new ServiceCollection();
@@ -474,6 +565,7 @@ public sealed class SecretProtectionTests
                     options.ApplicationName = application;
                     options.KeyEncryptionCertificate = certificate;
                     options.DecryptionCertificates = old is null ? [] : [old];
+                    configure?.Invoke(options);
                 }
             );
             return services;

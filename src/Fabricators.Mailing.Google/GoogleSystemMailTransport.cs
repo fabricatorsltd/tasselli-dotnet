@@ -118,10 +118,10 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        MailMessageComposer.RequireSender(_allowedSenders, message);
         GoogleServiceAccountToken? used = null;
         try
         {
+            MailMessageComposer.RequireSender(_allowedSenders, message);
             return await GmailSend.SubmitAsync(
                 _http,
                 _root,
@@ -141,12 +141,15 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
             );
         }
         catch (MailSubmissionException error)
-            when (error.Failure == MailFailure.AuthenticationRequired
+        {
+            if (
+                error.Failure == MailFailure.AuthenticationRequired
                 && used is not null
             )
-        {
-            _tokens.Invalidate(used);
-            throw;
+            {
+                _tokens.Invalidate(used);
+            }
+            throw error.WithTransport(MailTransportNames.Gmail);
         }
     }
 
@@ -186,6 +189,7 @@ public static class GoogleSystemMailRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
         services.TryAddSingleton(provider =>
         {
             GoogleSystemMailOptions options = provider

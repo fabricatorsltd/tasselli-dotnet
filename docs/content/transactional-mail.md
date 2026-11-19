@@ -570,6 +570,26 @@ Workspace or your SMTP relay) signs the message, not Foundation, so Foundation
 cannot guarantee it. Check the `h=` tag of the delivered `DKIM-Signature` header:
 it should list `List-Unsubscribe` and `List-Unsubscribe-Post`.
 
+### List-Unsubscribe through Microsoft 365
+
+A live Microsoft Graph test on 2026-11-19 showed what Exchange Online does with
+these headers:
+
+- `List-Unsubscribe` arrives, refolded onto several lines.
+- `List-Unsubscribe-Post` is dropped.
+- Exchange Online signs a fixed list of headers (`From`, `Date`, `Subject`,
+  `Message-ID`, `Content-Type`, `MIME-Version` and
+  `X-MS-Exchange-SenderADCheck`) that you cannot configure, and the list covers
+  neither header
+  ([Microsoft: DKIM](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure)).
+
+So RFC 8058 one-click unsubscribe is not available from Microsoft 365, while
+the `https` and `mailto` links in `List-Unsubscribe` still work. SMTP
+submission through Exchange Online is expected to behave the same way; it was
+not tested. The Gmail API path was not verified. Gmail requires one-click
+unsubscribe only from senders of more than 5,000 marketing or subscribed
+messages a day; transactional mail is excluded.
+
 ## Verify delivery
 
 1. Send a test message from the host to a Gmail address and to an Outlook.com

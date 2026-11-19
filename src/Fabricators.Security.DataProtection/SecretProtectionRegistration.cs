@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Fabricators.Application.Security.Secrets;
@@ -29,6 +30,9 @@ public static class SecretProtectionRegistration
             || options.ApplicationName.Any(char.IsControl)
             || options.DecryptionCertificates.IsDefault
             || options.DecryptionCertificates.Length > 16
+            || !DataProtectionLegacySecretReader.IsValid(
+                options.LegacyReadPurposes
+            )
         )
         {
             throw new ArgumentException(
@@ -94,6 +98,20 @@ public static class SecretProtectionRegistration
             ISecretProtector,
             DataProtectionSecretProtector
         >();
+        services.TryAddSingleton<
+            IBinarySecretProtector,
+            DataProtectionSecretProtector
+        >();
+        if (!options.LegacyReadPurposes.IsEmpty)
+        {
+            ImmutableArray<string> purposes = options.LegacyReadPurposes;
+            services.TryAddSingleton<ILegacySecretReader>(
+                provider => new DataProtectionLegacySecretReader(
+                    provider.GetRequiredService<IDataProtectionProvider>(),
+                    purposes
+                )
+            );
+        }
         return builder;
     }
 

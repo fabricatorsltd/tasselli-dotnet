@@ -1,9 +1,10 @@
 # Configure outgoing email
 
 Choose SMTP, Microsoft Graph or the Gmail API, protect runtime secrets and preserve the difference
-between provider acceptance and delivery. Foundation 0.23.0 supplies sending
-adapters; campaigns, mailing lists, outboxes, pacing and recipient consent belong
-to the application.
+between provider acceptance and delivery. Foundation supplies sending adapters
+and, since 0.24.0, a mail outbox with retry, a delivery log and redacted
+previews; campaigns, mailing lists, pacing and recipient consent belong to the
+application.
 
 ## Select the connection model
 
@@ -77,7 +78,9 @@ when selecting host and per-connection limits.
 
 Persist the business change and outbox intent atomically. A worker then leases the
 item, resolves current authority, renders if needed and submits outside that database
-transaction. Persist the outcome before advancing the queue.
+transaction. Persist the outcome before advancing the queue. Since 0.24.0
+`AddFoundationMailOutbox` and `AddFoundationMailOutboxDispatcher` do this for
+you; see [the outbox](doc:background-work#persist-before-delivery).
 
 SMTP acceptance or Graph HTTP 202 means accepted for processing, not delivered to
 an inbox. A disconnect after submission may be `UnknownOutcome`; preserve that

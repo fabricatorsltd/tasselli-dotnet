@@ -83,6 +83,31 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
         CancellationToken cancellationToken = default
     )
     {
+        try
+        {
+            return await SubmitCoreAsync(
+                connection,
+                message,
+                cancellationToken
+            );
+        }
+        catch (MailSubmissionException error)
+        {
+            throw error.WithTransport(MailTransportNames.Graph);
+        }
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
+    }
+
+    private async Task<MailSubmission> SubmitCoreAsync(
+        MailConnection connection,
+        OutgoingMail message,
+        CancellationToken cancellationToken
+    )
+    {
         MailMessageComposer.RequireConnection(connection, Provider, message);
         if (
             connection.Authentication
@@ -129,11 +154,6 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
                 ),
             cancellationToken
         );
-    }
-
-    public void Dispose()
-    {
-        _http.Dispose();
     }
 }
 

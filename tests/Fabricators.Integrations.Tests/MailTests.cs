@@ -44,6 +44,7 @@ public sealed class MailTests
                     transport.SubmitAsync(message, stop.Token)
                 );
             Assert.Equal(MailFailure.Rejected, failure.Failure);
+            Assert.Equal(MailTransportNames.Smtp, failure.Transport);
             Assert.Null(failure.InnerException);
             Assert.DoesNotContain("recipient rejected", failure.ToString());
         }
@@ -54,6 +55,7 @@ public sealed class MailTests
                 stop.Token
             );
             Assert.Equal(message.MessageId, submission.MessageId);
+            Assert.Equal(MailTransportNames.Smtp, submission.Transport);
             string accepted = await server.Body.Task.WaitAsync(stop.Token);
             Assert.Contains("Message-Id: <stable-id@example.test>", accepted);
             Assert.Contains("Body", accepted);

@@ -68,7 +68,7 @@ public sealed class MailTemplateTests
         );
         Assert.Null(await templates.ResolveAsync("qa", "missing", "it"));
         Assert.Null(await templates.ResolveAsync("lab", "welcome", "it"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<MailTemplateNotFoundException>(() =>
             templates.RenderAsync("qa", "missing", "it", Data)
         );
         Assert.Equal(["it-CH", "it", "en"], store.Reads[0]);

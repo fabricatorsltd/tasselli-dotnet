@@ -94,6 +94,7 @@ public sealed class GraphMailTests
             .GetRequiredService<IConnectedMailTransport>()
             .SubmitAsync(authority.Connection.Id, message);
         Assert.Equal(message.MessageId, receipt.MessageId);
+        Assert.Equal(MailTransportNames.Graph, receipt.Transport);
         Assert.Equal(
             Guid.Parse("acfe1588-7469-4b15-97c2-fbe205eb8b83"),
             receipt.ProviderRequestId

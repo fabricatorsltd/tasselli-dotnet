@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Fabricators.Application.Mailing;
 
@@ -65,10 +66,38 @@ public sealed record MailSubmission(string MessageId, DateTimeOffset AcceptedAt)
 
     /// <summary>A bounded provider message ID such as a Gmail message id; not a delivery receipt.</summary>
     public string? ProviderMessageId { get; init; }
+
+    /// <summary>The adapter that accepted the mail, such as MailTransportNames.Smtp; null when a custom transport sets none.</summary>
+    public string? Transport { get; init; }
+}
+
+/// <summary>
+/// Names the Foundation adapters set on MailSubmission.Transport and
+/// MailSubmissionException.Transport. A custom transport may set any name of
+/// 1 to 32 lower-case letters, digits or hyphens.
+/// </summary>
+public static partial class MailTransportNames
+{
+    public const int MaximumLength = 32;
+    public const string Smtp = "smtp";
+    public const string Graph = "graph";
+    public const string Gmail = "gmail";
+
+    public static bool IsValid(string? value) =>
+        value is not null && Format().IsMatch(value);
+
+    [GeneratedRegex("^[a-z0-9-]{1,32}\\z")]
+    private static partial Regex Format();
 }
 
 public interface IMailTransport
 {
+    /// <summary>
+    /// Throws MailSubmissionException for a known outcome. A failure other
+    /// than UnknownOutcome must mean the mail was not sent. Report anything
+    /// that might have reached the server, a cancellation or timeout after
+    /// sending started included, as UnknownOutcome.
+    /// </summary>
     Task<MailSubmission> SubmitAsync(
         OutgoingMail message,
         CancellationToken cancellationToken = default

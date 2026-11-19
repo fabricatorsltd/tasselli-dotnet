@@ -122,6 +122,7 @@ internal static class GmailSend
             );
             return new MailSubmission(message.MessageId, clock.GetUtcNow())
             {
+                Transport = MailTransportNames.Gmail,
                 ProviderMessageId =
                     body?.RootElement
                         is { ValueKind: JsonValueKind.Object } sent

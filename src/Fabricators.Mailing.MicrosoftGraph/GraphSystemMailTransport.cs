@@ -79,10 +79,10 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
         CancellationToken cancellationToken = default
     )
     {
-        MailMessageComposer.RequireSender(_allowedSenders, message);
         GraphApplicationToken? used = null;
         try
         {
+            MailMessageComposer.RequireSender(_allowedSenders, message);
             return await GraphSendMail.SubmitAsync(
                 _http,
                 _root,
@@ -101,12 +101,15 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
             );
         }
         catch (MailSubmissionException error)
-            when (error.Failure == MailFailure.AuthenticationRequired
+        {
+            if (
+                error.Failure == MailFailure.AuthenticationRequired
                 && used is not null
             )
-        {
-            _tokens.Invalidate(used);
-            throw;
+            {
+                _tokens.Invalidate(used);
+            }
+            throw error.WithTransport(MailTransportNames.Graph);
         }
     }
 
@@ -146,6 +149,7 @@ public static class GraphSystemMailRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
         services.TryAddSingleton(provider => new GraphApplicationTokenSource(
             provider
                 .GetRequiredService<IOptions<GraphSystemMailOptions>>()

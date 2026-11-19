@@ -461,9 +461,12 @@ is UnknownOutcome. Cancellation after external submission starts also cannot pro
 that no message was sent. Preserve that outcome with a non-cancelled cleanup workflow.
 
 Rechecking grants cannot atomically cancel already in-flight SMTP/Graph processing.
-Products must own durable outbox intents, audit, retry/reconciliation and disclosure
-of ambiguous outcomes. SMTP/Graph cannot join the product DB transaction or promise
-exactly-once delivery. No network call is performed merely by service registration.
+SMTP/Graph cannot join the product DB transaction or promise exactly-once delivery.
+Since 0.24.0 the Foundation outbox persists intents, retries known failures, keeps
+unknown outcomes unknown unless the host opts into a resend, and logs every attempt;
+see [the outbox](doc:background-work#persist-before-delivery). Products still own
+audit, reconciliation and disclosure of ambiguous outcomes. No network call is
+performed merely by service registration.
 
 ## Reader contracts only
 

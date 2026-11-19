@@ -13,9 +13,10 @@ public sealed class MailTemplateRecord
     public string Key { get; set; } = "";
     public string Locale { get; set; } = "";
     public string SubjectSource { get; set; } = "";
-    public string TextSource { get; set; } = "";
+    public string? TextSource { get; set; }
     public string? HtmlSource { get; set; }
     public int HtmlKind { get; set; }
+    public string? LayoutKey { get; set; }
     public string Revision { get; set; } = "";
     public long UpdatedUtcTicks { get; set; }
 }
@@ -45,12 +46,12 @@ public sealed class MailTemplateConfiguration(string? schema = null)
             .HasMaxLength(MailTemplateContent.MaximumSubjectSourceLength);
         builder
             .Property(row => row.TextSource)
-            .IsRequired()
             .HasMaxLength(MailTemplateContent.MaximumBodySourceLength);
         builder
             .Property(row => row.HtmlSource)
             .HasMaxLength(MailTemplateContent.MaximumBodySourceLength);
         builder.Property(row => row.Revision).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.LayoutKey).HasMaxLength(128);
     }
 }
 
@@ -140,6 +141,10 @@ public sealed class EfMailTemplateStore<TContext>(
                                 row => row.HtmlKind,
                                 (int)content.HtmlKind
                             )
+                            .SetProperty(
+                                row => row.LayoutKey,
+                                content.LayoutKey
+                            )
                             .SetProperty(row => row.Revision, revision)
                             .SetProperty(row => row.UpdatedUtcTicks, ticks),
                     cancellationToken
@@ -163,6 +168,7 @@ public sealed class EfMailTemplateStore<TContext>(
         target.TextSource = content.TextSource;
         target.HtmlSource = content.HtmlSource;
         target.HtmlKind = (int)content.HtmlKind;
+        target.LayoutKey = content.LayoutKey;
         target.Revision = revision;
         target.UpdatedUtcTicks = ticks;
         if (existing is null)
@@ -305,6 +311,7 @@ public sealed class EfMailTemplateStore<TContext>(
                         TextSource = content.TextSource,
                         HtmlSource = content.HtmlSource,
                         HtmlKind = (int)content.HtmlKind,
+                        LayoutKey = content.LayoutKey,
                         Revision = template.Revision,
                         UpdatedUtcTicks = ticks,
                     }
@@ -408,6 +415,10 @@ public sealed class EfMailTemplateStore<TContext>(
                                 row => row.HtmlKind,
                                 (int)content.HtmlKind
                             )
+                            .SetProperty(
+                                row => row.LayoutKey,
+                                content.LayoutKey
+                            )
                             .SetProperty(row => row.Revision, template.Revision)
                             .SetProperty(row => row.UpdatedUtcTicks, ticks),
                     cancellationToken
@@ -450,6 +461,7 @@ public sealed class EfMailTemplateStore<TContext>(
             )
             {
                 HtmlKind = (TemplateOutputKind)row.HtmlKind,
+                LayoutKey = row.LayoutKey,
             },
             row.Revision,
             Utc(row.UpdatedUtcTicks)

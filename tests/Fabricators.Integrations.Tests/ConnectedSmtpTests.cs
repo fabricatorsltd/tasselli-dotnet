@@ -31,6 +31,7 @@ public sealed class ConnectedSmtpTests
                 transport.SubmitAsync(authority.Connection, Message())
             );
         Assert.Equal(MailFailure.InvalidConfiguration, error.Failure);
+        Assert.Equal(MailTransportNames.Smtp, error.Transport);
         Assert.Null(authority.RequestedAudience);
     }
 
@@ -70,6 +71,7 @@ public sealed class ConnectedSmtpTests
             .GetRequiredService<IConnectedMailTransport>()
             .SubmitAsync("fixture", message);
         Assert.Equal(message.MessageId, receipt.MessageId);
+        Assert.Equal(MailTransportNames.Smtp, receipt.Transport);
         string wire = await server.Body.Task.WaitAsync(
             TimeSpan.FromSeconds(10)
         );

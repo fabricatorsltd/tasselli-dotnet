@@ -65,8 +65,9 @@ per app e locale:
 ```
 
 - `format` deve valere `1`. `appId`, `locale`, `templates` e, per ogni voce,
-  `key`, `subject` e `text` sono obbligatori; `html` e `htmlKind` sono
-  facoltativi. `htmlKind` vale `Html` (predefinito) o `HtmlExplicitEscaping`.
+  `key` e `subject` sono obbligatori; `text`, `html`, `htmlKind` e, dalla
+  0.24.0, `layout` sono facoltativi. Ogni voce richiede `text`, `html` o
+  entrambi. `htmlKind` vale `Html` (predefinito) o `HtmlExplicitEscaping`.
 - Non esiste un campo di revisione: ogni revisione viene calcolata con
   `ComputeRevision()`, come per le righe salvate.
 - Vengono rifiutati proprietà sconosciute o duplicate, commenti, virgole finali,
@@ -213,13 +214,107 @@ OutgoingMail outgoing = mail.ToOutgoingMail(
 I trasporti convalidano le immagini e richiedono che ognuna sia referenziata dal
 corpo HTML. Le immagini non vengono salvate nella riga del template.
 
+## Avvolgere la mail in un layout
+
+Disponibile dalla **0.24.0**. Un template può indicare con `LayoutKey` una riga
+di layout della stessa app. La generazione avviene allora in due passaggi: prima
+il template, poi il layout intorno a esso.
+
+```csharp
+await templates.SaveAsync(
+    "app",
+    "frame",
+    "en",
+    new MailTemplateContent(
+        "[App] {{ subject }}",
+        null,
+        "<div data-mail-text=\"skip\">{{ html.escape subject }}</div><main>{{ body }}</main>"
+    )
+    {
+        HtmlKind = TemplateOutputKind.HtmlExplicitEscaping,
+    },
+    null,
+    now
+);
+await templates.SaveAsync(
+    "app",
+    "password-reset",
+    "en",
+    new MailTemplateContent(
+        "Reset your password",
+        null,
+        "<p>Open <a href=\"{{ Link }}\">the link</a></p>"
+    )
+    {
+        LayoutKey = "frame",
+    },
+    null,
+    now
+);
+```
+
+- Il layout viene generato con `subject`, `text`, `body` e `data`. `body` è
+  l'HTML generato dal template e `data` è il modello originale. Lo slot HTML si
+  chiama `body` perché `html` è la funzione di escape nei template
+  `HtmlExplicitEscaping`.
+- Solo `body` può essere stampato senza escape nell'HTML del layout, perché è
+  già HTML con escape. `subject`, `text` e ogni valore `data.*` sono testo
+  semplice e devono passare da `html.escape`, altrimenti un oggetto come
+  `<img onerror=...>` diventa markup.
+- Il layout viene risolto tramite la catena dei locale a partire dal locale
+  risolto del template, quindi un template italiano usa un layout italiano se
+  esiste e altrimenti quello predefinito.
+- La riga di layout deve usare `HtmlExplicitEscaping` e non deve indicare un
+  proprio layout; altrimenti la generazione genera `InvalidOperationException`.
+  Un layout mancante genera `MailTemplateNotFoundException`.
+- `LocalizedMail.LayoutKey` e `LayoutRevision` registrano il layout usato.
+- `ApplyLayoutAsync(content, appId, layoutKey, data)` avvolge parti generate da
+  te, come ogni parte di `TemplateBatchComposer`.
+- Le immagini fisse di un layout, come un logo, arrivano da un
+  `IMailLayoutImages` registrato dall'host. Il renderer predefinito
+  dell'outbox allega solo quelle che l'HTML finale referenzia con `cid:`; un id
+  di immagine usato anche da un'immagine dell'elemento è un errore.
+
+## Ricavare il testo dall'HTML
+
+Disponibile dalla **0.24.0**. Un template o un layout con HTML può lasciare
+`TextSource` a null. Il testo viene allora ricavato dall'HTML generato tramite
+`IMailTextDeriver`; `HtmlMailTextDeriver` è registrato da
+`AddFabricatorsMail`, `AddFabricatorsConnectedMail`,
+`AddFoundationGraphSystemMail` e `AddFoundationGoogleSystemMail`.
+`LocalizedMailTemplates` senza un deriver genera un'eccezione quando incontra
+un `TextSource` null.
+
+- Vengono saltati gli elementi `head`, `style`, `script`, `title` e `template`,
+  gli elementi con l'attributo `hidden` o con `display:none` inline e ogni
+  elemento marcato `data-mail-text="skip"`, come un preheader o il link del logo.
+- Un link diventa `etichetta (url)` per un URL `http` o `https` diverso dalla
+  sua etichetta. I link `mailto:`, `cid:` e `#` mantengono solo l'etichetta, e
+  un link che contiene solo immagini viene eliminato.
+- Gli elementi di blocco e `br` iniziano nuove righe, le voci di elenco iniziano
+  con `- `, le entità vengono decodificate, gli spazi vengono compressi e resta
+  al massimo una riga vuota.
+- Un input oltre 1.048.576 caratteri genera `TemplateLimitException`.
+
+Senza layout, il testo di un template viene dal suo HTML. Con un layout, il
+testo del template è il suo `TextSource` generato o il testo ricavato dal suo
+HTML, e il testo finale è il `TextSource` del layout generato con `text`, oppure
+il testo ricavato dall'HTML finale.
+
+Introduci la funzione in due fasi. Un nodo 0.23 non legge la chiave di layout,
+quindi invia un template con layout senza il suo layout, e fallisce sulle righe
+con un sorgente di testo null. Non creare righe di questo tipo finché tutti i
+nodi non eseguono la 0.24.0.
+
 ## Modificare template e revisioni
 
 `IMailTemplateStore.SaveAsync` crea o sostituisce una riga e ne imposta la
 revisione a partire dal contenuto: `MailTemplateContent.ComputeRevision()` è uno
-SHA-256 dei sorgenti di oggetto, testo e HTML e della modalità HTML. Ogni
-modifica cambia quindi la revisione e le migrazioni di seed possono calcolare lo
-stesso valore. Passa la revisione letta come `expectedRevision` per rifiutare
+SHA-256 dei sorgenti di oggetto, testo e HTML, della modalità HTML e della
+chiave di layout. Ogni modifica cambia quindi la revisione e le migrazioni di
+seed possono calcolare lo stesso valore. Un contenuto senza layout e con un
+sorgente di testo mantiene la revisione che aveva nella 0.23, quindi le
+revisioni salvate restano valide. Passa la revisione letta come `expectedRevision` per rifiutare
 modifiche concorrenti; in caso di conflitto viene restituito `null`. Salva
 tramite `LocalizedMailTemplates.SaveAsync`, che usa la forma del locale presente
 nell'allowlist e rifiuta gli altri; lo store da solo accetta qualsiasi tag ben

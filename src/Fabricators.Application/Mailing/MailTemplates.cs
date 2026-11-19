@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -10,10 +11,11 @@ namespace Fabricators.Application.Mailing;
 /// <summary>
 /// Scriban sources of one stored template. The subject and text render as
 /// Text; HtmlSource renders with HtmlKind, either Html or HtmlExplicitEscaping.
+/// A null TextSource derives the text from the HTML.
 /// </summary>
 public sealed record MailTemplateContent(
     string SubjectSource,
-    string TextSource,
+    string? TextSource,
     string? HtmlSource = null
 )
 {
@@ -23,20 +25,39 @@ public sealed record MailTemplateContent(
     public TemplateOutputKind HtmlKind { get; init; } = TemplateOutputKind.Html;
 
     /// <summary>
-    /// The store-managed revision: a SHA-256 of the sources and HTML kind, so
-    /// every edit changes it and seed migrations can compute it.
+    /// The key of a layout row of the same app that wraps the rendered parts.
+    /// The layout row uses HtmlExplicitEscaping and has no layout of its own.
+    /// </summary>
+    public string? LayoutKey { get; init; }
+
+    /// <summary>
+    /// The store-managed revision: a SHA-256 of the sources, HTML kind and
+    /// layout key, so every edit changes it and seed migrations can compute it.
+    /// Content without a layout and with a text source keeps its version 1
+    /// revision.
     /// </summary>
     public string ComputeRevision()
     {
         Validate();
-        string canonical = string.Join(
-            '\0',
-            "mail-template-v1",
-            ((int)HtmlKind).ToString(CultureInfo.InvariantCulture),
-            Field(SubjectSource),
-            Field(TextSource),
-            HtmlSource is null ? "-" : Field(HtmlSource)
-        );
+        string canonical =
+            LayoutKey is null && TextSource is not null
+                ? string.Join(
+                    '\0',
+                    "mail-template-v1",
+                    ((int)HtmlKind).ToString(CultureInfo.InvariantCulture),
+                    Field(SubjectSource),
+                    Field(TextSource),
+                    HtmlSource is null ? "-" : Field(HtmlSource)
+                )
+                : string.Join(
+                    '\0',
+                    "mail-template-v2",
+                    ((int)HtmlKind).ToString(CultureInfo.InvariantCulture),
+                    Field(SubjectSource),
+                    TextSource is null ? "-" : Field(TextSource),
+                    HtmlSource is null ? "-" : Field(HtmlSource),
+                    LayoutKey is null ? "-" : Field(LayoutKey)
+                );
         return Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes(canonical))
         );
@@ -46,11 +67,13 @@ public sealed record MailTemplateContent(
     {
         if (
             SubjectSource is null
-            || TextSource is null
+            || TextSource is null && HtmlSource is null
             || string.IsNullOrWhiteSpace(SubjectSource)
             || SubjectSource.Length > MaximumSubjectSourceLength
-            || TextSource.Length > MaximumBodySourceLength
+            || TextSource?.Length > MaximumBodySourceLength
             || HtmlSource?.Length > MaximumBodySourceLength
+            || LayoutKey is not null
+                && !LocalizedMailTemplates.IsIdentifier(LayoutKey)
             || HtmlKind
                 is not (
                     TemplateOutputKind.Html
@@ -196,15 +219,18 @@ public sealed partial class MailTemplateLocales
     private static partial Regex LocaleFormat();
 }
 
-/// <summary>Rendered parts of a resolved template; the content may hold personal data.</summary>
+/// <summary>Rendered parts of a resolved template; the content may hold personal data. A host renderer may leave Revision null.</summary>
 public sealed record LocalizedMail(
     string Locale,
-    string Revision,
+    string? Revision,
     string Subject,
     string TextBody,
     string? HtmlBody
 )
 {
+    public string? LayoutKey { get; init; }
+    public string? LayoutRevision { get; init; }
+
     /// <summary>Inline images are referenced from the HTML as cid:ContentId and validated at submission.</summary>
     public OutgoingMail ToOutgoingMail(
         string messageId,
@@ -233,6 +259,21 @@ public sealed partial class LocalizedMailTemplates(
 )
 {
     public const int MaximumSubjectLength = 998;
+
+    private readonly IMailTextDeriver? _textDeriver;
+
+    /// <summary>Also derives the text of templates and layouts whose TextSource is null.</summary>
+    public LocalizedMailTemplates(
+        IMailTemplateStore store,
+        ITemplateRenderer renderer,
+        MailTemplateLocales locales,
+        IMailTextDeriver textDeriver
+    )
+        : this(store, renderer, locales)
+    {
+        ArgumentNullException.ThrowIfNull(textDeriver);
+        _textDeriver = textDeriver;
+    }
 
     /// <summary>Saves under the allowlisted spelling of the locale; other locales are rejected.</summary>
     public Task<MailTemplate?> SaveAsync(
@@ -305,10 +346,11 @@ public sealed partial class LocalizedMailTemplates(
             key,
             locale,
             cancellationToken
-        ) ?? throw new InvalidOperationException("Mail template not found.");
+        ) ?? throw new MailTemplateNotFoundException();
         return await RenderAsync(template, data, cancellationToken);
     }
 
+    /// <summary>Renders the parts and, when the template names a layout, wraps them in it.</summary>
     public async Task<LocalizedMail> RenderAsync(
         MailTemplate template,
         JsonElement data,
@@ -318,8 +360,119 @@ public sealed partial class LocalizedMailTemplates(
         ArgumentNullException.ThrowIfNull(template);
         MailTemplateContent content = template.Content;
         content.Validate();
-        string subject = await renderer.RenderAsync(
+        string subject = await SubjectAsync(
             content.SubjectSource,
+            data,
+            cancellationToken
+        );
+        string? html = content.HtmlSource is null
+            ? null
+            : await renderer.RenderAsync(
+                content.HtmlSource,
+                data,
+                content.HtmlKind,
+                cancellationToken
+            );
+        string text = content.TextSource is null
+            ? Derive(html!)
+            : await renderer.RenderAsync(
+                content.TextSource,
+                data,
+                TemplateOutputKind.Text,
+                cancellationToken
+            );
+        var mail = new LocalizedMail(
+            template.Locale,
+            template.Revision,
+            subject,
+            text,
+            html
+        );
+        return content.LayoutKey is null
+            ? mail
+            : await ApplyLayoutAsync(
+                mail,
+                template.AppId,
+                content.LayoutKey,
+                data,
+                cancellationToken
+            );
+    }
+
+    /// <summary>
+    /// Wraps rendered parts, such as one TemplateBatchComposer part, in a
+    /// layout row resolved from the parts' locale. The layout renders with
+    /// subject, text, body (the rendered HTML) and data, the original model.
+    /// </summary>
+    public async Task<LocalizedMail> ApplyLayoutAsync(
+        LocalizedMail content,
+        string appId,
+        string layoutKey,
+        JsonElement data,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        MailTemplate layout = await ResolveAsync(
+            appId,
+            layoutKey,
+            content.Locale,
+            cancellationToken
+        ) ?? throw new MailTemplateNotFoundException();
+        MailTemplateContent source = layout.Content;
+        source.Validate();
+        if (
+            source.LayoutKey is not null
+            || source.HtmlKind != TemplateOutputKind.HtmlExplicitEscaping
+        )
+        {
+            throw new InvalidOperationException(
+                "A layout row uses HtmlExplicitEscaping and has no layout of its own."
+            );
+        }
+        using JsonDocument model = LayoutModel(content, data);
+        JsonElement slots = model.RootElement;
+        string subject = await SubjectAsync(
+            source.SubjectSource,
+            slots,
+            cancellationToken
+        );
+        string? html = source.HtmlSource is null
+            ? content.HtmlBody
+            : await renderer.RenderAsync(
+                source.HtmlSource,
+                slots,
+                TemplateOutputKind.HtmlExplicitEscaping,
+                cancellationToken
+            );
+        string text =
+            source.TextSource is not null
+                ? await renderer.RenderAsync(
+                    source.TextSource,
+                    slots,
+                    TemplateOutputKind.Text,
+                    cancellationToken
+                )
+            : html is null ? content.TextBody
+            : Derive(html);
+        return new(content.Locale, content.Revision, subject, text, html)
+        {
+            LayoutKey = layout.Key,
+            LayoutRevision = layout.Revision,
+        };
+    }
+
+    public static bool IsIdentifier(string? value) =>
+        value is not null && IdentifierFormat().IsMatch(value);
+
+    private async Task<string> SubjectAsync(
+        string source,
+        JsonElement data,
+        CancellationToken cancellationToken
+    )
+    {
+        string subject = await renderer.RenderAsync(
+            source,
             data,
             TemplateOutputKind.Text,
             cancellationToken
@@ -339,25 +492,36 @@ public sealed partial class LocalizedMailTemplates(
                 "A rendered mail subject must be one non-empty line of at most 998 characters."
             );
         }
-        string text = await renderer.RenderAsync(
-            content.TextSource,
-            data,
-            TemplateOutputKind.Text,
-            cancellationToken
-        );
-        string? html = content.HtmlSource is null
-            ? null
-            : await renderer.RenderAsync(
-                content.HtmlSource,
-                data,
-                content.HtmlKind,
-                cancellationToken
-            );
-        return new(template.Locale, template.Revision, subject, text, html);
+        return subject;
     }
 
-    public static bool IsIdentifier(string? value) =>
-        value is not null && IdentifierFormat().IsMatch(value);
+    private string Derive(string html) =>
+        _textDeriver?.Derive(html)
+        ?? throw new InvalidOperationException(
+            "Register an IMailTextDeriver to render templates without a text source."
+        );
+
+    private static JsonDocument LayoutModel(
+        LocalizedMail content,
+        JsonElement data
+    )
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("subject", content.Subject);
+            writer.WriteString("text", content.TextBody);
+            writer.WriteString("body", content.HtmlBody ?? "");
+            writer.WritePropertyName("data");
+            data.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+        return JsonDocument.Parse(
+            buffer.WrittenMemory,
+            new JsonDocumentOptions { MaxDepth = 256 }
+        );
+    }
 
     private static void RequireIdentifier(string value, string name)
     {
@@ -372,4 +536,23 @@ public sealed partial class LocalizedMailTemplates(
 
     [GeneratedRegex("^[a-z0-9][a-z0-9._-]{0,127}\\z")]
     private static partial Regex IdentifierFormat();
+}
+
+/// <summary>
+/// Derives plain text from rendered HTML for templates and layouts whose
+/// TextSource is null. Input over 1,048,576 characters throws
+/// TemplateLimitException.
+/// </summary>
+public interface IMailTextDeriver
+{
+    string Derive(string html);
+}
+
+/// <summary>
+/// The fixed inline images of a layout, such as a logo. The default outbox
+/// renderer attaches only those the rendered HTML references by cid.
+/// </summary>
+public interface IMailLayoutImages
+{
+    ImmutableArray<MailInlineImage> For(string appId, string layoutKey);
 }

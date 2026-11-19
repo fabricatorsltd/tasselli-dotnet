@@ -605,6 +605,27 @@ o il tuo relay SMTP), non da Foundation, quindi Foundation non può garantirlo.
 Controlla il tag `h=` dell'intestazione `DKIM-Signature` recapitata: deve
 elencare `List-Unsubscribe` e `List-Unsubscribe-Post`.
 
+### List-Unsubscribe tramite Microsoft 365
+
+Un test reale con Microsoft Graph del 19/11/2026 ha mostrato cosa fa Exchange
+Online con queste intestazioni:
+
+- `List-Unsubscribe` arriva, ripiegata su più righe.
+- `List-Unsubscribe-Post` viene eliminata.
+- Exchange Online firma un elenco fisso di intestazioni (`From`, `Date`,
+  `Subject`, `Message-ID`, `Content-Type`, `MIME-Version` e
+  `X-MS-Exchange-SenderADCheck`) che non si può configurare, e l'elenco non
+  copre nessuna delle due intestazioni
+  ([Microsoft: DKIM](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure)).
+
+Quindi la disiscrizione con un clic della RFC 8058 non è disponibile da
+Microsoft 365, mentre i link `https` e `mailto` in `List-Unsubscribe`
+continuano a funzionare. L'invio SMTP tramite Exchange Online dovrebbe
+comportarsi allo stesso modo, ma non è stato provato. Il percorso tramite
+Gmail API non è stato verificato. Gmail richiede la disiscrizione con un clic
+solo ai mittenti di oltre 5.000 messaggi di marketing o a cui ci si è iscritti
+al giorno; la posta transazionale è esclusa.
+
 ## Verificare il recapito
 
 1. Invia un messaggio di prova dall'host a un indirizzo Gmail e a un indirizzo

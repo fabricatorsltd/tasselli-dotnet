@@ -211,8 +211,8 @@ public sealed class PackagedMailTemplates
             {
                 RequireObject(
                     item,
-                    ["key", "subject", "text"],
-                    ["html", "htmlKind"]
+                    ["key", "subject"],
+                    ["text", "html", "htmlKind", "layout"]
                 );
                 string key = RequiredString(item, "key");
                 if (!LocalizedMailTemplates.IsIdentifier(key))
@@ -221,12 +221,20 @@ public sealed class PackagedMailTemplates
                 }
                 var content = new MailTemplateContent(
                     RequiredString(item, "subject"),
-                    RequiredString(item, "text"),
+                    item.TryGetProperty("text", out JsonElement text)
+                        ? StringValue(text, "text")
+                        : null,
                     item.TryGetProperty("html", out JsonElement html)
                         ? StringValue(html, "html")
                         : null
                 )
                 {
+                    LayoutKey = item.TryGetProperty(
+                        "layout",
+                        out JsonElement layout
+                    )
+                        ? StringValue(layout, "layout")
+                        : null,
                     HtmlKind = item.TryGetProperty(
                         "htmlKind",
                         out JsonElement kind
@@ -249,7 +257,7 @@ public sealed class PackagedMailTemplates
                 catch (ArgumentException)
                 {
                     throw new InvalidDataException(
-                        $"Template '{key}' exceeds the mail template bounds or has an empty subject."
+                        $"Template '{key}' exceeds the mail template bounds, has an empty subject, has neither text nor html, or names an invalid layout."
                     );
                 }
                 templates.Add(

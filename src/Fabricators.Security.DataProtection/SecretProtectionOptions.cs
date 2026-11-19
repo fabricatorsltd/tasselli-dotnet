@@ -19,5 +19,12 @@ public sealed class SecretProtectionOptions
     /// <summary>Explicit local-development exception; ignored outside Development.</summary>
     public bool AllowUnencryptedKeysInDevelopment { get; set; }
 
+    /// <summary>
+    /// Raw purposes that ILegacySecretReader may unprotect, such as data a host
+    /// protected before it used Foundation. Empty registers no reader. At most 16
+    /// purposes; none may start with "foundation.".
+    /// </summary>
+    public ImmutableArray<string> LegacyReadPurposes { get; set; } = [];
+
     public override string ToString() => "[secret protection options]";
 }

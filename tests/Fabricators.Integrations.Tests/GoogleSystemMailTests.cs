@@ -42,6 +42,7 @@ public sealed class GoogleSystemMailTests
         await transport.SubmitAsync(Message());
         Assert.Equal("system@mail.example.com", receipt.MessageId);
         Assert.Equal("18c2f0a1b2c3d4e5", receipt.ProviderMessageId);
+        Assert.Equal(MailTransportNames.Gmail, receipt.Transport);
         Assert.Null(receipt.ProviderRequestId);
         Assert.Single(server.TokenRequests);
         Assert.Equal(2, server.Uploads.Count);
@@ -81,6 +82,7 @@ public sealed class GoogleSystemMailTests
                 )
             );
         Assert.Equal(MailFailure.AccessDenied, error.Failure);
+        Assert.Equal(MailTransportNames.Gmail, error.Transport);
         Assert.Empty(server.TokenRequests);
         Assert.Empty(server.Uploads);
     }

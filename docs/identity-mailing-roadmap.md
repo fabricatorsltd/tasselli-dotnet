@@ -23,7 +23,7 @@ OAuth grant lifecycle, actual reading and attachments remain separate requiremen
 | OIDC | ASP.NET Core bridge for Google and Apple, official Microsoft validation for explicit directories and multitenant aliases in 0.21.1, and mandatory bounded intent/completion ports | User creation/linking, admitted tenants, primary-proof/MFA mapping, native handoff and allowed deployments |
 | Password hashing | Argon2id password hashing supplied through Infrastructure | Normalization, password policy, attempts, reset and account lifecycle |
 | Mail connections | Provider-neutral references, capabilities, grant/token lifecycle and protected-store ports | Ownership, current authorization, credential persistence, consent and disconnect workflow |
-| Sending | Connection-bound SMTP submission and a separately selected Microsoft Graph adapter | Sender admission, system versus customer connection selection, durable outbox/retry |
+| Sending | Connection-bound SMTP submission, separately selected Microsoft Graph and Gmail adapters, and since 0.24.0 a durable outbox with retry and a delivery log | Sender admission, system versus customer connection selection, observer actions on failed and unknown mail |
 | Reading | Bounded folder/message/continuation/checkpoint contracts; later Graph/IMAP adapters | Durable ingestion, shared mail storage, app projections, leases, retention and privacy |
 
 The released implementation supplies SMTP/Graph sending and common connection/

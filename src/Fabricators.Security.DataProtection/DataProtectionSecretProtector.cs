@@ -4,13 +4,16 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace Fabricators.Security.DataProtection;
 
-/// <summary>Bounded text protection with separate cryptographic purpose segments.</summary>
+/// <summary>Bounded text and binary protection with separate cryptographic purpose segments.</summary>
 public sealed class DataProtectionSecretProtector(
     IDataProtectionProvider provider
-) : ISecretProtector
+) : ISecretProtector, IBinarySecretProtector
 {
     private const int MaximumPlaintextLength = 262144;
     private const int MaximumCiphertextLength = 2097152;
+
+    // Data Protection adds a key id, IV, MAC and padding; this covers them.
+    private const int MaximumBinaryOverhead = 256;
     private static readonly UTF8Encoding StrictEncoding = new(false, true);
 
     /// <summary>Protects valid text without trimming or normalizing its contents.</summary>
@@ -39,6 +42,62 @@ public sealed class DataProtectionSecretProtector(
             );
         }
         return Protector(scope).Unprotect(ciphertext);
+    }
+
+    /// <summary>Protects at most maximumPlaintextBytes, itself capped at 16 MiB.</summary>
+    public byte[] Protect(
+        SecretProtectionScope scope,
+        ReadOnlySpan<byte> plaintext,
+        int maximumPlaintextBytes
+    )
+    {
+        RequireBinaryBound(maximumPlaintextBytes);
+        if (plaintext.Length > maximumPlaintextBytes)
+        {
+            throw new ArgumentException("Secret exceeds its size bound.");
+        }
+        return Protector(scope).Protect(plaintext.ToArray());
+    }
+
+    /// <summary>Requires the original scope, a readable retained key and a plaintext within the bound.</summary>
+    public byte[] Unprotect(
+        SecretProtectionScope scope,
+        byte[] ciphertext,
+        int maximumPlaintextBytes
+    )
+    {
+        ArgumentNullException.ThrowIfNull(ciphertext);
+        RequireBinaryBound(maximumPlaintextBytes);
+        if (
+            ciphertext.Length == 0
+            || ciphertext.Length
+                > (long)maximumPlaintextBytes + MaximumBinaryOverhead
+        )
+        {
+            throw new ArgumentException(
+                "Protected secret exceeds its size bound."
+            );
+        }
+        byte[] plaintext = Protector(scope).Unprotect(ciphertext);
+        if (plaintext.Length > maximumPlaintextBytes)
+        {
+            throw new ArgumentException("Secret exceeds its size bound.");
+        }
+        return plaintext;
+    }
+
+    private static void RequireBinaryBound(int maximumPlaintextBytes)
+    {
+        if (
+            maximumPlaintextBytes
+            is < 1
+                or > IBinarySecretProtector.MaximumPlaintextBytes
+        )
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maximumPlaintextBytes)
+            );
+        }
     }
 
     private IDataProtector Protector(SecretProtectionScope scope)

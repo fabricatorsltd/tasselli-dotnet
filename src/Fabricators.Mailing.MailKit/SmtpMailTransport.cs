@@ -95,18 +95,25 @@ public sealed class SmtpMailTransport(
         CancellationToken cancellationToken = default
     )
     {
-        using MimeMessage mime = MailMessageComposer.Create(message);
-        return await SmtpOperation.RunAsync(
-            submitting =>
-                SubmitMimeAsync(
-                    mime,
-                    null,
-                    null,
-                    submitting,
-                    cancellationToken
-                ),
-            cancellationToken
-        );
+        try
+        {
+            using MimeMessage mime = MailMessageComposer.Create(message);
+            return await SmtpOperation.RunAsync(
+                submitting =>
+                    SubmitMimeAsync(
+                        mime,
+                        null,
+                        null,
+                        submitting,
+                        cancellationToken
+                    ),
+                cancellationToken
+            );
+        }
+        catch (MailSubmissionException error)
+        {
+            throw error.WithTransport(MailTransportNames.Smtp);
+        }
     }
 
     /// <summary>Checks configured TLS/authentication and disconnects without sending mail.</summary>
@@ -168,7 +175,10 @@ public sealed class SmtpMailTransport(
             },
             cancellationToken
         );
-        return new(messageId, clock.GetUtcNow());
+        return new(messageId, clock.GetUtcNow())
+        {
+            Transport = MailTransportNames.Smtp,
+        };
     }
 
     internal async Task VerifyConnectionAsync(
@@ -297,6 +307,7 @@ public static class MailRegistration
             .Validate(x => x.IsValid(), "Invalid SMTP configuration.")
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
         services.AddTransient<IMailTransport, SmtpMailTransport>();
         return services;
     }

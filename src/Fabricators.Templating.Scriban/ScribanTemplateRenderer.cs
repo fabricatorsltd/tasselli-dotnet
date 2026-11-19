@@ -153,6 +153,12 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
         {
             await template.Page.EvaluateAsync(context);
         }
+        catch (global::Scriban.Syntax.ScriptAbortException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            // Scriban reports a cancelled token as an abort.
+            throw new OperationCanceledException(cancellationToken);
+        }
         catch (global::Scriban.Syntax.ScriptRuntimeException error)
             when (error.GetBaseException() is TemplateLimitException limit)
         {

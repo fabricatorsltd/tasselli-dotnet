@@ -33,6 +33,7 @@ public sealed class GraphSystemMailTests
                 )
             );
         Assert.Equal(MailFailure.AccessDenied, error.Failure);
+        Assert.Equal(MailTransportNames.Graph, error.Transport);
         Assert.Empty(tokens.Requests);
         Assert.Empty(graph.Requests);
     }
@@ -86,6 +87,7 @@ public sealed class GraphSystemMailTests
         );
         await transport.SubmitAsync(Message());
         Assert.Equal("system@mail.example.com", receipt.MessageId);
+        Assert.Equal(MailTransportNames.Graph, receipt.Transport);
         Assert.Equal(
             Guid.Parse("acfe1588-7469-4b15-97c2-fbe205eb8b83"),
             receipt.ProviderRequestId

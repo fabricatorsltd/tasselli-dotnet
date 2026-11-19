@@ -64,6 +64,33 @@ public sealed class TemplateCacheTests
     }
 
     [Fact]
+    public async Task CancellingMidRenderThrowsOperationCanceled()
+    {
+        using var renderer = new ScribanTemplateRenderer(
+            Options.Create(new TemplateCacheOptions()),
+            Options.Create(
+                new TemplateRenderOptions
+                {
+                    MaximumLoopIterations = int.MaxValue,
+                }
+            )
+        );
+        using var cancellation = new CancellationTokenSource(
+            TimeSpan.FromMilliseconds(100)
+        );
+        OperationCanceledException error =
+            await Assert.ThrowsAsync<OperationCanceledException>(() =>
+                renderer.RenderAsync(
+                    "{{ for i in 1..1000000 }}{{ for j in 1..1000000 }}{{ end }}{{ end }}",
+                    JsonDocument.Parse("{}").RootElement,
+                    TemplateOutputKind.Text,
+                    cancellation.Token
+                )
+            );
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+    }
+
+    [Fact]
     public async Task ExpiredSyntaxIsParsedAgain()
     {
         using var renderer = new ScribanTemplateRenderer(

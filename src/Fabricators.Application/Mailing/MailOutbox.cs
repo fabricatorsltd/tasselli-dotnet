@@ -1,0 +1,496 @@
+using System.Collections.Immutable;
+using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Fabricators.Kernel.Common.Pagination;
+
+namespace Fabricators.Application.Mailing;
+
+/// <summary>
+/// One mail to persist before delivery. Model holds the template data and is
+/// encrypted at rest. Context is opaque, non-secret product data of at most
+/// 2000 characters that reaches the locale resolver, the renderer and the
+/// observer.
+/// </summary>
+public sealed record MailOutboxItem(
+    string AppId,
+    string TemplateKey,
+    string Recipient,
+    JsonElement Model
+)
+{
+    public const int MaximumKeyLength = 100;
+    public const int MaximumContextLength = 2000;
+
+    public string? Locale { get; init; }
+
+    /// <summary>A connection id for IConnectedMailTransport; null uses the system IMailTransport.</summary>
+    public string? Sender { get; init; }
+
+    /// <summary>Null uses MailOutboxOptions.DefaultFrom.</summary>
+    public string? From { get; init; }
+    public ImmutableArray<string> Cc { get; init; } = [];
+    public ImmutableArray<string> Bcc { get; init; } = [];
+    public ImmutableArray<string> ReplyTo { get; init; } = [];
+    public MailListUnsubscribe? ListUnsubscribe { get; init; }
+    public ImmutableArray<MailInlineImage> Images { get; init; } = [];
+
+    /// <summary>A newer item with the same key replaces this one until it is submitted.</summary>
+    public string? SupersedeKey { get; init; }
+
+    /// <summary>Written as a marker; a second item with the same key is reported as a duplicate.</summary>
+    public string? DeduplicationKey { get; init; }
+    public string? CorrelationKey { get; init; }
+    public string? Context { get; init; }
+    public DateTimeOffset? NotBefore { get; init; }
+
+    public override string ToString() => "[mail outbox item]";
+}
+
+public enum MailOutboxState
+{
+    Pending = 0,
+    Leased = 1,
+    Submitting = 2,
+    Accepted = 3,
+    Failed = 4,
+    UnknownOutcome = 5,
+    Superseded = 6,
+    Cancelled = 7,
+}
+
+/// <summary>The stored item without its model or rendered content.</summary>
+public sealed record MailOutboxEntry(
+    Guid Id,
+    string AppId,
+    string TemplateKey,
+    string Recipient,
+    string? Locale,
+    string? Sender,
+    string MessageId,
+    MailOutboxState State,
+    int Attempts,
+    string? CorrelationKey,
+    string? Context,
+    DateTimeOffset CreatedAt
+)
+{
+    public override string ToString() => "[mail outbox entry]";
+}
+
+/// <summary>Duplicate is true when the deduplication key already had a marker; ItemId is then the marked item, or empty.</summary>
+public sealed record MailEnqueueResult(
+    Guid ItemId,
+    string MessageId,
+    bool Duplicate
+);
+
+public enum MailRequeueResult
+{
+    Requeued,
+    NotFound,
+    WrongState,
+    PayloadPurged,
+}
+
+/// <summary>Exact-match filters combined with AND; From is inclusive and To exclusive on the creation time.</summary>
+public sealed record MailOutboxFilter
+{
+    public MailOutboxState? State { get; init; }
+    public string? AppId { get; init; }
+    public string? TemplateKey { get; init; }
+    public string? Recipient { get; init; }
+    public string? CorrelationKey { get; init; }
+    public DateTimeOffset? From { get; init; }
+    public DateTimeOffset? To { get; init; }
+
+    public override string ToString() => "[mail outbox filter]";
+}
+
+/// <summary>Sampled payloads the probe tried to decrypt, and how many failed.</summary>
+public sealed record MailKeyRingProbe(int Sampled, int Failed);
+
+/// <summary>
+/// Context-free outbox operations. Hosts that enqueue inside their own
+/// transaction use IMailOutboxWriter from Fabricators.Infrastructure instead.
+/// </summary>
+public interface IMailOutbox
+{
+    /// <summary>Saves the item in its own context; a deduplication race returns Duplicate.</summary>
+    Task<MailEnqueueResult> EnqueueAndSaveAsync(
+        MailOutboxItem item,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Cancels a Pending item; false in any other state.</summary>
+    Task<bool> CancelAsync(
+        Guid id,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
+    /// Sends an UnknownOutcome item again with the same Message-ID and a fresh
+    /// attempt budget. Receivers are not guaranteed to drop the duplicate.
+    /// </summary>
+    Task<MailRequeueResult> RequeueUnknownAsync(
+        Guid id,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Marks an UnknownOutcome item Failed; the observer is not called.</summary>
+    Task<bool> AbandonUnknownAsync(
+        Guid id,
+        CancellationToken cancellationToken = default
+    );
+
+    Task<OffsetPage<MailOutboxEntry>> QueryAsync(
+        MailOutboxFilter filter,
+        OffsetPaginationRequest page,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Decrypts up to sampleSize stored payloads; run it before changing keys or the application name.</summary>
+    Task<MailKeyRingProbe> ProbeKeyRingAsync(
+        int sampleSize,
+        CancellationToken cancellationToken = default
+    );
+}
+
+/// <summary>Chooses the locale of an item that has none; null uses the template default.</summary>
+public interface IMailOutboxLocaleResolver
+{
+    ValueTask<string?> ResolveAsync(
+        MailOutboxEntry item,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>Rendered parts and every inline image the mail references.</summary>
+public sealed record MailOutboxRendering(
+    LocalizedMail Mail,
+    ImmutableArray<MailInlineImage> Images
+)
+{
+    public override string ToString() => "[mail outbox rendering]";
+}
+
+/// <summary>
+/// Renders an outbox item for the dispatcher and the redacted preview. The
+/// dispatcher renders once and stores the result, so every attempt sends the
+/// same content. Take every secret from the given model: a value loaded from
+/// elsewhere is invisible to the preview's leak check.
+/// </summary>
+public interface IMailOutboxRenderer
+{
+    Task<MailOutboxRendering> RenderAsync(
+        MailOutboxEntry entry,
+        JsonElement model,
+        string? locale,
+        ImmutableArray<MailInlineImage> itemImages,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>
+/// The default renderer: LocalizedMailTemplates plus the layout images the
+/// rendered HTML references by cid.
+/// </summary>
+public sealed class TemplateMailOutboxRenderer(
+    LocalizedMailTemplates templates,
+    IMailLayoutImages? layoutImages = null
+) : IMailOutboxRenderer
+{
+    public async Task<MailOutboxRendering> RenderAsync(
+        MailOutboxEntry entry,
+        JsonElement model,
+        string? locale,
+        ImmutableArray<MailInlineImage> itemImages,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        LocalizedMail mail = await templates.RenderAsync(
+            entry.AppId,
+            entry.TemplateKey,
+            locale,
+            model,
+            cancellationToken
+        );
+        ImmutableArray<MailInlineImage> images = itemImages.IsDefault
+            ? []
+            : itemImages;
+        if (
+            mail.LayoutKey is { } layout
+            && layoutImages is not null
+            && mail.HtmlBody is { } html
+        )
+        {
+            foreach (
+                MailInlineImage image in layoutImages.For(entry.AppId, layout)
+            )
+            {
+                if (
+                    !html.Contains(
+                        "cid:" + image.ContentId,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                {
+                    continue;
+                }
+                if (
+                    images.Any(existing =>
+                        string.Equals(
+                            existing.ContentId,
+                            image.ContentId,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                )
+                {
+                    throw new InvalidOperationException(
+                        "A layout image uses the content id of an item image."
+                    );
+                }
+                images = images.Add(image);
+            }
+        }
+        return new(mail, images);
+    }
+}
+
+public enum MailRetryDecision
+{
+    Retry,
+    Fail,
+    Unknown,
+}
+
+public enum MailFailureStage
+{
+    Prepare,
+    Render,
+    Submit,
+}
+
+/// <summary>SubmissionStarted is true once the item reached Submitting; Error may hold personal data and is never stored.</summary>
+public sealed record MailFailureContext(
+    MailOutboxEntry Item,
+    int Attempt,
+    MailFailureStage Stage,
+    Exception Error,
+    bool SubmissionStarted
+)
+{
+    public override string ToString() => "[mail failure context]";
+}
+
+/// <summary>
+/// Reason is stored and logged, so it must not contain personal data.
+/// PauseSender holds new claims for the item's sender on this node.
+/// </summary>
+public sealed record MailFailureVerdict(
+    MailRetryDecision Decision,
+    string Reason,
+    TimeSpan? RetryAfter = null,
+    TimeSpan? PauseSender = null
+);
+
+/// <summary>
+/// Decides what happens after a failed attempt. After submission started, the
+/// dispatcher turns any verdict into Unknown unless the error is a
+/// MailSubmissionException whose failure is not UnknownOutcome;
+/// ResendUnknownOutcome then decides whether it is resent. An invalid verdict
+/// falls back to the default classifier.
+/// </summary>
+public interface IMailFailureClassifier
+{
+    MailFailureVerdict Classify(MailFailureContext context);
+}
+
+/// <summary>
+/// The default classifier. Database, timeout and I/O errors while preparing
+/// or rendering are retried, as is a missing template; other render errors
+/// fail. A transport UnknownOutcome stays unknown, Rejected and
+/// MessageTooLarge fail, and every other transport failure is retried. Any
+/// other error during submission, a cancellation included, is unknown.
+/// </summary>
+public sealed class DefaultMailFailureClassifier(MailOutboxOptions options)
+    : IMailFailureClassifier
+{
+    public MailFailureVerdict Classify(MailFailureContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        Exception error = context.Error;
+        if (error is MailSubmissionException submission)
+        {
+            return submission.Failure switch
+            {
+                MailFailure.UnknownOutcome => new(
+                    MailRetryDecision.Unknown,
+                    "UnknownOutcome",
+                    submission.RetryAfter
+                ),
+                MailFailure.Rejected or MailFailure.MessageTooLarge => new(
+                    MailRetryDecision.Fail,
+                    submission.Failure.ToString()
+                ),
+                _ => new(
+                    MailRetryDecision.Retry,
+                    submission.Failure.ToString(),
+                    submission.RetryAfter,
+                    Pause(submission)
+                ),
+            };
+        }
+        if (context.Stage == MailFailureStage.Submit)
+        {
+            // A cancellation proves nothing once bytes may have left.
+            return new(
+                MailRetryDecision.Unknown,
+                error is OperationCanceledException
+                    ? "Cancelled"
+                    : "UnknownError"
+            );
+        }
+        if (Chain(error).Any(item => item is CryptographicException))
+        {
+            return new(MailRetryDecision.Fail, "PayloadUnreadable");
+        }
+        if (error is MailTemplateNotFoundException)
+        {
+            return new(MailRetryDecision.Retry, "TemplateNotFound");
+        }
+        return Chain(error)
+            .Any(item => item is DbException or TimeoutException or IOException)
+            ? new(MailRetryDecision.Retry, "Transient")
+            : new(MailRetryDecision.Fail, "RenderFailed");
+    }
+
+    // Only a 429, an SMTP 421 or an explicit Retry-After pauses the sender.
+    private TimeSpan? Pause(MailSubmissionException error) =>
+        error.Failure == MailFailure.Throttled
+        && (error.StatusCode is 429 or 421 || error.RetryAfter is not null)
+            ? error.RetryAfter is { } after
+                ? after < options.MaxRetryAfter
+                    ? after
+                    : options.MaxRetryAfter
+                : options.BackOffBase
+            : null;
+
+    private static IEnumerable<Exception> Chain(Exception error)
+    {
+        Exception? current = error;
+        for (int depth = 0; current is not null && depth < 8; depth++)
+        {
+            yield return current;
+            current = current.InnerException;
+        }
+    }
+}
+
+/// <summary>A template or layout row is missing; the default classifier retries it.</summary>
+public sealed class MailTemplateNotFoundException()
+    : InvalidOperationException("Mail template not found.");
+
+/// <summary>
+/// Trusted host configuration of the outbox and its dispatcher. Validation
+/// runs at start; DefaultFrom is required only when the dispatcher is
+/// registered.
+/// </summary>
+public sealed class MailOutboxOptions
+{
+    public string MessageIdDomain { get; set; } = "";
+    public string? DefaultFrom { get; set; }
+    public int BatchSize { get; set; } = 10;
+    public int Parallelism { get; set; } = 1;
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan SubmitTimeout { get; set; } = TimeSpan.FromSeconds(60);
+    public TimeSpan MaxClockSkew { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>At least twice SubmitTimeout plus MaxClockSkew.</summary>
+    public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(5);
+    public int MaxAttempts { get; set; } = 6;
+    public TimeSpan BackOffBase { get; set; } = TimeSpan.FromSeconds(30);
+    public TimeSpan BackOffMax { get; set; } = TimeSpan.FromHours(1);
+    public TimeSpan MaxRetryAfter { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Off by default. When on, an unknown outcome goes back to Pending with
+    /// the same Message-ID and rendered content while attempts remain, so a
+    /// receiver may get the mail twice.
+    /// </summary>
+    public bool ResendUnknownOutcome { get; set; }
+    public TimeSpan MaximumNotBefore { get; set; } = TimeSpan.FromDays(365);
+    public TimeSpan CompletedRetention { get; set; } = TimeSpan.FromDays(30);
+    public TimeSpan UnknownPayloadRetention { get; set; } =
+        TimeSpan.FromDays(7);
+
+    /// <summary>Null, the default, never purges markers.</summary>
+    public TimeSpan? MarkerRetention { get; set; }
+
+    /// <summary>Null, the default, leaves delivery log purging to the host.</summary>
+    public TimeSpan? DeliveryLogRetention { get; set; }
+    public int MaximumModelBytes { get; set; } = 1024 * 1024;
+    public int MaximumPayloadBytes { get; set; } = 12 * 1024 * 1024;
+    public string ProtectionAuthority { get; set; } = "mail";
+    public TimeSpan MaintenanceInterval { get; set; } = TimeSpan.FromMinutes(5);
+    public int PurgeBatchSize { get; set; } = 500;
+
+    /// <summary>Observer deliveries per item before the outbox gives up and logs the item id.</summary>
+    public int MaxObserverAttempts { get; set; } = 10;
+
+    public bool IsValid() =>
+        MessageIdDomain is { Length: > 0 and <= 180 }
+        && MessageIdDomain.All(character =>
+            char.IsAsciiLetterOrDigit(character) || character is '.' or '-'
+        )
+        && BatchSize is >= 1 and <= 100
+        && Parallelism is >= 1 and <= 16
+        && Within(PollInterval, TimeSpan.FromMilliseconds(100), Minutes(5))
+        && Within(SubmitTimeout, TimeSpan.FromSeconds(5), Minutes(10))
+        && Within(MaxClockSkew, TimeSpan.Zero, Minutes(5))
+        && Lease >= 2 * SubmitTimeout + MaxClockSkew
+        && Lease <= TimeSpan.FromHours(1)
+        && MaxAttempts is >= 1 and <= 50
+        && BackOffBase > TimeSpan.Zero
+        && BackOffBase <= BackOffMax
+        && BackOffMax <= TimeSpan.FromHours(24)
+        && Within(MaxRetryAfter, TimeSpan.FromSeconds(1), Hours(24))
+        && Within(MaximumNotBefore, TimeSpan.Zero, Days(3650))
+        && Within(CompletedRetention, TimeSpan.FromHours(1), Days(3650))
+        && Within(UnknownPayloadRetention, TimeSpan.FromHours(1), Days(3650))
+        && (
+            MarkerRetention is null
+            || Within(MarkerRetention.Value, Days(1), Days(3650))
+        )
+        && (
+            DeliveryLogRetention is null
+            || Within(DeliveryLogRetention.Value, Days(1), Days(3650))
+        )
+        && MaximumPayloadBytes is >= 6 * 1024 * 1024 and <= 16 * 1024 * 1024
+        && MaximumModelBytes >= 1
+        && MaximumModelBytes <= MaximumPayloadBytes / 2
+        && ProtectionAuthority is { Length: > 0 and <= 200 }
+        && !ProtectionAuthority.Any(char.IsControl)
+        && Within(MaintenanceInterval, TimeSpan.FromMinutes(1), Hours(24))
+        && PurgeBatchSize is >= 1 and <= 5000
+        && MaxObserverAttempts is >= 1 and <= 100;
+
+    /// <summary>The dispatcher also needs DefaultFrom.</summary>
+    public bool IsValidForDispatch() =>
+        IsValid()
+        && DefaultFrom is { Length: > 0 and <= 320 }
+        && !DefaultFrom.Any(char.IsControl);
+
+    public override string ToString() => "[mail outbox options]";
+
+    private static bool Within(TimeSpan value, TimeSpan low, TimeSpan high) =>
+        value >= low && value <= high;
+
+    private static TimeSpan Minutes(int value) => TimeSpan.FromMinutes(value);
+
+    private static TimeSpan Hours(int value) => TimeSpan.FromHours(value);
+
+    private static TimeSpan Days(int value) => TimeSpan.FromDays(value);
+}

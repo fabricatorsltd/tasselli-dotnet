@@ -1,9 +1,10 @@
 # Configurare la posta in uscita
 
 Scegli SMTP, Microsoft Graph o la Gmail API, proteggi i segreti a runtime e distingui
-l'accettazione del provider dal recapito. Foundation 0.23.0 fornisce gli
-adattatori di invio. L'applicazione gestisce campagne, liste, outbox,
-frequenza di invio e consenso dei destinatari.
+l'accettazione del provider dal recapito. Foundation fornisce gli adattatori di
+invio e, dalla 0.24.0, una outbox con nuovi tentativi, un registro degli invii e
+anteprime oscurate. L'applicazione gestisce campagne, liste, frequenza di invio
+e consenso dei destinatari.
 
 ## Scegliere il modello di connessione
 
@@ -92,6 +93,9 @@ Salva in modo atomico la modifica di business e l'intento nell'outbox.
 Un worker acquisisce quindi un lease sull'elemento, risolve l'autorità
 corrente, esegue il rendering se necessario e invia fuori da quella
 transazione del database. Salva l'esito prima di avanzare nella coda.
+Dalla 0.24.0 lo fanno `AddFoundationMailOutbox` e
+`AddFoundationMailOutboxDispatcher`; consulta
+[l'outbox](doc:background-work#persist-before-delivery).
 
 L'accettazione SMTP o Graph HTTP 202 indica che il provider ha
 accettato il messaggio per elaborarlo. Il recapito nella casella di

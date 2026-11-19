@@ -1,0 +1,2009 @@
+using System.Data.Common;
+using System.Text.Json;
+using Fabricators.Application.Mailing;
+using Fabricators.Infrastructure.Mailing;
+using Fabricators.Kernel.Common.Pagination;
+using Fabricators.Security.DataProtection;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class MailOutboxTests
+{
+    [Fact]
+    public Task SqliteSendsOnceWithAStableMessageIdAndLogsTheAttempt() =>
+        SendsOnceAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresSendsOnceWithAStableMessageIdAndLogsTheAttempt() =>
+        SendsOnceAsync(true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresRetryingExecutionStrategyWrapsEveryTransaction()
+    {
+        await using var fixture = new MailOutboxFixture(
+            postgres: true,
+            retryOnFailure: true
+        );
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.Rejected),
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item() with
+                {
+                    DeduplicationKey = "once",
+                }
+            );
+        Assert.True(
+            (
+                await provider
+                    .GetRequiredService<IMailOutbox>()
+                    .EnqueueAndSaveAsync(
+                        MailOutboxFixture.Item() with
+                        {
+                            DeduplicationKey = "once",
+                        }
+                    )
+            ).Duplicate
+        );
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.Failed,
+            (await context.Set<MailOutboxRecord>().SingleAsync()).State
+        );
+        Assert.Equal(
+            MailDeliveryStatus.Failed,
+            (await context.Set<MailDeliveryLogRecord>().SingleAsync()).Status
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresConcurrentDispatchersSendEachItemExactlyOnce()
+    {
+        await using var fixture = new MailOutboxFixture(postgres: true);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = async (mail, _) =>
+            {
+                await Task.Yield();
+                return new(mail.MessageId, DateTimeOffset.UnixEpoch);
+            },
+        };
+        var providers = new List<ServiceProvider>();
+        try
+        {
+            for (int node = 0; node < 4; node++)
+            {
+                providers.Add(
+                    fixture.Services(transport, options =>
+                        options.Parallelism = 3
+                    )
+                );
+            }
+            IMailOutbox outbox = providers[0].GetRequiredService<IMailOutbox>();
+            var ids = new List<string>();
+            for (int index = 0; index < 60; index++)
+            {
+                ids.Add(
+                    (
+                        await outbox.EnqueueAndSaveAsync(
+                            MailOutboxFixture.Item(
+                                "u" + index + "@example.test"
+                            )
+                        )
+                    ).MessageId
+                );
+            }
+            await Task.WhenAll(
+                providers.Select(provider =>
+                    Task.Run(async () =>
+                    {
+                        MailOutboxDispatcher<MailOutboxContext> dispatcher =
+                            Dispatcher(provider);
+                        for (int round = 0; round < 100; round++)
+                        {
+                            await dispatcher.DispatchOnceAsync();
+                            await using MailOutboxContext context =
+                                fixture.CreateDbContext();
+                            if (
+                                !await context
+                                    .Set<MailOutboxRecord>()
+                                    .AnyAsync(row =>
+                                        row.State != MailOutboxState.Accepted
+                                    )
+                            )
+                            {
+                                return;
+                            }
+                        }
+                    })
+                )
+            );
+            Assert.Equal(60, transport.Sent.Count);
+            Assert.All(ids, id => Assert.Equal(1, transport.Count(id)));
+            await using MailOutboxContext check = fixture.CreateDbContext();
+            Assert.Equal(
+                60,
+                await check
+                    .Set<MailDeliveryLogRecord>()
+                    .CountAsync(row =>
+                        row.Status == MailDeliveryStatus.Accepted
+                    )
+            );
+        }
+        finally
+        {
+            foreach (ServiceProvider provider in providers)
+            {
+                await provider.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public Task SqliteEnqueueCommitsOrRollsBackWithTheCallerTransaction() =>
+        EnqueueCommitsOrRollsBackWithTheCallerTransactionAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresEnqueueCommitsOrRollsBackWithTheCallerTransaction() =>
+        EnqueueCommitsOrRollsBackWithTheCallerTransactionAsync(true);
+
+    [Fact]
+    public Task SqliteMarkersStandForSeveralMailsAndHonourTheirRetention() =>
+        MarkersStandForSeveralMailsAndHonourTheirRetentionAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresMarkersStandForSeveralMailsAndHonourTheirRetention() =>
+        MarkersStandForSeveralMailsAndHonourTheirRetentionAsync(true);
+
+    [Fact]
+    public Task SqliteMarkersMappedWithoutExpiryOrItemAreNeverPurged() =>
+        MarkersMappedWithoutExpiryOrItemAreNeverPurgedAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresMarkersMappedWithoutExpiryOrItemAreNeverPurged() =>
+        MarkersMappedWithoutExpiryOrItemAreNeverPurgedAsync(true);
+
+    [Fact]
+    public Task SqliteHostShadowColumnsAreSetThroughTheTrackedRecord() =>
+        HostShadowColumnsAreSetThroughTheTrackedRecordAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresHostShadowColumnsAreSetThroughTheTrackedRecord() =>
+        HostShadowColumnsAreSetThroughTheTrackedRecordAsync(true);
+
+    [Fact]
+    public Task SqliteOneItemPerSupersedeKeySurvivesEqualCreationTicks() =>
+        TieBreakAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresOneItemPerSupersedeKeySurvivesEqualCreationTicks() =>
+        TieBreakAsync(true);
+
+    [Fact]
+    public async Task EnqueueInsideATransactionSupersedesOlderPendingItems()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult older = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item() with
+            {
+                SupersedeKey = "digest:ada",
+            }
+        );
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        MailEnqueueResult newer = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item() with
+            {
+                SupersedeKey = "digest:ada",
+            }
+        );
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                MailOutboxState.Superseded,
+                (
+                    await context
+                        .Set<MailOutboxRecord>()
+                        .FindAsync(older.ItemId)
+                )!.State
+            );
+        }
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Equal(newer.MessageId, Assert.Single(transport.Sent).MessageId);
+    }
+
+    [Fact]
+    public Task SqliteANewerItemEnqueuedBeforeTheMarkSupersedesAFailedAttempt() =>
+        ANewerItemEnqueuedBeforeTheMarkSupersedesAFailedAttemptAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresANewerItemEnqueuedBeforeTheMarkSupersedesAFailedAttempt() =>
+        ANewerItemEnqueuedBeforeTheMarkSupersedesAFailedAttemptAsync(true);
+
+    [Fact]
+    public async Task UnknownOutcomesAreNeverResentByDefault()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.UnknownOutcome)
+                {
+                    Transport = MailTransportNames.Graph,
+                },
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult queued = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item()
+        );
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await dispatcher.DispatchOnceAsync();
+        fixture.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        Assert.Single(transport.Sent);
+        Assert.Equal(["unknown"], observer.Calls);
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord row = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            Assert.Equal(MailOutboxState.UnknownOutcome, row.State);
+            Assert.NotNull(row.Payload);
+            MailDeliveryLogRecord log = await context
+                .Set<MailDeliveryLogRecord>()
+                .SingleAsync();
+            Assert.Equal(MailDeliveryStatus.UnknownOutcome, log.Status);
+            Assert.Equal(MailTransportNames.Graph, log.Transport);
+        }
+        transport.Behavior = null;
+        Assert.Equal(
+            MailRequeueResult.Requeued,
+            await outbox.RequeueUnknownAsync(queued.ItemId)
+        );
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(2, transport.Count(queued.MessageId));
+        Assert.Equal(
+            MailRequeueResult.WrongState,
+            await outbox.RequeueUnknownAsync(queued.ItemId)
+        );
+        Assert.Equal(
+            MailRequeueResult.NotFound,
+            await outbox.RequeueUnknownAsync(Guid.NewGuid())
+        );
+    }
+
+    [Fact]
+    public async Task UnknownPayloadsAgeOutAndRequeueThenReportsThem()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.UnknownOutcome),
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult first = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item()
+        );
+        MailEnqueueResult second = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        Assert.Equal(2, await dispatcher.DispatchOnceAsync());
+        Assert.True(await outbox.AbandonUnknownAsync(second.ItemId));
+        Assert.False(await outbox.AbandonUnknownAsync(second.ItemId));
+        fixture.Clock.Advance(TimeSpan.FromDays(8));
+        await dispatcher.MaintainAsync();
+        Assert.Equal(
+            MailRequeueResult.PayloadPurged,
+            await outbox.RequeueUnknownAsync(first.ItemId)
+        );
+        fixture.Clock.Advance(TimeSpan.FromDays(30));
+        await dispatcher.MaintainAsync();
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Empty(await context.Set<MailOutboxRecord>().ToArrayAsync());
+        Assert.Equal(
+            2,
+            await context.Set<MailDeliveryLogRecord>().CountAsync()
+        );
+    }
+
+    [Fact]
+    public Task SqliteOptInResendKeepsTheMessageIdAndStopsAtMaxAttempts() =>
+        OptInResendKeepsTheMessageIdAndStopsAtMaxAttemptsAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresOptInResendKeepsTheMessageIdAndStopsAtMaxAttempts() =>
+        OptInResendKeepsTheMessageIdAndStopsAtMaxAttemptsAsync(true);
+
+    [Fact]
+    public async Task ALateCompletionRepairsAnItemTheSweeperRequeued()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var release = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var transport = new RecordingTransport
+        {
+            Behavior = async (mail, _) =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+                return new(mail.MessageId, DateTimeOffset.UnixEpoch);
+            },
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options => options.ResendUnknownOutcome = true)
+        );
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        Task<int> slow = dispatcher.DispatchOnceAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord swept = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            Assert.Equal(MailOutboxState.Pending, swept.State);
+            Assert.Equal(1, swept.UnknownAttempts);
+        }
+        release.SetResult();
+        await slow;
+        fixture.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(1, transport.Count(queued.MessageId));
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.Accepted,
+            (await check.Set<MailOutboxRecord>().SingleAsync()).State
+        );
+    }
+
+    [Fact]
+    public async Task ExpiredSubmissionsBecomeUnknownAndExpiredLeasesAreRetried()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult submitting = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item()
+        );
+        MailEnqueueResult leased = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
+        long past = MailOutboxFixture.Start.UtcTicks - 1;
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            foreach (
+                (Guid id, MailOutboxState state) in new[]
+                {
+                    (submitting.ItemId, MailOutboxState.Submitting),
+                    (leased.ItemId, MailOutboxState.Leased),
+                }
+            )
+            {
+                var token = Guid.NewGuid();
+                await context
+                    .Set<MailOutboxRecord>()
+                    .Where(row => row.Id == id)
+                    .ExecuteUpdateAsync(update =>
+                        update
+                            .SetProperty(row => row.State, state)
+                            .SetProperty(row => row.Attempts, 1)
+                            .SetProperty(row => row.LeaseToken, token)
+                            .SetProperty(row => row.LeaseExpiresUtcTicks, past)
+                    );
+            }
+        }
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Equal(leased.MessageId, Assert.Single(transport.Sent).MessageId);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        MailOutboxRecord unknown = (
+            await check.Set<MailOutboxRecord>().FindAsync(submitting.ItemId)
+        )!;
+        Assert.Equal(MailOutboxState.UnknownOutcome, unknown.State);
+        Assert.Equal(
+            2,
+            (
+                await check.Set<MailOutboxRecord>().FindAsync(leased.ItemId)
+            )!.Attempts
+        );
+    }
+
+    [Fact]
+    public async Task RetriesBackOffUntilMaxAttemptsAndThenFail()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(
+                    MailFailure.Unavailable,
+                    statusCode: 503
+                ),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options => options.MaxAttempts = 2),
+            services => services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord pending = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            Assert.Equal(MailOutboxState.Pending, pending.State);
+            Assert.Null(pending.LeaseToken);
+            Assert.StartsWith(
+                "Unavailable; failure=Unavailable; status=503",
+                pending.LastError,
+                StringComparison.Ordinal
+            );
+        }
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(["failed"], observer.Calls);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        MailOutboxRecord failed = await check
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Failed, failed.State);
+        Assert.Null(failed.Payload);
+        Assert.Equal(2, await check.Set<MailDeliveryLogRecord>().CountAsync());
+    }
+
+    [Theory]
+    [InlineData(429, null, true)]
+    [InlineData(421, null, true)]
+    [InlineData(450, 30, true)]
+    [InlineData(450, null, false)]
+    public async Task ThrottlingPausesOnlyThatSender(
+        int status,
+        int? retryAfterSeconds,
+        bool pauses
+    )
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        TimeSpan? retryAfter = retryAfterSeconds is { } seconds
+            ? TimeSpan.FromSeconds(seconds)
+            : null;
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(
+                    MailFailure.Throttled,
+                    retryAfter,
+                    status
+                ),
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
+        Assert.Equal(2, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Equal(pauses ? 1 : 2, transport.Sent.Count);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            pauses ? [0, 1] : [1, 1],
+            (await context.Set<MailOutboxRecord>().ToArrayAsync())
+                .Select(row => row.Attempts)
+                .Order()
+        );
+    }
+
+    [Fact]
+    public async Task TheClampKeepsACustomRetryAfterSubmissionUnknown()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        Exception[] errors =
+        [
+            new InvalidOperationException("socket closed"),
+            new MailSubmissionException(MailFailure.UnknownOutcome),
+        ];
+        foreach (Exception error in errors)
+        {
+            var transport = new RecordingTransport
+            {
+                Behavior = (_, _) => throw error,
+            };
+            await using ServiceProvider provider = fixture.Services(
+                transport,
+                extra: services =>
+                    services.AddSingleton<IMailFailureClassifier>(
+                        new AlwaysRetry()
+                    )
+            );
+            MailEnqueueResult queued = await provider
+                .GetRequiredService<IMailOutbox>()
+                .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+            await Dispatcher(provider).DispatchOnceAsync();
+            await using MailOutboxContext context = fixture.CreateDbContext();
+            Assert.Equal(
+                MailOutboxState.UnknownOutcome,
+                (
+                    await context
+                        .Set<MailOutboxRecord>()
+                        .FindAsync(queued.ItemId)
+                )!.State
+            );
+        }
+        // A cancellation after submission started proves nothing: an HTTP
+        // timeout can fire after the request left.
+        var cancelled = new RecordingTransport
+        {
+            Behavior = (_, _) => throw new OperationCanceledException(),
+        };
+        await using ServiceProvider retried = fixture.Services(cancelled);
+        MailEnqueueResult item = await retried
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await Dispatcher(retried).DispatchOnceAsync();
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.UnknownOutcome,
+            (await check.Set<MailOutboxRecord>().FindAsync(item.ItemId))!.State
+        );
+    }
+
+    [Fact]
+    public async Task ACustomRetryWithResendKeepsTheUnknownBookkeeping()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.UnknownOutcome),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options =>
+            {
+                options.ResendUnknownOutcome = true;
+                options.MaxAttempts = 2;
+            }),
+            services =>
+            {
+                services.AddSingleton<IMailFailureClassifier>(
+                    new AlwaysRetry()
+                );
+                services.AddSingleton<IMailOutboxObserver>(observer);
+            }
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await DrainAsync(fixture, Dispatcher(provider));
+        Assert.Equal(2, transport.Sent.Count);
+        Assert.Equal(["unknown"], observer.Calls);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.UnknownOutcome, row.State);
+        Assert.Equal(2, row.UnknownAttempts);
+        Assert.All(
+            await context.Set<MailDeliveryLogRecord>().ToArrayAsync(),
+            log => Assert.Equal(MailDeliveryStatus.UnknownOutcome, log.Status)
+        );
+    }
+
+    [Fact]
+    public async Task HostShutdownDuringASlowSubmitStillMarksTheItem()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var release = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var transport = new RecordingTransport
+        {
+            Behavior = async (mail, cancellationToken) =>
+            {
+                entered.TrySetResult();
+                await release.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                return new(mail.MessageId, DateTimeOffset.UnixEpoch);
+            },
+        };
+        await using ServiceProvider provider = fixture.Services(transport);
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        using var stopping = new CancellationTokenSource();
+        Task<int> dispatch = Dispatcher(provider)
+            .DispatchOnceAsync(stopping.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.CancelAsync();
+        release.SetResult();
+        Assert.Equal(1, await dispatch);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            MailOutboxState.Accepted,
+            (await context.Set<MailOutboxRecord>().SingleAsync()).State
+        );
+        Assert.Equal(
+            MailDeliveryStatus.Accepted,
+            (await context.Set<MailDeliveryLogRecord>().SingleAsync()).Status
+        );
+    }
+
+    [Fact]
+    public async Task ThrottlingTheSystemSenderLetsConnectedSendersContinue()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(
+                    MailFailure.Throttled,
+                    null,
+                    429
+                ),
+        };
+        var connected = new RecordingConnectedTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IConnectedMailTransport>(connected)
+        );
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        await outbox.EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
+        MailEnqueueResult other = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("carol@example.test") with
+            {
+                Sender = "conn-1",
+            }
+        );
+        Assert.Equal(3, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Single(transport.Sent);
+        Assert.Equal(other.MessageId, Assert.Single(connected.Sent).MessageId);
+        Assert.Equal("conn-1", connected.Connection);
+    }
+
+    [Fact]
+    public async Task AHostStopDuringRenderingReleasesTheItem()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        using var stopping = new CancellationTokenSource();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddScoped<IMailOutboxRenderer>(
+                    _ => new AbortingRenderer(stopping)
+                )
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await Dispatcher(provider).DispatchOnceAsync(stopping.Token);
+        Assert.Empty(transport.Sent);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Pending, row.State);
+        Assert.Equal(0, row.Attempts);
+        Assert.Null(row.LastError);
+        Assert.Null(row.LeaseToken);
+    }
+
+    [Fact]
+    public async Task ASupersedeBetweenClaimAndSubmitStopsTheSend()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport();
+        var resolver = new SupersedingResolver(fixture);
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+            {
+                services.AddSingleton<IMailOutboxLocaleResolver>(resolver);
+                services.AddSingleton<IMailOutboxObserver>(observer);
+            }
+        );
+        resolver.Writer = provider.GetRequiredService<IMailOutboxWriter>();
+        MailEnqueueResult first = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item() with
+                {
+                    SupersedeKey = "digest:ada",
+                }
+            );
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Empty(transport.Sent);
+        Assert.Empty(observer.Calls);
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                MailOutboxState.Superseded,
+                (
+                    await context
+                        .Set<MailOutboxRecord>()
+                        .FindAsync(first.ItemId)
+                )!.State
+            );
+        }
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Single(transport.Sent);
+    }
+
+    [Fact]
+    public async Task ARoutingColumnChangedInTheTableMakesThePayloadUnreadable()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == queued.ItemId)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.Recipient,
+                        "attacker@example.test"
+                    )
+                );
+        }
+        await Dispatcher(provider).DispatchOnceAsync();
+        Assert.Empty(transport.Sent);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        MailOutboxRecord failed = await check
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Failed, failed.State);
+        Assert.Equal("PayloadUnreadable", failed.LastError);
+    }
+
+    [Fact]
+    public async Task AnObserverThatKeepsFailingIsGivenUp()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver { Throws = 100 };
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.Rejected),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            options => options.MaxObserverAttempts = 3,
+            services => services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await dispatcher.DispatchOnceAsync();
+        for (int round = 0; round < 5; round++)
+        {
+            await dispatcher.MaintainAsync();
+        }
+        Assert.Equal(3, observer.Calls.Count);
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.False(row.NotifyPending);
+        Assert.Equal(3, row.NotifyAttempts);
+    }
+
+    [Fact]
+    public async Task MarkerKeysComeBackAsTheCallerSpelledThem()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(new());
+        IMailOutboxWriter writer =
+            provider.GetRequiredService<IMailOutboxWriter>();
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.True(await writer.AddMarkerAsync("Licence:7", context));
+        Assert.False(await writer.AddMarkerAsync("licence:7", context));
+        IReadOnlySet<string> existing = await writer.ExistingMarkersAsync(
+            ["licence:7", "licence:8"],
+            context
+        );
+        Assert.Equal("licence:7", Assert.Single(existing));
+    }
+
+    [Fact]
+    public async Task AnUnknownResendWaitsForTheRetryAfter()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(
+                    MailFailure.UnknownOutcome,
+                    TimeSpan.FromMinutes(40)
+                ),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options => options.ResendUnknownOutcome = true)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await Dispatcher(provider).DispatchOnceAsync();
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Pending, row.State);
+        Assert.True(
+            row.DueUtcTicks >= MailOutboxFixture.Start.AddMinutes(40).UtcTicks
+        );
+    }
+
+    [Fact]
+    public async Task AnInvalidCustomVerdictFallsBackToTheDefaultClassifier()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.Rejected),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailFailureClassifier>(
+                    new InvalidVerdict()
+                )
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await Dispatcher(provider).DispatchOnceAsync();
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Failed, row.State);
+        Assert.StartsWith("Rejected", row.LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WithTransportKeepsTheOriginalStackTrace()
+    {
+        MailSubmissionException thrown;
+        try
+        {
+            ThrowRejected();
+            throw new InvalidOperationException("Unreachable.");
+        }
+        catch (MailSubmissionException error)
+        {
+            thrown = error;
+        }
+        MailSubmissionException named = thrown.WithTransport(
+            MailTransportNames.Smtp
+        );
+        Assert.NotSame(thrown, named);
+        Assert.Equal(MailTransportNames.Smtp, named.Transport);
+        Assert.Equal(MailFailure.Rejected, named.Failure);
+        Assert.Contains(
+            nameof(ThrowRejected),
+            named.StackTrace,
+            StringComparison.Ordinal
+        );
+        Assert.Same(named, named.WithTransport(MailTransportNames.Graph));
+        Assert.Throws<ArgumentException>(() =>
+            thrown.WithTransport("Not Valid")
+        );
+    }
+
+    [Fact]
+    public void TheClampListsEveryKnownNotSentFailure()
+    {
+        var retry = new MailFailureVerdict(MailRetryDecision.Retry, "x");
+        foreach (MailFailure failure in Enum.GetValues<MailFailure>())
+        {
+            Assert.Equal(
+                failure == MailFailure.UnknownOutcome
+                    ? MailRetryDecision.Unknown
+                    : MailRetryDecision.Retry,
+                MailOutboxDispatcher<MailOutboxContext>
+                    .Clamp(retry, new MailSubmissionException(failure), true)
+                    .Decision
+            );
+        }
+        Assert.Equal(
+            MailRetryDecision.Unknown,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(retry, new OperationCanceledException(), true)
+                .Decision
+        );
+        var fail = new MailFailureVerdict(MailRetryDecision.Fail, "x");
+        Assert.Equal(
+            MailRetryDecision.Unknown,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(fail, new IOException(), true)
+                .Decision
+        );
+        Assert.Equal(
+            MailRetryDecision.Unknown,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(
+                    fail with
+                    {
+                        Decision = (MailRetryDecision)42,
+                    },
+                    new IOException(),
+                    true
+                )
+                .Decision
+        );
+        Assert.Equal(
+            MailRetryDecision.Fail,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(
+                    fail,
+                    new MailSubmissionException(MailFailure.Rejected),
+                    true
+                )
+                .Decision
+        );
+        Assert.False(
+            MailOutboxDispatcher<MailOutboxContext>.ValidVerdict(
+                fail with
+                {
+                    Decision = (MailRetryDecision)42,
+                }
+            )
+        );
+        Assert.False(
+            MailOutboxDispatcher<MailOutboxContext>.ValidVerdict(
+                fail with
+                {
+                    Reason = null!,
+                }
+            )
+        );
+        Assert.False(
+            MailOutboxDispatcher<MailOutboxContext>.ValidVerdict(
+                fail with
+                {
+                    RetryAfter = TimeSpan.FromSeconds(-1),
+                }
+            )
+        );
+        Assert.Equal(
+            MailRetryDecision.Unknown,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(retry, new IOException(), true)
+                .Decision
+        );
+        Assert.Equal(
+            MailRetryDecision.Retry,
+            MailOutboxDispatcher<MailOutboxContext>
+                .Clamp(retry, new IOException(), false)
+                .Decision
+        );
+    }
+
+    [Fact]
+    public void TheDefaultClassifierRetriesTransientRenderErrorsAndPausesOnThrottling()
+    {
+        var classifier = new DefaultMailFailureClassifier(
+            new() { BackOffBase = TimeSpan.FromSeconds(30) }
+        );
+        MailFailureVerdict Classify(
+            Exception error,
+            MailFailureStage stage = MailFailureStage.Render
+        ) =>
+            classifier.Classify(
+                new(Entry(), 1, stage, error, stage == MailFailureStage.Submit)
+            );
+        Assert.Equal(
+            MailRetryDecision.Retry,
+            Classify(
+                new InvalidOperationException("x", new TestDbException())
+            ).Decision
+        );
+        Assert.Equal(
+            MailRetryDecision.Retry,
+            Classify(new MailTemplateNotFoundException()).Decision
+        );
+        Assert.Equal(
+            "RenderFailed",
+            Classify(new TemplateLimitException(TemplateLimit.Output)).Reason
+        );
+        Assert.Equal(
+            "PayloadUnreadable",
+            Classify(
+                new System.Security.Cryptography.CryptographicException()
+            ).Reason
+        );
+        Assert.Equal(
+            MailRetryDecision.Unknown,
+            Classify(
+                new InvalidOperationException(),
+                MailFailureStage.Submit
+            ).Decision
+        );
+        Assert.Equal(
+            MailRetryDecision.Fail,
+            Classify(
+                new MailSubmissionException(MailFailure.MessageTooLarge),
+                MailFailureStage.Submit
+            ).Decision
+        );
+        Assert.Equal(
+            TimeSpan.FromSeconds(30),
+            Classify(
+                new MailSubmissionException(MailFailure.Throttled, null, 429),
+                MailFailureStage.Submit
+            ).PauseSender
+        );
+        Assert.Equal(
+            TimeSpan.FromHours(1),
+            Classify(
+                new MailSubmissionException(
+                    MailFailure.Throttled,
+                    TimeSpan.FromHours(5),
+                    503
+                ),
+                MailFailureStage.Submit
+            ).PauseSender
+        );
+        Assert.Null(
+            Classify(
+                new MailSubmissionException(MailFailure.Throttled, null, 451),
+                MailFailureStage.Submit
+            ).PauseSender
+        );
+    }
+
+    [Fact]
+    public async Task MissingTemplatesAndTransientRenderErrorsAreRetriedBounded()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options => options.MaxAttempts = 2)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item(key: "missing"));
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await dispatcher.DispatchOnceAsync();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord row = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            Assert.Equal(MailOutboxState.Pending, row.State);
+            Assert.Equal("TemplateNotFound", row.LastError);
+            Assert.Empty(
+                await context.Set<MailDeliveryLogRecord>().ToArrayAsync()
+            );
+        }
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await dispatcher.DispatchOnceAsync();
+        Assert.Empty(transport.Sent);
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                MailOutboxState.Failed,
+                (await context.Set<MailOutboxRecord>().SingleAsync()).State
+            );
+        }
+        var flaky = new FlakyRenderer();
+        await using ServiceProvider transient = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddScoped<IMailOutboxRenderer>(_ => flaky)
+        );
+        await transient
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item("bob@example.test"));
+        await Dispatcher(transient).DispatchOnceAsync();
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.Equal(
+            "Transient",
+            (
+                await check
+                    .Set<MailOutboxRecord>()
+                    .SingleAsync(row => row.Recipient == "bob@example.test")
+            ).LastError
+        );
+    }
+
+    [Fact]
+    public async Task APayloadCopiedToAnotherItemIsUnreadable()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult source = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item()
+        );
+        MailEnqueueResult target = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item("bob@example.test")
+        );
+        Assert.Equal(
+            new MailKeyRingProbe(2, 0),
+            await outbox.ProbeKeyRingAsync(10)
+        );
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            byte[] payload = (
+                await context.Set<MailOutboxRecord>().FindAsync(source.ItemId)
+            )!.Payload!;
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == target.ItemId)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Payload, payload)
+                );
+        }
+        Assert.Equal(
+            new MailKeyRingProbe(2, 1),
+            await outbox.ProbeKeyRingAsync(10)
+        );
+        await using (
+            ServiceProvider rotated = fixture.Services(
+                transport,
+                protector: new DataProtectionSecretProtector(
+                    new EphemeralDataProtectionProvider()
+                )
+            )
+        )
+        {
+            Assert.Equal(
+                new MailKeyRingProbe(2, 2),
+                await rotated
+                    .GetRequiredService<IMailOutbox>()
+                    .ProbeKeyRingAsync(10)
+            );
+        }
+        Assert.Equal(2, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Equal(source.MessageId, Assert.Single(transport.Sent).MessageId);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        MailOutboxRecord failed = (
+            await check.Set<MailOutboxRecord>().FindAsync(target.ItemId)
+        )!;
+        Assert.Equal(MailOutboxState.Failed, failed.State);
+        Assert.Equal("PayloadUnreadable", failed.LastError);
+    }
+
+    [Fact]
+    public async Task AThrowingObserverRollsBackAndIsCalledAgainLater()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver { Throws = 1 };
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.Rejected),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        await dispatcher.DispatchOnceAsync();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord row = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            Assert.Equal(MailOutboxState.Failed, row.State);
+            Assert.True(row.NotifyPending);
+            Assert.Empty(await context.Set<OutboxNote>().ToArrayAsync());
+            Assert.Single(
+                await context.Set<MailDeliveryLogRecord>().ToArrayAsync()
+            );
+        }
+        await dispatcher.MaintainAsync();
+        await dispatcher.MaintainAsync();
+        Assert.Equal(["throw", "failed"], observer.Calls);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.False(
+            (await check.Set<MailOutboxRecord>().SingleAsync()).NotifyPending
+        );
+        Assert.Single(await check.Set<OutboxNote>().ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task QueriesPageTheOutboxAndTheDeliveryLog()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        for (int index = 0; index < 3; index++)
+        {
+            await outbox.EnqueueAndSaveAsync(
+                MailOutboxFixture.Item("u" + index + "@example.test") with
+                {
+                    CorrelationKey = index == 0 ? "first" : null,
+                    Context = "{\"team\":7}",
+                }
+            );
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        var page = (OffsetPaginationRequest)
+            PaginationParser.Parse(new(Page: 1, PageSize: 2)).Value;
+        OffsetPage<MailOutboxEntry> entries = await outbox.QueryAsync(
+            new(),
+            page
+        );
+        Assert.Equal(2, entries.Items.Count);
+        Assert.True(entries.HasMore);
+        Assert.Equal("u2@example.test", entries.Items[0].Recipient);
+        Assert.Equal("{\"team\":7}", entries.Items[0].Context);
+        Assert.Equal(
+            "u0@example.test",
+            Assert
+                .Single(
+                    (
+                        await outbox.QueryAsync(
+                            new() { CorrelationKey = "first" },
+                            page
+                        )
+                    ).Items
+                )
+                .Recipient
+        );
+        await Dispatcher(provider).DispatchOnceAsync();
+        IMailDeliveryLog log = provider.GetRequiredService<IMailDeliveryLog>();
+        OffsetPage<MailDeliveryEntry> logged = await log.QueryAsync(
+            new()
+            {
+                Status = MailDeliveryStatus.Accepted,
+                From = MailOutboxFixture.Start,
+            },
+            page
+        );
+        Assert.Equal(2, logged.Items.Count);
+        Assert.True(logged.HasMore);
+        Assert.Equal("fake", logged.Items[0].Record.Transport);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            log.QueryAsync(
+                new(),
+                (OffsetPaginationRequest)
+                    PaginationParser
+                        .Parse(
+                            new(Page: 1, PageSize: 101),
+                            new(maximumSize: 500)
+                        )
+                        .Value
+            )
+        );
+        await log.RecordAsync(
+            new(
+                "x@example.test",
+                "welcome",
+                "en",
+                new string('s', 300),
+                MailDeliveryStatus.Failed,
+                MailOutboxFixture.Start.AddDays(-40)
+            )
+            {
+                Error = new string('e', 2000),
+            }
+        );
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailDeliveryLogRecord manual = await context
+                .Set<MailDeliveryLogRecord>()
+                .SingleAsync(row => row.Recipient == "x@example.test");
+            Assert.Equal(200, manual.Subject.Length);
+            Assert.Equal(1000, manual.Error!.Length);
+        }
+        Assert.Equal(
+            1,
+            await log.PurgeAsync(MailOutboxFixture.Start.AddDays(-1))
+        );
+    }
+
+    private static async Task EnqueueCommitsOrRollsBackWithTheCallerTransactionAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(new());
+        IMailOutboxWriter writer =
+            provider.GetRequiredService<IMailOutboxWriter>();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync();
+            await writer.EnqueueAsync(
+                MailOutboxFixture.Item() with
+                {
+                    DeduplicationKey = "rolled-back",
+                },
+                context
+            );
+            await context.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Empty(await context.Set<MailOutboxRecord>().ToArrayAsync());
+            Assert.Empty(
+                await context.Set<MailOutboxMarkerRecord>().ToArrayAsync()
+            );
+            MailOutboxEnqueueResult added = await writer.EnqueueAsync(
+                MailOutboxFixture.Item() with
+                {
+                    DeduplicationKey = "rolled-back",
+                },
+                context
+            );
+            MailOutboxEnqueueResult again = await writer.EnqueueAsync(
+                MailOutboxFixture.Item() with
+                {
+                    DeduplicationKey = "rolled-back",
+                },
+                context
+            );
+            Assert.False(added.Duplicate);
+            Assert.NotNull(added.Record);
+            Assert.True(again.Duplicate);
+            Assert.Null(again.Record);
+            await context.SaveChangesAsync();
+        }
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxRecord row = await context
+                .Set<MailOutboxRecord>()
+                .SingleAsync();
+            MailOutboxMarkerRecord marker = await context
+                .Set<MailOutboxMarkerRecord>()
+                .SingleAsync();
+            Assert.Equal(row.Id, marker.ItemId);
+            Assert.Null(marker.ExpiresUtcTicks);
+            Assert.DoesNotContain(
+                "Ada",
+                System.Text.Encoding.UTF8.GetString(row.Payload!),
+                StringComparison.Ordinal
+            );
+        }
+        // A concurrent enqueue that wins the marker surfaces at SaveChanges.
+        await using MailOutboxContext first = fixture.CreateDbContext();
+        await using MailOutboxContext second = fixture.CreateDbContext();
+        await writer.EnqueueAsync(
+            MailOutboxFixture.Item() with
+            {
+                DeduplicationKey = "race",
+            },
+            first
+        );
+        await writer.EnqueueAsync(
+            MailOutboxFixture.Item() with
+            {
+                DeduplicationKey = "race",
+            },
+            second
+        );
+        await first.SaveChangesAsync();
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            second.SaveChangesAsync()
+        );
+    }
+
+    private static async Task MarkersStandForSeveralMailsAndHonourTheirRetentionAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new(),
+            options => options.MarkerRetention = TimeSpan.FromDays(1)
+        );
+        IMailOutboxWriter writer =
+            provider.GetRequiredService<IMailOutboxWriter>();
+        string[] keys =
+        [
+            .. Enumerable
+                .Range(0, 70)
+                .Select(index => "licence:42:threshold:" + index),
+        ];
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            foreach (string key in keys[..65])
+            {
+                Assert.True(await writer.AddMarkerAsync(key, context));
+            }
+            await context.SaveChangesAsync();
+            Assert.True(await writer.AddMarkerAsync(keys[66], context));
+            Assert.False(await writer.AddMarkerAsync(keys[66], context));
+            Assert.False(await writer.AddMarkerAsync(keys[0], context));
+            IReadOnlySet<string> existing = await writer.ExistingMarkersAsync(
+                keys,
+                context
+            );
+            Assert.Equal(66, existing.Count);
+            Assert.Contains(keys[64], existing);
+            Assert.Contains(keys[66], existing);
+            Assert.DoesNotContain(keys[65], existing);
+            await context.SaveChangesAsync();
+        }
+        fixture.Clock.Advance(TimeSpan.FromDays(2));
+        await Dispatcher(provider).MaintainAsync();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Empty(
+                await context.Set<MailOutboxMarkerRecord>().ToArrayAsync()
+            );
+        }
+    }
+
+    private static async Task MarkersMappedWithoutExpiryOrItemAreNeverPurgedAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(
+            postgres,
+            markers: builder =>
+            {
+                builder.Ignore(row => row.ItemId);
+                builder.Ignore(row => row.ExpiresUtcTicks);
+            }
+        );
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(
+            new(),
+            options => options.MarkerRetention = TimeSpan.FromDays(1)
+        );
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult first = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item() with
+            {
+                DeduplicationKey = "licence:7:expired",
+            }
+        );
+        MailEnqueueResult duplicate = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item() with
+            {
+                DeduplicationKey = "licence:7:expired",
+            }
+        );
+        Assert.False(first.Duplicate);
+        Assert.True(duplicate.Duplicate);
+        Assert.Equal(Guid.Empty, duplicate.ItemId);
+        fixture.Clock.Advance(TimeSpan.FromDays(400));
+        await Dispatcher(provider).MaintainAsync();
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        Assert.Single(
+            await context.Set<MailOutboxMarkerRecord>().ToArrayAsync()
+        );
+    }
+
+    private static async Task HostShadowColumnsAreSetThroughTheTrackedRecordAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(
+            postgres,
+            outbox: builder =>
+            {
+                builder.Property<string?>("SendingTeamId").HasMaxLength(64);
+                builder.HasIndex("SendingTeamId");
+            }
+        );
+        await fixture.InitializeAsync();
+        await using ServiceProvider provider = fixture.Services(new());
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            MailOutboxEnqueueResult result = await provider
+                .GetRequiredService<IMailOutboxWriter>()
+                .EnqueueAsync(MailOutboxFixture.Item(), context);
+            context
+                .Entry(result.Record!)
+                .Property("SendingTeamId")
+                .CurrentValue = "team-9";
+            await context.SaveChangesAsync();
+        }
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                "team-9",
+                await context
+                    .Set<MailOutboxRecord>()
+                    .Select(row => EF.Property<string>(row, "SendingTeamId"))
+                    .SingleAsync()
+            );
+        }
+    }
+
+    private static async Task ANewerItemEnqueuedBeforeTheMarkSupersedesAFailedAttemptAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var observer = new RecordingObserver();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            extra: services =>
+                services.AddSingleton<IMailOutboxObserver>(observer)
+        );
+        IMailOutbox outbox = provider.GetRequiredService<IMailOutbox>();
+        MailEnqueueResult first = await outbox.EnqueueAndSaveAsync(
+            MailOutboxFixture.Item() with
+            {
+                SupersedeKey = "reminder:ada",
+            }
+        );
+        transport.Behavior = async (_, cancellationToken) =>
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            await using MailOutboxContext context = fixture.CreateDbContext();
+            await provider
+                .GetRequiredService<IMailOutboxWriter>()
+                .EnqueueAsync(
+                    MailOutboxFixture.Item() with
+                    {
+                        SupersedeKey = "reminder:ada",
+                    },
+                    context,
+                    cancellationToken
+                );
+            await context.SaveChangesAsync(cancellationToken);
+            throw new MailSubmissionException(
+                MailFailure.Rejected,
+                statusCode: 550
+            );
+        };
+        Assert.Equal(1, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Empty(observer.Calls);
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        MailOutboxRecord row = (
+            await check.Set<MailOutboxRecord>().FindAsync(first.ItemId)
+        )!;
+        Assert.Equal(MailOutboxState.Superseded, row.State);
+        Assert.Null(row.Payload);
+        Assert.Equal(
+            MailDeliveryStatus.Failed,
+            (await check.Set<MailDeliveryLogRecord>().SingleAsync()).Status
+        );
+    }
+
+    private static async Task OptInResendKeepsTheMessageIdAndStopsAtMaxAttemptsAsync(
+        bool postgres
+    )
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport
+        {
+            Behavior = (_, _) =>
+                throw new MailSubmissionException(MailFailure.UnknownOutcome),
+        };
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            Fast(options =>
+            {
+                options.ResendUnknownOutcome = true;
+                options.MaxAttempts = 3;
+            })
+        );
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(MailOutboxFixture.Item());
+        await DrainAsync(fixture, Dispatcher(provider));
+        Assert.Equal(3, transport.Count(queued.MessageId));
+        Assert.All(transport.Sent, mail =>
+            Assert.Equal("Welcome Ada", mail.Subject)
+        );
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.UnknownOutcome, row.State);
+        Assert.Equal(3, row.UnknownAttempts);
+        Assert.All(
+            await context.Set<MailDeliveryLogRecord>().ToArrayAsync(),
+            log => Assert.Equal(MailDeliveryStatus.UnknownOutcome, log.Status)
+        );
+    }
+
+    private static async Task SendsOnceAsync(bool postgres)
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item() with
+                {
+                    CorrelationKey = "signup:1",
+                    Cc = ["copy@example.test"],
+                }
+            );
+        MailOutboxDispatcher<MailOutboxContext> dispatcher = Dispatcher(
+            provider
+        );
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        OutgoingMail sent = Assert.Single(transport.Sent);
+        Assert.Equal(
+            queued.ItemId.ToString("N") + "@mail.test",
+            sent.MessageId
+        );
+        Assert.Equal(queued.MessageId, sent.MessageId);
+        Assert.Equal("Welcome Ada", sent.Subject);
+        Assert.Equal("Hello Ada", sent.TextBody);
+        Assert.Equal("noreply@app.test", sent.From);
+        Assert.Equal("copy@example.test", Assert.Single(sent.Cc));
+        await using MailOutboxContext context = fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync();
+        Assert.Equal(MailOutboxState.Accepted, row.State);
+        Assert.Null(row.Payload);
+        Assert.Null(row.RenderedPayload);
+        Assert.Equal("en", row.ResolvedLocale);
+        MailDeliveryLogRecord log = await context
+            .Set<MailDeliveryLogRecord>()
+            .SingleAsync();
+        Assert.Equal(MailDeliveryStatus.Accepted, log.Status);
+        Assert.Equal("Welcome Ada", log.Subject);
+        Assert.Equal("fake", log.Transport);
+        Assert.Equal("provider-1", log.ProviderMessageId);
+        Assert.Equal(row.Id, log.OutboxItemId);
+        Assert.Equal(1, log.Attempt);
+        Assert.Equal("signup:1", log.CorrelationKey);
+        Assert.Equal(row.TemplateRevision, log.TemplateRevision);
+    }
+
+    private static async Task TieBreakAsync(bool postgres)
+    {
+        await using var fixture = new MailOutboxFixture(postgres);
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(transport);
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            IMailOutboxWriter writer =
+                provider.GetRequiredService<IMailOutboxWriter>();
+            for (int index = 0; index < 4; index++)
+            {
+                await writer.EnqueueAsync(
+                    MailOutboxFixture.Item() with
+                    {
+                        SupersedeKey = "digest:ada",
+                    },
+                    context
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        Guid survivor;
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            Assert.Single(
+                await context
+                    .Set<MailOutboxRecord>()
+                    .Select(row => row.CreatedUtcTicks)
+                    .Distinct()
+                    .ToArrayAsync()
+            );
+            survivor = await context
+                .Set<MailOutboxRecord>()
+                .OrderByDescending(row => row.Id)
+                .Select(row => row.Id)
+                .FirstAsync();
+        }
+        Assert.Equal(4, await Dispatcher(provider).DispatchOnceAsync());
+        Assert.Equal(
+            survivor.ToString("N") + "@mail.test",
+            Assert.Single(transport.Sent).MessageId
+        );
+        await using MailOutboxContext check = fixture.CreateDbContext();
+        Assert.Equal(
+            3,
+            await check
+                .Set<MailOutboxRecord>()
+                .CountAsync(row => row.State == MailOutboxState.Superseded)
+        );
+    }
+
+    private static void ThrowRejected() =>
+        throw new MailSubmissionException(MailFailure.Rejected);
+
+    private static async Task DrainAsync(
+        MailOutboxFixture fixture,
+        MailOutboxDispatcher<MailOutboxContext> dispatcher
+    )
+    {
+        for (int round = 0; round < 20; round++)
+        {
+            await dispatcher.DispatchOnceAsync();
+            fixture.Clock.Advance(TimeSpan.FromHours(1));
+        }
+    }
+
+    private static Action<MailOutboxOptions> Fast(
+        Action<MailOutboxOptions> configure
+    ) =>
+        options =>
+        {
+            options.BackOffBase = TimeSpan.FromSeconds(1);
+            options.BackOffMax = TimeSpan.FromSeconds(10);
+            configure(options);
+        };
+
+    private static MailOutboxDispatcher<MailOutboxContext> Dispatcher(
+        ServiceProvider provider
+    ) => provider.GetRequiredService<MailOutboxDispatcher<MailOutboxContext>>();
+
+    private static MailOutboxEntry Entry() =>
+        new(
+            Guid.NewGuid(),
+            "qa",
+            "welcome",
+            "ada@example.test",
+            null,
+            null,
+            "x@mail.test",
+            MailOutboxState.Leased,
+            1,
+            null,
+            null,
+            MailOutboxFixture.Start
+        );
+
+    private sealed class InvalidVerdict : IMailFailureClassifier
+    {
+        public MailFailureVerdict Classify(MailFailureContext context) =>
+            new((MailRetryDecision)42, "x");
+    }
+
+    private sealed class AbortingRenderer(CancellationTokenSource stopping)
+        : IMailOutboxRenderer
+    {
+        public async Task<MailOutboxRendering> RenderAsync(
+            MailOutboxEntry entry,
+            JsonElement model,
+            string? locale,
+            System.Collections.Immutable.ImmutableArray<MailInlineImage> itemImages,
+            CancellationToken cancellationToken
+        )
+        {
+            await stopping.CancelAsync();
+            // Scriban reports cancellation with its own abort exception.
+            throw new InvalidOperationException("Script aborted.");
+        }
+    }
+
+    private sealed class SupersedingResolver(MailOutboxFixture fixture)
+        : IMailOutboxLocaleResolver
+    {
+        public IMailOutboxWriter? Writer { get; set; }
+
+        public async ValueTask<string?> ResolveAsync(
+            MailOutboxEntry item,
+            CancellationToken cancellationToken
+        )
+        {
+            if (item.Recipient != "ada@example.test")
+            {
+                return null;
+            }
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            await using MailOutboxContext context = fixture.CreateDbContext();
+            await Writer!.EnqueueAsync(
+                MailOutboxFixture.Item("bob@example.test") with
+                {
+                    SupersedeKey = "digest:ada",
+                },
+                context,
+                cancellationToken
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+    }
+
+    private sealed class AlwaysRetry : IMailFailureClassifier
+    {
+        public MailFailureVerdict Classify(MailFailureContext context) =>
+            new(MailRetryDecision.Retry, "CustomRetry");
+    }
+
+    private sealed class FlakyRenderer : IMailOutboxRenderer
+    {
+        public Task<MailOutboxRendering> RenderAsync(
+            MailOutboxEntry entry,
+            JsonElement model,
+            string? locale,
+            System.Collections.Immutable.ImmutableArray<MailInlineImage> itemImages,
+            CancellationToken cancellationToken
+        ) =>
+            throw new InvalidOperationException(
+                "render",
+                new TestDbException()
+            );
+    }
+
+    private sealed class TestDbException : DbException;
+}
+
+internal sealed class RecordingObserver : IMailOutboxObserver
+{
+    public List<string> Calls { get; } = [];
+    public int Throws { get; set; }
+
+    public Task OnFailedAsync(
+        MailOutboxOutcome outcome,
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => Record("failed", context);
+
+    public Task OnUnknownOutcomeAsync(
+        MailOutboxOutcome outcome,
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => Record("unknown", context);
+
+    private Task Record(string call, DbContext context)
+    {
+        lock (Calls)
+        {
+            if (Throws > 0)
+            {
+                Throws--;
+                Calls.Add("throw");
+                context.Add(new OutboxNote { Id = Guid.NewGuid() });
+                throw new InvalidOperationException("observer failed");
+            }
+            Calls.Add(call);
+        }
+        context.Add(new OutboxNote { Id = Guid.NewGuid() });
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class RecordingConnectedTransport : IConnectedMailTransport
+{
+    public System.Collections.Concurrent.ConcurrentQueue<OutgoingMail> Sent { get; } =
+        new();
+    public string? Connection { get; private set; }
+
+    public Task<MailSubmission> SubmitAsync(
+        string connectionId,
+        OutgoingMail message,
+        CancellationToken cancellationToken = default
+    )
+    {
+        Connection = connectionId;
+        Sent.Enqueue(message);
+        return Task.FromResult(
+            new MailSubmission(message.MessageId, DateTimeOffset.UnixEpoch)
+        );
+    }
+}
+
+internal sealed class OutboxNote
+{
+    public Guid Id { get; set; }
+}

@@ -33,3 +33,6 @@ guide names the providers it runs against in tests.
 | `EfOneTimeIntentStore` | Authentication.EntityFrameworkCore | Run in tests | DDL checked, no live server |
 | `EfActionLimiter` | Authentication.EntityFrameworkCore | Run in tests, with concurrency | DDL checked, no live server |
 | `EfMailTemplateStore` | Infrastructure | Run in tests | DDL and commands checked, no live server |
+| `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, no live server |
+| `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
+| `EfMailPreviewStore` | Infrastructure | SQLite in tests | DDL checked, no live server |

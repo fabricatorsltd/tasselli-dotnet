@@ -44,29 +44,18 @@ public sealed class ConnectedSmtpTransport(
         CancellationToken cancellationToken = default
     )
     {
-        MailMessageComposer.RequireConnection(connection, Provider, message);
-        ResolvedSmtpConnection profile = await _access.ResolveAsync(
-            connection,
-            MailCapability.Send,
-            cancellationToken
-        );
-        using MimeMessage mime = MailMessageComposer.Create(message);
-        var transport = new SmtpMailTransport(
-            Options.Create(profile.Options),
-            clock
-        );
-        return await SmtpOperation.RunAsync(
-            submitting =>
-                transport.SubmitMimeAsync(
-                    mime,
-                    profile.OAuthUsername,
-                    profile.AccessToken?.Reveal(),
-                    submitting,
-                    cancellationToken,
-                    connection.MaximumMimeBytes
-                ),
-            cancellationToken
-        );
+        try
+        {
+            return await SubmitCoreAsync(
+                connection,
+                message,
+                cancellationToken
+            );
+        }
+        catch (MailSubmissionException error)
+        {
+            throw error.WithTransport(MailTransportNames.Smtp);
+        }
     }
 
     public async Task<MailConnectionVerification> VerifyAsync(
@@ -111,6 +100,37 @@ public sealed class ConnectedSmtpTransport(
                 StatusCode = error.StatusCode,
             };
         }
+    }
+
+    private async Task<MailSubmission> SubmitCoreAsync(
+        MailConnection connection,
+        OutgoingMail message,
+        CancellationToken cancellationToken
+    )
+    {
+        MailMessageComposer.RequireConnection(connection, Provider, message);
+        ResolvedSmtpConnection profile = await _access.ResolveAsync(
+            connection,
+            MailCapability.Send,
+            cancellationToken
+        );
+        using MimeMessage mime = MailMessageComposer.Create(message);
+        var transport = new SmtpMailTransport(
+            Options.Create(profile.Options),
+            clock
+        );
+        return await SmtpOperation.RunAsync(
+            submitting =>
+                transport.SubmitMimeAsync(
+                    mime,
+                    profile.OAuthUsername,
+                    profile.AccessToken?.Reveal(),
+                    submitting,
+                    cancellationToken,
+                    connection.MaximumMimeBytes
+                ),
+            cancellationToken
+        );
     }
 }
 

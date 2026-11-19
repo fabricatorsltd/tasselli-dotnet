@@ -78,8 +78,30 @@ malformed Unicode. Authority follows the same segment bounds. Choose scopes from
 trusted server context: knowing a scope or ciphertext is not an authorization grant.
 
 Existing record-format and purpose-chain migrations are product-owned. Foundation
-does not supply legacy profiles, autodetection or a second decryption fallback.
-See [host compatibility](doc:host-compatibility) before replacing an existing reader.
+does not supply autodetection or a second decryption fallback. See
+[host compatibility](doc:host-compatibility) before replacing an existing reader.
+
+### Protect binary payloads
+
+Since 0.24.0 `IBinarySecretProtector` protects bytes under the same purpose
+chain. The caller passes the plaintext bound, which can never exceed
+`IBinarySecretProtector.MaximumPlaintextBytes` (16 MiB); `Unprotect` rejects
+ciphertext or plaintext above it. The mail outbox uses it for its payloads.
+
+### Read data protected before Foundation
+
+Since 0.24.0 `SecretProtectionOptions.LegacyReadPurposes` lists raw Data
+Protection purposes that `ILegacySecretReader` may unprotect, such as previews a
+host stored before it adopted Foundation:
+
+```csharp
+options.LegacyReadPurposes = ["Contoso.Mail.Rendered.v1"];
+```
+
+The reader is registered only when the list is not empty. It never protects,
+refuses any purpose outside the list, and the list cannot hold a purpose that
+starts with `foundation.`, so it cannot read Foundation's own secrets. It needs
+the same key ring and application name that protected the data.
 
 Valid plaintext is preserved, including empty strings, Unicode and whitespace.
 Bounds are 262144 UTF-16 code units for plaintext and 2097152 characters for
