@@ -383,6 +383,36 @@ public sealed class MailTemplateTests
         );
     }
 
+    [Fact]
+    public void SecondMailTemplateRegistrationFailsBeforeConfiguring()
+    {
+        var services = new ServiceCollection();
+        int configured = 0;
+        services.AddFoundationMailTemplates(options =>
+        {
+            configured++;
+            options.Locales.Add("en");
+            options.DefaultLocale = "en";
+        });
+        int registrations = services.Count;
+
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFoundationMailTemplates(options =>
+            {
+                configured++;
+                options.Locales.Add("it");
+                options.DefaultLocale = "it";
+            })
+        );
+        Assert.Equal(registrations, services.Count);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Equal(
+            "en",
+            provider.GetRequiredService<MailTemplateLocales>().Default
+        );
+        Assert.Equal(1, configured);
+    }
+
     private static async Task LocalizedPickupAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);

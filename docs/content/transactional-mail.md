@@ -520,6 +520,56 @@ recipients per user a day
 A relay that accepts mail by IP address only is the setup from the first section:
 check the delivered headers for `dkim=pass` and `dmarc=pass` before you rely on it.
 
+## Add a List-Unsubscribe header
+
+Available since **0.23.0**. Mail that a recipient can opt out of, such as a newsletter or a digest, can carry
+the `List-Unsubscribe` header from RFC 2369 and the one-click
+`List-Unsubscribe-Post` header from RFC 8058. Set `ListUnsubscribe` on the
+`OutgoingMail`:
+
+```csharp
+var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
+{
+    ListUnsubscribe = new MailListUnsubscribe(
+        new Uri("https://app.example.com/unsubscribe/abc123")
+    )
+    {
+        MailTo = "unsubscribe@example.com",
+        OneClick = true,
+    },
+};
+```
+
+Foundation writes the headers on one line for SMTP, Microsoft Graph and Gmail:
+
+```text
+List-Unsubscribe: <https://app.example.com/unsubscribe/abc123>, <mailto:unsubscribe@example.com>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+```
+
+- `Url` must be an absolute `https` URL without user info. Its `AbsoluteUri` is
+  what Foundation writes; it must be printable ASCII without `<`, `>` or `,`, and
+  at most `MailListUnsubscribe.MaximumUrlLength` (512) characters.
+- `MailTo` is optional. It is a bare address such as `unsubscribe@example.com`,
+  made of ASCII letters, digits, `.`, `-`, `_`, `+` and one `@`, at most
+  `MailListUnsubscribe.MaximumMailToLength` (320) characters. A display name or a
+  `?subject=` query is rejected.
+- Without `OneClick` only `List-Unsubscribe` is written.
+- An invalid value throws `ArgumentException("Invalid list unsubscribe.")` when
+  the message is composed, before anything is sent.
+
+With `OneClick`, the mailbox provider sends `POST` to the URL with the body
+`List-Unsubscribe=One-Click`. The endpoint must accept that request without
+cookies, a session or any other authentication, so the URL itself must identify
+the recipient and the list, for example with an opaque token. It must also be
+idempotent: a repeated POST succeeds and changes nothing more.
+
+Gmail and Yahoo count one-click unsubscribe for their bulk-sender rules only when
+a DKIM signature covers both headers. The sending provider (Microsoft 365, Google
+Workspace or your SMTP relay) signs the message, not Foundation, so Foundation
+cannot guarantee it. Check the `h=` tag of the delivered `DKIM-Signature` header:
+it should list `List-Unsubscribe` and `List-Unsubscribe-Post`.
+
 ## Verify delivery
 
 1. Send a test message from the host to a Gmail address and to an Outlook.com

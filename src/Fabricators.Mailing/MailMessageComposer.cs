@@ -50,6 +50,10 @@ public static class MailMessageComposer
                 Check(reference, 200);
                 mime.References.Add(reference);
             }
+            if (message.ListUnsubscribe is { } unsubscribe)
+            {
+                AddListUnsubscribe(mime, unsubscribe);
+            }
             mime.Body = message.InlineImages.IsEmpty
                 ? new BodyBuilder
                 {
@@ -236,6 +240,59 @@ public static class MailMessageComposer
                     ContentDisposition = disposition,
                     ContentTransferEncoding = ContentEncoding.Base64,
                 }
+            );
+        }
+    }
+
+    // The bounds keep "List-Unsubscribe: <url>, <mailto:address>" under 998 octets on one line.
+    private static void AddListUnsubscribe(
+        MimeMessage mime,
+        MailListUnsubscribe unsubscribe
+    )
+    {
+        if (
+            unsubscribe is not { Url.IsAbsoluteUri: true }
+            || unsubscribe.Url.Scheme != Uri.UriSchemeHttps
+            || unsubscribe.Url.UserInfo.Length > 0
+            || unsubscribe.Url.AbsoluteUri.Length
+                > MailListUnsubscribe.MaximumUrlLength
+            || !unsubscribe.Url.AbsoluteUri.All(character =>
+                character is > ' ' and < '\x7F' and not ('<' or '>' or ',')
+            )
+            || unsubscribe.MailTo is { } mailTo
+                && (
+                    mailTo.Length > MailListUnsubscribe.MaximumMailToLength
+                    || !mailTo.All(character =>
+                        char.IsAsciiLetterOrDigit(character)
+                        || character is '.' or '-' or '_' or '+' or '@'
+                    )
+                    || mailTo.Count(character => character == '@') != 1
+                    || !MailboxAddress.TryParse(
+                        mailTo,
+                        out MailboxAddress? address
+                    )
+                    || address.Address != mailTo
+                )
+        )
+        {
+            throw new ArgumentException("Invalid list unsubscribe.");
+        }
+        string url = "<" + unsubscribe.Url.AbsoluteUri + ">";
+        var header = new Header("List-Unsubscribe", string.Empty);
+        // MimeKit would fold the list at its spaces; keep it on one line.
+        header.SetRawValue(
+            System.Text.Encoding.ASCII.GetBytes(
+                unsubscribe.MailTo is null
+                    ? $" {url}\r\n"
+                    : $" {url}, <mailto:{unsubscribe.MailTo}>\r\n"
+            )
+        );
+        mime.Headers.Add(header);
+        if (unsubscribe.OneClick)
+        {
+            mime.Headers.Add(
+                "List-Unsubscribe-Post",
+                "List-Unsubscribe=One-Click"
             );
         }
     }

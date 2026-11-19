@@ -53,10 +53,56 @@ proprietà dello scope, come il percorso della richiesta, restano associate.
 Entrambi sopprimono la diagnostica del gestore delle
 eccezioni di ASP.NET Core: il suo log, il suo evento diagnostico
 `HandledException` e il tag `error.type` sulle metriche delle richieste.
-Un'eccezione generata dopo l'avvio della risposta, o dal gestore stesso, viene
-comunque registrata per intero da ASP.NET Core. Il log delle richieste di
+Dalla **0.23.0** entrambi tengono inoltre lontane da ASP.NET Core e dal server
+due eccezioni che
+altrimenti verrebbero registrate per intero, messaggio incluso
+(`Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware` eventi 1
+`UnhandledException` e 3 `Exception`, `Microsoft.AspNetCore.Server.Kestrel`
+evento 13 `ApplicationError`, in ASP.NET Core 10):
+
+- Un'eccezione generata dopo l'avvio della risposta interrompe la richiesta,
+  quindi il client vede una risposta troncata come in modalità Full. Redacted la
+  registra come `Unhandled exception {ExceptionTypes} in trace {TraceId} after
+  the response started; request aborted`. L'eccezione non arriva più
+  all'hosting, quindi lo span del server e la metrica della richiesta mantengono
+  lo stato già inviato, di solito 200. Foundation imposta su entrambi
+  `error.type` al nome completo del tipo dell'eccezione e assegna allo span lo
+  stato Error, mai con il messaggio.
+- Un errore del gestore Foundation stesso risponde con un 500 vuoto, come fa
+  Kestrel in modalità Full, con le intestazioni `no-store` e `no-cache` del
+  gestore delle eccezioni di ASP.NET Core. Redacted registra `Exception handler
+  failed with {ExceptionTypes}` accanto all'eccezione originale redatta. La
+  metrica e lo span ricevono lo stesso `error.type` e lo stato Error per
+  l'eccezione originale.
+
+Un abort del client, cioè una `OperationCanceledException` o una `IOException`
+dopo l'attivazione di `RequestAborted`, arriva comunque ad ASP.NET Core, che lo
+registra a livello Debug senza l'eccezione. Il log delle richieste di
 `UseFabricatorsRequestDiagnostics` continua a registrare il nome del tipo
-dell'eccezione. La risposta è la stessa in ogni modalità.
+dell'eccezione. A parte quelle intestazioni di cache, la risposta è la stessa in
+ogni modalità.
+
+Non coperti: un servizio `IExceptionHandler` registrato da te, un middleware
+posto prima di `UseFoundationExceptionHandler`, le callback
+`Response.OnStarting` e `Response.OnCompleted`, che Kestrel esegue e registra da
+sé come evento 13 con l'eccezione completa, e gli eventi di eccezione che il tracing OpenTelemetry
+registra quando abiliti `RecordException`. Se uno di questi può contenere dati
+personali, scarta quelle voci nella pipeline di logging, per esempio nella
+callback Serilog di `AddFabricatorsObservability`:
+
+```csharp
+builder.AddFabricatorsObservability(
+    options => options.ServiceName = "orders",
+    logger => logger.Filter.ByExcluding(entry =>
+        entry.Exception is not null
+        && entry.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source)
+        && source is ScalarValue { Value: string category }
+        && (category.StartsWith("Microsoft.AspNetCore.Diagnostics", StringComparison.Ordinal)
+            || category.StartsWith("Microsoft.AspNetCore.Server", StringComparison.Ordinal))));
+```
+
+Il filtro scarta l'intera voce, non solo il messaggio, quindi mantieni Redacted
+per conservare l'evento Foundation per le eccezioni che il gestore vede.
 Un'eccezione che implementa `IClientErrorException` con un `ClientError` non
 null riceve quell'errore e il relativo stato invece di un 500. Un 404 prodotto
 da un errore di questo tipo riceve risposta anche quando il corpo della risposta

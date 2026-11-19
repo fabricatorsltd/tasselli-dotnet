@@ -48,7 +48,8 @@ public static class TemplateRegistration
 
     /// <summary>
     /// Registers LocalizedMailTemplates with a fixed locale allowlist and the
-    /// template renderer; the host registers an IMailTemplateStore.
+    /// template renderer; the host registers an IMailTemplateStore. Call it
+    /// once: a second call fails before registering anything.
     /// </summary>
     public static IServiceCollection AddFoundationMailTemplates(
         this IServiceCollection services,
@@ -57,6 +58,17 @@ public static class TemplateRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
+        if (
+            services.Any(service =>
+                service.ServiceType == typeof(MailTemplatesRegistered)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "AddFoundationMailTemplates is already registered. Call it once."
+            );
+        }
+        services.AddSingleton(new MailTemplatesRegistered());
         services.AddFabricatorsTemplates();
         services
             .AddOptions<MailTemplateOptions>()
@@ -93,4 +105,6 @@ public static class TemplateRegistration
             return null;
         }
     }
+
+    private sealed class MailTemplatesRegistered;
 }

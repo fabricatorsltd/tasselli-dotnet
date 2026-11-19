@@ -430,6 +430,23 @@ public sealed class GoogleSystemMailTests
     }
 
     [Fact]
+    public async Task ListUnsubscribeHeadersAreCarriedInTheUpload()
+    {
+        await using GoogleServer server = await GoogleServer.StartAsync();
+        using GoogleServiceAccountTokenSource source = server.Source();
+        using GoogleSystemMailTransport transport = Transport(server, source);
+        await transport.SubmitAsync(
+            Message() with
+            {
+                ListUnsubscribe = MailListUnsubscribeTests.OneClick(),
+            }
+        );
+        MailListUnsubscribeTests.AssertOneClick(
+            Encoding.ASCII.GetString(Assert.Single(server.Uploads).Body)
+        );
+    }
+
+    [Fact]
     public async Task InvalidInlineImagesFailBeforeTokenOrGmailRequests()
     {
         await using GoogleServer server = await GoogleServer.StartAsync();

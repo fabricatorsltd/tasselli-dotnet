@@ -134,6 +134,50 @@ public sealed class SqlServerStoreTests
         );
     }
 
+    [Fact]
+    public async Task SqlServerSyncReadsTheAppAndInsertsWithPlainParameters()
+    {
+        var recorder = new SuppressedCommands();
+        var store = new EfMailTemplateStore<SqlServerContext>(
+            new SqlServerFactory(Options(recorder))
+        );
+        var packaged = PackagedMailTemplates.FromAssembly(
+            new ResourceAssembly(
+                "Lab.MailTemplates.en.json",
+                """{"format":1,"appId":"lab","locale":"en","templates":[{"key":"welcome","subject":"S","text":"T"}]}"""
+            ),
+            "Lab.MailTemplates."
+        );
+
+        Assert.Equal(
+            new MailTemplateSyncResult(1, 0, 0, 0),
+            await store.SyncAsync(
+                packaged,
+                MailTemplateSyncMode.ReplaceChanged,
+                new DateTimeOffset(2026, 11, 19, 9, 0, 0, TimeSpan.Zero),
+                default
+            )
+        );
+
+        Assert.Equal(2, recorder.Commands.Count);
+        Assert.Contains(
+            "FROM [mail].[mail_templates]",
+            recorder.Commands[0],
+            StringComparison.Ordinal
+        );
+        Assert.Equal(2, recorder.Parameters[0]);
+        Assert.Contains(
+            "INSERT INTO [mail].[mail_templates]",
+            recorder.Commands[1],
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "json",
+            string.Join("\n", recorder.Commands),
+            StringComparison.OrdinalIgnoreCase
+        );
+    }
+
     private static DbContextOptions<SqlServerContext> Options(
         params IInterceptor[] interceptors
     ) =>
@@ -143,6 +187,17 @@ public sealed class SqlServerStoreTests
             )
             .AddInterceptors(interceptors)
             .Options;
+
+    private sealed class ResourceAssembly(string name, string content)
+        : System.Reflection.Assembly
+    {
+        public override string[] GetManifestResourceNames() => [name];
+
+        public override Stream? GetManifestResourceStream(string resource) =>
+            resource == name
+                ? new MemoryStream(System.Text.Encoding.UTF8.GetBytes(content))
+                : null;
+    }
 
     private sealed class SqlServerContext(
         DbContextOptions<SqlServerContext> options

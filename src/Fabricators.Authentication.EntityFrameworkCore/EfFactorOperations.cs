@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 
@@ -286,7 +287,30 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         return updated;
     }
 
-    /// <summary>Empties the factor summary columns of the next batchSize rows after afterKey, in key order, so the backfill recomputes them, including summaries a 0.21.x node left stale; returns the last key of the batch to pass as afterKey next, or null when no row remains. Run it from a null key until it returns null, once, after the last 0.21.x node stops; reads decrypt the emptied rows until they are filled again.</summary>
+    /// <summary>Decrypts the protected payloads of the first sampleSize account rows in key order, as the backfill does, and reports how many were sampled and how many failed. Run it before ClearFactorSummariesAsync: a failure means this key ring cannot read the accounts, so the backfill could not recompute a cleared summary. Sampled is 0 when no account row exists.</summary>
+    public async Task<FactorKeyRingProbe> ProbeKeyRingAsync(
+        int sampleSize,
+        CancellationToken cancellationToken
+    )
+    {
+        if (sampleSize is < 1 or > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(sampleSize));
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        (string[] keys, int failed) = await ProbeAsync(
+            context
+                .Set<AuthenticationAccountRecord>()
+                .OrderBy(row => row.Key)
+                .Take(sampleSize),
+            cancellationToken
+        );
+        return new(keys.Length, failed);
+    }
+
+    /// <summary>Empties the factor summary columns of the next batchSize rows after afterKey, in key order, so the backfill recomputes them, including summaries a 0.21.x node left stale; returns the last key of the batch to pass as afterKey next, or null when no row remains. Run it from a null key until it returns null, once, after the last 0.21.x node stops; reads decrypt the emptied rows until they are filled again. Each batch first decrypts its rows and throws InvalidOperationException, clearing nothing, when any of them fails, so a wrong key ring cannot empty summaries the backfill cannot recompute.</summary>
     public async Task<string?> ClearFactorSummariesAsync(
         string? afterKey,
         int batchSize,
@@ -306,13 +330,21 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             rows = rows.Where(row => row.Key.CompareTo(afterKey) > 0);
         }
-        string[] keys = await rows.OrderBy(row => row.Key)
-            .Select(row => row.Key)
-            .Take(batchSize)
-            .ToArrayAsync(cancellationToken);
+        (string[] keys, int failed) = await ProbeAsync(
+            rows.OrderBy(row => row.Key).Take(batchSize),
+            cancellationToken
+        );
         if (keys.Length == 0)
         {
             return null;
+        }
+        // The backfill recomputes a summary only from a payload this key ring
+        // decrypts, so a wrong key directory must not empty any summary.
+        if (failed > 0)
+        {
+            throw new InvalidOperationException(
+                $"The data-protection key ring cannot decrypt {failed} of {keys.Length} account payloads in this batch; no factor summary was cleared."
+            );
         }
         await context
             .Set<AuthenticationAccountRecord>()
@@ -352,6 +384,58 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             );
     }
 
+    // Streams the rows so one protected payload is in memory at a time,
+    // whatever the batch size; returns the keys read in order.
+    private async Task<(string[] Keys, int Failed)> ProbeAsync(
+        IQueryable<AuthenticationAccountRecord> rows,
+        CancellationToken cancellationToken
+    )
+    {
+        List<string> keys = [];
+        int failed = 0;
+        await foreach (
+            var row in rows.AsNoTracking()
+                .Select(row => new
+                {
+                    row.Key,
+                    row.Version,
+                    row.SecurityVersion,
+                    row.SessionVersion,
+                    row.ProtectedPayload,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(cancellationToken)
+        )
+        {
+            keys.Add(row.Key);
+            try
+            {
+                DecodeAccount(
+                    new()
+                    {
+                        Key = row.Key,
+                        Version = row.Version,
+                        SecurityVersion = row.SecurityVersion,
+                        SessionVersion = row.SessionVersion,
+                        ProtectedPayload = row.ProtectedPayload,
+                    }
+                );
+            }
+            // FormatException: the payload is not valid base64url.
+            catch (Exception exception)
+                when (exception
+                        is CryptographicException
+                            or FormatException
+                            or JsonException
+                            or InvalidOperationException
+                )
+            {
+                failed++;
+            }
+        }
+        return ([.. keys], failed);
+    }
+
     private static AuthenticationFactorSummary Summary(
         string userId,
         AuthenticationAccount account
@@ -363,4 +447,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             !account.RecoveryHashes.IsEmpty,
             account.CredentialVersion
         );
+}
+
+/// <summary>Result of EfStrongAuthenticationStore.ProbeKeyRingAsync: Sampled is the number of account payloads it tried to decrypt and Failed the number that did not decrypt; Sampled is 0 when no account row exists.</summary>
+public sealed record FactorKeyRingProbe(int Sampled, int Failed)
+{
+    /// <summary>True when every sampled payload decrypted, including when no row was sampled.</summary>
+    public bool Succeeded => Failed == 0;
 }

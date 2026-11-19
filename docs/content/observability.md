@@ -45,10 +45,53 @@ exception types, the `traceId` and their stack traces, or
 written inside the request logging scope, so scope properties such as the
 request path still attach. Both suppress the diagnostics of the ASP.NET Core
 exception handler: its log, its `HandledException` diagnostic event and the
-`error.type` tag on request metrics. An exception thrown after the response
-started, or by the handler itself, is still logged in full by ASP.NET Core. The
-request log of `UseFabricatorsRequestDiagnostics` keeps recording the exception
-type name. The response is the same in every mode. An exception that
+`error.type` tag on request metrics. Since **0.23.0**, both also keep two
+exceptions away from ASP.NET Core and the server, which would otherwise log
+them in full, message included
+(`Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware` events 1
+`UnhandledException` and 3 `Exception`, `Microsoft.AspNetCore.Server.Kestrel`
+event 13 `ApplicationError`, as of ASP.NET Core 10):
+
+- An exception thrown after the response started aborts the request, so the
+  client sees a truncated response as in Full mode. Redacted logs it as
+  `Unhandled exception {ExceptionTypes} in trace {TraceId} after the response
+  started; request aborted`. The exception no longer reaches hosting, so the
+  server span and the request metric keep the status already sent, usually
+  200. Foundation sets `error.type` to the exception type's full name on both
+  and marks the span with Error status, never with the message.
+- A failure of the Foundation handler itself answers an empty 500, as Kestrel
+  does in Full mode, with the `no-store` and `no-cache` headers of the ASP.NET
+  Core exception handler. Redacted logs `Exception handler failed with
+  {ExceptionTypes}` next to the redacted original exception. The metric and
+  span get the same `error.type` and Error status for the original exception.
+
+A client abort, an `OperationCanceledException` or `IOException` once
+`RequestAborted` fired, still reaches ASP.NET Core, which logs it at Debug
+without the exception. The request log of `UseFabricatorsRequestDiagnostics`
+keeps recording the exception type name. Apart from those cache headers, the
+response is the same in every mode.
+
+Not covered: an `IExceptionHandler` service you register yourself, middleware
+placed before `UseFoundationExceptionHandler`, `Response.OnStarting` and
+`Response.OnCompleted` callbacks, which Kestrel runs and logs itself as event 13
+with the full exception, and the exception events OpenTelemetry tracing records when you enable
+`RecordException`. If one of them can carry personal data, drop those entries
+in the logging pipeline, for example in the Serilog callback of
+`AddFabricatorsObservability`:
+
+```csharp
+builder.AddFabricatorsObservability(
+    options => options.ServiceName = "orders",
+    logger => logger.Filter.ByExcluding(entry =>
+        entry.Exception is not null
+        && entry.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source)
+        && source is ScalarValue { Value: string category }
+        && (category.StartsWith("Microsoft.AspNetCore.Diagnostics", StringComparison.Ordinal)
+            || category.StartsWith("Microsoft.AspNetCore.Server", StringComparison.Ordinal))));
+```
+
+The filter drops the whole entry, not only its message, so keep Redacted on to
+retain the Foundation event for the exceptions the handler sees. An exception that
 implements `IClientErrorException` with a non-null `ClientError` gets that error
 and its status instead of a 500. A 404 from such an error is answered even when
 the response body is buffered.

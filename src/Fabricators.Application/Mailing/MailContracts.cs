@@ -21,7 +21,24 @@ public sealed record OutgoingMail(
     /// <summary>Images referenced from HtmlBody as cid:ContentId; each must be referenced.</summary>
     public ImmutableArray<MailInlineImage> InlineImages { get; init; } = [];
 
+    /// <summary>Written as the RFC 2369 List-Unsubscribe header and, with OneClick, the RFC 8058 List-Unsubscribe-Post header.</summary>
+    public MailListUnsubscribe? ListUnsubscribe { get; init; }
+
     public override string ToString() => "[outgoing mail]";
+}
+
+/// <summary>An absolute https URL and an optional bare mailbox such as unsubscribe@example.com, without a name or query.</summary>
+public sealed record MailListUnsubscribe(Uri Url)
+{
+    public const int MaximumUrlLength = 512;
+    public const int MaximumMailToLength = 320;
+
+    public string? MailTo { get; init; }
+
+    /// <summary>The URL must accept POST List-Unsubscribe=One-Click without cookies or authentication, idempotently.</summary>
+    public bool OneClick { get; init; }
+
+    public override string ToString() => "[list unsubscribe]";
 }
 
 /// <summary>A PNG, JPEG or GIF body part sent with Content-Disposition: inline.</summary>

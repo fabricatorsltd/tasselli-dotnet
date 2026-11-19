@@ -220,13 +220,31 @@ decifra solo quelle righe, in una seconda query limitata, finché non vengono
 riscritte. Per eliminare questo fallback completa prima l'aggiornamento di tutti
 i nodi: un nodo 0.21.x che scrive ancora inserisce nuovi account con colonne
 vuote anche dopo che il backfill ha restituito 0, e riscrive i payload lasciando
-obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, svuota una
-volta ogni riepilogo con
+obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, verifica
+prima che il key ring di data protection di questo host decifri gli account
+memorizzati con EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
+disponibile dalla **0.23.0**.
+Decifra i primi sampleSize payload in ordine di chiave, come fa il backfill, e
+restituisce il numero di payload campionati e quello dei payload non decifrati;
+un payload che non è base64url valido conta come non decifrato. Sampled vale 0 quando la tabella non contiene account. Fermati se Failed non è
+0: un host che punta alla directory delle chiavi sbagliata ottiene un key ring
+nuovo, e un riepilogo svuotato lì non potrebbe più essere ricalcolato. Poi
+svuota una volta ogni riepilogo con
 EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize), che
 procede in ordine di chiave e restituisce la chiave da cui continuare, oppure
-null quando non restano righe:
+null quando non restano righe. Dalla **0.23.0** ogni batch decifra prima le proprie righe e, se
+una non si decifra o non è base64url valido, genera InvalidOperationException
+senza svuotare nulla; il messaggio contiene solo conteggi. Anche un'esecuzione
+ripresa da una chiave salvata viene verificata. Entrambi i metodi leggono le
+righe degli account una alla volta, quindi la memoria non cresce con
+sampleSize o batchSize:
 
 ```csharp
+FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);
+if (!probe.Succeeded)
+{
+    throw new InvalidOperationException("The key ring cannot decrypt accounts.");
+}
 string? key = null;
 do
 {
@@ -235,7 +253,9 @@ do
 ```
 
 Poi esegui EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
-finché non restituisce 0 e verifica con
+finché non restituisce 0. Il backfill carica ancora le righe intere di ogni
+batch, fino a 1000 righe con payload fino a 1 MiB, quindi usa una dimensione del
+batch di 100. Verifica con
 EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), che deve
 restituire 0. Un conteggio pari a 0 significa che nessuna riga è senza
 riepilogo; solo lo svuotamento e il backfill dopo l'aggiornamento rendono
@@ -306,9 +326,10 @@ predefinito, quindi righe, chiavi e payload cifrati esistenti restano invariati:
 - authentication_audit.ActorKey, stringa di al massimo 128 caratteri.
 - authentication_accounts.HasTotp, PasskeyCount, HasRecovery e
   CredentialVersion, il riepilogo non segreto dei fattori. Quando nessun nodo
-  0.21.x scrive più, svuotale una volta richiamando ClearFactorSummariesAsync
+  0.21.x scrive più, verifica il key ring con ProbeKeyRingAsync e fermati se
+  Failed non è 0, svuotale una volta richiamando ClearFactorSummariesAsync
   finché non restituisce null, popolale con
-  BackfillFactorSummariesAsync finché non restituisce 0, poi verifica che
+  BackfillFactorSummariesAsync(100) finché non restituisce 0, poi verifica che
   CountPendingFactorSummariesAsync restituisca 0; fino ad allora le letture dei
   riepiloghi decifrano le righe ancora vuote.
 

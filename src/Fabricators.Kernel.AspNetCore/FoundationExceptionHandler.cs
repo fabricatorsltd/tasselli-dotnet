@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -17,11 +19,16 @@ public enum FoundationExceptionLogging
 
     /// <summary>
     /// Foundation logs a message that carries only the exception and inner exception types, the trace id and their
-    /// stack traces, never an exception message; ambient logging scopes such as the request path still apply.
+    /// stack traces, never an exception message; ambient logging scopes such as the request path still apply. This
+    /// also covers an exception thrown after the response started and a failure of the handler itself. See
+    /// FoundationExceptionHandlerOptions.Logging for what stays outside.
     /// </summary>
     Redacted = 1,
 
-    /// <summary>Neither the ASP.NET Core exception handler nor Foundation logs the exception.</summary>
+    /// <summary>
+    /// Neither the ASP.NET Core exception handler nor Foundation logs the exception, including one thrown after the
+    /// response started. See FoundationExceptionHandlerOptions.Logging for what stays outside.
+    /// </summary>
     None = 2,
 }
 
@@ -30,8 +37,13 @@ public sealed class FoundationExceptionHandlerOptions
 {
     /// <summary>
     /// Defaults to Full. Redacted and None suppress the diagnostics of the ASP.NET Core exception handler middleware:
-    /// its exception log, its HandledException diagnostic event and the error.type tag on request metrics. An exception
-    /// thrown after the response started, or by the handler itself, is still logged in full by ASP.NET Core.
+    /// its exception log, its HandledException diagnostic event and the error.type tag on request metrics. They also
+    /// keep two exceptions away from ASP.NET Core and the server, which would log them in full: one thrown after the
+    /// response started aborts the request, and a failure of the Foundation handler answers an empty 500. Both paths
+    /// set the exception type as error.type on the request metric and the server span, and Error status on the span,
+    /// never the message. Not contained: a host-registered IExceptionHandler, middleware placed before
+    /// UseFoundationExceptionHandler, Response.OnStarting and OnCompleted callbacks, and OpenTelemetry
+    /// RecordException.
     /// </summary>
     public FoundationExceptionLogging Logging { get; set; }
 }
@@ -49,40 +61,65 @@ public static partial class FoundationExceptionHandler
 
     private const int MaxLoggedExceptions = 16;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(
+        JsonSerializerDefaults.Web
+    );
 
     /// <summary>
     /// Registers ASP.NET Core exception handling with the Foundation envelope. Place it first, before routing,
     /// authentication and endpoints. ASP.NET Core still logs the exception; the response never contains it.
     /// </summary>
-    public static IApplicationBuilder UseFoundationExceptionHandler(this IApplicationBuilder app)
+    public static IApplicationBuilder UseFoundationExceptionHandler(
+        this IApplicationBuilder app
+    )
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.UseExceptionHandler(
-            new ExceptionHandlerOptions { ExceptionHandler = WriteAsync, AllowStatusCode404Response = true });
+            new ExceptionHandlerOptions
+            {
+                ExceptionHandler = WriteAsync,
+                AllowStatusCode404Response = true,
+            }
+        );
     }
 
     /// <summary>
     /// Registers ASP.NET Core exception handling with the Foundation envelope and the given logging policy. Place it
-    /// first, before routing, authentication and endpoints. The response is the same in every mode.
+    /// first, before routing, authentication and endpoints. The response is the same in every mode, except that the
+    /// empty 500 of a handler failure also carries the no-store and no-cache headers in Redacted and None. Containment
+    /// covers only this pipeline; see FoundationExceptionHandlerOptions.Logging.
     /// </summary>
     public static IApplicationBuilder UseFoundationExceptionHandler(
-        this IApplicationBuilder app, FoundationExceptionHandlerOptions options)
+        this IApplicationBuilder app,
+        FoundationExceptionHandlerOptions options
+    )
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(options);
-        var handler = new ExceptionHandlerOptions { ExceptionHandler = WriteAsync, AllowStatusCode404Response = true };
+        var handler = new ExceptionHandlerOptions
+        {
+            ExceptionHandler = WriteAsync,
+            AllowStatusCode404Response = true,
+        };
+        ILogger? logger = null;
         switch (options.Logging)
         {
             case FoundationExceptionLogging.Full:
-                break;
+                return app.UseExceptionHandler(handler);
             case FoundationExceptionLogging.Redacted:
             {
-                ILogger logger = app.ApplicationServices.GetRequiredService<ILoggerFactory>()
+                ILogger redacted = app
+                    .ApplicationServices.GetRequiredService<ILoggerFactory>()
                     .CreateLogger(typeof(FoundationExceptionHandler).FullName!);
+                logger = redacted;
                 handler.SuppressDiagnosticsCallback = context =>
                 {
-                    LogRedacted(logger, context.HttpContext, context.Exception);
+                    LogRedacted(
+                        redacted,
+                        context.HttpContext,
+                        context.Exception,
+                        LogUnhandled
+                    );
                     return true;
                 };
                 break;
@@ -91,29 +128,148 @@ public static partial class FoundationExceptionHandler
                 handler.SuppressDiagnosticsCallback = static _ => true;
                 break;
             default:
-                throw new ArgumentOutOfRangeException("options.Logging", "Unknown exception logging mode.");
+                throw new ArgumentOutOfRangeException(
+                    "options.Logging",
+                    "Unknown exception logging mode."
+                );
         }
 
-        return app.UseExceptionHandler(handler);
+        // An exception that escapes the middleware is logged in full by it (event 1, 3) and by the server (Kestrel
+        // event 13), so neither the handler failure nor an exception after the response started may escape.
+        handler.ExceptionHandler = context =>
+            WriteContainedAsync(context, logger);
+        return app.UseExceptionHandler(handler)
+            .Use(next =>
+                context => AbortStartedResponseAsync(context, next, logger)
+            );
     }
 
     private static Task WriteAsync(HttpContext context)
     {
-        Exception? exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+        Exception? exception = context
+            .Features.Get<IExceptionHandlerFeature>()
+            ?.Error;
         (int status, Error error) = exception switch
         {
-            BadHttpRequestException { StatusCode: >= 400 and < 500 } bad =>
-                (bad.StatusCode, Error.Failure(BadRequestCode, "The request could not be processed.")),
-            IClientErrorException { ClientError: { } client } => (ErrorHttpStatus.Resolve(client), client),
-            _ => (StatusCodes.Status500InternalServerError, Error.Problem(ErrorCode, "An unexpected error occurred.")),
+            BadHttpRequestException { StatusCode: >= 400 and < 500 } bad => (
+                bad.StatusCode,
+                Error.Failure(
+                    BadRequestCode,
+                    "The request could not be processed."
+                )
+            ),
+            IClientErrorException { ClientError: { } client } => (
+                ErrorHttpStatus.Resolve(client),
+                client
+            ),
+            _ => (
+                StatusCodes.Status500InternalServerError,
+                Error.Problem(ErrorCode, "An unexpected error occurred.")
+            ),
         };
         context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
-        var envelope = new ResultEnvelope<object>(false, null, error) { TraceId = FoundationTraceId.Get(context) };
-        return context.Response.WriteAsJsonAsync(envelope, JsonOptions, context.RequestAborted);
+        var envelope = new ResultEnvelope<object>(false, null, error)
+        {
+            TraceId = FoundationTraceId.Get(context),
+        };
+        return context.Response.WriteAsJsonAsync(
+            envelope,
+            JsonOptions,
+            context.RequestAborted
+        );
     }
 
-    private static void LogRedacted(ILogger logger, HttpContext context, Exception exception)
+    private static async Task WriteContainedAsync(
+        HttpContext context,
+        ILogger? logger
+    )
+    {
+        try
+        {
+            await WriteAsync(context);
+        }
+        catch (Exception exception)
+        {
+            if (logger is not null && !IsClientAbort(context, exception))
+            {
+                LogRedacted(logger, context, exception, LogHandlerFailed);
+            }
+
+            // The middleware then reports the original exception through SuppressDiagnosticsCallback.
+            RecordError(
+                context,
+                context.Features.Get<IExceptionHandlerFeature>()?.Error
+                    ?? exception
+            );
+            if (context.Response.HasStarted)
+            {
+                context.Abort();
+            }
+            else
+            {
+                context.Response.Clear();
+                context.Response.StatusCode =
+                    StatusCodes.Status500InternalServerError;
+            }
+        }
+    }
+
+    private static async Task AbortStartedResponseAsync(
+        HttpContext context,
+        RequestDelegate next,
+        ILogger? logger
+    )
+    {
+        try
+        {
+            await next(context);
+        }
+        catch (Exception exception)
+            when (context.Response.HasStarted
+                && !IsClientAbort(context, exception)
+            )
+        {
+            if (logger is not null)
+            {
+                LogRedacted(logger, context, exception, LogAborted);
+            }
+
+            RecordError(context, exception);
+            context.Abort();
+        }
+    }
+
+    // The error signal of a contained exception: its type only, never its message.
+    private static void RecordError(HttpContext context, Exception exception)
+    {
+        string type = exception.GetType().FullName!;
+        context
+            .Features.Get<IHttpMetricsTagsFeature>()
+            ?.Tags.Add(new("error.type", type));
+        Activity? activity = context
+            .Features.Get<IHttpActivityFeature>()
+            ?.Activity
+            ?? Activity.Current;
+        activity
+            ?.SetStatus(ActivityStatusCode.Error)
+            .SetTag("error.type", type);
+    }
+
+    // The same test the ASP.NET Core middleware applies before its quiet Debug log of an aborted request.
+    private static bool IsClientAbort(
+        HttpContext context,
+        Exception exception
+    ) =>
+        exception is OperationCanceledException or IOException
+        && context.RequestAborted.IsCancellationRequested;
+
+    private static void LogRedacted(
+        ILogger logger,
+        HttpContext context,
+        Exception exception,
+        Action<ILogger, string, string, string> log
+    )
     {
         if (!logger.IsEnabled(LogLevel.Error))
         {
@@ -122,11 +278,17 @@ public static partial class FoundationExceptionHandler
 
         // Bounded walk: an aggregate can be wide and a custom InnerException can form a cycle.
         var chain = new List<Exception> { exception };
-        for (int i = 0; i < chain.Count && chain.Count < MaxLoggedExceptions; i++)
+        for (
+            int i = 0;
+            i < chain.Count && chain.Count < MaxLoggedExceptions;
+            i++
+        )
         {
-            IEnumerable<Exception> inner = chain[i] is AggregateException aggregate
-                ? aggregate.InnerExceptions
-                : chain[i].InnerException is { } single ? [single] : [];
+            IEnumerable<Exception> inner =
+                chain[i] is AggregateException aggregate
+                    ? aggregate.InnerExceptions
+                : chain[i].InnerException is { } single ? [single]
+                : [];
             chain.AddRange(inner.Take(MaxLoggedExceptions - chain.Count));
         }
 
@@ -134,15 +296,57 @@ public static partial class FoundationExceptionHandler
         // Indexed in the order of ExceptionTypes, so each type is logged once.
         for (int i = 0; i < chain.Count; i++)
         {
-            stackTraces.Append('[').Append(i).Append(']').AppendLine().AppendLine(chain[i].StackTrace);
+            stackTraces
+                .Append('[')
+                .Append(i)
+                .Append(']')
+                .AppendLine()
+                .AppendLine(chain[i].StackTrace);
         }
 
         // Never pass the exception itself: sinks render its message.
-        LogUnhandled(logger, string.Join(", ", chain.Select(current => current.GetType().FullName)),
-            FoundationTraceId.Get(context), stackTraces.ToString());
+        log(
+            logger,
+            string.Join(
+                ", ",
+                chain.Select(current => current.GetType().FullName)
+            ),
+            FoundationTraceId.Get(context),
+            stackTraces.ToString()
+        );
     }
 
-    [LoggerMessage(Level = LogLevel.Error,
-        Message = "Unhandled exception {ExceptionTypes} in trace {TraceId}; messages redacted. {StackTraces}")]
-    private static partial void LogUnhandled(ILogger logger, string exceptionTypes, string traceId, string stackTraces);
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Unhandled exception {ExceptionTypes} in trace {TraceId}; messages redacted. {StackTraces}"
+    )]
+    private static partial void LogUnhandled(
+        ILogger logger,
+        string exceptionTypes,
+        string traceId,
+        string stackTraces
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Unhandled exception {ExceptionTypes} in trace {TraceId} after the response started; "
+            + "request aborted; messages redacted. {StackTraces}"
+    )]
+    private static partial void LogAborted(
+        ILogger logger,
+        string exceptionTypes,
+        string traceId,
+        string stackTraces
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "Exception handler failed with {ExceptionTypes} in trace {TraceId}; messages redacted. {StackTraces}"
+    )]
+    private static partial void LogHandlerFailed(
+        ILogger logger,
+        string exceptionTypes,
+        string traceId,
+        string stackTraces
+    );
 }

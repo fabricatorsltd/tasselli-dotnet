@@ -136,6 +136,43 @@ isolation. Actual example product app catalog storage/editing, publisher verific
 cross-process invalidation, BFF adoption and frontend text integration remain
 consumer work; no frontend is supplied here.
 
+### Catalog bounds
+
+Status: configurable in **0.23.0**; earlier versions apply the defaults below.
+`TranslationCatalogComposer` rejects a catalog that exceeds any bound with an
+ArgumentException. Locales are limited to 64 characters and revisions to 128;
+these are fixed. The other bounds come from `TranslationCatalogOptions`:
+
+| Option | Default | Hard cap | Applies to |
+| --- | --- | --- | --- |
+| `MaximumMessages` | 5000 | 100000 | Keys in one input catalog |
+| `MaximumKeyLength` | 256 | 4096 | Characters in one key |
+| `MaximumMessageLength` | 16384 | 1048576 | Characters in one value |
+| `MaximumCatalogLength` | 1048576 | 134217728 | Key plus value characters in one input catalog |
+| `MaximumComposedMessages` | 5000 | 200000 | Distinct keys after tenant overrides |
+
+`MaximumComposedMessages` must be at least `MaximumMessages`. The composer
+rejects options outside these ranges with an ArgumentException. The existing
+`Compose(scope, app, tenant)` overload keeps the defaults, which allow 1 MiB per
+catalog. To accept every catalog that example product validation admits (5000 keys, 16384
+characters per value) when the tenant layer adds keys the app does not define,
+raise the aggregate and merged bounds and pass the options to the composer:
+
+```csharp
+var catalogOptions = new TranslationCatalogOptions
+{
+    MaximumCatalogLength = 5000 * (256 + 16384),
+    MaximumComposedMessages = 10_000,
+};
+TranslationCatalogSnapshot resolved = TranslationCatalogComposer.Compose(
+    scope, app, tenant, catalogOptions);
+```
+
+Raise `MaximumKeyLength` the same way if the product allows keys longer than
+256 characters, and size `MaximumCatalogLength` for that key length. A raised
+catalog is held in memory once per composed snapshot, so budget the cache for
+the largest catalog you admit.
+
 ## Request-zone JSON and host/background controls (0.19.0)
 
 Status: **supplied in 0.19.0**, not in 0.18.0. The existing defaults preserve
@@ -215,6 +252,46 @@ unchanged default; malformed Accept-Language negotiation remains bounded and
 strict. Earlier sections describing non-strict malformed rejection apply through
 0.18.0 only. This opt-in compatibility change is intentional, not a global change
 to request validation.
+
+## Calendar days in a zone
+
+Status: **supplied in 0.23.0**. `IZonedClock` in Fabricators.Kernel.Common
+answers calendar-day questions in one zone. `Today` is the current `DateOnly`
+in that zone, read from the injected `TimeProvider`. `StartOfDay(date)` is the
+first instant of the date and `EndOfDay(date)` is the exclusive end, equal to
+`StartOfDay(date.AddDays(1))`, so a day can last 23, 24 or 25 hours. Query a
+range with `start <= instant && instant < end`.
+
+Where a DST transition skips midnight, for example 00:00 jumping to 01:00 in
+America/Havana or America/Santiago, `StartOfDay` returns the first valid
+instant of that date (01:00 at the new offset). Where midnight occurs twice
+because clocks fall back from 01:00 to 00:00, it returns the earlier one. The
+returned offset is the zone's offset at that instant.
+
+A fall-back that crosses midnight assigns the repeated tail to the next date,
+so `EndOfDay(d)` always equals `StartOfDay(d.AddDays(1))`.
+`StartOfDay(DateOnly.MinValue)` and `EndOfDay(DateOnly.MaxValue)` throw
+`ArgumentOutOfRangeException`.
+
+Register one clock for the business zone with
+`AddFoundationZonedClock(ianaZoneId)` from Fabricators.Kernel.AspNetCore. It
+resolves the IANA ID when it registers, so an unknown ID fails at startup,
+registers a singleton `IZonedClock` and adds `TimeProvider.System` unless the
+host registered its own. A second call throws `InvalidOperationException`.
+Request headers such as `x-timezone` never move it, so API requests and jobs
+see the same `Today`. `AddFoundationPresentation` does not register a clock.
+Without the registration, construct one directly:
+
+```csharp
+services.AddFoundationZonedClock("Europe/Rome");
+
+// Or, without DI:
+var clock = new ZonedClock(
+    TimeProvider.System,
+    TimeZoneInfo.FindSystemTimeZoneById("Europe/Rome"));
+DateTimeOffset from = clock.StartOfDay(clock.Today);
+DateTimeOffset until = clock.EndOfDay(clock.Today);
+```
 
 ## Related integration guides
 

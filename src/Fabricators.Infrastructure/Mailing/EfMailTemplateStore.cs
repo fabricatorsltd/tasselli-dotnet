@@ -59,6 +59,8 @@ public sealed class EfMailTemplateStore<TContext>(
 ) : IMailTemplateStore
     where TContext : DbContext
 {
+    private const int SyncKeysPerRead = 64;
+
     public async Task<IReadOnlyList<MailTemplate>> ReadAsync(
         string appId,
         string key,
@@ -81,7 +83,7 @@ public sealed class EfMailTemplateStore<TContext>(
             .Set<MailTemplateRecord>()
             .AsNoTracking()
             .Where(row => row.AppId == appId && row.Key == key)
-            .Where(LocaleIn(locales))
+            .Where(ValueIn(nameof(MailTemplateRecord.Locale), locales))
             .ToArrayAsync(cancellationToken);
         return [.. rows.Select(Map)];
     }
@@ -214,26 +216,222 @@ public sealed class EfMailTemplateStore<TContext>(
                 .ExecuteDeleteAsync(cancellationToken) == 1;
     }
 
+    /// <summary>
+    /// Syncs packaged templates by (app, key, locale): adds missing rows and,
+    /// with ReplaceChanged, replaces rows whose revision differs, including rows
+    /// edited through SaveAsync. A row whose revision changes between the read
+    /// and its replacement is skipped and counted as conflicted. Rows absent
+    /// from the package are kept. Running it again with the same package
+    /// changes nothing.
+    /// </summary>
+    public async Task<MailTemplateSyncResult> SyncAsync(
+        PackagedMailTemplates templates,
+        MailTemplateSyncMode mode,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(templates);
+        if (!Enum.IsDefined(mode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+        long ticks = now.UtcTicks;
+        for (int attempt = 0; ; attempt++)
+        {
+            await using TContext context = await factory.CreateDbContextAsync(
+                cancellationToken
+            );
+            DbSet<MailTemplateRecord> set = context.Set<MailTemplateRecord>();
+            var existing =
+                new Dictionary<
+                    (string AppId, string Key, string Locale),
+                    string
+                >();
+            // One read per app and chunk of packaged keys, so the read count and
+            // the returned rows stay bounded by the package, not by the table.
+            foreach (
+                IGrouping<string, string> app in templates
+                    .Templates.Select(template =>
+                        (template.AppId, template.Key)
+                    )
+                    .Distinct()
+                    .GroupBy(pair => pair.AppId, pair => pair.Key)
+            )
+            {
+                string appId = app.Key;
+                foreach (string[] keys in app.Chunk(SyncKeysPerRead))
+                {
+                    foreach (
+                        var row in await set.AsNoTracking()
+                            .Where(row => row.AppId == appId)
+                            .Where(
+                                ValueIn(nameof(MailTemplateRecord.Key), keys)
+                            )
+                            .Select(row => new
+                            {
+                                row.AppId,
+                                row.Key,
+                                row.Locale,
+                                row.Revision,
+                            })
+                            .ToArrayAsync(cancellationToken)
+                    )
+                    {
+                        existing[(row.AppId, row.Key, row.Locale)] =
+                            row.Revision;
+                    }
+                }
+            }
+            int added = 0;
+            foreach (MailTemplate template in templates.Templates)
+            {
+                if (
+                    existing.ContainsKey(
+                        (template.AppId, template.Key, template.Locale)
+                    )
+                )
+                {
+                    continue;
+                }
+                MailTemplateContent content = template.Content;
+                set.Add(
+                    new()
+                    {
+                        AppId = template.AppId,
+                        Key = template.Key,
+                        Locale = template.Locale,
+                        SubjectSource = content.SubjectSource,
+                        TextSource = content.TextSource,
+                        HtmlSource = content.HtmlSource,
+                        HtmlKind = (int)content.HtmlKind,
+                        Revision = template.Revision,
+                        UpdatedUtcTicks = ticks,
+                    }
+                );
+                added++;
+            }
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException) when (attempt == 0)
+            {
+                // A concurrent sync or save inserted a row; read again.
+                continue;
+            }
+            int updated = 0;
+            int conflicted = 0;
+            if (mode == MailTemplateSyncMode.ReplaceChanged)
+            {
+                foreach (MailTemplate template in templates.Templates)
+                {
+                    if (
+                        !existing.TryGetValue(
+                            (template.AppId, template.Key, template.Locale),
+                            out string? read
+                        )
+                        || read == template.Revision
+                    )
+                    {
+                        continue;
+                    }
+                    if (
+                        await ReplaceAsync(
+                            set,
+                            template,
+                            read,
+                            ticks,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        updated++;
+                    }
+                    else if (
+                        !await set.AnyAsync(
+                            row =>
+                                row.AppId == template.AppId
+                                && row.Key == template.Key
+                                && row.Locale == template.Locale
+                                && row.Revision == template.Revision,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        // Edited or deleted after the read: keep that write.
+                        conflicted++;
+                    }
+                }
+            }
+            return new(
+                added,
+                updated,
+                templates.Templates.Count - added - updated - conflicted,
+                conflicted
+            );
+        }
+    }
+
+    // Replaces the row only while it still has the revision that sync read.
+    private static async Task<bool> ReplaceAsync(
+        DbSet<MailTemplateRecord> set,
+        MailTemplate template,
+        string expectedRevision,
+        long ticks,
+        CancellationToken cancellationToken
+    )
+    {
+        MailTemplateContent content = template.Content;
+        return await set.Where(row =>
+                    row.AppId == template.AppId
+                    && row.Key == template.Key
+                    && row.Locale == template.Locale
+                    && row.Revision == expectedRevision
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(
+                                row => row.SubjectSource,
+                                content.SubjectSource
+                            )
+                            .SetProperty(
+                                row => row.TextSource,
+                                content.TextSource
+                            )
+                            .SetProperty(
+                                row => row.HtmlSource,
+                                content.HtmlSource
+                            )
+                            .SetProperty(
+                                row => row.HtmlKind,
+                                (int)content.HtmlKind
+                            )
+                            .SetProperty(row => row.Revision, template.Revision)
+                            .SetProperty(row => row.UpdatedUtcTicks, ticks),
+                    cancellationToken
+                ) == 1;
+    }
+
     // Equality disjunction instead of a collection parameter, so every provider
     // translates it to plain parameters without JSON or array functions.
-    private static Expression<Func<MailTemplateRecord, bool>> LocaleIn(
-        IReadOnlyList<string> locales
+    private static Expression<Func<MailTemplateRecord, bool>> ValueIn(
+        string property,
+        IReadOnlyList<string> values
     )
     {
         ParameterExpression row = Expression.Parameter(
             typeof(MailTemplateRecord),
             "row"
         );
-        MemberExpression column = Expression.Property(
-            row,
-            nameof(MailTemplateRecord.Locale)
-        );
-        Expression body = locales
-            .Select(locale =>
+        MemberExpression column = Expression.Property(row, property);
+        Expression body = values
+            .Select(value =>
                 (Expression)
                     Expression.Equal(
                         column,
-                        new LocaleValue(locale).Expression()
+                        new LocaleValue(value).Expression()
                     )
             )
             .Aggregate(Expression.OrElse);
@@ -258,6 +456,23 @@ public sealed class EfMailTemplateStore<TContext>(
         );
 
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
+}
+
+/// <summary>Rows that SyncAsync added, replaced, left as stored, or skipped after a concurrent write.</summary>
+public sealed record MailTemplateSyncResult(
+    int Added,
+    int Updated,
+    int Unchanged,
+    int Conflicted
+);
+
+public enum MailTemplateSyncMode
+{
+    /// <summary>Adds missing rows and keeps every stored row, including edited ones.</summary>
+    InsertMissing,
+
+    /// <summary>Also replaces stored rows whose revision differs from the package.</summary>
+    ReplaceChanged,
 }
 
 internal sealed class LocaleValue(string value)

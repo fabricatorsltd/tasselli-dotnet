@@ -23,7 +23,9 @@ services.AddFoundationMailTemplateStore<AppDbContext>();
 
 `AddFoundationMailTemplates` also registers the Scriban renderer with its
 default bounds. Startup fails when the allowlist is empty, has invalid or
-case-insensitive duplicate tags, or does not contain the default. The store uses
+case-insensitive duplicate tags, or does not contain the default. Call it once:
+since **0.23.0** a second call throws `InvalidOperationException` before it
+registers anything, instead of running both configure callbacks. The store uses
 the host's `IDbContextFactory<AppDbContext>`. Apply the mapping and generate the
 migration with your own EF tooling; Foundation ships no migrations:
 
@@ -34,6 +36,111 @@ modelBuilder.ApplyConfiguration(new MailTemplateConfiguration("mail"));
 The `mail_templates` table is keyed by `AppId`, `Key` and `Locale` and holds the
 subject, text and optional HTML sources, the HTML escaping mode, the revision
 and the last update in UTC ticks.
+
+## Ship templates with the application
+
+Available since **0.23.0**. Templates that the product owns, such as system
+mail, can ship as JSON files inside the application instead of rows that a
+person edits. Write one file per app and locale:
+
+```json
+{
+  "format": 1,
+  "appId": "lab",
+  "locale": "it",
+  "templates": [
+    {
+      "key": "password-reset",
+      "subject": "Reimposta la password, {{ Name }}",
+      "text": "Apri {{ Link }}",
+      "html": "<p>Apri <a href=\"{{ Link }}\">il link</a></p>",
+      "htmlKind": "Html"
+    }
+  ]
+}
+```
+
+- `format` must be `1`. `appId`, `locale`, `templates`, and each entry's `key`,
+  `subject` and `text` are required; `html` and `htmlKind` are optional.
+  `htmlKind` is `Html` (the default) or `HtmlExplicitEscaping`.
+- There is no revision field: each revision is computed with
+  `ComputeRevision()`, as for stored rows.
+- Unknown or duplicate properties, comments, trailing commas, a nesting depth
+  above 8, invalid identifiers or tags, and content outside the
+  [bounds](doc:mail-templates#bounds) are rejected. The same (app, key, locale) may appear once
+  across all files; locales are compared without case.
+
+Load the files with `PackagedMailTemplates`, from embedded resources or from
+any `IFileProvider`. Loading reads and validates every file, so invalid content
+throws `InvalidDataException` while the host registers services, and an empty
+match also throws, so a mistyped prefix cannot start a host with no templates:
+
+```csharp
+// <EmbeddedResource Include="MailTemplates/*.json" /> in the project file.
+PackagedMailTemplates packaged = PackagedMailTemplates.FromAssembly(
+    typeof(Program).Assembly,
+    "Lab.MailTemplates."
+);
+// Or: PackagedMailTemplates.FromFileProvider(
+//     builder.Environment.ContentRootFileProvider, "MailTemplates");
+```
+
+`FromAssembly` reads the resources whose names start with the prefix and end
+with `.json`; `FromFileProvider` reads the `.json` files directly inside the
+directory. The locale comes from the file content, not from the file name, and
+must use the allowlist spelling: rows are matched by exact locale, so a file
+with `IT` is never served for an allowlisted `it`. Name embedded files
+`{locale}.json`, such as `it.json`: MSBuild moves a resource named like
+`lab.it.json` into a satellite assembly, where `FromAssembly` does not look,
+unless the item sets `WithCulture="false"`.
+
+### Serve them read-only
+
+```csharp
+services.AddFoundationMailTemplates(options => { /* allowlist */ });
+services.AddFoundationPackagedMailTemplateStore(packaged);
+```
+
+`PackagedMailTemplateStore` is an `IMailTemplateStore` with no database: reads
+take 1 to 16 locales, as with the EF store, and match app, key and locale by
+their exact spelling. `SaveAsync` and `DeleteAsync` throw
+`NotSupportedException`. Rows carry their computed revision and `UpdatedAt` set
+to the Unix epoch. Register one store: `AddFoundationPackagedMailTemplateStore`
+throws when an `IMailTemplateStore` is already registered, so calling it after
+`AddFoundationMailTemplateStore` fails at startup. The reverse order does not
+fail: `AddFoundationMailTemplateStore` uses `TryAdd` and silently keeps the
+packaged store. A packaged locale
+that is not in the allowlist is never served.
+
+### Seed them into the database
+
+To serve packaged templates from `mail_templates` through the EF store, sync
+the package, for example in a startup or deployment step:
+
+```csharp
+var store = new EfMailTemplateStore<AppDbContext>(dbContextFactory);
+MailTemplateSyncResult result = await store.SyncAsync(
+    packaged,
+    MailTemplateSyncMode.InsertMissing,
+    timeProvider.GetUtcNow(),
+    cancellationToken
+);
+```
+
+`SyncAsync` syncs by (app, key, locale) without hand-written SQL: it reads the
+stored revisions once per app and chunk of 64 packaged keys, adds missing rows
+in one `SaveChanges`, and then, with `MailTemplateSyncMode.ReplaceChanged`,
+replaces each row whose revision differs with one conditional update.
+`InsertMissing` only adds missing rows and keeps every stored row, so edits made
+through `SaveAsync` survive every deploy. `ReplaceChanged` also replaces rows
+edited through `SaveAsync`, even when the package did not change; use it only
+when the package owns those keys. A replacement applies only while the row
+still has the revision that sync read: a row edited or deleted by a concurrent
+writer in between is skipped and counted in `Conflicted`. A row that a
+concurrent sync already moved to the packaged revision counts as `Unchanged`.
+Rows absent from the package are kept. Running it again with the same package
+changes nothing. When a concurrent writer inserts one of the missing rows
+first, `SyncAsync` reads again once.
 
 ## Choose the locale
 
@@ -121,6 +228,7 @@ never by the requested locale.
 | Allowlist | 1 to 64 locales |
 | Subject source | 2000 characters |
 | Text and HTML sources | 65,536 characters each |
+| Packaged files | 1 to 64 in total, each at most 4 MiB with 1 to 256 templates |
 
 Rendering keeps the renderer's own source, model and output budgets.
 
@@ -130,9 +238,11 @@ The store uses only provider-neutral EF operations: the locale filter is a
 disjunction of plain parameters, not a collection or JSON parameter, and an
 insert conflict is detected by re-reading the row after a `DbUpdateException`,
 not by a provider error code. Foundation runs the store against SQLite and
-PostgreSQL. For SQL Server it checks the generated DDL and the SQL each store
-operation sends, without a live server; run your own integration tests against
-your SQL Server before release.
+PostgreSQL; `SyncAsync` runs against SQLite. For SQL Server it checks the
+generated DDL, the SQL that each store operation sends and the read and insert
+that `SyncAsync` sends,
+without a live server; run your own integration tests against your SQL Server
+before release.
 
 Next: [mail setup](doc:mail-setup) and
 [presentation localization](doc:presentation-localization).

@@ -191,12 +191,29 @@ only those rows, in a second bounded query, until they are rewritten. To remove
 that fallback, finish the rollout first: a 0.21.x node that is still writing
 inserts new accounts with empty columns even after the backfill returned 0, and
 rewrites payloads while leaving filled columns stale. Once no 0.21.x node is
-running, empty every summary once with
+running, first check that this host's data-protection key ring decrypts the
+stored accounts with EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
+available since **0.23.0**.
+It decrypts the first sampleSize payloads in key order, as the backfill does,
+and returns the number sampled and the number that failed; a payload that is
+not valid base64url counts as failed. Sampled is 0 when the table has no
+account. Stop if Failed is not 0: a host pointed at the wrong
+key directory gets a fresh key ring, and a summary cleared there could never be
+recomputed. Then empty every summary once with
 EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize),
 which works in key order and returns the key to continue from, or null when no
-row remains:
+row remains. Since **0.23.0**, each batch decrypts its own rows first and throws
+InvalidOperationException without clearing anything when one fails or is not
+valid base64url; the message carries counts only. A run resumed from a saved
+key is checked too. Both methods read account rows one at a time, so memory does
+not grow with sampleSize or batchSize:
 
 ```csharp
+FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);
+if (!probe.Succeeded)
+{
+    throw new InvalidOperationException("The key ring cannot decrypt accounts.");
+}
 string? key = null;
 do
 {
@@ -205,7 +222,8 @@ do
 ```
 
 Then run EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
-until it returns 0, and confirm with
+until it returns 0. The backfill still loads whole rows for each batch, up to
+1000 rows with payloads of up to 1 MiB, so use a batch size of 100. Confirm with
 EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), which must return
 0. A count of 0 means no row lacks a summary; only the clear and backfill after
 the rollout make every value correct. Reads stay correct meanwhile through the
@@ -271,9 +289,10 @@ existing rows, keys and encrypted payloads stay as they are:
 - authentication_audit.ActorKey, string of at most 128 characters.
 - authentication_accounts.HasTotp, PasskeyCount, HasRecovery and
   CredentialVersion, the non-secret factor summary. Once no 0.21.x node is
-  writing, clear them once by looping ClearFactorSummariesAsync until it
+  writing, check the key ring with ProbeKeyRingAsync and stop unless Failed
+  is 0, clear them once by looping ClearFactorSummariesAsync until it
   returns null, backfill with
-  BackfillFactorSummariesAsync until it returns 0, then confirm that
+  BackfillFactorSummariesAsync(100) until it returns 0, then confirm that
   CountPendingFactorSummariesAsync returns 0; until then summary reads decrypt
   the rows that are still empty.
 

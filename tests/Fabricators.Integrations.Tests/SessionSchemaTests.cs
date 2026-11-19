@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -71,6 +73,24 @@ public sealed class SessionSchemaTests
         Assert.Equal(
             0,
             await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        var other =
+            new EfStrongAuthenticationStore<StrongAuthenticationTests.AuthenticationContext>(
+                f.Factory,
+                new DataProtectionAuthenticationStateProtector(
+                    new EphemeralDataProtectionProvider()
+                )
+            );
+        Assert.Equal(
+            new FactorKeyRingProbe(3, 3),
+            await other.ProbeKeyRingAsync(10, default)
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            other.ClearFactorSummariesAsync(null, 2, default)
+        );
+        Assert.Equal(
+            new FactorKeyRingProbe(3, 0),
+            await f.Store.ProbeKeyRingAsync(10, default)
         );
         string? first = await f.Store.ClearFactorSummariesAsync(
             null,

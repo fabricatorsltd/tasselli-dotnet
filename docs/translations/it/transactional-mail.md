@@ -552,6 +552,59 @@ Un relay che accetta posta solo in base all'indirizzo IP è la configurazione
 descritta nella prima sezione: controlla `dkim=pass` e `dmarc=pass` nelle
 intestazioni recapitate prima di farci affidamento.
 
+## Aggiungere l'intestazione List-Unsubscribe
+
+Disponibile dalla **0.23.0**. La posta da cui il destinatario può disiscriversi, come una newsletter o un
+riepilogo, può includere l'intestazione `List-Unsubscribe` della RFC 2369 e
+l'intestazione `List-Unsubscribe-Post` della RFC 8058 per la disiscrizione con un
+clic. Imposta `ListUnsubscribe` su `OutgoingMail`:
+
+```csharp
+var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
+{
+    ListUnsubscribe = new MailListUnsubscribe(
+        new Uri("https://app.example.com/unsubscribe/abc123")
+    )
+    {
+        MailTo = "unsubscribe@example.com",
+        OneClick = true,
+    },
+};
+```
+
+Foundation scrive le intestazioni su una sola riga per SMTP, Microsoft Graph e
+Gmail:
+
+```text
+List-Unsubscribe: <https://app.example.com/unsubscribe/abc123>, <mailto:unsubscribe@example.com>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+```
+
+- `Url` deve essere un URL `https` assoluto senza informazioni utente. Foundation
+  scrive il suo `AbsoluteUri`, che deve contenere solo ASCII stampabile senza
+  `<`, `>` o `,` ed essere lungo al massimo
+  `MailListUnsubscribe.MaximumUrlLength` (512) caratteri.
+- `MailTo` è facoltativo. È un indirizzo semplice come `unsubscribe@example.com`,
+  composto da lettere e cifre ASCII, `.`, `-`, `_`, `+` e una sola `@`, lungo al
+  massimo `MailListUnsubscribe.MaximumMailToLength` (320) caratteri. Un nome
+  visualizzato o una query `?subject=` vengono rifiutati.
+- Senza `OneClick` viene scritta solo `List-Unsubscribe`.
+- Un valore non valido genera `ArgumentException("Invalid list unsubscribe.")`
+  durante la composizione del messaggio, prima di qualsiasi invio.
+
+Con `OneClick`, il provider della casella invia `POST` all'URL con il corpo
+`List-Unsubscribe=One-Click`. L'endpoint deve accettare questa richiesta senza
+cookie, sessione o altra autenticazione, quindi l'URL stesso deve identificare il
+destinatario e la lista, per esempio con un token opaco. Deve anche essere
+idempotente: un POST ripetuto ha esito positivo e non cambia nient'altro.
+
+Gmail e Yahoo considerano la disiscrizione con un clic per le loro regole sui
+mittenti di posta massiva solo se una firma DKIM copre entrambe le intestazioni.
+Il messaggio viene firmato dal provider di invio (Microsoft 365, Google Workspace
+o il tuo relay SMTP), non da Foundation, quindi Foundation non può garantirlo.
+Controlla il tag `h=` dell'intestazione `DKIM-Signature` recapitata: deve
+elencare `List-Unsubscribe` e `List-Unsubscribe-Post`.
+
 ## Verificare il recapito
 
 1. Invia un messaggio di prova dall'host a un indirizzo Gmail e a un indirizzo

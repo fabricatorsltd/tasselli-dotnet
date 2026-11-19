@@ -43,10 +43,26 @@ public static class TranslationCatalogComposer
         TranslationCatalogScope scope,
         TranslationCatalogSnapshot app,
         TranslationCatalogSnapshot? tenant = null
+    ) => Compose(scope, app, tenant, new TranslationCatalogOptions());
+
+    /// <summary>Compose with host-configured bounds.</summary>
+    public static TranslationCatalogSnapshot Compose(
+        TranslationCatalogScope scope,
+        TranslationCatalogSnapshot app,
+        TranslationCatalogSnapshot? tenant,
+        TranslationCatalogOptions options
     )
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(options);
+        if (!options.IsValid())
+        {
+            throw new ArgumentException(
+                "Invalid translation catalog bounds.",
+                nameof(options)
+            );
+        }
         if (
             !Text(scope.Authority, 128)
             || !Text(scope.AppId, 128)
@@ -63,10 +79,10 @@ public static class TranslationCatalogComposer
             throw new ArgumentException("Translation catalog scope mismatch.");
         }
         var messages = new Dictionary<string, string>(StringComparer.Ordinal);
-        Copy(app, messages);
+        Copy(app, messages, options);
         if (tenant is not null)
         {
-            Copy(tenant, messages);
+            Copy(tenant, messages, options);
         }
         string key = string.Join(
             '\0',
@@ -89,14 +105,15 @@ public static class TranslationCatalogComposer
 
     private static void Copy(
         TranslationCatalogSnapshot catalog,
-        Dictionary<string, string> result
+        Dictionary<string, string> result,
+        TranslationCatalogOptions options
     )
     {
         if (
             !Text(catalog.Locale, 64)
             || !Text(catalog.Revision, 128)
             || catalog.Messages is null
-            || catalog.Messages.Count > 5000
+            || catalog.Messages.Count > options.MaximumMessages
         )
         {
             throw new ArgumentException("Invalid translation catalog.");
@@ -105,15 +122,15 @@ public static class TranslationCatalogComposer
         foreach (KeyValuePair<string, string> pair in catalog.Messages)
         {
             if (
-                !Text(pair.Key, 256)
+                !Text(pair.Key, options.MaximumKeyLength)
                 || pair.Value is null
-                || pair.Value.Length > 16384
+                || pair.Value.Length > options.MaximumMessageLength
             )
             {
                 throw new ArgumentException("Invalid translation message.");
             }
             size += pair.Key.Length + pair.Value.Length;
-            if (size > 1_048_576)
+            if (size > options.MaximumCatalogLength)
             {
                 throw new ArgumentException(
                     "Translation catalog exceeds bounds."
@@ -121,7 +138,7 @@ public static class TranslationCatalogComposer
             }
             result[pair.Key] = pair.Value;
         }
-        if (result.Count > 5000)
+        if (result.Count > options.MaximumComposedMessages)
         {
             throw new ArgumentException("Translation catalog exceeds bounds.");
         }

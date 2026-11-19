@@ -1,6 +1,8 @@
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using AuthenticationContext = Fabricators.Integrations.Tests.StrongAuthenticationTests.AuthenticationContext;
 
@@ -997,6 +999,118 @@ public sealed class TrustedIdentityTests
         );
     }
 
+    [Fact]
+    public async Task KeyRingProbeSamplesPayloadsAndAnEmptyTableReportsZero()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        Assert.Equal(
+            new FactorKeyRingProbe(0, 0),
+            await f.Store.ProbeKeyRingAsync(10, default)
+        );
+        Assert.Null(await f.Store.ClearFactorSummariesAsync(null, 10, default));
+        await SeedAsync(f);
+        await InitializeUsersAsync(f, "user-2", "user-3");
+        FactorKeyRingProbe probe = await f.Store.ProbeKeyRingAsync(2, default);
+        Assert.Equal(new FactorKeyRingProbe(2, 0), probe);
+        Assert.True(probe.Succeeded);
+        Assert.Equal(
+            new FactorKeyRingProbe(3, 0),
+            await f.Store.ProbeKeyRingAsync(1000, default)
+        );
+        foreach (int invalid in new[] { 0, 1001 })
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                f.Store.ProbeKeyRingAsync(invalid, default)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ClearingRefusesWhenTheKeyRingCannotDecryptAccounts()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        await SeedAsync(f);
+        await InitializeUsersAsync(f, "user-2", "user-3");
+        // A host pointed at another key directory gets a fresh key ring.
+        var other = new EfStrongAuthenticationStore<AuthenticationContext>(
+            f.Factory,
+            new DataProtectionAuthenticationStateProtector(
+                new EphemeralDataProtectionProvider()
+            )
+        );
+        FactorKeyRingProbe probe = await other.ProbeKeyRingAsync(10, default);
+        Assert.Equal(new FactorKeyRingProbe(3, 3), probe);
+        Assert.False(probe.Succeeded);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            other.ClearFactorSummariesAsync(null, 2, default)
+        );
+        string? first = await f.Store.ClearFactorSummariesAsync(
+            null,
+            1,
+            default
+        );
+        Assert.NotNull(first);
+        // A resumed walk is checked too, not only the first batch.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            other.ClearFactorSummariesAsync(first, 2, default)
+        );
+        Assert.Equal(
+            1,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        Assert.Equal(
+            1,
+            await f.Store.BackfillFactorSummariesAsync(100, default)
+        );
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+    }
+
+    [Theory]
+    [InlineData("%%%%")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    public async Task OneCorruptPayloadFailsTheProbeAndClearsNoRowOfItsBatch(
+        string payload
+    )
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        await SeedAsync(f);
+        await InitializeUsersAsync(f, "user-2", "user-3");
+        string corrupt = AuthenticationRules.SubjectKey(new("cloud", "user-2"));
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            AuthenticationAccountRecord row = await context
+                .Set<AuthenticationAccountRecord>()
+                .SingleAsync(value => value.Key == corrupt);
+            row.ProtectedPayload = payload;
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal(
+            new FactorKeyRingProbe(3, 1),
+            await f.Store.ProbeKeyRingAsync(10, default)
+        );
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                f.Store.ClearFactorSummariesAsync(null, 10, default)
+            );
+        Assert.Contains("1 of 3", error.Message);
+        Assert.DoesNotContain(corrupt, error.Message);
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+    }
+
     internal static async Task<AuthenticationAccount> SeedAsync(
         StrongAuthenticationTests.AuthenticationFixture f
     ) => (await SeedWithSecretAsync(f)).Account;
@@ -1033,6 +1147,29 @@ public sealed class TrustedIdentityTests
             (await f.Store.ReadAsync(f.Subject, default))!,
             enrollment.SharedSecret
         );
+    }
+
+    private static async Task InitializeUsersAsync(
+        StrongAuthenticationTests.AuthenticationFixture f,
+        params string[] users
+    )
+    {
+        foreach (string user in users)
+        {
+            Assert.True(
+                await f.Store.TryCommitAsync(
+                    new(
+                        AuthenticationRules.Empty(new("cloud", user)),
+                        -1,
+                        null,
+                        f.Clock.GetUtcNow(),
+                        1,
+                        "Authentication.SubjectInitialized"
+                    ),
+                    default
+                )
+            );
+        }
     }
 
     private static PasskeyCredential Passkey(
