@@ -126,7 +126,7 @@
   "Hashes refresh tokens for storage and lookup. Digests are lowercase SHA-256 hex, the shape Fabricators.Application.Security.RefreshSessionRecord enforces and Fabricators.Application.Security.ApiKeyRecord already uses. There is deliberately no Verify pair to Fabricators.Application.Security.IApiKeyHasher's: a presented token is found by its hash, so no candidate row exists to compare against.",
   "Hashes refresh tokens with SHA-256, the same digest and the same lowercase hex shape as Fabricators.Infrastructure.Security.Sha256ApiKeyHasher. A fast digest is the right choice for the same reason it is there: a refresh token is 256 bits of CSPRNG output and not a human password, so a slow KDF would add cost to every rotation without improving resistance to guessing, and would make lookup by hash impossible.",
   "Hashes with the implementation's current parameters, salted per call.",
-  "Header carrying TrustedClientSecret. Removed from every request once read; X-Bff-Secret is rejected because UseBffClientIp needs it.",
+  "Header carrying TrustedClientSecret. Removed from every request once read; X-Bff-Secret is rejected because UseBffClientIp needs it. Must also differ from a renamed BffClientIpOptions.SecretHeaderName.",
   "Header the BFF overwrites with the edge-resolved visitor IP.",
   "Header the BFF overwrites with the shared secret; removed before downstream middleware.",
   "Helpers that stamp a stored-UTC System.DateTime with the caller's offset so the wire value carries the user's zone, not the server's.",

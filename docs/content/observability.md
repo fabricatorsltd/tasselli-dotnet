@@ -87,7 +87,8 @@ networks, are not rejected. "Authenticated client" means the shared secret in
 in constant time when the activity is created. ASP.NET Core authentication
 schemes run later, so they cannot decide trust. Foundation removes that header
 from every request, so `X-Bff-Secret`, which `UseBffClientIp` needs, is rejected
-at startup. A
+at startup; keep it distinct from a renamed `SecretHeaderName` too. A propagator
+that reads headers it does not list in `Fields` is not fully stripped. A
 trusted caller also decides sampling through the `traceparent` flags.
 
 `RecordUntrustedParent` adds the dropped parent as a span link and sets
