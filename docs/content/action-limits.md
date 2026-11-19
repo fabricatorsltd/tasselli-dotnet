@@ -66,14 +66,28 @@ await transaction.CommitAsync(cancellationToken);
 
 ## Locking and deadlocks
 
-Each key's row is created if missing with `INSERT ... ON CONFLICT DO NOTHING`,
-then locked with a conditional update, then read. Rows are locked in ordinal
-order of their key digest, whatever order the caller passes, so concurrent
-limiter calls over the same keys cannot deadlock each other. Acquire limits
-before the transaction locks other rows. On SQLite the whole database is
-locked by the first write, so the order matters only on PostgreSQL. The insert
-needs `ON CONFLICT DO NOTHING`, so the adapter supports PostgreSQL and SQLite
-3.24 or later; SQL Server is not supported.
+Each key's row is locked with a conditional `ExecuteUpdate`, then read. When
+the row does not exist yet, the limiter inserts it through EF inside a savepoint
+and locks it again; if a concurrent call inserted it first, the limiter rolls
+back to the savepoint, which keeps the caller's transaction usable on
+PostgreSQL, and retries. Because that insert saves through the caller's context,
+the call throws when the context already has pending changes: acquire limits
+first.
+
+Rows are locked in ordinal order of their key digest, whatever order the caller
+passes, so concurrent limiter calls over the same keys cannot deadlock each
+other. Acquire limits before the transaction locks other rows. On SQLite the
+whole database is locked by the first write, so the order matters on PostgreSQL
+and SQL Server.
+
+## Supported providers
+
+The limiter uses no hand-written SQL, only EF queries, `ExecuteUpdate`,
+`SaveChanges` and savepoints, so it works on any relational provider with
+savepoint support. Foundation runs it against SQLite and PostgreSQL, including
+the concurrency and deadlock tests. For SQL Server it checks the generated DDL
+without a live server; run your own concurrency test against SQL Server before
+release.
 
 ## Bounds
 

@@ -5,8 +5,6 @@ using System.Text;
 using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,6 +66,8 @@ public sealed class EfActionLimiter<TContext>(
 ) : IActionLimiter
     where TContext : DbContext
 {
+    private const string Savepoint = "fabricators_action_limit";
+
     private readonly byte[] _key =
         options?.IsValid() == true
             ? [.. options.PartitionKey]
@@ -84,10 +84,16 @@ public sealed class EfActionLimiter<TContext>(
     )
     {
         ActionLimits.Validate(keys);
-        if (context.Database.CurrentTransaction is null)
-        {
-            throw new InvalidOperationException(
+        IDbContextTransaction transaction = context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException(
                 "Acquire action limits inside the caller's transaction."
+            );
+        if (context.ChangeTracker.HasChanges())
+        {
+            // The insert below saves through this context; it must not flush
+            // the caller's pending changes.
+            throw new InvalidOperationException(
+                "Acquire action limits before making other changes on the context."
             );
         }
         long ticks = now.UtcTicks;
@@ -102,7 +108,12 @@ public sealed class EfActionLimiter<TContext>(
         for (int i = 0; i < ordered.Length; i++)
         {
             (ActionLimitKey key, string hash) = ordered[i];
-            string events = await LockAsync(key, hash, cancellationToken);
+            string events = await LockAsync(
+                transaction,
+                key,
+                hash,
+                cancellationToken
+            );
             long start = ticks - key.Window.Ticks;
             live[i] = [.. Parse(events).Where(value => value > start).Order()];
             if (live[i].Length >= key.Max)
@@ -162,19 +173,16 @@ public sealed class EfActionLimiter<TContext>(
     }
 
     private async Task<string> LockAsync(
+        IDbContextTransaction transaction,
         ActionLimitKey key,
         string hash,
         CancellationToken cancellationToken
     )
     {
-        // A purge may delete the row between the insert and the lock.
+        // Lock, or insert and lock again. A concurrent insert or a purge between
+        // the steps costs one more attempt.
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            await context.Database.ExecuteSqlRawAsync(
-                InsertSql(),
-                [hash, key.Name, key.Window.Ticks, "", 0L],
-                cancellationToken
-            );
             int claimed = await context
                 .Set<ActionLimitRecord>()
                 .Where(row => row.KeyHash == hash)
@@ -195,38 +203,43 @@ public sealed class EfActionLimiter<TContext>(
                     .Select(row => row.Events)
                     .SingleAsync(cancellationToken);
             }
+            await InsertAsync(transaction, key, hash, cancellationToken);
         }
         throw new InvalidOperationException("Action limit row is unavailable.");
     }
 
-    private string InsertSql()
+    private async Task InsertAsync(
+        IDbContextTransaction transaction,
+        ActionLimitKey key,
+        string hash,
+        CancellationToken cancellationToken
+    )
     {
-        IEntityType entity = context.Model.FindEntityType(
-            typeof(ActionLimitRecord)
-        )
-            ?? throw new InvalidOperationException(
-                "Apply ActionLimitConfiguration to the context model."
+        // A failed INSERT aborts a PostgreSQL transaction unless it runs in a
+        // savepoint; rolling back to it keeps the caller's transaction usable.
+        await transaction.CreateSavepointAsync(Savepoint, cancellationToken);
+        var row = new ActionLimitRecord
+        {
+            KeyHash = hash,
+            Name = key.Name,
+            WindowTicks = key.Window.Ticks,
+        };
+        context.Add(row);
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackToSavepointAsync(
+                Savepoint,
+                cancellationToken
             );
-        string table = entity.GetTableName()!;
-        string? schema = entity.GetSchema();
-        var store = StoreObjectIdentifier.Table(table, schema);
-        ISqlGenerationHelper sql = context.GetService<ISqlGenerationHelper>();
-        string Column(string property) =>
-            sql.DelimitIdentifier(
-                entity.FindProperty(property)!.GetColumnName(store)!
-            );
-        return "INSERT INTO "
-            + sql.DelimitIdentifier(table, schema)
-            + " ("
-            + string.Join(
-                ", ",
-                Column(nameof(ActionLimitRecord.KeyHash)),
-                Column(nameof(ActionLimitRecord.Name)),
-                Column(nameof(ActionLimitRecord.WindowTicks)),
-                Column(nameof(ActionLimitRecord.Events)),
-                Column(nameof(ActionLimitRecord.ExpiresUtcTicks))
-            )
-            + ") VALUES ({0}, {1}, {2}, {3}, {4}) ON CONFLICT DO NOTHING";
+        }
+        finally
+        {
+            context.Entry(row).State = EntityState.Detached;
+        }
     }
 
     private string KeyHash(ActionLimitKey key) =>

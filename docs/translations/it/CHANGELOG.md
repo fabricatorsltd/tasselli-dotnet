@@ -158,7 +158,11 @@
   8 chiavi con nomi, partizioni, finestre e massimi limitati; le partizioni sono
   salvate solo dentro una chiave di riga HMAC-SHA256 con il segreto dell'host
   obbligatorio `ActionLimiterOptions.PartitionKey` (almeno 32 byte, convalidato
-  all'avvio). Solo PostgreSQL e SQLite. Modifica dello schema: applica
+  all'avvio). Nessun SQL scritto a mano: le righe vengono bloccate con
+  `ExecuteUpdate` e quelle mancanti inserite dentro un savepoint, quindi funziona
+  qualsiasi provider relazionale con savepoint; SQLite e PostgreSQL vengono
+  eseguiti nei test e la DDL per SQL Server è verificata. Modifica dello schema:
+  applica
   `ActionLimitConfiguration` e genera una migrazione per la nuova tabella
   `action_limits`.
 - Aggiunti template di posta localizzati nel database: `MailTemplateContent`,

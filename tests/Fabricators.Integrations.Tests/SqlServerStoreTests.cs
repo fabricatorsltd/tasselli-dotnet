@@ -15,7 +15,7 @@ namespace Fabricators.Integrations.Tests;
 public sealed class SqlServerStoreTests
 {
     [Fact]
-    public void SqlServerMigrationCreatesTheTemplateAndIntentTables()
+    public void SqlServerMigrationCreatesTheTemplateIntentAndLimitTables()
     {
         using var context = new SqlServerContext(Options());
         IModel model = context.GetService<IDesignTimeModel>().Model;
@@ -59,6 +59,21 @@ public sealed class SqlServerStoreTests
         );
         Assert.Contains(
             "CREATE TABLE [security].[one_time_intents]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE TABLE [security].[action_limits]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[KeyHash] nvarchar(64) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[Events] nvarchar(max) NOT NULL",
             sql,
             StringComparison.Ordinal
         );
@@ -140,6 +155,9 @@ public sealed class SqlServerStoreTests
             );
             modelBuilder.ApplyConfiguration(
                 new OneTimeIntentConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new ActionLimitConfiguration("security")
             );
         }
     }

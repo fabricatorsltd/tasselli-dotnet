@@ -139,7 +139,10 @@
   to 8 keys with bounded names, partitions, windows and maximums; partitions are
   stored only inside an HMAC-SHA256 row key under the required
   `ActionLimiterOptions.PartitionKey` host secret (at least 32 bytes, validated
-  on start). PostgreSQL and SQLite only. Schema change: apply
+  on start). No hand-written SQL: rows are locked with `ExecuteUpdate` and
+  missing rows are inserted inside a savepoint, so any relational provider with
+  savepoints works; SQLite and PostgreSQL run in tests and SQL Server DDL is
+  checked. Schema change: apply
   `ActionLimitConfiguration` and generate a migration for the new
   `action_limits` table.
 - Add localized database mail templates: `MailTemplateContent`,

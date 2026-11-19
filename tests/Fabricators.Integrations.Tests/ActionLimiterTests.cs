@@ -264,15 +264,15 @@ public sealed class ActionLimiterTests
         recorder.Statements.Clear();
         await AcquireAsync(f, Start.AddMinutes(1), [.. keys.Reverse()]);
 
-        string[] inserts = [.. first.Where(value => value.StartsWith('I'))];
-        Assert.Equal(4, inserts.Length);
-        Assert.Equal(inserts.Order(StringComparer.Ordinal), inserts);
-        Assert.Equal(first, recorder.Statements);
+        string[] second = [.. recorder.Statements];
+
+        // The first call misses each row, inserts it and locks it again, so
+        // every key's locks finish before the next key's start.
         Assert.Equal(8, first.Length);
-        for (int i = 0; i < 4; i++)
-        {
-            Assert.Equal("L" + inserts[i][1..], first[i * 2 + 1]);
-        }
+        Assert.Equal(first.Order(StringComparer.Ordinal), first);
+        Assert.Equal(4, second.Length);
+        Assert.Equal(second.Order(StringComparer.Ordinal), second);
+        Assert.Equal(first.Distinct(), second);
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -409,6 +409,30 @@ public sealed class ActionLimiterTests
     }
 
     [Fact]
+    public async Task PendingChangesOnTheContextAreRejected()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        await using PrimitivesContext db = f.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+        db.Add(
+            new ActionLimitRecord
+            {
+                KeyHash = new string('0', 64),
+                Name = "other",
+            }
+        );
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new EfActionLimiter<PrimitivesContext>(db, Options).TryAcquireAsync(
+                [new("a", "p", TimeSpan.FromHours(1), 3)],
+                Start
+            )
+        );
+    }
+
+    [Fact]
     public async Task PurgeDeletesOnlyRowsOutsideTheirWindow()
     {
         await using var f = new PrimitivesFixture();
@@ -507,19 +531,13 @@ public sealed class ActionLimiterTests
         )
         {
             string text = command.CommandText.TrimStart();
-            if (text.Contains("action_limits", StringComparison.Ordinal))
+            if (
+                text.Contains("action_limits", StringComparison.Ordinal)
+                && text.StartsWith("UPDATE", StringComparison.Ordinal)
+                && !text.Contains("Events", StringComparison.Ordinal)
+            )
             {
-                if (text.StartsWith("INSERT", StringComparison.Ordinal))
-                {
-                    Statements.Add("I" + command.Parameters[0].Value);
-                }
-                else if (
-                    text.StartsWith("UPDATE", StringComparison.Ordinal)
-                    && !text.Contains("Events", StringComparison.Ordinal)
-                )
-                {
-                    Statements.Add("L" + command.Parameters[0].Value);
-                }
+                Statements.Add((string)command.Parameters[0].Value!);
             }
             return base.NonQueryExecutingAsync(
                 command,

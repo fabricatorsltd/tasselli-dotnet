@@ -69,15 +69,27 @@ await transaction.CommitAsync(cancellationToken);
 
 ## Lock e deadlock
 
-La riga di ogni chiave viene creata se manca con
-`INSERT ... ON CONFLICT DO NOTHING`, poi bloccata con un aggiornamento
-condizionale e infine letta. Le righe vengono bloccate in ordine ordinale del
-digest della chiave, qualunque sia l'ordine passato dal chiamante, quindi
-chiamate concorrenti sulle stesse chiavi non possono andare in deadlock tra loro.
-Acquisisci i limiti prima che la transazione blocchi altre righe. Su SQLite la
-prima scrittura blocca l'intero database, quindi l'ordine conta solo su
-PostgreSQL. L'inserimento richiede `ON CONFLICT DO NOTHING`, quindi l'adattatore
-supporta PostgreSQL e SQLite 3.24 o successivo; SQL Server non è supportato.
+La riga di ogni chiave viene bloccata con un `ExecuteUpdate` condizionale e poi
+letta. Se la riga non esiste ancora, il limiter la inserisce tramite EF dentro un
+savepoint e la blocca di nuovo; se una chiamata concorrente l'ha inserita per
+prima, il limiter torna al savepoint, così la transazione del chiamante resta
+utilizzabile su PostgreSQL, e riprova. Poiché l'inserimento salva tramite il
+contesto del chiamante, la chiamata genera un'eccezione se il contesto ha già
+modifiche in sospeso: acquisisci i limiti per primi.
+
+Le righe vengono bloccate in ordine ordinale del digest della chiave, qualunque
+sia l'ordine passato dal chiamante, quindi chiamate concorrenti sulle stesse
+chiavi non possono andare in deadlock tra loro. Acquisisci i limiti prima che la
+transazione blocchi altre righe. Su SQLite la prima scrittura blocca l'intero
+database, quindi l'ordine conta su PostgreSQL e SQL Server.
+
+## Provider supportati
+
+Il limiter non usa SQL scritto a mano, solo query EF, `ExecuteUpdate`,
+`SaveChanges` e savepoint, quindi funziona con qualsiasi provider relazionale che
+supporti i savepoint. Foundation lo esegue su SQLite e PostgreSQL, inclusi i test
+di concorrenza e deadlock. Per SQL Server verifica la DDL generata senza un server
+attivo; esegui un tuo test di concorrenza su SQL Server prima del rilascio.
 
 ## Limiti
 
