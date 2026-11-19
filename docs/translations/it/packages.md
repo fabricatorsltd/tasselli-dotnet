@@ -1,7 +1,7 @@
 # Scegli i pacchetti in base alle responsabilità
 
 Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
-è la 0.21.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
+è la 0.22.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
 L'host resta responsabile di configurare middleware, credenziali, dati, job e
 policy di accesso dopo l'installazione di ogni adattatore.
 
@@ -32,7 +32,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Trasporto in tempo reale | `Fabricators.Realtime.SignalR` | [Riferimento](doc:api.fabricators.realtime.signalr) |
 | Calcolo delle occorrenze cron | `Fabricators.Scheduling.Cronos` | [Attività in background](doc:background-work) |
 | Instradamento tramite connessione e invio SMTP o Graph | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
-| Invio di sistema tramite API Gmail (non ancora rilasciato) | `Fabricators.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
+| Invio di sistema tramite API Gmail (dalla 0.22.0) | `Fabricators.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
 | Template revisionati con dati JSON | `Fabricators.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
 | Validatori e decoratori per gli handler | `Fabricators.Validation` | [Sviluppo](doc:authoring) |
 | Integrazione MCP progressiva nell'applicazione | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |

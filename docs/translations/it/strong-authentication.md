@@ -132,7 +132,7 @@ comportamento; in caso contrario la connessione resta aperta come prima.
 
 ## Operazioni attendibili sui fattori
 
-Queste operazioni non sono ancora rilasciate e arrivano con la prossima versione.
+Disponibili dalla **0.22.0**.
 
 ### Attore dell'audit
 

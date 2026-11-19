@@ -1,7 +1,7 @@
 # Configure outgoing email
 
 Choose SMTP or Microsoft Graph, protect runtime secrets and preserve the difference
-between provider acceptance and delivery. Foundation 0.21.0 supplies sending
+between provider acceptance and delivery. Foundation 0.22.0 supplies sending
 adapters; campaigns, mailing lists, outboxes, pacing and recipient consent belong
 to the application.
 
@@ -12,15 +12,15 @@ to the application.
 | One deployment-owned SMTP sender | `AddFabricatorsMail` and `IMailTransport` | Trusted host SMTP settings and authorized system-mail use |
 | Customers configure their own SMTP | `AddFabricatorsConnectedSmtp` and `IConnectedMailTransport` | Current connection authority and runtime settings source |
 | Microsoft 365 mailbox or shared mailbox | `AddFabricatorsGraphMail` and `IConnectedMailTransport` | Exact selected mailbox, approved OAuth grant and token source |
-| One Microsoft 365 system mailbox (unreleased) | `AddFoundationGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
-| One Google Workspace system mailbox (unreleased) | `AddFoundationGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
+| One Microsoft 365 system mailbox (since 0.22.0) | `AddFoundationGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
+| One Google Workspace system mailbox (since 0.22.0) | `AddFoundationGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
 | HTML/text from reviewed data | Optional Scriban adapter | Reviewed template, JSON data and rendering budget |
 
 A relay is not a requirement for Microsoft 365: use Graph with the mailbox's
 approved application/delegated permissions. A user login through Microsoft OIDC
 does not automatically grant access to their mail. Gmail/Workspace sending via
 SMTP OAuth needs the product's corresponding Google grant/token implementation.
-Unreleased: app-only system senders for one Microsoft 365 or Google Workspace
+Since 0.22.0: app-only system senders for one Microsoft 365 or Google Workspace
 mailbox; [transactional mail](doc:transactional-mail) covers DNS and tenant setup.
 
 ## Store configuration, not live clients

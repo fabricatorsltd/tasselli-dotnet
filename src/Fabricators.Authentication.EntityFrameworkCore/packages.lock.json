@@ -111,13 +111,13 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.21.4, )"
+          "Fabricators.Kernel": "[0.22.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.21.4, )",
+          "Fabricators.Application": "[0.22.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )"
         }

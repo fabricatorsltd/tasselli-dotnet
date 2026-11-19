@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 (2026-11-19)
 
 - Aggiunti `AuthenticationCommit.ActorKey` e una colonna nullable `ActorKey` in
   `authentication_audit`, la chiave opaca dell'operatore o del servizio dietro

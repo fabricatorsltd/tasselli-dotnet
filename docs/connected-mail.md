@@ -58,7 +58,7 @@ webhooks, OAuth consent UI or product credential persistence.
   connection-bound SMTP provider, including password, anonymous and SASL XOAUTH2.
 - `Fabricators.Mailing.MicrosoftGraph` adds Graph MIME submission using .NET HTTP
   primitives and the same composer; it does not pull in the SMTP adapter or Graph SDK.
-- Unreleased: `Fabricators.Mailing.Google` adds an app-only Gmail API sender for one
+- Since 0.22.0, `Fabricators.Mailing.Google` adds an app-only Gmail API sender for one
   Google Workspace mailbox through a delegated service account, with the same composer
   and token cache and no Google SDK. See [transactional mail](doc:transactional-mail).
 
@@ -71,7 +71,7 @@ are rejected before external submission. No arbitrary headers or attachments are
 the only extra body parts are the bounded [inline images](doc:connected-mail#inline-images).
 SMTP keeps blind recipients in its envelope without exposing a Bcc wire header;
 Graph receives the Bcc MIME header for its own recipient processing. Bcc is not
-included in incoming/public projections. Unreleased: AllowedSenders entries are
+included in incoming/public projections. Since 0.22.0, AllowedSenders entries are
 compared with the full parsed From address ignoring case (previously ordinal), and a
 From or recipient with an obsolete source route (`<@host:user@domain>`) is rejected.
 Display names and Reply-To are not checked against AllowedSenders.
@@ -151,7 +151,7 @@ and [Graph MIME submission](https://learn.microsoft.com/en-us/graph/outlook-send
 
 ## Inline images
 
-Status: **unreleased**. `OutgoingMail.InlineImages` is an init-only
+Available since **0.22.0**. `OutgoingMail.InlineImages` is an init-only
 `ImmutableArray<MailInlineImage>` that defaults to empty. Existing constructors,
 deconstruction and the redacted `ToString` are unchanged, and mail without images
 keeps its previous MIME structure. `MailInlineImage` carries a Content-ID, a media
@@ -259,7 +259,7 @@ a scope, including in background workers, and dispose scopes/transports correctl
 
 ## App-only Microsoft Graph sender
 
-Status: **unreleased**. `AddFoundationGraphSystemMail` registers a Graph
+Available since **0.22.0**. `AddFoundationGraphSystemMail` registers a Graph
 `IMailTransport` for host-owned system mail, such as transactional messages, as an
 alternative to SMTP from `AddFabricatorsMail`. Register one of the two: each
 call throws `InvalidOperationException` when an `IMailTransport` is already
@@ -453,7 +453,7 @@ AuthenticationRequired, AccessDenied, Throttled, Rejected or UnknownOutcome.
 Version 0.17.0 adds the explicit `MessageTooLarge` outcome described above.
 Graph 401/403/429 preserve authentication/authorization/throttling distinctions;
 ordinary 4xx rejection is explicit, while 408, 504, other 5xx and connection failure
-after entering submission remain conservatively uncertain. Unreleased: Graph 503,
+after entering submission remain conservatively uncertain. Since 0.22.0, Graph 503,
 name resolution and TLS handshake failures are `Unavailable`. Retry-After supports delta/date forms,
 bounded to 0–24 hours. No status causes an automatic retry or reauthentication replay.
 SMTP command rejection has a known negative outcome; a dropped response after DATA

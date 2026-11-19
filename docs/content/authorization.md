@@ -88,7 +88,7 @@ tenant model. A product must not silently ignore resource scope or actor kind.
 
 ## Several modules, one host
 
-This guidance is unreleased and ships with the next version. A host registers
+Available since **0.22.0**. A host registers
 exactly one IPermissionAuthorizer. Pick one of two shapes.
 
 **One grants-as-data authorizer (recommended).** Each module declares its

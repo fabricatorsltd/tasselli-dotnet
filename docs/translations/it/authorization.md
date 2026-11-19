@@ -102,8 +102,7 @@ risorsa e del tipo di attore.
 
 ## Più moduli, un solo host
 
-Queste indicazioni non sono ancora rilasciate e arrivano con la prossima
-versione. Un host registra esattamente un IPermissionAuthorizer. Scegli una
+Disponibile dalla **0.22.0**. Un host registra esattamente un IPermissionAuthorizer. Scegli una
 delle due forme.
 
 **Un solo authorizer con permessi come dati (consigliato).** Ogni modulo
@@ -122,7 +121,7 @@ services.AddFoundationAuthorization(SalesPermissions.All);
 services.AddScoped<IPermissionRequestBinder, ProductPermissionBinder>();
 services.AddFoundationPermissionOwner<SalesAuthorizer>("acme.sales");
 services.AddFoundationPermissionOwner<PayrollAuthorizer>("acme.payroll");
-// Facoltativo ed esplicito: owner senza un authorizer dedicato.
+// Optional and explicit: owners without a dedicated authorizer.
 services.AddFoundationPermissionFallback<ProductGrantAuthorizer>();
 ```
 

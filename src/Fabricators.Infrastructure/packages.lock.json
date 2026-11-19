@@ -164,13 +164,13 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.21.4, )"
+          "Fabricators.Kernel": "[0.22.0, )"
         }
       },
       "fabricators.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.21.4, )",
+          "Fabricators.Application": "[0.22.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },

@@ -4,8 +4,8 @@ Conserva i template della posta transazionale nel database, una riga per app,
 chiave e locale, e trasformali in `OutgoingMail` tramite l'`ITemplateRenderer`
 esistente. Foundation gestisce l'allowlist dei locale, la catena di fallback e la
 revisione; il prodotto gestisce il testo dei template, chi può modificarli e
-quando viene inviata la posta. Questa API non è ancora rilasciata; segue la
-0.21.4.
+quando viene inviata la posta. Disponibile dalla
+**0.22.0**.
 
 ## Registrare i template e lo store
 

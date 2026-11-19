@@ -1,0 +1,197 @@
+# Analizzare i tempi delle richieste al backend
+
+Correla log strutturati e tracce ed esponi il contributo del server a un
+futuro pannello sulle prestazioni della pagina senza divulgare query SQL o
+input sensibili.
+
+## Configurare l'host
+
+AddFabricatorsObservability configura il formato JSON compatto di Serilog,
+la correlazione delle tracce e le risorse OpenTelemetry. Fornisci ServiceName
+e ServiceVersion. Gli exporter OTLP si attivano solo quando configuri
+esplicitamente OtlpEndpoint. Un worker che produce log può usare questo
+pacchetto indipendentemente dagli adattatori ASP.NET o EF.
+
+AddFabricatorsHttpDiagnostics e UseFabricatorsRequestDiagnostics aggiungono
+misurazioni delle richieste. L'interceptor EF facoltativo misura la durata
+dei comandi senza raccogliere testo SQL o parametri. Aggiungi span di dominio
+per le operazioni di prodotto significative ed escludi dai nomi degli span
+il contenuto dei documenti, le credenziali e gli identificatori dei clienti.
+
+## Correlare le richieste
+
+Disponibile dalla **0.22.0**. Ogni risposta di un host che chiama
+AddFabricatorsHttpDiagnostics o AddFoundationRequestCorrelation contiene
+`X-Fabricators-TraceId`; anche `UseFabricatorsRequestDiagnostics` la imposta
+sulle risposte che gestisce. Ogni corpo di errore di Foundation contiene lo stesso
+valore nel membro di primo livello `traceId`. Il valore è il trace id W3C di 32
+caratteri esadecimali dell'activity corrente. Se la richiesta non ha una traccia
+W3C, si usa `HttpContext.TraceIdentifier`. Il middleware di correlazione lo
+fissa con `FoundationTraceId.Pin` all'inizio della richiesta, così un handler
+eseguito sotto un'altra traccia non può rendere diversi corpo e intestazione.
+Mostralo nelle pagine di errore e
+chiedi agli utenti di citarlo, come un Ray ID di Cloudflare. Identifica una sola
+traccia e non contiene dati dell'utente.
+
+| Corpo di errore | Forma |
+| --- | --- |
+| Errori di `ToApiResult`, inclusa la convalida | `{ "isSuccess": false, "value": null, "error": { ... }, "traceId": "..." }` |
+| Challenge e forbid della chiave API, rifiuto antiforgery | la stessa envelope |
+| `UseFoundationExceptionHandler` | la stessa envelope, 500 `General.Unexpected`, 4xx `General.BadRequest` o l'errore di una `IClientErrorException` |
+| Rifiuti di sessione, credenziali, OIDC e presentazione | il membro `code` o `error` esistente più `traceId` |
+
+Per le eccezioni non gestite chiama `app.UseFoundationExceptionHandler()` come
+primo elemento della pipeline. Il corpo non contiene mai il messaggio o il tipo
+dell'eccezione; ASP.NET Core continua a registrare l'eccezione nei log.
+Un'eccezione che implementa `IClientErrorException` con un `ClientError` non
+null riceve quell'errore e il relativo stato invece di un 500.
+`StrongAuthenticationException` lo fa solo per due codici, ovunque vengano
+generati: 403 `Authentication.SessionRestricted`, per esempio da
+`SessionIdentity.RequireUnrestricted` o `LiftRestrictionAsync`, e 401
+`Authentication.StepUpRequired`, per esempio da `RequireAssurance`, come negli
+endpoint delle sessioni. Ogni altro codice resta un 500. Il challenge del bearer delle credenziali mantiene il corpo
+401 vuoto; l'intestazione lo identifica comunque.
+
+Foundation mantiene `X-Fabricators-TraceId` invece dell'intestazione W3C
+`traceresponse`. `traceresponse` è ancora una bozza di Trace Context Level 2,
+espone lo span id del server e il flag di campionamento, e i BFF esistenti
+leggono già l'intestazione di Foundation. L'intestazione non dipende più
+dall'esposizione dei dati diagnostici: un trace id non dà accesso alla
+telemetria. Una cache condivisa che memorizza una risposta ripropone anche il
+trace id della richiesta che l'ha popolata, quindi correla con cautela le pagine
+servite dalla cache.
+
+Ogni richiesta apre uno scope di log con `TraceId` impostato sullo stesso
+valore, e l'enricher di Serilog aggiunge `TraceId` e `SpanId` a ogni evento. I
+record di log OpenTelemetry contengono nativamente il trace id. Foundation
+mantiene `IncludeScopes` disabilitato per OTLP perché lo scope di hosting di
+ASP.NET Core contiene il percorso grezzo della richiesta.
+
+## Fidarsi del contesto di traccia in ingresso
+
+ASP.NET Core crea l'activity della richiesta da `traceparent`, `tracestate` e
+`baggage` prima che venga eseguito qualsiasi middleware. ASP.NET Core da solo si
+fida di ogni chiamante, quindi un browser o un attaccante può scegliere il trace
+id, forzare il campionamento e iniettare baggage. Foundation sostituisce il
+`DistributedContextPropagator` di hosting e applica
+`RequestCorrelationOptions.IncomingTraceContext`:
+
+| Modalità | Comportamento |
+| --- | --- |
+| `None` (predefinita) | ogni richiesta avvia una nuova traccia radice |
+| `Trusted` | continua la propria traccia solo un peer TCP in `TrustedNetworks` o un chiamante che presenta `TrustedClientSecret` |
+| `Any` | ogni chiamante continua la propria traccia, come in ASP.NET Core da solo |
+
+Il valore predefinito è `None` perché un parent non attendibile permette al
+chiamante di unire le nostre tracce alle sue, decidere il campionamento e
+allegare baggage che il codice a valle potrebbe registrare nei log. Un
+`traceparent` non attendibile, malformato o ripetuto viene scartato, e
+Foundation rimuove dalla richiesta `traceparent`, `tracestate`, `baggage`,
+`Correlation-Context` e `Request-Id`, oltre a ogni intestazione letta dal
+propagator OpenTelemetry predefinito corrente. La rimozione impedisce alla
+strumentazione OpenTelemetry di ASP.NET Core di rileggere un parent. È accettato solo il
+formato W3C versione `00` con id minuscoli diversi da zero; un `tracestate` più
+lungo di 512 caratteri viene scartato.
+
+`TrustedNetworks` elenca reti CIDR, e `/0` viene rifiutato. Le reti vengono
+confrontate con il peer TCP prima dei middleware di inoltro, quindi
+`X-Forwarded-For` e `X-Bff-Client-IP` non concedono mai la fiducia. Fidati di un
+proxy solo se sovrascrive `traceparent` con il proprio. Se il BFF e il traffico
+pubblico condividono un ingress, un load balancer o un sidecar, la rete
+corrisponde a ogni chiamante: usa invece il secret. Più reti che insieme coprono
+l'intero spazio di indirizzi, come due reti `/1`, non vengono rifiutate. "Client
+autenticato" indica il secret condiviso in `TrustedClientSecretHeaderName`
+(predefinita `X-Fabricators-Trace-Secret`), confrontato in tempo costante quando
+viene creata l'activity. Gli schemi di autenticazione di ASP.NET Core vengono
+eseguiti dopo, quindi non possono decidere la fiducia. Foundation rimuove questa
+intestazione da ogni richiesta, quindi `X-Bff-Secret`, necessaria a
+`UseBffClientIp`, viene rifiutata all'avvio; deve differire anche da un
+`SecretHeaderName` rinominato. Un propagator che legge intestazioni non elencate
+in `Fields` non viene ripulito del tutto. Un chiamante attendibile decide anche il campionamento
+tramite i flag di `traceparent`.
+
+`RecordUntrustedParent` aggiunge il parent scartato come link dello span e
+imposta `fabricators.trace.untrusted_parent` sul nuovo span radice. È disattivato
+per impostazione predefinita perché gli id collegati sono controllati dal
+chiamante. Registrare un altro `DistributedContextPropagator` dopo Foundation
+causa un errore all'avvio, salvo in modalità `Any`.
+
+```csharp
+builder.Services.AddFabricatorsHttpDiagnostics();
+builder.Services.AddFoundationRequestCorrelation(options =>
+{
+    options.IncomingTraceContext = TraceContextTrust.Trusted;
+    options.TrustedNetworks = ["10.0.4.0/24"];
+});
+```
+
+Dopo l'aggiornamento, un BFF SvelteKit che genera il proprio `traceparent` deve
+essere reso attendibile in questo modo. Altrimenti l'API avvia una nuova traccia
+e l'id mostrato dal BFF differisce da `X-Fabricators-TraceId`.
+
+## Contratto dei tempi di risposta
+
+Server-Timing descrive il lavoro del backend fino **all'inizio della
+risposta**. Lo streaming completo della risposta, il rendering nel browser e
+il caricamento della pagina richiedono altre misurazioni. Le misurazioni di
+cache e database possono sovrapporsi. Consideralo prima di sommarle alla durata
+della richiesta.
+
+Il frontend può correlare una traccia autorizzata con le proprie misure di
+richiesta, idratazione e rendering, da cui ricava il grafico finale sui tempi
+di caricamento. Timing-Allow-Origin tra origini diverse e la propagazione
+tramite BFF richiedono una policy esplicita del prodotto.
+
+## Controllare l'esposizione dei dati diagnostici
+
+Dalla 0.14.0, i tempi restano nascosti per impostazione predefinita, anche in
+Development. Usa il [controllo pubblico di autorizzazione](/dotnet-foundation/0.22.0/en/authorization)
+per richiedere sia l'abilitazione esplicita nell'ambiente sia il permesso
+diagnostico corrente. Per compatibilità, l'API di basso livello conserva una
+deroga esplicita per Development o una `DisclosurePolicy` definita dal
+prodotto. La release 0.13.0 abilitava l'esposizione in Development per
+impostazione predefinita. La modifica al sorgente cambia tale impostazione.
+Una singola intestazione del chiamante o un singolo ruolo non basta per
+abilitare la diagnostica. Mantieni `Cache-Control: no-store` nel BFF o nel proxy
+e tieni la telemetria interna indipendente dall'esposizione nella risposta.
+
+Dalla **0.16.0**, il controllo pubblico valuta la policy registrata senza
+generare un log di errore di autorizzazione o bloccare la richiesta in caso
+di normale rifiuto dell'esposizione. L'autorizzazione dell'endpoint continua
+a usare le policy ASP.NET e a registrare i rifiuti. I requisiti aggiuntivi
+della policy e gli adattatori che verificano i permessi correnti continuano a
+valere. Il middleware di basso livello accetta anche `DisclosurePredicate`.
+Quando è presente, un risultato false esclude la deroga di Development e la
+policy precedente.
+
+L'intestazione del trace id è sempre presente; vedi
+[correlare le richieste](/dotnet-foundation/0.22.0/en/observability#correlate-requests). Il
+middleware omette le intestazioni di timing e JSON se la risposta dichiara direttive di cache o
+riconvalida, oppure contiene validatori o metadati della cache. Mantiene le
+intestazioni esistenti, incluse quelle per la cache CDN pubblica. Mantiene una
+policy no-store già presente e la aggiunge quando l'esposizione è consentita e
+la risposta è priva di una policy di cache. Posiziona la diagnostica all'esterno
+dei componenti che scrivono nella cache delle risposte, affinché il callback
+OnStarting legga la loro policy finale. Il BFF deve preservare questo confine ed
+escludere i tempi privati dalle risposte pubbliche memorizzate in cache.
+
+Dalla 0.16.0 vengono conservati gli errori dei comandi EF e dell'host,
+incluse le eccezioni all'avvio. Per impostazione predefinita, le query SQL
+riuscite e gli eventi ASP.NET grezzi di inizio e fine richiesta restano
+soppressi. Foundation fornisce eventi di completamento con dati filtrati.
+`ObservabilityOptions.IncludeFrameworkRequestLogs` abilita esplicitamente gli
+eventi grezzi quando servono all'host. Possono contenere URL completi e
+duplicare i log di completamento. Per i comandi SQL falliti rimane attivo
+l'oscuramento predefinito dei parametri di EF. I valori letterali nelle query
+SQL e EnableSensitiveDataLogging possono comunque esporre dati. La pulizia
+del testo SQL resta a carico del prodotto.
+
+## Verificare la distribuzione
+
+Controlla i log strutturati in locale, quindi verifica l'identità della risorsa
+e la propagazione delle tracce sul collector effettivo. La suite di accettazione
+loopback di Foundation copre l'ambiente locale. Verifica separatamente il
+collector, le policy di rete e le impostazioni di conservazione del cliente.
+
+Approfondisci con l'[API di osservabilità](/dotnet-foundation/0.22.0/en/api.fabricators.observability)
+e l'[API di diagnostica HTTP](/dotnet-foundation/0.22.0/en/api.fabricators.observability.aspnetcore).

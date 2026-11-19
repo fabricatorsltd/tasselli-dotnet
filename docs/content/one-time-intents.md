@@ -3,8 +3,8 @@
 Use `OneTimeIntentService` for password recovery, magic login and security
 reset links. Foundation generates the token, stores only its digest and consumes
 it atomically. The product still decides who may request a link, what the link
-does once redeemed and how the mail is sent. This API is unreleased; it follows
-0.21.4.
+does once redeemed and how the mail is sent. Available since
+**0.22.0**.
 
 ## Register the service and store
 

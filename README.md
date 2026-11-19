@@ -4,6 +4,13 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.22.0** adds restricted sessions, trusted factor resets with an audit
+actor key, bulk factor summaries, owner-keyed permission routing, request
+correlation, app-only Graph and Gmail system senders with inline images,
+single-use emailed intents, durable action limits and localized mail templates.
+It needs a schema migration and drops incoming trace context by default; see
+"Upgrade to 0.22.0" in [the changelog](CHANGELOG.md).
+
 Version **0.21.4** requires signed, well-formed ID tokens in web and runtime
 OIDC flows, with `azp` equal to the client ID for several audiences. IdPs that
 send unsigned or malformed tokens are now rejected.
@@ -117,7 +124,7 @@ Version **0.8.0** adds `Fabricators.Mailing` and
 `Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
 reader contracts. See [connected mail](docs/connected-mail.md) for required authority/
 token sources, error semantics and compatibility. Consumers upgrade through explicit versions.
-Unreleased: `Fabricators.Mailing.Google` adds app-only Gmail API sending from one
+Since 0.22.0, `Fabricators.Mailing.Google` adds app-only Gmail API sending from one
 Google Workspace mailbox; the [transactional mail guide](docs/content/transactional-mail.md)
 covers it with the app-only Graph sender.
 
@@ -175,7 +182,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.21.4
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.22.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

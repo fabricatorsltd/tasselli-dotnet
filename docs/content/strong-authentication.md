@@ -109,7 +109,7 @@ before.
 
 ## Trusted factor operations
 
-These operations are unreleased and ship with the next version.
+Available since **0.22.0**.
 
 ### Audit actor
 

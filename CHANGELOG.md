@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 (2026-11-19)
 
 - Add `AuthenticationCommit.ActorKey` and a nullable `ActorKey` column on
   `authentication_audit`, the opaque key of the operator or service behind a

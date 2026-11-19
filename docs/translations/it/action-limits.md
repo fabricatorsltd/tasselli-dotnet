@@ -4,7 +4,7 @@ Usa `IActionLimiter` per limiti che devono valere tra istanze e riavvii, come 3
 mail di recupero per indirizzo all'ora o 20 reset di sicurezza per attore al
 giorno. Il rate limiter HTTP continua a proteggere gli endpoint; questo limiter
 protegge una singola azione di business e registra ogni acquisizione in una
-transazione del database. Questa API non è ancora rilasciata; segue la 0.21.4.
+transazione del database. Disponibile dalla **0.22.0**.
 
 ## Registrare il limiter
 

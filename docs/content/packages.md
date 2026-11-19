@@ -1,7 +1,7 @@
 # Choose packages by responsibility
 
 Use the smallest dependency surface needed by each layer. The current family is
-0.21.0; pin an explicit release and keep its packages aligned. Installing an
+0.22.0; pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
 ## Start with the code's role
@@ -31,7 +31,7 @@ only in the integration layer that actually needs it.
 | Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.fabricators.realtime.signalr) |
 | Cron calculation | `Fabricators.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
-| Gmail API system sending (unreleased) | `Fabricators.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
+| Gmail API system sending (since 0.22.0) | `Fabricators.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
 | Reviewed JSON-data templates | `Fabricators.Templating.Scriban` | [Mail composition](doc:connected-mail) |
 | Validators and handler decorators | `Fabricators.Validation` | [Authoring](doc:authoring) |
 | Progressive application MCP | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |

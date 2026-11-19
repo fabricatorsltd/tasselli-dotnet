@@ -10,7 +10,7 @@ uno dei due mittenti solo applicazione:
 - `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, che invia
   tramite l'API Gmail da una sola casella Google Workspace.
 
-Stato: entrambi i mittenti sono **non ancora rilasciati**. Ciascuno registra
+Entrambi i mittenti sono disponibili dalla **0.22.0**. Ciascuno registra
 l'`IMailTransport` dell'host al posto di SMTP di `AddFabricatorsMail`; registrane
 uno solo, perché una seconda registrazione di uno qualsiasi dei tre genera
 un'eccezione all'avvio. Il contratto Foundation del mittente Graph è descritto in

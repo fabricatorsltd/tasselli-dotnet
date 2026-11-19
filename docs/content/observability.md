@@ -17,7 +17,7 @@ do not put document bodies, credentials or customer identifiers into span names.
 
 ## Correlate requests
 
-Status: **unreleased**. Every response from a host that calls
+Available since **0.22.0**. Every response from a host that calls
 AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
 `X-Fabricators-TraceId`; `UseFabricatorsRequestDiagnostics` also sets it on the
 responses it sees. Every Foundation error body carries the same value in a

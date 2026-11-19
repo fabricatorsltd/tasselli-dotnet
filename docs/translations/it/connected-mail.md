@@ -69,7 +69,7 @@ delle credenziali del prodotto richiedono implementazioni separate.
 - `Fabricators.Mailing.MicrosoftGraph` aggiunge l'invio MIME tramite Graph
   con le primitive HTTP di .NET e lo stesso compositore. Non introduce
   dipendenze dall'adattatore SMTP o dall'SDK Graph.
-- Non ancora rilasciato: `Fabricators.Mailing.Google` aggiunge un mittente
+- Dalla 0.22.0, `Fabricators.Mailing.Google` aggiunge un mittente
   API Gmail solo applicazione per una casella Google Workspace tramite un
   service account delegato, con lo stesso compositore e la stessa cache dei
   token e senza l'SDK Google. Vedi [posta transazionale](doc:transactional-mail).
@@ -85,7 +85,7 @@ accettati header arbitrari o allegati; le sole parti aggiuntive sono le
 [immagini inline](doc:connected-mail#inline-images) con i loro limiti. SMTP mantiene i destinatari nascosti
 nella busta del messaggio senza un header Bcc sul canale. Graph riceve
 l'header MIME Bcc per elaborare i propri destinatari. Bcc è escluso dalle
-proiezioni in ingresso e pubbliche. Non ancora rilasciato: le voci di
+proiezioni in ingresso e pubbliche. Dalla 0.22.0, le voci di
 AllowedSenders sono confrontate con l'intero indirizzo From analizzato senza
 distinzione tra maiuscole e minuscole (prima il confronto era ordinale), e un From
 o un destinatario con una source route obsoleta (`<@host:user@domain>`) viene
@@ -181,7 +181,7 @@ e [invio MIME tramite Graph](https://learn.microsoft.com/en-us/graph/outlook-sen
 
 ## Immagini inline
 
-Stato: **non ancora rilasciato**. `OutgoingMail.InlineImages` è una proprietà
+Disponibile dalla **0.22.0**. `OutgoingMail.InlineImages` è una proprietà
 init di tipo `ImmutableArray<MailInlineImage>` che per impostazione predefinita è
 vuota. Costruttori, decostruzione e `ToString` oscurato restano invariati, e la
 posta senza immagini mantiene la struttura MIME precedente. `MailInlineImage`
@@ -313,7 +313,7 @@ correttamente scope e trasporti.
 
 ## Mittente Microsoft Graph solo applicazione
 
-Stato: **non ancora rilasciato**. `AddFoundationGraphSystemMail` registra un
+Disponibile dalla **0.22.0**. `AddFoundationGraphSystemMail` registra un
 `IMailTransport` Graph per la posta di sistema gestita dall'host, come i messaggi
 transazionali, in alternativa a SMTP tramite `AddFabricatorsMail`. Registra solo
 uno dei due: ciascuna chiamata genera `InvalidOperationException` se un
@@ -531,7 +531,7 @@ Rejected o UnknownOutcome. La versione 0.17.0 aggiunge l'esito esplicito
 distinzioni tra autenticazione, autorizzazione e limitazione di
 frequenza. Gli altri rifiuti ordinari 4xx sono espliciti. Una risposta
 408, 504, altri 5xx o un errore di connessione dopo l'avvio dell'invio hanno
-esito incerto per prudenza. Non ancora rilasciato: Graph 503 e gli errori di
+esito incerto per prudenza. Dalla 0.22.0, Graph 503 e gli errori di
 risoluzione del nome e di handshake TLS sono `Unavailable`. Retry-After supporta intervalli e date, con un limite
 di 0-24 ore. Nessuno stato provoca un nuovo tentativo automatico o
 la ripetizione dopo una nuova autenticazione. Il rifiuto di un comando

@@ -4,7 +4,7 @@ Keep transactional mail templates in the database, one row per app, key and
 locale, and render them into `OutgoingMail` through the existing
 `ITemplateRenderer`. Foundation owns the locale allowlist, the fallback chain
 and the revision; the product owns the template text, who may edit it and when
-mail is sent. This API is unreleased; it follows 0.21.4.
+mail is sent. Available since **0.22.0**.
 
 ## Register templates and the store
 

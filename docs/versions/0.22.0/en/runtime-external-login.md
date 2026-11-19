@@ -1,0 +1,185 @@
+# Configure external login providers at runtime
+
+Available since **0.21.0**. Version 0.20.0 does not contain these APIs. Existing
+[Google/Apple/Microsoft integration](/dotnet-foundation/0.22.0/en/oidc-login) remains unchanged.
+
+Use `Fabricators.Authentication.OpenIdConnect` for two additive code-flow drivers:
+OIDC validates signed identity tokens using discovery and public signing keys;
+OAuth obtains a stable identity through authenticated provider APIs. Both use
+maintained ASP.NET Core protocol handlers. Neither signs the provider principal
+into your application's session. Your completion adapter creates the existing
+[local session/MFA handoff](/dotnet-foundation/0.22.0/en/strong-authentication).
+
+## Separate trusted host policy from tenant configuration
+
+The host registers `ExternalProviderDriver` definitions at startup. A driver
+selects OIDC or OAuth, default scopes, client-secret POST or Basic authentication,
+and separate approved HTTPS origins for authorization, discovery, signing keys,
+token exchange and UserInfo. These policies are executable-host configuration;
+tenant data cannot install drivers or expand network access. OAuth drivers also
+approve exact authorization, token and self-profile URLs. Origin approval alone
+is insufficient: `/users/somebody-else` on a trusted API must not replace the
+authenticated self-profile endpoint. Extra API reads remain host-adapter code.
+
+`IExternalProviderSource` resolves current `ExternalProviderDefinition` data for
+an already admitted `ExternalProviderKey(TenantId, ProviderId)`. An empty tenant
+ID means host-wide configuration. Use `StaticExternalProviderSource` for startup
+configuration, or implement the source against your database for runtime tenant
+settings. Both paths use the same bridge, without a restart. The source must not
+hide a current disable or revision change behind stale configuration caching.
+
+A definition contains no credential: client ID, stable client-instance namespace,
+revision, issuer, endpoints and scopes are separate from
+`IExternalProviderSecretSource`. Resolve the secret for the **exact binding and
+revision**. Use the existing [secret protection facilities](/dotnet-foundation/0.22.0/en/secret-protection)
+for product-owned persistence; do not put secrets in definitions, state or logs.
+
+An unset scope list uses the driver's defaults (`openid email` for OIDC, an empty
+list for OAuth); an explicit list replaces them. OIDC must include `openid`.
+PKCE is enabled by default. Disabling it requires explicit trusted driver opt-in.
+The driver must also explicitly permit OIDC reauthentication before a tenant
+configuration can enable it. OAuth never supplies fresh authentication evidence.
+
+## Register a reusable OAuth driver
+
+For example, a GitHub driver can use the standard JSON reader:
+
+```csharp
+services.AddFoundationExternalProviders(
+    new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
+    new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
+    {
+        AuthorizationOrigins = [new Uri("https://github.com")],
+        AuthorizationEndpoints = [new Uri("https://github.com/login/oauth/authorize")],
+        TokenOrigins = [new Uri("https://github.com")],
+        TokenEndpoints = [new Uri("https://github.com/login/oauth/access_token")],
+        UserInfoOrigins = [new Uri("https://api.github.com")],
+        UserInfoEndpoints = [new Uri("https://api.github.com/user")],
+        DefaultScopes = ["read:user", "user:email"],
+    });
+services.AddKeyedSingleton<IExternalOAuthIdentityReader>(
+    "github",
+    new JsonOAuthIdentityReader(
+        subjectProperty: "id",
+        pictureProperty: "avatar_url"));
+```
+
+Register product implementations of `IExternalProviderSource`,
+`IExternalProviderSecretSource`, `IExternalLoginIntentStore` and
+`IExternalLoginCompletion`. A tenant definition selects the registered `github`
+driver and configures `https://github.com/login/oauth/authorize`,
+`https://github.com/login/oauth/access_token` and `https://api.github.com/user`.
+Use a stable `ClientNamespace` for this provider application; recreating an
+unrelated provider application must not silently reuse old external-account keys.
+Changing driver/identity authority also creates a distinct account-link namespace;
+secret rotation does not change that stable authority.
+
+The reader accepts string or unsigned integer subject IDs, never display names as
+identity. Its email-verification default is false. GitHub private-email selection
+requires a consumer adapter that checks the authenticated `/user/emails` response;
+requesting `user:email` alone does not prove a public profile email is verified.
+Discord avatar URL composition is likewise adapter behavior. A custom keyed
+reader uses `ExternalOAuthIdentityContext.GetAsync` for bounded, role-approved
+provider API requests, without exposing the access token. API requests carry a
+stable Foundation User-Agent. Returned pictures are validated but never fetched.
+
+For a generic OIDC driver, configure metadata, key, authorization and token origin
+policies and set the tenant definition's exact `Issuer` and `MetadataAddress`.
+Discovery must return that exact issuer and approved endpoints. A scope list such
+as `openid profile email` requests optional signed name/picture data. Scope and
+profile availability remain provider-specific. From **0.21.2**, the driver also
+maps signed `xms_edov` and `is_private_email` claims to
+`ExternalLoginIdentity.EmailDomainOwnerVerified` and `IsPrivateEmail` under the
+[same rules](/dotnet-foundation/0.22.0/en/oidc-scopes-profile#read-optional-email-claims). OAuth
+identities leave both null. A tenant-configured issuer can send either claim
+name, so check the identity's `Issuer` first: `xms_edov` is meaningful only from
+Microsoft and `is_private_email` only from Apple.
+
+## Bind the BFF flow and complete locally
+
+Install `UseFoundationOidcBff` with verified server-to-server provenance on a
+BFF-only pipeline. Install product `UseAuthentication` when configured, then
+`UseFoundationExternalLoginCallbacks` before authorization/endpoints. This lets
+a product completion adapter inspect its current session without requiring a
+local login for the external-login callback. The fixed callback is `/auth/external/callback`, prefixed by
+the configured public BFF path base: the example registers
+`https://app.example.test/api/auth/external/callback` with the provider.
+See [BFF transport](/dotnet-foundation/0.22.0/en/bff-authentication); arbitrary forwarded browser headers
+cannot establish the public origin or an admitted tenant.
+
+A product-owned, CSRF-protected JSON POST resolves the tenant/provider key after
+current admission and calls `ExternalLoginBridge.BeginAsync(http, key, context)`.
+Do not map an anonymous tenant header directly to that trusted key. The
+`OidcLoginContext` carries a product intent, purpose and local return path.
+Account linking requires the product's existing fresh-authentication policy.
+
+The protected protocol state and durable intent bind tenant, provider,
+client namespace, revision, effective configuration and trusted driver policy.
+Both protocol correlation and the separate host-only browser-binding cookie are
+required. Current configuration is rechecked before callback network access,
+credential retrieval and completion; altered or disabled configurations fail
+closed. Configuration rotation requires a new login attempt, without an implicit
+old-secret fallback. Unrelated tenant flows remain independent.
+
+`IExternalLoginIntentStore` must match this complete binding, browser hash and UTC
+lifetime **atomically** before one-use consumption. Use shared durable storage,
+prune expired intents and enforce product pending-flow quotas. The real PostgreSQL
+consumer fixture tests wrong tenant/client/revision/fingerprint and concurrent
+consumption; Foundation supplies no process-local production fallback.
+
+`IExternalLoginCompletion.AuthorizeAsync` runs before redirect and completion.
+`CompleteAsync` must atomically compare the current provider revision/enablement
+and current tenant/user/link/session admission when persisting the local result
+and audit. A second resolver read alone cannot close a disable race. If the
+configuration store and completion store cannot share a transaction, the product
+must implement an equivalent fencing protocol. Stable external-account keys
+include protocol, trusted driver, provider scope/client namespace, issuer and subject; matching email
+never grants linking or membership.
+
+For explicit OIDC reauthentication, fresh signed `auth_time`, the expected issuer
+and external subject, current session/action binding and maximum authentication
+age are mandatory. The product must recheck session epochs and action admission.
+OAuth cannot satisfy this purpose: use the account's local passkey/TOTP or another
+approved fresh-authentication method instead. Provider `amr`/`acr` does not confer
+local MFA. Keep mail/CRM consent and stored grants separate from login consent.
+
+## Network and supported-protocol boundaries
+
+From **0.21.1**, consumers can reuse the same HTTP protections outside Foundation
+login through public `ExternalHttpClientPolicy` and
+`ExternalHttpClientFactory.Create(policy)`. Explicit HTTPS `AllowedOrigins` are
+required; optional `PinnedEndpoints` restrict every request to exact URLs.
+The returned client is caller-owned and keeps DNS/socket SSRF checks, redirect,
+proxy and cookie restrictions, TLS validation, and the same response/time budgets.
+Policies belong to trusted host configuration. Host/SNI overrides, HTTP/3 and
+protocol-upgrade policies are rejected so requests cannot bypass the approved
+origin or TCP connection guard. HTTP/1.1 and HTTP/2 remain supported.
+Runtime OAuth requests use this same HTTP layer. Initial self-profile selection
+stays pinned in the provider definition; extra API reads from a trusted adapter
+retain their origin policy and may run in the adapter's required order.
+Discovery/JWKS remain bounded by dedicated origin policies because their URLs
+come from discovery. An approved origin alone must not authorize an arbitrary
+public profile path as the initial signing-in identity.
+
+For multiple public frontends, see [the BFF origin and cookie contract](/dotnet-foundation/0.22.0/en/bff-authentication#serve-several-public-frontends).
+Existing external-link persistence remains product-owned: an explicit adapter can
+retain a reviewed legacy key format without a migration, provided it preserves
+the approved provider/client/issuer separation and never links by email alone.
+
+All destinations require HTTPS and role-specific host allowlists. Redirects and
+automatic proxies are disabled. DNS results are checked and the selected IP is
+used for the actual connection; private destinations require a trusted-host
+`AllowPrivateNetwork` opt-in, with certificate validation retained. Responses are
+bounded to 1 MiB and requests to 15 seconds. Metadata/key caches contain only
+public data, have 128 entries with five-minute sliding/fifteen-minute absolute
+expiry, and are isolated by complete configuration binding. Named authentication
+options are request-local and do not accumulate tenant schemes globally.
+
+Confidential clients support `client_secret_post` and `client_secret_basic`.
+`private_key_jwt`, public clients, OAuth 1.0, device authorization and arbitrary
+client-supplied access-token/native exchanges are outside this additive path.
+The existing native OIDC APIs retain their own explicit audience/nonce policies.
+Normal errors disclose only a safe code. Framework challenge/token-error logging
+is suppressed on these request-local handlers because it can contain state,
+cookies and provider response bodies. Products should log sanitized admission
+outcomes and their own audit without serializing the server-only records.

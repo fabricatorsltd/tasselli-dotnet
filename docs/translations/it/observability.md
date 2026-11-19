@@ -20,7 +20,7 @@ il contenuto dei documenti, le credenziali e gli identificatori dei clienti.
 
 ## Correlare le richieste
 
-Stato: **non rilasciato**. Ogni risposta di un host che chiama
+Disponibile dalla **0.22.0**. Ogni risposta di un host che chiama
 AddFabricatorsHttpDiagnostics o AddFoundationRequestCorrelation contiene
 `X-Fabricators-TraceId`; anche `UseFabricatorsRequestDiagnostics` la imposta
 sulle risposte che gestisce. Ogni corpo di errore di Foundation contiene lo stesso
@@ -165,7 +165,7 @@ Quando è presente, un risultato false esclude la deroga di Development e la
 policy precedente.
 
 L'intestazione del trace id è sempre presente; vedi
-[correlare le richieste](doc:observability#correlare-le-richieste). Il
+[correlare le richieste](doc:observability#correlate-requests). Il
 middleware omette le intestazioni di timing e JSON se la risposta dichiara direttive di cache o
 riconvalida, oppure contiene validatori o metadati della cache. Mantiene le
 intestazioni esistenti, incluse quelle per la cache CDN pubblica. Mantiene una

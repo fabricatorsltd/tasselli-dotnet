@@ -4,7 +4,7 @@ Use `IActionLimiter` for limits that must hold across instances and restarts,
 such as 3 recovery mails per address per hour or 20 security resets per actor
 per day. The HTTP rate limiter still protects endpoints; this limiter protects
 one business action and records each acquisition in a database transaction.
-This API is unreleased; it follows 0.21.4.
+Available since **0.22.0**.
 
 ## Register the limiter
 
