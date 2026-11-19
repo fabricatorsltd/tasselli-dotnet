@@ -46,7 +46,7 @@ public sealed class GoogleSystemMailOptions
     /// <summary>The delegated user's primary address: the assertion sub and the Gmail userId.</summary>
     public string MailboxId { get; set; } = "";
 
-    /// <summary>Exact From addresses; any other sender fails before token acquisition or HTTP.</summary>
+    /// <summary>From addresses, compared ignoring case; any other sender fails before token acquisition or HTTP.</summary>
     public IList<string> AllowedSenders { get; set; } = [];
     public GmailOptions Gmail { get; set; } = new();
     public GoogleServiceAccountOptions ServiceAccount { get; set; } = new();

@@ -13,7 +13,7 @@ public sealed class GraphSystemMailOptions
     /// <summary>The sendMail mailbox: a user principal name or object ID.</summary>
     public string MailboxId { get; set; } = "";
 
-    /// <summary>Exact From addresses; any other sender fails before token acquisition or HTTP.</summary>
+    /// <summary>From addresses, compared ignoring case; any other sender fails before token acquisition or HTTP.</summary>
     public IList<string> AllowedSenders { get; set; } = [];
     public GraphMailOptions Graph { get; set; } = new();
     public GraphApplicationTokenOptions Application { get; set; } = new();
