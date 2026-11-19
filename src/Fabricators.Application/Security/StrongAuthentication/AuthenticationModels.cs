@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Fabricators.Kernel.Common;
 
 namespace Fabricators.Application.Security.StrongAuthentication;
 
@@ -249,7 +250,24 @@ public sealed record VerifiedPasskey(
     PasskeyCredential Credential
 );
 
-public sealed class StrongAuthenticationException(string code) : Exception(code)
+public sealed class StrongAuthenticationException(string code)
+    : Exception(code),
+        IClientErrorException
 {
     public string Code { get; } = code;
+
+    /// <summary>Set for the SessionIdentity guards a host calls directly: 403 for SessionRestricted, 401 for StepUpRequired, as on the session endpoints.</summary>
+    public Error? ClientError =>
+        Code switch
+        {
+            "Authentication.SessionRestricted" => Error.Forbidden(
+                Code,
+                "The session is restricted."
+            ),
+            "Authentication.StepUpRequired" => Error.Unauthorized(
+                Code,
+                "A stronger authentication is required."
+            ),
+            _ => null,
+        };
 }

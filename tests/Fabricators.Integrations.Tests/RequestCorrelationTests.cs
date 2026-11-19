@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.AspNetCore;
 using Fabricators.Kernel.Common;
 using Fabricators.Observability;
@@ -38,6 +39,7 @@ public sealed class RequestCorrelationTests
             "/validation",
             "/throw",
             "/bad-request",
+            "/restricted",
             "/challenge",
             "/forbid",
             "/foreign",
@@ -329,6 +331,36 @@ public sealed class RequestCorrelationTests
         );
     }
 
+    [Theory]
+    [InlineData("/restricted", 403, "Authentication.SessionRestricted")]
+    [InlineData("/step-up", 401, "Authentication.StepUpRequired")]
+    [InlineData("/invalid-policy", 500, FoundationExceptionHandler.ErrorCode)]
+    [InlineData("/throw", 500, FoundationExceptionHandler.ErrorCode)]
+    public async Task SessionGuardExceptionsMapToTheirClientStatus(
+        string path,
+        int status,
+        string code
+    )
+    {
+        await using WebApplication app = await StartAsync(null);
+        HttpContext context = await SendAsync(app, path, Outsider);
+        Assert.Equal(status, context.Response.StatusCode);
+        using JsonDocument body = await JsonDocument.ParseAsync(
+            context.Response.Body
+        );
+        Assert.Equal(
+            code,
+            body.RootElement.GetProperty("error")
+                .GetProperty("code")
+                .GetString()
+        );
+        Assert.Equal(
+            Header(context),
+            body.RootElement.GetProperty(FoundationTraceId.FieldName)
+                .GetString()
+        );
+    }
+
     [Fact]
     public async Task ExistingTraceHeaderIsPresentOnSuccessAndUnmatchedResponses()
     {
@@ -605,6 +637,21 @@ public sealed class RequestCorrelationTests
         );
         app.MapGet("/bad-request", string () =>
             throw new BadHttpRequestException("secret-exception-detail")
+        );
+        app.MapGet("/restricted", string () =>
+            throw new StrongAuthenticationException(
+                "Authentication.SessionRestricted"
+            )
+        );
+        app.MapGet("/step-up", string () =>
+            throw new StrongAuthenticationException(
+                "Authentication.StepUpRequired"
+            )
+        );
+        app.MapGet("/invalid-policy", string () =>
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidPolicy"
+            )
         );
         app.MapGet("/foreign", () =>
         {

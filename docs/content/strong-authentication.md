@@ -231,7 +231,9 @@ restriction, writes an Authentication.SessionRestrictionLifted audit and keeps
 the capped lifetime. Sign in again for a session with the normal lifetime.
 Hosts that call InteractiveSessionService.AuthenticateAsync directly instead of
 the handler must call SessionIdentity.RequireUnrestricted themselves; the
-service's own revocation methods already reject restricted sessions. If a
+service's own revocation methods already reject restricted sessions. Behind
+UseFoundationExceptionHandler, the exception it throws answers 403
+Authentication.SessionRestricted with the request traceId instead of a 500. If a
 custom store returns a login grant without the requested restriction or with a
 longer lifetime, the service revokes it and rejects the login.
 

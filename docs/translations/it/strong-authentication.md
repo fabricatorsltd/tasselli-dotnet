@@ -265,7 +265,9 @@ la durata limitata. Per una sessione con la durata normale serve un nuovo
 accesso. Gli host che chiamano direttamente
 InteractiveSessionService.AuthenticateAsync invece del gestore devono chiamare
 loro stessi SessionIdentity.RequireUnrestricted; i metodi di revoca del servizio
-rifiutano già le sessioni con restrizioni. Se uno store personalizzato
+rifiutano già le sessioni con restrizioni. Dietro UseFoundationExceptionHandler,
+l'eccezione che genera risponde 403 Authentication.SessionRestricted con il
+traceId della richiesta invece di un 500. Se uno store personalizzato
 restituisce una concessione di login senza la restrizione richiesta o con una
 durata maggiore, il servizio la revoca e rifiuta il login.
 

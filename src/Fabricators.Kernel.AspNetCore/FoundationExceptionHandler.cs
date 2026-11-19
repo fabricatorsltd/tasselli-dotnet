@@ -32,12 +32,13 @@ public static class FoundationExceptionHandler
     private static Task WriteAsync(HttpContext context)
     {
         Exception? exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
-        int status = exception is BadHttpRequestException { StatusCode: >= 400 and < 500 } bad
-            ? bad.StatusCode
-            : StatusCodes.Status500InternalServerError;
-        Error error = status == StatusCodes.Status500InternalServerError
-            ? Error.Problem(ErrorCode, "An unexpected error occurred.")
-            : Error.Failure(BadRequestCode, "The request could not be processed.");
+        (int status, Error error) = exception switch
+        {
+            BadHttpRequestException { StatusCode: >= 400 and < 500 } bad =>
+                (bad.StatusCode, Error.Failure(BadRequestCode, "The request could not be processed.")),
+            IClientErrorException { ClientError: { } client } => (ErrorHttpStatus.Resolve(client), client),
+            _ => (StatusCodes.Status500InternalServerError, Error.Problem(ErrorCode, "An unexpected error occurred.")),
+        };
         context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
         var envelope = new ResultEnvelope<object>(false, null, error) { TraceId = FoundationTraceId.Get(context) };

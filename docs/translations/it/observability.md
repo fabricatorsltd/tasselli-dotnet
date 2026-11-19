@@ -37,14 +37,20 @@ traccia e non contiene dati dell'utente.
 | --- | --- |
 | Errori di `ToApiResult`, inclusa la convalida | `{ "isSuccess": false, "value": null, "error": { ... }, "traceId": "..." }` |
 | Challenge e forbid della chiave API, rifiuto antiforgery | la stessa envelope |
-| `UseFoundationExceptionHandler` | la stessa envelope, 500 `General.Unexpected` o 4xx `General.BadRequest` |
+| `UseFoundationExceptionHandler` | la stessa envelope, 500 `General.Unexpected`, 4xx `General.BadRequest` o l'errore di una `IClientErrorException` |
 | Rifiuti di sessione, credenziali, OIDC e presentazione | il membro `code` o `error` esistente più `traceId` |
 
 Per le eccezioni non gestite chiama `app.UseFoundationExceptionHandler()` come
 primo elemento della pipeline. Il corpo non contiene mai il messaggio o il tipo
-dell'eccezione; ASP.NET Core continua a registrare l'eccezione nei log. Il
-challenge del bearer delle credenziali mantiene il corpo 401 vuoto;
-l'intestazione lo identifica comunque.
+dell'eccezione; ASP.NET Core continua a registrare l'eccezione nei log.
+Un'eccezione che implementa `IClientErrorException` con un `ClientError` non
+null riceve quell'errore e il relativo stato invece di un 500.
+`StrongAuthenticationException` lo fa solo per le verifiche di
+`SessionIdentity`: `RequireUnrestricted` risponde 403
+`Authentication.SessionRestricted` e `RequireAssurance` risponde 401
+`Authentication.StepUpRequired`, come negli endpoint delle sessioni. Ogni altro
+codice resta un 500. Il challenge del bearer delle credenziali mantiene il corpo
+401 vuoto; l'intestazione lo identifica comunque.
 
 Foundation mantiene `X-Fabricators-TraceId` invece dell'intestazione W3C
 `traceresponse`. `traceresponse` è ancora una bozza di Trace Context Level 2,

@@ -32,13 +32,18 @@ as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
 | --- | --- |
 | `ToApiResult` failures, including validation | `{ "isSuccess": false, "value": null, "error": { ... }, "traceId": "..." }` |
 | API key challenge and forbid, antiforgery rejection | the same envelope |
-| `UseFoundationExceptionHandler` | the same envelope, 500 `General.Unexpected` or 4xx `General.BadRequest` |
+| `UseFoundationExceptionHandler` | the same envelope, 500 `General.Unexpected`, 4xx `General.BadRequest`, or the error of an `IClientErrorException` |
 | Session, credential, OIDC and presentation rejections | their existing `code` or `error` member plus `traceId` |
 
 Call `app.UseFoundationExceptionHandler()` first in the pipeline for unhandled
 exceptions. The body never contains the exception message or type; ASP.NET Core
-still logs the exception. A credential bearer challenge keeps its empty 401 body;
-the header still identifies it.
+still logs the exception. An exception that implements `IClientErrorException`
+with a non-null `ClientError` gets that error and its status instead of a 500.
+`StrongAuthenticationException` does so only for the `SessionIdentity` guards:
+`RequireUnrestricted` answers 403 `Authentication.SessionRestricted` and
+`RequireAssurance` answers 401 `Authentication.StepUpRequired`, as on the
+session endpoints. Every other code stays a 500. A credential bearer challenge
+keeps its empty 401 body; the header still identifies it.
 
 Foundation keeps `X-Fabricators-TraceId` rather than the W3C `traceresponse`
 header. `traceresponse` is still a Trace Context Level 2 draft, it exposes the
