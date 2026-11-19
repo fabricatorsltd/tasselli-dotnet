@@ -276,13 +276,19 @@ internal static partial class SourceChecks
 
     // FAB0002: packages reach the database only through EF Core queries and
     // ExecuteUpdate/ExecuteDelete. A DbCommand parameter is allowed because EF
-    // interceptor overrides receive one; reading or building SQL is not.
+    // interceptor overrides receive one; reading or building SQL is not. Model
+    // APIs that take SQL text are rejected too; HasFilter(null) only removes
+    // SQL Server's default unique-index filter.
     private static void VerifyNoHandWrittenSql()
     {
         if (
             RawSqlLines(
-                "var sql = db.Database.ExecuteSqlRaw(\"DELETE\");"
-            ).Count != 1
+                "var sql = db.Database.ExecuteSqlRaw(\"DELETE\");\n"
+                    + "entity.HasCheckConstraint(\"ck\", \"x > 0\");\n"
+                    + "index.HasFilter(\"[x] IS NOT NULL\");\n"
+                    + "index.HasFilter(null);\n"
+                    + "column.HasDefaultValueSql();"
+            ).Count != 3
         )
         {
             throw new InvalidOperationException("FAB0002 self-check failed.");
@@ -336,7 +342,7 @@ internal static partial class SourceChecks
     }
 
     [GeneratedRegex(
-        @"\b(FromSql\w*|ExecuteSql\w*|SqlQuery\w*|CreateCommand|CommandText|(Npgsql|Sqlite|Sql|MySql|Oracle)Command)\b|\bDbCommand\b(?!\s+\w+\s*[,)])"
+        @"\b(FromSql\w*|ExecuteSql\w*|SqlQuery\w*|ToSqlQuery|HasCheckConstraint|ToFunction|CreateCommand|CommandText|(Npgsql|Sqlite|Sql|MySql|Oracle)Command)\b|\bDbCommand\b(?!\s+\w+\s*[,)])|\b(HasDefaultValueSql|HasComputedColumnSql)\b(?!\s*\(\s*\))|\bHasFilter\b(?!\s*\(\s*null\s*\))"
     )]
     private static partial Regex RawSql();
 

@@ -13,7 +13,13 @@ into a statement.
 type (`SqlCommand`, `NpgsqlCommand`, `SqliteCommand`, `MySqlCommand`,
 `OracleCommand`) or `DbCommand` other than as a parameter. EF interceptor
 overrides receive a `DbCommand` parameter and may read timing, never its text.
-Comment lines are ignored. Tests and build fixtures may use raw SQL.
+Model APIs that take SQL text are rejected as well: `ToSqlQuery`,
+`HasCheckConstraint`, `ToFunction`, `HasDefaultValueSql` and
+`HasComputedColumnSql` with arguments, and `HasFilter` with anything but
+`null`. `HasFilter(null)` stays allowed because it only removes the filter SQL
+Server adds to unique indexes on nullable columns. The check is line-based, so
+keep the `null` argument on the same line as `HasFilter`. Comment lines are
+ignored. Tests and build fixtures may use raw SQL.
 
 ## Mappings and migrations
 

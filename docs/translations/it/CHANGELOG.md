@@ -180,8 +180,10 @@
   nuova tabella `mail_templates`.
 - Aggiunto il controllo dei sorgenti FAB0002: i pacchetti sotto `src/` non
   devono contenere SQL scritto a mano (`FromSql*`, `ExecuteSql*`, `SqlQuery*`,
-  testo di comando o tipi di comando del provider). Vedi
-  `docs/engineering/persistence-rules.md`.
+  testo di comando o tipi di comando del provider), né testo SQL nelle API del
+  modello (`ToSqlQuery`, `HasCheckConstraint`, `ToFunction`,
+  `HasDefaultValueSql`, `HasComputedColumnSql` e `HasFilter` diverso da
+  `HasFilter(null)`). Vedi `docs/engineering/persistence-rules.md`.
 
 ## 0.21.4 (2026-11-18)
 

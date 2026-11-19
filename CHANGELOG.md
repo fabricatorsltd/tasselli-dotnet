@@ -158,7 +158,10 @@
   a migration for the new `mail_templates` table.
 - Add source check FAB0002: packages under `src/` must not contain
   hand-written SQL (`FromSql*`, `ExecuteSql*`, `SqlQuery*`, command text or
-  provider command types). See `docs/engineering/persistence-rules.md`.
+  provider command types), nor SQL text in model APIs (`ToSqlQuery`,
+  `HasCheckConstraint`, `ToFunction`, `HasDefaultValueSql`,
+  `HasComputedColumnSql`, and `HasFilter` other than `HasFilter(null)`). See
+  `docs/engineering/persistence-rules.md`.
 
 ## 0.21.4 (2026-11-18)
 
