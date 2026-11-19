@@ -1,0 +1,213 @@
+using System.Data;
+using System.Data.Common;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Infrastructure.Mailing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+namespace Fabricators.Integrations.Tests;
+
+// No SQL Server is started: these tests check the generated DDL and the SQL
+// each store operation sends, with connection opening and execution suppressed.
+public sealed class SqlServerStoreTests
+{
+    [Fact]
+    public void SqlServerMigrationCreatesTheTemplateAndIntentTables()
+    {
+        using var context = new SqlServerContext(Options());
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+
+        Assert.Contains(
+            "CREATE TABLE [mail].[mail_templates]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[TextSource] nvarchar(max) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[HtmlSource] nvarchar(max) NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[Locale] nvarchar(35) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "PRIMARY KEY ([AppId], [Key], [Locale])",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE TABLE [security].[one_time_intents]",
+            sql,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task SqlServerStoreOperationsUsePlainParameters()
+    {
+        var recorder = new SuppressedCommands();
+        var factory = new SqlServerFactory(Options(recorder));
+        var store = new EfMailTemplateStore<SqlServerContext>(factory);
+        var now = new DateTimeOffset(2026, 11, 19, 9, 0, 0, TimeSpan.Zero);
+
+        Assert.Empty(
+            await store.ReadAsync(
+                "qa",
+                "welcome",
+                ["it-CH", "it", "en"],
+                default
+            )
+        );
+        Assert.NotNull(
+            await store.SaveAsync(
+                "qa",
+                "welcome",
+                "it",
+                new("Ciao", "Testo"),
+                new string('a', 64),
+                now,
+                default
+            )
+        );
+        Assert.True(await store.DeleteAsync("qa", "welcome", "it", default));
+
+        Assert.Equal(3, recorder.Commands.Count);
+        string read = recorder.Commands[0];
+        Assert.Contains(
+            "FROM [mail].[mail_templates]",
+            read,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "OPENJSON",
+            read,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain("json", read, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(5, recorder.Parameters[0]);
+        Assert.StartsWith(
+            "UPDATE",
+            recorder.Commands[1],
+            StringComparison.Ordinal
+        );
+        Assert.StartsWith(
+            "DELETE",
+            recorder.Commands[2],
+            StringComparison.Ordinal
+        );
+    }
+
+    private static DbContextOptions<SqlServerContext> Options(
+        params IInterceptor[] interceptors
+    ) =>
+        new DbContextOptionsBuilder<SqlServerContext>()
+            .UseSqlServer(
+                "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+            )
+            .AddInterceptors(interceptors)
+            .Options;
+
+    private sealed class SqlServerContext(
+        DbContextOptions<SqlServerContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new MailTemplateConfiguration("mail")
+            );
+            modelBuilder.ApplyConfiguration(
+                new OneTimeIntentConfiguration("security")
+            );
+        }
+    }
+
+    private sealed class SqlServerFactory(
+        DbContextOptions<SqlServerContext> options
+    ) : IDbContextFactory<SqlServerContext>
+    {
+        public SqlServerContext CreateDbContext() => new(options);
+    }
+
+    private sealed class SuppressedCommands
+        : DbCommandInterceptor,
+            IDbConnectionInterceptor
+    {
+        public List<string> Commands { get; } = [];
+        public List<int> Parameters { get; } = [];
+
+        public ValueTask<InterceptionResult> ConnectionOpeningAsync(
+            DbConnection connection,
+            ConnectionEventData eventData,
+            InterceptionResult result,
+            CancellationToken cancellationToken = default
+        ) => ValueTask.FromResult(InterceptionResult.Suppress());
+
+        public InterceptionResult ConnectionOpening(
+            DbConnection connection,
+            ConnectionEventData eventData,
+            InterceptionResult result
+        ) => InterceptionResult.Suppress();
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Record(command);
+            using var table = new DataTable();
+            return ValueTask.FromResult(
+                InterceptionResult<DbDataReader>.SuppressWithResult(
+                    table.CreateDataReader()
+                )
+            );
+        }
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Record(command);
+            return ValueTask.FromResult(
+                InterceptionResult<int>.SuppressWithResult(1)
+            );
+        }
+
+        private void Record(DbCommand command)
+        {
+            Commands.Add(command.CommandText);
+            Parameters.Add(command.Parameters.Count);
+        }
+    }
+}

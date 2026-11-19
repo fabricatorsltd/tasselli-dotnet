@@ -169,7 +169,9 @@
   contenuto impostato dallo store. Un'allowlist obbligatoria limita ogni
   ricerca, la catena di fallback è il tag richiesto, i suoi genitori e il locale
   predefinito, e la generazione passa da `ITemplateRenderer` a `OutgoingMail`,
-  incluse le immagini inline CID. Non esiste una cache di ricerca. Modifica dello
+  incluse le immagini inline CID. Non esiste una cache di ricerca. Lo store è
+  indipendente dal provider: SQLite e PostgreSQL vengono eseguiti nei test,
+  mentre DDL e comandi per SQL Server sono verificati senza un server attivo. Modifica dello
   schema: applica `MailTemplateConfiguration` e genera una migrazione per la
   nuova tabella `mail_templates`.
 

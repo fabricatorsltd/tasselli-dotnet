@@ -124,8 +124,10 @@ abbastanza lontano nel passato per le tue esigenze di audit.
   delle credenziali li invalida tutti.
 - Creazione o restrizione della sessione dopo il riscatto.
 
+Lo store usa solo operazioni EF indipendenti dal provider. Foundation lo esegue
+su SQLite e PostgreSQL e verifica la DDL per SQL Server senza un server attivo.
 Non esiste uno store in memoria: Foundation non distribuisce adattatori in
-memoria per i propri store di sicurezza. I test usano SQLite.
+memoria per i propri store di sicurezza.
 
 Avanti: [autenticazione forte](doc:strong-authentication) e
 [configurazione della posta](doc:mail-setup).

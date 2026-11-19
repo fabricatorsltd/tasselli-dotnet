@@ -124,3 +124,15 @@ never by the requested locale.
 
 Rendering keeps the renderer's own source, model and output budgets.
 
+## Supported providers
+
+The store uses only provider-neutral EF operations: the locale filter is a
+disjunction of plain parameters, not a collection or JSON parameter, and an
+insert conflict is detected by re-reading the row after a `DbUpdateException`,
+not by a provider error code. Foundation runs the store against SQLite and
+PostgreSQL. For SQL Server it checks the generated DDL and the SQL each store
+operation sends, without a live server; run your own integration tests against
+your SQL Server before release.
+
+Next: [mail setup](doc:mail-setup) and
+[presentation localization](doc:presentation-localization).

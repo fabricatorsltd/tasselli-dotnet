@@ -21,6 +21,7 @@
 
     <ProjectReference Include="../../samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj" ReferenceOutputAssembly="false" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
     <ProjectReference Include="../../src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />

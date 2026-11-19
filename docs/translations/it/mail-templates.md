@@ -129,3 +129,15 @@ risolta (app, chiave, locale risolto e revisione), mai il locale richiesto.
 
 La generazione mantiene i limiti di sorgente, modello e output del renderer.
 
+## Provider supportati
+
+Lo store usa solo operazioni EF indipendenti dal provider: il filtro sui locale è
+una disgiunzione di parametri semplici, non un parametro di collezione o JSON, e
+un conflitto in inserimento viene rilevato rileggendo la riga dopo una
+`DbUpdateException`, non tramite un codice di errore del provider. Foundation
+esegue lo store su SQLite e PostgreSQL. Per SQL Server verifica la DDL generata e
+l'SQL inviato da ogni operazione dello store, senza un server attivo; esegui i
+tuoi test di integrazione sul tuo SQL Server prima del rilascio.
+
+Avanti: [configurazione della posta](doc:mail-setup) e
+[localizzazione della presentazione](doc:presentation-localization).

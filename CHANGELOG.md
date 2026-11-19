@@ -150,7 +150,8 @@
   by the store. A mandatory allowlist bounds every lookup, the fallback chain is
   the requested tag, its parents and the default, and rendering goes through
   `ITemplateRenderer` into `OutgoingMail`, including CID inline images. There is
-  no lookup cache. Schema change: apply `MailTemplateConfiguration` and generate
+  no lookup cache. The store is provider-neutral: SQLite and PostgreSQL run in
+  tests, and SQL Server DDL and commands are checked without a live server. Schema change: apply `MailTemplateConfiguration` and generate
   a migration for the new `mail_templates` table.
 
 ## 0.21.4 (2026-11-18)

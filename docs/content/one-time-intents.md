@@ -121,8 +121,10 @@ the past for your audit needs.
   credential version invalidates all of them.
 - Session creation or restriction after redemption.
 
-There is no in-memory store: Foundation ships no in-memory adapters for its
-security stores. Tests use SQLite.
+The store uses only provider-neutral EF operations. Foundation runs it against
+SQLite and PostgreSQL and checks its SQL Server DDL without a live server. There
+is no in-memory store: Foundation ships no in-memory adapters for its security
+stores.
 
 Next: [strong authentication](doc:strong-authentication) and
 [mail setup](doc:mail-setup).

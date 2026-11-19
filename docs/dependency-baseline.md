@@ -47,6 +47,7 @@ version independently of the owning package's compatibility requirements.
 | Microsoft.EntityFrameworkCore.InMemory | 10.0.15 |
 | Microsoft.EntityFrameworkCore.Sqlite | 10.0.15 |
 | SQLitePCLRaw.bundle_e_sqlite3 | 3.0.5 |
+| Microsoft.EntityFrameworkCore.SqlServer (test-only) | 10.0.15 |
 | Microsoft.NET.Test.Sdk | 18.12.0 |
 | xunit | 2.9.3 |
 | xunit.runner.visualstudio | 4.0.1 |

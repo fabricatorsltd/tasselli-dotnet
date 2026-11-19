@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Fabricators.Application.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -73,18 +74,14 @@ public sealed class EfMailTemplateStore<TContext>(
                 nameof(locales)
             );
         }
-        string[] values = [.. locales];
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
         MailTemplateRecord[] rows = await context
             .Set<MailTemplateRecord>()
             .AsNoTracking()
-            .Where(row =>
-                row.AppId == appId
-                && row.Key == key
-                && values.Contains(row.Locale)
-            )
+            .Where(row => row.AppId == appId && row.Key == key)
+            .Where(LocaleIn(locales))
             .ToArrayAsync(cancellationToken);
         return [.. rows.Select(Map)];
     }
@@ -174,22 +171,23 @@ public sealed class EfMailTemplateStore<TContext>(
         {
             await context.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException) when (existing is null)
+        catch (DbUpdateException)
         {
+            // Provider-neutral conflict check: a concurrent insert now exists, or
+            // a concurrent delete removed the row being replaced.
             await using TContext check = await factory.CreateDbContextAsync(
                 cancellationToken
             );
-            if (
-                await check
-                    .Set<MailTemplateRecord>()
-                    .AnyAsync(
-                        row =>
-                            row.AppId == appId
-                            && row.Key == key
-                            && row.Locale == locale,
-                        cancellationToken
-                    )
-            )
+            bool present = await check
+                .Set<MailTemplateRecord>()
+                .AnyAsync(
+                    row =>
+                        row.AppId == appId
+                        && row.Key == key
+                        && row.Locale == locale,
+                    cancellationToken
+                );
+            if (present == existing is null)
             {
                 return null;
             }
@@ -216,6 +214,32 @@ public sealed class EfMailTemplateStore<TContext>(
                 .ExecuteDeleteAsync(cancellationToken) == 1;
     }
 
+    // Equality disjunction instead of a collection parameter, so every provider
+    // translates it to plain parameters without JSON or array functions.
+    private static Expression<Func<MailTemplateRecord, bool>> LocaleIn(
+        IReadOnlyList<string> locales
+    )
+    {
+        ParameterExpression row = Expression.Parameter(
+            typeof(MailTemplateRecord),
+            "row"
+        );
+        MemberExpression column = Expression.Property(
+            row,
+            nameof(MailTemplateRecord.Locale)
+        );
+        Expression body = locales
+            .Select(locale =>
+                (Expression)
+                    Expression.Equal(
+                        column,
+                        new LocaleValue(locale).Expression()
+                    )
+            )
+            .Aggregate(Expression.OrElse);
+        return Expression.Lambda<Func<MailTemplateRecord, bool>>(body, row);
+    }
+
     private static MailTemplate Map(MailTemplateRecord row) =>
         new(
             row.AppId,
@@ -234,6 +258,18 @@ public sealed class EfMailTemplateStore<TContext>(
         );
 
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
+}
+
+internal sealed class LocaleValue(string value)
+{
+    public string Value { get; } = value;
+
+    // A captured member, not a constant, so EF sends each value as a parameter.
+    public MemberExpression Expression() =>
+        System.Linq.Expressions.Expression.Property(
+            System.Linq.Expressions.Expression.Constant(this),
+            nameof(Value)
+        );
 }
 
 public static class MailTemplateStoreRegistration
