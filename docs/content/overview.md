@@ -10,7 +10,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - First integration: [create a working API](doc:first-api).
 - Package access: [configure NuGet and run a cache consumer](doc:getting-started).
 - Identity: [choose browser, native or machine authentication](doc:authentication-paths).
-- Outgoing email: [configure SMTP or Graph](doc:mail-setup).
+- Outgoing email: [configure SMTP, Microsoft 365 or Google Workspace](doc:mail-setup).
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
 - Operator: [configure logs and request measurements](doc:observability).
@@ -19,12 +19,21 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.22.0**. It adds generic OIDC/OAuth drivers with
-tenant-runtime provider configuration and revision-bound admission, extending
-the existing native/web login and BFF integration. See
-[runtime external providers](doc:runtime-external-login) for the new contract. Earlier
-host, presentation, mail, persistence and observability capabilities remain
-available without changing their defaults.
+This bundle describes **0.22.1**. Version 0.22.0 added restricted setup and
+enrollment-only sessions, trusted factor resets with an audit actor key and bulk
+factor summaries ([strong authentication](doc:strong-authentication)), an
+owner-keyed [permission router](doc:authorization), [request correlation](doc:observability)
+with trusted W3C trace context, app-only Graph and Gmail
+[system senders](doc:transactional-mail) with inline images,
+[single-use emailed intents](doc:one-time-intents), durable
+[action limits](doc:action-limits) and localized [mail templates](doc:mail-templates).
+It needs a schema migration and changes some existing behavior: incoming trace
+context is dropped by default, error bodies gain `traceId` and a second mail
+transport registration fails at startup. Version 0.22.1 adds a
+`FoundationExceptionLogging` policy to `UseFoundationExceptionHandler`, answers a
+client-error 404 instead of rethrowing it when the response body is buffered,
+and adds `CountPendingFactorSummariesAsync` and a key-ordered
+`ClearFactorSummariesAsync` to finish and check the factor summary backfill.
 Consumers retain their explicitly selected release line. The exported version
 must match compiled assemblies; select an explicit package version from the feed.
 Page status distinguishes released capabilities from future integrations.

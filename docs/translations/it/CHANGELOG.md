@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.1 (2026-11-19)
 
 - Aggiunto `UseFoundationExceptionHandler(FoundationExceptionHandlerOptions)`
   con `FoundationExceptionLogging.Full` (il valore predefinito, invariato),

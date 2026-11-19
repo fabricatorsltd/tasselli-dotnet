@@ -1,7 +1,19 @@
 # Foundation capability status
 
-Updated 2026-11-19. Release version: **0.22.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-19. Release version: **0.22.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.22.1** adds `FoundationExceptionLogging` to
+`UseFoundationExceptionHandler`: `Full` keeps the default ASP.NET Core log,
+`Redacted` logs only exception types, `traceId` and stack traces, and `None` logs
+nothing itself; both suppress the ASP.NET Core handler log, its diagnostic event
+and the `error.type` metric tag. An exception thrown after the response started,
+or by the handler, is still logged in full. A client-error 404 is now answered instead of rethrown when
+the response body is buffered. `CountPendingFactorSummariesAsync` and the
+key-ordered `ClearFactorSummariesAsync` let operators finish the factor summary
+backfill after the last 0.21.x node stops. The complete test suites pass **1403
+SDK-only and 28 real PostgreSQL cases (1433 distinct tests)**; 2 attack tests
+remain skipped as recorded open findings.
 
 Version **0.22.0** adds restricted setup and enrollment-only sessions, trusted
 factor resets recorded with an opaque audit actor, bulk factor summaries, an

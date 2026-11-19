@@ -1,0 +1,1999 @@
+[
+  {
+    "id": "overview",
+    "title": "Build a product with foundation",
+    "summary": "Start from your goal and understand the ownership boundaries.",
+    "group": "Start here",
+    "kind": "concept",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/overview",
+    "content": "pages/overview.md",
+    "source": "docs/content/overview.md",
+    "sha256": "8a068731c419db53bcfe0d12ae96d23797e063b38c1fbc7301099a4bd3c5d671",
+    "headings": [
+      {
+        "id": "build-a-product-with-foundation",
+        "title": "Build a product with foundation",
+        "level": 1
+      },
+      {
+        "id": "choose-your-path",
+        "title": "Choose your path",
+        "level": 2
+      },
+      {
+        "id": "release-and-scope",
+        "title": "Release and scope",
+        "level": 2
+      },
+      {
+        "id": "what-you-get",
+        "title": "What you get",
+        "level": 2
+      },
+      {
+        "id": "follow-a-complete-integration-path",
+        "title": "Follow a complete integration path",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "architecture",
+      "overview"
+    ]
+  },
+  {
+    "id": "getting-started",
+    "title": "Install your first foundation packages",
+    "summary": "Restore and execute an independently verified package consumer.",
+    "group": "Start here",
+    "kind": "tutorial",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/getting-started",
+    "content": "pages/getting-started.md",
+    "source": "docs/content/getting-started.md",
+    "sha256": "b2baadc126b854786a02ddbc4e0f070ab61aaf39d79933c98a5581456702ab60",
+    "headings": [
+      {
+        "id": "install-your-first-foundation-packages",
+        "title": "Install your first foundation packages",
+        "level": 1
+      },
+      {
+        "id": "prerequisites",
+        "title": "Prerequisites",
+        "level": 2
+      },
+      {
+        "id": "configure-package-sources",
+        "title": "Configure package sources",
+        "level": 2
+      },
+      {
+        "id": "create-and-restore-the-consumer",
+        "title": "Create and restore the consumer",
+        "level": 2
+      },
+      {
+        "id": "move-into-a-real-host",
+        "title": "Move into a real host",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "quickstart",
+      "NuGet",
+      "install"
+    ]
+  },
+  {
+    "id": "first-api",
+    "title": "Create your first API",
+    "summary": "Run a real .NET HTTP service with invariant JSON, structured logs, OpenAPI and Scalar.",
+    "group": "Start here",
+    "kind": "tutorial",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/first-api",
+    "content": "pages/first-api.md",
+    "source": "docs/content/first-api.md",
+    "sha256": "b8b392f10ae7f31f2e8ac7f558733c53c7593e689ff91c44cb6b2abee00ac8d0",
+    "headings": [
+      {
+        "id": "create-your-first-api",
+        "title": "Create your first API",
+        "level": 1
+      },
+      {
+        "id": "before-you-start",
+        "title": "Before you start",
+        "level": 2
+      },
+      {
+        "id": "create-the-application",
+        "title": "Create the application",
+        "level": 2
+      },
+      {
+        "id": "run-and-exercise-it",
+        "title": "Run and exercise it",
+        "level": 2
+      },
+      {
+        "id": "understand-the-production-difference",
+        "title": "Understand the production difference",
+        "level": 2
+      },
+      {
+        "id": "add-one-capability-at-a-time",
+        "title": "Add one capability at a time",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "quickstart",
+      "HTTP",
+      "OpenAPI"
+    ]
+  },
+  {
+    "id": "packages",
+    "title": "Choose packages by responsibility",
+    "summary": "Select provider-neutral ports and optional host adapters.",
+    "group": "Start here",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/packages",
+    "content": "pages/packages.md",
+    "source": "docs/content/packages.md",
+    "sha256": "3e24c12f73aae07bd43aad7a22b6e9ce895131f0ba4136e1d7025102105cf5fd",
+    "headings": [
+      {
+        "id": "choose-packages-by-responsibility",
+        "title": "Choose packages by responsibility",
+        "level": 1
+      },
+      {
+        "id": "start-with-the-codes-role",
+        "title": "Start with the code's role",
+        "level": 2
+      },
+      {
+        "id": "add-a-capability",
+        "title": "Add a capability",
+        "level": 2
+      },
+      {
+        "id": "keep-product-ownership-visible",
+        "title": "Keep product ownership visible",
+        "level": 2
+      },
+      {
+        "id": "upgrade-deliberately",
+        "title": "Upgrade deliberately",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "dependencies",
+      "packages"
+    ]
+  },
+  {
+    "id": "authentication-paths",
+    "title": "Choose an authentication path",
+    "summary": "Choose browser, native, provider, passkey and machine flows with explicit product ownership.",
+    "group": "Start here",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/authentication-paths",
+    "content": "pages/authentication-paths.md",
+    "source": "docs/content/authentication-paths.md",
+    "sha256": "d8440357257207309c435d3af36a82cd07eb62894e2fd3dc5c08f8b9dd294dcf",
+    "headings": [
+      {
+        "id": "choose-an-authentication-path",
+        "title": "Choose an authentication path",
+        "level": 1
+      },
+      {
+        "id": "pick-the-first-proof",
+        "title": "Pick the first proof",
+        "level": 2
+      },
+      {
+        "id": "plan-the-complete-lifecycle",
+        "title": "Plan the complete lifecycle",
+        "level": 2
+      },
+      {
+        "id": "put-a-bff-in-front-of-browser-clients",
+        "title": "Put a BFF in front of browser clients",
+        "level": 2
+      },
+      {
+        "id": "decide-sensitive-operation-policy-explicitly",
+        "title": "Decide sensitive-operation policy explicitly",
+        "level": 2
+      },
+      {
+        "id": "validate-the-boundaries",
+        "title": "Validate the boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "request-security",
+    "title": "Protect browser and machine requests",
+    "summary": "Enforce antiforgery, trusted forwarding, key scopes and session revocation.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/request-security",
+    "content": "pages/request-security.md",
+    "source": "docs/content/request-security.md",
+    "sha256": "0631a583b91e5a772374e42388dcb9b2cdba9bd8320c5bfc9be82c79d46b94b3",
+    "headings": [
+      {
+        "id": "protect-browser-and-machine-requests",
+        "title": "Protect browser and machine requests",
+        "level": 1
+      },
+      {
+        "id": "browser-writes",
+        "title": "Browser writes",
+        "level": 2
+      },
+      {
+        "id": "trusted-client-address",
+        "title": "Trusted client address",
+        "level": 2
+      },
+      {
+        "id": "api-keys",
+        "title": "API keys",
+        "level": 2
+      },
+      {
+        "id": "human-sessions",
+        "title": "Human sessions",
+        "level": 2
+      },
+      {
+        "id": "verify-the-boundary",
+        "title": "Verify the boundary",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "API keys",
+      "sessions",
+      "antiforgery"
+    ]
+  },
+  {
+    "id": "authorization",
+    "title": "Authorize product capabilities",
+    "summary": "Compose current actor/resource authorization and explicitly gated diagnostic timing.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/authorization",
+    "content": "pages/authorization.md",
+    "source": "docs/content/authorization.md",
+    "sha256": "81a166b1ad2fb03145251eb1c1578a978b5f617584683e5977d98a91888d19b2",
+    "headings": [
+      {
+        "id": "authorize-capabilities-without-imposing-a-product-identity-model",
+        "title": "Authorize capabilities without imposing a product identity model",
+        "level": 1
+      },
+      {
+        "id": "ownership",
+        "title": "Ownership",
+        "level": 2
+      },
+      {
+        "id": "product-adapters",
+        "title": "Product adapters",
+        "level": 2
+      },
+      {
+        "id": "several-modules-one-host",
+        "title": "Several modules, one host",
+        "level": 2
+      },
+      {
+        "id": "gate-diagnostic-timing",
+        "title": "Gate diagnostic timing",
+        "level": 2
+      },
+      {
+        "id": "acceptance",
+        "title": "Acceptance",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "permissions",
+      "authorization",
+      "diagnostics",
+      "roles"
+    ]
+  },
+  {
+    "id": "module-persistence",
+    "title": "Compose persistence across modules",
+    "summary": "Own contexts, transactions, variable EF models and immutable schema history.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/module-persistence",
+    "content": "pages/module-persistence.md",
+    "source": "docs/content/module-persistence.md",
+    "sha256": "676b05a5d77764064b5ddcec9dc0cdfac666b672e20108ef367acaa14db42fa3",
+    "headings": [
+      {
+        "id": "compose-persistence-across-modules",
+        "title": "Compose persistence across modules",
+        "level": 1
+      },
+      {
+        "id": "choose-the-ownership-boundary",
+        "title": "Choose the ownership boundary",
+        "level": 2
+      },
+      {
+        "id": "register-the-context-factory",
+        "title": "Register the context factory",
+        "level": 2
+      },
+      {
+        "id": "describe-a-variable-model-explicitly",
+        "title": "Describe a variable model explicitly",
+        "level": 2
+      },
+      {
+        "id": "apply-migrations-through-the-owner",
+        "title": "Apply migrations through the owner",
+        "level": 2
+      },
+      {
+        "id": "prove-the-composition-you-will-ship",
+        "title": "Prove the composition you will ship",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "runtime-defaults",
+    "title": "Keep technical values UTC and invariant",
+    "summary": "Configure explicit process and JSON defaults independent of deployment culture and timezone.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/runtime-defaults",
+    "content": "pages/runtime-defaults.md",
+    "source": "docs/content/runtime-defaults.md",
+    "sha256": "6035d77edf631c100007387df1fa54f540139391203b71e8058cc39090ec2a3d",
+    "headings": [
+      {
+        "id": "utc-instants-and-invariant-technical-culture",
+        "title": "UTC instants and invariant technical culture",
+        "level": 1
+      },
+      {
+        "id": "additional-explicit-policies-0190",
+        "title": "Additional explicit policies (0.19.0)",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "UTC",
+      "culture",
+      "decimal",
+      "timestamps"
+    ]
+  },
+  {
+    "id": "presentation-localization",
+    "title": "Localize presentation and app catalogs",
+    "summary": "Resolve scoped locale/timezone preferences and compose tenant-specific app translation catalogs.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/presentation-localization",
+    "content": "pages/presentation-localization.md",
+    "source": "docs/content/presentation-localization.md",
+    "sha256": "544e0a2cdd114a0c03090ad527b4fca760fe16ab8e6d3fb43012cc8cc6deb225",
+    "headings": [
+      {
+        "id": "request-presentation-and-runtime-app-translations",
+        "title": "Request presentation and runtime app translations",
+        "level": 1
+      },
+      {
+        "id": "httpbff-contract",
+        "title": "HTTP/BFF contract",
+        "level": 2
+      },
+      {
+        "id": "response-controls",
+        "title": "Response controls",
+        "level": 2
+      },
+      {
+        "id": "runtime-catalog-contract",
+        "title": "Runtime catalog contract",
+        "level": 2
+      },
+      {
+        "id": "request-zone-json-and-hostbackground-controls-0190",
+        "title": "Request-zone JSON and host/background controls (0.19.0)",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "locale",
+      "timezone",
+      "translations",
+      "tenant"
+    ]
+  },
+  {
+    "id": "pagination",
+    "title": "Paginate by page, range or cursor",
+    "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/pagination",
+    "content": "pages/pagination.md",
+    "source": "docs/content/pagination.md",
+    "sha256": "b15fd43431ffa0b9f60f55155ae83ff3cbc332aeb9e1e1ee85417ac21ea4ce3c",
+    "headings": [
+      {
+        "id": "paginate-by-page-positional-range-or-cursor",
+        "title": "Paginate by page, positional range or cursor",
+        "level": 1
+      },
+      {
+        "id": "contracts-and-endpoint-policy",
+        "title": "Contracts and endpoint policy",
+        "level": 2
+      },
+      {
+        "id": "query-and-result-construction",
+        "title": "Query and result construction",
+        "level": 2
+      },
+      {
+        "id": "ordering-cursor-ownership-and-freshness",
+        "title": "Ordering, cursor ownership and freshness",
+        "level": 2
+      },
+      {
+        "id": "verification-and-adoption",
+        "title": "Verification and adoption",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "pagination",
+      "cursor",
+      "offset",
+      "range"
+    ]
+  },
+  {
+    "id": "action-confirmation",
+    "title": "Reauthenticate before a sensitive action",
+    "summary": "Use released OIDC reauthentication and fresh-factor proofs with product-owned action enforcement.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/action-confirmation",
+    "content": "pages/action-confirmation.md",
+    "source": "docs/content/action-confirmation.md",
+    "sha256": "0344be5c3694f0e4323864f5401777cdea78678e249607beb672c85a18518011",
+    "headings": [
+      {
+        "id": "reauthenticate-before-a-sensitive-action",
+        "title": "Reauthenticate before a sensitive action",
+        "level": 1
+      },
+      {
+        "id": "current-source-boundaries",
+        "title": "Current source boundaries",
+        "level": 2
+      },
+      {
+        "id": "oidc-only-users-dedicated-reauthentication",
+        "title": "OIDC-only users: dedicated reauthentication",
+        "level": 3
+      },
+      {
+        "id": "bind-authentication-to-the-actual-action",
+        "title": "Bind authentication to the actual action",
+        "level": 2
+      },
+      {
+        "id": "integration-checks",
+        "title": "Integration checks",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "confirmation",
+      "step-up",
+      "reauthentication",
+      "danger"
+    ]
+  },
+  {
+    "id": "strong-authentication",
+    "title": "Integrate strong authentication",
+    "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/strong-authentication",
+    "content": "pages/strong-authentication.md",
+    "source": "docs/content/strong-authentication.md",
+    "sha256": "39f9eab49fa93370bf43d32b5db7e3faef9e650bba97fcf0eb0eb0059a07ec9f",
+    "headings": [
+      {
+        "id": "integrate-strong-authentication-and-sessions",
+        "title": "Integrate strong authentication and sessions",
+        "level": 1
+      },
+      {
+        "id": "methods-and-assurance",
+        "title": "Methods and assurance",
+        "level": 2
+      },
+      {
+        "id": "register-and-protect-the-lifecycle",
+        "title": "Register and protect the lifecycle",
+        "level": 2
+      },
+      {
+        "id": "native-identity-and-acceptance",
+        "title": "Native identity and acceptance",
+        "level": 2
+      },
+      {
+        "id": "new-session-admission-in-0110",
+        "title": "New-session admission in 0.11.0",
+        "level": 2
+      },
+      {
+        "id": "realtime-connections-in-0213",
+        "title": "Realtime connections in 0.21.3",
+        "level": 2
+      },
+      {
+        "id": "trusted-factor-operations",
+        "title": "Trusted factor operations",
+        "level": 2
+      },
+      {
+        "id": "audit-actor",
+        "title": "Audit actor",
+        "level": 3
+      },
+      {
+        "id": "reset-a-subjects-factors",
+        "title": "Reset a subject's factors",
+        "level": 3
+      },
+      {
+        "id": "read-factor-summaries-in-bulk",
+        "title": "Read factor summaries in bulk",
+        "level": 3
+      },
+      {
+        "id": "restricted-sessions",
+        "title": "Restricted sessions",
+        "level": 2
+      },
+      {
+        "id": "upgrade-from-021x",
+        "title": "Upgrade from 0.21.x",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "passkey",
+      "MFA",
+      "WebAuthn",
+      "biometric"
+    ]
+  },
+  {
+    "id": "one-time-intents",
+    "title": "Send single-use emailed links",
+    "summary": "Issue and atomically redeem recovery, magic login and security reset tokens stored only as digests.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/one-time-intents",
+    "content": "pages/one-time-intents.md",
+    "source": "docs/content/one-time-intents.md",
+    "sha256": "412fa04443174dc9193d93bbc5bc78d5d6b4568b4540c43ab4069fb9717bb9d6",
+    "headings": [
+      {
+        "id": "send-single-use-emailed-links",
+        "title": "Send single-use emailed links",
+        "level": 1
+      },
+      {
+        "id": "register-the-service-and-store",
+        "title": "Register the service and store",
+        "level": 2
+      },
+      {
+        "id": "issue-a-link",
+        "title": "Issue a link",
+        "level": 2
+      },
+      {
+        "id": "token-format",
+        "title": "Token format",
+        "level": 2
+      },
+      {
+        "id": "redeem-a-link",
+        "title": "Redeem a link",
+        "level": 2
+      },
+      {
+        "id": "finish-the-follow-up",
+        "title": "Finish the follow-up",
+        "level": 2
+      },
+      {
+        "id": "clean-up",
+        "title": "Clean up",
+        "level": 2
+      },
+      {
+        "id": "what-stays-product-owned",
+        "title": "What stays product-owned",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "magic link",
+      "password recovery",
+      "tokens"
+    ]
+  },
+  {
+    "id": "action-limits",
+    "title": "Limit security actions durably",
+    "summary": "Apply sliding-window limits inside the caller's transaction with ordered row locks and Retry-After.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/action-limits",
+    "content": "pages/action-limits.md",
+    "source": "docs/content/action-limits.md",
+    "sha256": "1e2222386b6e8df5f16fd57f06ed4a3a2cb098dc12c10f2f74de05d1438c2206",
+    "headings": [
+      {
+        "id": "limit-security-actions-durably",
+        "title": "Limit security actions durably",
+        "level": 1
+      },
+      {
+        "id": "register-the-limiter",
+        "title": "Register the limiter",
+        "level": 2
+      },
+      {
+        "id": "acquire-commit-then-act",
+        "title": "Acquire, commit, then act",
+        "level": 2
+      },
+      {
+        "id": "locking-and-deadlocks",
+        "title": "Locking and deadlocks",
+        "level": 2
+      },
+      {
+        "id": "supported-providers",
+        "title": "Supported providers",
+        "level": 2
+      },
+      {
+        "id": "bounds",
+        "title": "Bounds",
+        "level": 2
+      },
+      {
+        "id": "partitions-and-personal-data",
+        "title": "Partitions and personal data",
+        "level": 2
+      },
+      {
+        "id": "clean-up",
+        "title": "Clean up",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "rate limiting",
+      "Retry-After",
+      "throttling"
+    ]
+  },
+  {
+    "id": "mobile-authentication",
+    "title": "Integrate browser and Capacitor sessions",
+    "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/mobile-authentication",
+    "content": "pages/mobile-authentication.md",
+    "source": "docs/mobile-authentication.md",
+    "sha256": "85a4f104044f1c700fd5fe282a47cf598338a931cb5b012dfd490a8dc7547707",
+    "headings": [
+      {
+        "id": "browser-and-capacitor-authentication",
+        "title": "Browser and Capacitor authentication",
+        "level": 1
+      },
+      {
+        "id": "one-lifecycle-two-transports",
+        "title": "One lifecycle, two transports",
+        "level": 2
+      },
+      {
+        "id": "required-host-composition",
+        "title": "Required host composition",
+        "level": 2
+      },
+      {
+        "id": "http-flow",
+        "title": "HTTP flow",
+        "level": 2
+      },
+      {
+        "id": "transactions-replay-and-revocation",
+        "title": "Transactions, replay and revocation",
+        "level": 2
+      },
+      {
+        "id": "explicit-authentication-and-revocation-policy",
+        "title": "Explicit authentication and revocation policy",
+        "level": 2
+      },
+      {
+        "id": "optional-login-information",
+        "title": "Optional login information",
+        "level": 2
+      },
+      {
+        "id": "upgrade-from-070",
+        "title": "Upgrade from 0.7.0",
+        "level": 2
+      },
+      {
+        "id": "native-association-and-acceptance",
+        "title": "Native association and acceptance",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "sessions",
+      "Capacitor",
+      "CSRF",
+      "refresh",
+      "revocation"
+    ]
+  },
+  {
+    "id": "mail-setup",
+    "title": "Configure outgoing email",
+    "summary": "Choose SMTP, Graph or the Gmail API, protect runtime credentials and preserve provider outcomes.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/mail-setup",
+    "content": "pages/mail-setup.md",
+    "source": "docs/content/mail-setup.md",
+    "sha256": "e87796c6c3d307939497221b27990ccbaad4b070720573f508569a4be4bf48d3",
+    "headings": [
+      {
+        "id": "configure-outgoing-email",
+        "title": "Configure outgoing email",
+        "level": 1
+      },
+      {
+        "id": "select-the-connection-model",
+        "title": "Select the connection model",
+        "level": 2
+      },
+      {
+        "id": "store-configuration-not-live-clients",
+        "title": "Store configuration, not live clients",
+        "level": 2
+      },
+      {
+        "id": "register-authority-and-sending",
+        "title": "Register authority and sending",
+        "level": 2
+      },
+      {
+        "id": "choose-tls-and-size-policy-deliberately",
+        "title": "Choose TLS and size policy deliberately",
+        "level": 2
+      },
+      {
+        "id": "submit-from-a-durable-product-workflow",
+        "title": "Submit from a durable product workflow",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "mail-templates",
+    "title": "Store localized mail templates",
+    "summary": "Resolve database templates through an allowlisted locale fallback chain and render them into OutgoingMail.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/mail-templates",
+    "content": "pages/mail-templates.md",
+    "source": "docs/content/mail-templates.md",
+    "sha256": "a0d4605c86ce973c4beb34f7cfab1062d1e65c126f71ee8b2d159e201e2dc828",
+    "headings": [
+      {
+        "id": "store-localized-mail-templates",
+        "title": "Store localized mail templates",
+        "level": 1
+      },
+      {
+        "id": "register-templates-and-the-store",
+        "title": "Register templates and the store",
+        "level": 2
+      },
+      {
+        "id": "choose-the-locale",
+        "title": "Choose the locale",
+        "level": 2
+      },
+      {
+        "id": "render-a-mail",
+        "title": "Render a mail",
+        "level": 2
+      },
+      {
+        "id": "reference-inline-images",
+        "title": "Reference inline images",
+        "level": 2
+      },
+      {
+        "id": "edit-templates-and-revisions",
+        "title": "Edit templates and revisions",
+        "level": 2
+      },
+      {
+        "id": "bounds",
+        "title": "Bounds",
+        "level": 2
+      },
+      {
+        "id": "supported-providers",
+        "title": "Supported providers",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "templates",
+      "localization",
+      "Scriban"
+    ]
+  },
+  {
+    "id": "connected-mail",
+    "title": "Submit mail through authorized connections",
+    "summary": "Compose SMTP and Graph sending, current authority, token sources and explicit outcomes.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/connected-mail",
+    "content": "pages/connected-mail.md",
+    "source": "docs/connected-mail.md",
+    "sha256": "d6cffea828f4270013da29d4a89b09d2247b05f0bfe521552819d25b26851cc8",
+    "headings": [
+      {
+        "id": "connected-smtp-and-microsoft-graph-mail",
+        "title": "Connected SMTP and Microsoft Graph mail",
+        "level": 1
+      },
+      {
+        "id": "smtp-certificate-policy",
+        "title": "SMTP certificate policy",
+        "level": 2
+      },
+      {
+        "id": "packages-and-compatibility",
+        "title": "Packages and compatibility",
+        "level": 2
+      },
+      {
+        "id": "rendering-and-message-size-policy",
+        "title": "Rendering and message size policy",
+        "level": 2
+      },
+      {
+        "id": "inline-images",
+        "title": "Inline images",
+        "level": 2
+      },
+      {
+        "id": "product-authority-and-credentials",
+        "title": "Product authority and credentials",
+        "level": 2
+      },
+      {
+        "id": "app-only-microsoft-graph-sender",
+        "title": "App-only Microsoft Graph sender",
+        "level": 2
+      },
+      {
+        "id": "authorization-modes",
+        "title": "Authorization modes",
+        "level": 3
+      },
+      {
+        "id": "entra-app-registration",
+        "title": "Entra app registration",
+        "level": 3
+      },
+      {
+        "id": "restrict-the-app-to-one-mailbox",
+        "title": "Restrict the app to one mailbox",
+        "level": 3
+      },
+      {
+        "id": "certificate-credential",
+        "title": "Certificate credential",
+        "level": 3
+      },
+      {
+        "id": "configuration",
+        "title": "Configuration",
+        "level": 3
+      },
+      {
+        "id": "token-cache-and-outcomes",
+        "title": "Token cache and outcomes",
+        "level": 3
+      },
+      {
+        "id": "endpoint-tls-and-error-behavior",
+        "title": "Endpoint, TLS and error behavior",
+        "level": 2
+      },
+      {
+        "id": "reader-contracts-only",
+        "title": "Reader contracts only",
+        "level": 2
+      },
+      {
+        "id": "verification-boundaries",
+        "title": "Verification boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SMTP",
+      "Graph",
+      "OAuth",
+      "mail",
+      "mailboxes",
+      "outbox"
+    ]
+  },
+  {
+    "id": "transactional-mail",
+    "title": "Send transactional mail from Microsoft 365 or Google Workspace",
+    "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/transactional-mail",
+    "content": "pages/transactional-mail.md",
+    "source": "docs/content/transactional-mail.md",
+    "sha256": "1f3e37d288a7f01920049404225404f4c0230f9e1fde5755709b2109ae2c725b",
+    "headings": [
+      {
+        "id": "send-transactional-mail-from-microsoft-365-or-google-workspace",
+        "title": "Send transactional mail from Microsoft 365 or Google Workspace",
+        "level": 1
+      },
+      {
+        "id": "why-relayed-mail-lands-in-junk",
+        "title": "Why relayed mail lands in junk",
+        "level": 2
+      },
+      {
+        "id": "why-adding-the-backend-ip-to-spf-is-the-wrong-fix",
+        "title": "Why adding the backend IP to SPF is the wrong fix",
+        "level": 3
+      },
+      {
+        "id": "why-sending-from-inside-the-tenant-fixes-it",
+        "title": "Why sending from inside the tenant fixes it",
+        "level": 3
+      },
+      {
+        "id": "prepare-dns",
+        "title": "Prepare DNS",
+        "level": 2
+      },
+      {
+        "id": "spf",
+        "title": "SPF",
+        "level": 3
+      },
+      {
+        "id": "dkim-for-microsoft-365",
+        "title": "DKIM for Microsoft 365",
+        "level": 3
+      },
+      {
+        "id": "dkim-for-google-workspace",
+        "title": "DKIM for Google Workspace",
+        "level": 3
+      },
+      {
+        "id": "dmarc",
+        "title": "DMARC",
+        "level": 3
+      },
+      {
+        "id": "read-the-headers",
+        "title": "Read the headers",
+        "level": 3
+      },
+      {
+        "id": "microsoft-365-step-by-step",
+        "title": "Microsoft 365 step by step",
+        "level": 2
+      },
+      {
+        "id": "choose-an-authorization-mode",
+        "title": "Choose an authorization mode",
+        "level": 3
+      },
+      {
+        "id": "register-the-application",
+        "title": "Register the application",
+        "level": 3
+      },
+      {
+        "id": "create-and-upload-the-certificate",
+        "title": "Create and upload the certificate",
+        "level": 3
+      },
+      {
+        "id": "mode-a-restrict-the-app-with-rbac-for-applications",
+        "title": "Mode A restrict the app with RBAC for Applications",
+        "level": 3
+      },
+      {
+        "id": "mode-b-grant-tenant-wide-mailsend",
+        "title": "Mode B grant tenant-wide Mail.Send",
+        "level": 3
+      },
+      {
+        "id": "legacy-application-access-policy",
+        "title": "Legacy Application Access Policy",
+        "level": 3
+      },
+      {
+        "id": "move-from-mode-b-to-mode-a",
+        "title": "Move from Mode B to Mode A",
+        "level": 3
+      },
+      {
+        "id": "configure-foundation-for-microsoft-365",
+        "title": "Configure Foundation for Microsoft 365",
+        "level": 3
+      },
+      {
+        "id": "google-workspace-step-by-step",
+        "title": "Google Workspace step by step",
+        "level": 2
+      },
+      {
+        "id": "create-a-project-and-enable-the-gmail-api",
+        "title": "Create a project and enable the Gmail API",
+        "level": 3
+      },
+      {
+        "id": "create-the-service-account-and-key",
+        "title": "Create the service account and key",
+        "level": 3
+      },
+      {
+        "id": "authorize-domain-wide-delegation",
+        "title": "Authorize domain-wide delegation",
+        "level": 3
+      },
+      {
+        "id": "prepare-the-sender-mailbox-and-aliases",
+        "title": "Prepare the sender mailbox and aliases",
+        "level": 3
+      },
+      {
+        "id": "configure-foundation-for-google-workspace",
+        "title": "Configure Foundation for Google Workspace",
+        "level": 3
+      },
+      {
+        "id": "gmail-api-or-smtp-relay",
+        "title": "Gmail API or SMTP relay",
+        "level": 3
+      },
+      {
+        "id": "verify-delivery",
+        "title": "Verify delivery",
+        "level": 2
+      },
+      {
+        "id": "security-notes",
+        "title": "Security notes",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Microsoft 365",
+      "Google Workspace",
+      "Gmail",
+      "Graph",
+      "SPF",
+      "DKIM",
+      "DMARC",
+      "ARC"
+    ]
+  },
+  {
+    "id": "api-credentials",
+    "title": "Authorize personal tokens and machine clients",
+    "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/api-credentials",
+    "content": "pages/api-credentials.md",
+    "source": "docs/api-credentials.md",
+    "sha256": "1309e56ae308cc5ff07f2bfc7629baec96eec7ebcff45f20d58989b4bce0ef8b",
+    "headings": [
+      {
+        "id": "personal-api-tokens-and-machine-clients",
+        "title": "Personal API tokens and machine clients",
+        "level": 1
+      },
+      {
+        "id": "choose-a-credential",
+        "title": "Choose a credential",
+        "level": 2
+      },
+      {
+        "id": "compose-the-host",
+        "title": "Compose the host",
+        "level": 2
+      },
+      {
+        "id": "trusted-address-and-network-policy",
+        "title": "Trusted address and network policy",
+        "level": 2
+      },
+      {
+        "id": "lifecycle-and-acceptance",
+        "title": "Lifecycle and acceptance",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "PAT",
+      "M2M",
+      "OAuth",
+      "CIDR",
+      "IP",
+      "credentials"
+    ]
+  },
+  {
+    "id": "bff-authentication",
+    "title": "Integrate OIDC behind a BFF",
+    "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges and local completion.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/bff-authentication",
+    "content": "pages/bff-authentication.md",
+    "source": "docs/content/bff-authentication.md",
+    "sha256": "e6591e862db3c412873ef91f4fe523df4c131cd15f3c7de9ab4506e264cec779",
+    "headings": [
+      {
+        "id": "integrate-oidc-behind-a-bff",
+        "title": "Integrate OIDC behind a BFF",
+        "level": 1
+      },
+      {
+        "id": "establish-the-topology-first",
+        "title": "Establish the topology first",
+        "level": 2
+      },
+      {
+        "id": "authenticate-the-bff-to-api-transport",
+        "title": "Authenticate the BFF-to-API transport",
+        "level": 2
+      },
+      {
+        "id": "serve-several-public-frontends",
+        "title": "Serve several public frontends",
+        "level": 2
+      },
+      {
+        "id": "implement-the-product-ports",
+        "title": "Implement the product ports",
+        "level": 2
+      },
+      {
+        "id": "complete-browser-login",
+        "title": "Complete browser login",
+        "level": 2
+      },
+      {
+        "id": "add-native-sdk-sign-in",
+        "title": "Add native SDK sign-in",
+        "level": 2
+      },
+      {
+        "id": "test-before-switching-traffic",
+        "title": "Test before switching traffic",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "oidc-login",
+    "title": "Validate external login before product admission",
+    "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/oidc-login",
+    "content": "pages/oidc-login.md",
+    "source": "docs/oidc-login.md",
+    "sha256": "719d2b219aa385d4e597a4de861ff8372d20ca6f38a7a53fc0ffdedcba9d9c89",
+    "headings": [
+      {
+        "id": "external-login-with-product-owned-admission",
+        "title": "External login with product-owned admission",
+        "level": 1
+      },
+      {
+        "id": "ownership",
+        "title": "Ownership",
+        "level": 2
+      },
+      {
+        "id": "register-the-bridge",
+        "title": "Register the bridge",
+        "level": 2
+      },
+      {
+        "id": "durable-consumption-and-local-completion",
+        "title": "Durable consumption and local completion",
+        "level": 2
+      },
+      {
+        "id": "provider-profiles",
+        "title": "Provider profiles",
+        "level": 2
+      },
+      {
+        "id": "evidence-and-limits",
+        "title": "Evidence and limits",
+        "level": 2
+      },
+      {
+        "id": "native-token-exchange-and-authenticated-bffs-0190",
+        "title": "Native token exchange and authenticated BFFs (0.19.0)",
+        "level": 2
+      },
+      {
+        "id": "private-api-origin-public-bff-cookies-and-callbacks",
+        "title": "Private API origin, public BFF cookies and callbacks",
+        "level": 3
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "Google",
+      "Apple",
+      "Microsoft",
+      "login",
+      "PKCE"
+    ]
+  },
+  {
+    "id": "oidc-scopes-profile",
+    "title": "Configure OIDC scopes and optional profile data",
+    "summary": "Choose exact provider scopes and consume optional signed names and picture URLs in web and native login.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/oidc-scopes-profile",
+    "content": "pages/oidc-scopes-profile.md",
+    "source": "docs/content/oidc-scopes-profile.md",
+    "sha256": "a98e07412a010eb9a6b9f50ed553f90df44405bfb3562d1be62fbd4e12bbd8d9",
+    "headings": [
+      {
+        "id": "oidc-scopes-and-optional-profile-data",
+        "title": "OIDC scopes and optional profile data",
+        "level": 1
+      },
+      {
+        "id": "configure-exact-scopes",
+        "title": "Configure exact scopes",
+        "level": 2
+      },
+      {
+        "id": "read-optional-profile-claims",
+        "title": "Read optional profile claims",
+        "level": 2
+      },
+      {
+        "id": "read-optional-email-claims",
+        "title": "Read optional email claims",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "scopes",
+      "profile",
+      "Google",
+      "Apple",
+      "Microsoft"
+    ]
+  },
+  {
+    "id": "runtime-external-login",
+    "title": "Configure external login providers at runtime",
+    "summary": "Integrate generic OIDC/OAuth drivers with tenant-isolated runtime definitions and current product admission.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/runtime-external-login",
+    "content": "pages/runtime-external-login.md",
+    "source": "docs/content/runtime-external-login.md",
+    "sha256": "6b1325bde20c18b07c16184b5a8ba4c0e36da2b345ab2103cecf7566f27bbc87",
+    "headings": [
+      {
+        "id": "configure-external-login-providers-at-runtime",
+        "title": "Configure external login providers at runtime",
+        "level": 1
+      },
+      {
+        "id": "separate-trusted-host-policy-from-tenant-configuration",
+        "title": "Separate trusted host policy from tenant configuration",
+        "level": 2
+      },
+      {
+        "id": "register-a-reusable-oauth-driver",
+        "title": "Register a reusable OAuth driver",
+        "level": 2
+      },
+      {
+        "id": "bind-the-bff-flow-and-complete-locally",
+        "title": "Bind the BFF flow and complete locally",
+        "level": 2
+      },
+      {
+        "id": "network-and-supported-protocol-boundaries",
+        "title": "Network and supported-protocol boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "OAuth",
+      "runtime",
+      "tenant",
+      "GitHub",
+      "Discord",
+      "LinkedIn"
+    ]
+  },
+  {
+    "id": "identity-mailing-roadmap",
+    "title": "Separate identity login and connected mail",
+    "summary": "Integrate released login and sending capabilities while keeping mailbox authorization and incoming synchronization explicit.",
+    "group": "Integrations",
+    "kind": "concept",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/identity-mailing-roadmap",
+    "content": "pages/identity-mailing-roadmap.md",
+    "source": "docs/identity-mailing-roadmap.md",
+    "sha256": "5c673de2ecfda501c8b6759d126600e98717cfb8046179ee1b9781a884334a90",
+    "headings": [
+      {
+        "id": "identity-providers-and-connected-mailboxes",
+        "title": "Identity providers and connected mailboxes",
+        "level": 1
+      },
+      {
+        "id": "current-reusable-implementation",
+        "title": "Current reusable implementation",
+        "level": 2
+      },
+      {
+        "id": "foundation-responsibilities",
+        "title": "Foundation responsibilities",
+        "level": 2
+      },
+      {
+        "id": "identity-and-mailbox-authorization-are-separate",
+        "title": "Identity and mailbox authorization are separate",
+        "level": 2
+      },
+      {
+        "id": "sending-now-and-integrating-incoming-mail-later",
+        "title": "Sending now and integrating incoming mail later",
+        "level": 2
+      },
+      {
+        "id": "required-evidence",
+        "title": "Required evidence",
+        "level": 2
+      },
+      {
+        "id": "primary-references-checked-2026-11-15",
+        "title": "Primary references checked 2026-11-15",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "Google",
+      "Apple",
+      "Microsoft",
+      "Graph",
+      "SMTP",
+      "mailboxes"
+    ]
+  },
+  {
+    "id": "caching",
+    "title": "Cache without weakening data guarantees",
+    "summary": "Use trusted scopes and define cross-replica invalidation.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/caching",
+    "content": "pages/caching.md",
+    "source": "docs/content/caching.md",
+    "sha256": "c19a4f112eda17a6bfee52391f9d0e395962f0cef58ea2684d0d5e4b18a00b51",
+    "headings": [
+      {
+        "id": "cache-without-weakening-data-guarantees",
+        "title": "Cache without weakening data guarantees",
+        "level": 1
+      },
+      {
+        "id": "define-trusted-scope",
+        "title": "Define trusted scope",
+        "level": 2
+      },
+      {
+        "id": "select-the-adapter",
+        "title": "Select the adapter",
+        "level": 2
+      },
+      {
+        "id": "do-not-cache-ambient-execution-state",
+        "title": "Do not cache ambient execution state",
+        "level": 2
+      },
+      {
+        "id": "default-metadata-and-template-caches",
+        "title": "Default metadata and template caches",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "cache",
+      "FusionCache"
+    ]
+  },
+  {
+    "id": "observability",
+    "title": "Explain backend request time",
+    "summary": "Compose structured logs, telemetry and controlled server timing.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/observability",
+    "content": "pages/observability.md",
+    "source": "docs/content/observability.md",
+    "sha256": "49596bba948f4936654e7f24572d14f442d31bce7ce6525355671850e2b618b8",
+    "headings": [
+      {
+        "id": "explain-backend-request-time",
+        "title": "Explain backend request time",
+        "level": 1
+      },
+      {
+        "id": "configure-the-host",
+        "title": "Configure the host",
+        "level": 2
+      },
+      {
+        "id": "correlate-requests",
+        "title": "Correlate requests",
+        "level": 2
+      },
+      {
+        "id": "trust-incoming-trace-context",
+        "title": "Trust incoming trace context",
+        "level": 2
+      },
+      {
+        "id": "response-timing-contract",
+        "title": "Response timing contract",
+        "level": 2
+      },
+      {
+        "id": "disclosure-is-intentional",
+        "title": "Disclosure is intentional",
+        "level": 2
+      },
+      {
+        "id": "verify-your-deployment",
+        "title": "Verify your deployment",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OpenTelemetry",
+      "Serilog",
+      "Server-Timing"
+    ]
+  },
+  {
+    "id": "background-work",
+    "title": "Schedule work and submit mail reliably",
+    "summary": "Separate cron calculation, durable jobs, templates and SMTP acceptance.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/background-work",
+    "content": "pages/background-work.md",
+    "source": "docs/content/background-work.md",
+    "sha256": "b02fecd7035e84711f9d74c6187b3b5e1cd0a67445cbafee4cac48d1b54b5735",
+    "headings": [
+      {
+        "id": "schedule-work-and-submit-mail-reliably",
+        "title": "Schedule work and submit mail reliably",
+        "level": 1
+      },
+      {
+        "id": "calculate-an-occurrence",
+        "title": "Calculate an occurrence",
+        "level": 2
+      },
+      {
+        "id": "persist-before-delivery",
+        "title": "Persist before delivery",
+        "level": 2
+      },
+      {
+        "id": "render-reviewed-templates",
+        "title": "Render reviewed templates",
+        "level": 2
+      },
+      {
+        "id": "understand-smtp-success",
+        "title": "Understand SMTP success",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Cronos",
+      "Scriban",
+      "MailKit",
+      "outbox"
+    ]
+  },
+  {
+    "id": "mcp",
+    "title": "Expose capabilities through MCP",
+    "summary": "Separate developer documentation from authorized application operations.",
+    "group": "Extensibility",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/mcp",
+    "content": "pages/mcp.md",
+    "source": "docs/content/mcp.md",
+    "sha256": "44c58a00ca071fa33693621ac33717d3e6ed3cbcfc52b6983d87f0ad1d26ec84",
+    "headings": [
+      {
+        "id": "expose-capabilities-through-mcp",
+        "title": "Expose capabilities through MCP",
+        "level": 1
+      },
+      {
+        "id": "developer-documentation-server",
+        "title": "Developer documentation server",
+        "level": 2
+      },
+      {
+        "id": "application-server",
+        "title": "Application server",
+        "level": 2
+      },
+      {
+        "id": "transport",
+        "title": "Transport",
+        "level": 2
+      },
+      {
+        "id": "contribution-contract",
+        "title": "Contribution contract",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "MCP",
+      "discovery",
+      "tools"
+    ]
+  },
+  {
+    "id": "authoring",
+    "title": "Apply the same rules to every app",
+    "summary": "Use source conventions, analyzers and package-consumer verification.",
+    "group": "Extensibility",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/authoring",
+    "content": "pages/authoring.md",
+    "source": "docs/content/authoring.md",
+    "sha256": "a1577f360f8d79cab30a9813cc5628c7b1c664243102638da7b116014fee5a32",
+    "headings": [
+      {
+        "id": "apply-the-same-rules-to-every-app",
+        "title": "Apply the same rules to every app",
+        "level": 1
+      },
+      {
+        "id": "source-layout",
+        "title": "Source layout",
+        "level": 2
+      },
+      {
+        "id": "explicit-integration",
+        "title": "Explicit integration",
+        "level": 2
+      },
+      {
+        "id": "verify-a-contribution",
+        "title": "Verify a contribution",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SDK",
+      "StyleCop",
+      "formatting"
+    ]
+  },
+  {
+    "id": "documentation",
+    "title": "Consume and contribute documentation",
+    "summary": "Export verified Markdown/JSON and publish the versioned docsp portal.",
+    "group": "Extensibility",
+    "kind": "reference",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/documentation",
+    "content": "pages/documentation.md",
+    "source": "docs/content/documentation.md",
+    "sha256": "43be75eb64fe0180d3169e21ba4f3eb20aac16f9f5b253d7bf5317f8af4be8eb",
+    "headings": [
+      {
+        "id": "consume-and-contribute-documentation",
+        "title": "Consume and contribute documentation",
+        "level": 1
+      },
+      {
+        "id": "content-sources",
+        "title": "Content sources",
+        "level": 2
+      },
+      {
+        "id": "generate-a-bundle",
+        "title": "Generate a bundle",
+        "level": 2
+      },
+      {
+        "id": "frontend-contract",
+        "title": "Frontend contract",
+        "level": 2
+      },
+      {
+        "id": "rendering-and-trust",
+        "title": "Rendering and trust",
+        "level": 2
+      },
+      {
+        "id": "editorial-structure",
+        "title": "Editorial structure",
+        "level": 2
+      },
+      {
+        "id": "extension-boundaries",
+        "title": "Extension boundaries",
+        "level": 2
+      },
+      {
+        "id": "public-portal-publication",
+        "title": "Public portal publication",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "docs",
+      "Cloudflare",
+      "Stripe",
+      "frontend"
+    ]
+  },
+  {
+    "id": "troubleshooting",
+    "title": "Diagnose an integration failure",
+    "summary": "Resolve restore, SDK, documentation, security and scheduling failures.",
+    "group": "Operate",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/troubleshooting",
+    "content": "pages/troubleshooting.md",
+    "source": "docs/content/troubleshooting.md",
+    "sha256": "b69f01d29c258ea428d7896a1dff1e7e80636000f4be65157e1625897b28c97d",
+    "headings": [
+      {
+        "id": "diagnose-an-integration-failure",
+        "title": "Diagnose an integration failure",
+        "level": 1
+      },
+      {
+        "id": "restore-cannot-authenticate",
+        "title": "Restore cannot authenticate",
+        "level": 2
+      },
+      {
+        "id": "the-sdk-is-missing",
+        "title": "The SDK is missing",
+        "level": 2
+      },
+      {
+        "id": "imports-look-unused-in-the-editor",
+        "title": "Imports look unused in the editor",
+        "level": 2
+      },
+      {
+        "id": "documentation-export-rejects-the-version",
+        "title": "Documentation export rejects the version",
+        "level": 2
+      },
+      {
+        "id": "documentation-export-rejects-a-link",
+        "title": "Documentation export rejects a link",
+        "level": 2
+      },
+      {
+        "id": "openapi-or-timing-is-absent-in-production",
+        "title": "OpenAPI or timing is absent in production",
+        "level": 2
+      },
+      {
+        "id": "a-scheduled-task-ran-twice",
+        "title": "A scheduled task ran twice",
+        "level": 2
+      },
+      {
+        "id": "upgrading-a-consumer",
+        "title": "Upgrading a consumer",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "troubleshooting",
+      "upgrade",
+      "migration"
+    ]
+  },
+  {
+    "id": "host-compatibility",
+    "title": "Adapt existing API and worker hosts",
+    "summary": "Make relay trust, template encoding, timing disclosure and product migration explicit.",
+    "group": "Guides",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/host-compatibility",
+    "content": "pages/host-compatibility.md",
+    "source": "docs/host-compatibility.md",
+    "sha256": "13399844798b4bcdbcc99b879c015ca598813ce0837c0f510c361eb97e345078",
+    "headings": [
+      {
+        "id": "adapt-existing-hosts-without-hiding-migration-decisions",
+        "title": "Adapt existing hosts without hiding migration decisions",
+        "level": 1
+      },
+      {
+        "id": "existing-encrypted-records-belong-to-the-consumer",
+        "title": "Existing encrypted records belong to the consumer",
+        "level": 2
+      },
+      {
+        "id": "explicit-plaintext-smtp-relay",
+        "title": "Explicit plaintext SMTP relay",
+        "level": 2
+      },
+      {
+        "id": "templates-that-already-escape-their-values",
+        "title": "Templates that already escape their values",
+        "level": 2
+      },
+      {
+        "id": "named-timing-phases-and-existing-developer-panels",
+        "title": "Named timing phases and existing developer panels",
+        "level": 2
+      },
+      {
+        "id": "openapi-paths-and-consumer-filters",
+        "title": "OpenAPI paths and consumer filters",
+        "level": 2
+      },
+      {
+        "id": "logging-in-apis-and-classic-workers",
+        "title": "Logging in APIs and classic workers",
+        "level": 2
+      },
+      {
+        "id": "evidence-and-remaining-adoption-work",
+        "title": "Evidence and remaining adoption work",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SMTP",
+      "templates",
+      "timing",
+      "OpenAPI",
+      "logging",
+      "migration"
+    ]
+  },
+  {
+    "id": "secret-protection",
+    "title": "Protect persisted secrets and verify SMTP connections",
+    "summary": "Share an encrypted key ring and resolve mailbox settings at runtime without restarting.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/secret-protection",
+    "content": "pages/secret-protection.md",
+    "source": "docs/secret-protection.md",
+    "sha256": "85cf0317e6570f9e6a1abf8278f0699cd9876e4dc73b7740d806146179478c69",
+    "headings": [
+      {
+        "id": "protect-secrets-and-verify-runtime-smtp-settings",
+        "title": "Protect secrets and verify runtime SMTP settings",
+        "level": 1
+      },
+      {
+        "id": "responsibilities",
+        "title": "Responsibilities",
+        "level": 2
+      },
+      {
+        "id": "register-a-persistent-key-ring",
+        "title": "Register a persistent key ring",
+        "level": 2
+      },
+      {
+        "id": "protect-records-with-explicit-scope",
+        "title": "Protect records with explicit scope",
+        "level": 2
+      },
+      {
+        "id": "verify-and-submit-without-restarting",
+        "title": "Verify and submit without restarting",
+        "level": 2
+      },
+      {
+        "id": "verification-boundary",
+        "title": "Verification boundary",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Data Protection",
+      "key ring",
+      "PostgreSQL",
+      "SMTP",
+      "secrets",
+      "rotation"
+    ]
+  },
+  {
+    "id": "api-reference",
+    "title": "Read the API reference",
+    "summary": "Find compiled public contracts and connect them to task guides and versioned downloads.",
+    "group": "API reference",
+    "kind": "guide",
+    "status": "released",
+    "route": "/dotnet-foundation/0.22.1/en/api-reference",
+    "content": "pages/api-reference.md",
+    "source": "docs/content/api-reference.md",
+    "sha256": "65f229bc977745f479925871a522529484942283a4793810c0c0e8c6e4b70c43",
+    "headings": [
+      {
+        "id": "read-the-api-reference",
+        "title": "Read the API reference",
+        "level": 1
+      },
+      {
+        "id": "find-the-right-package",
+        "title": "Find the right package",
+        "level": 2
+      },
+      {
+        "id": "interpret-what-is-generated",
+        "title": "Interpret what is generated",
+        "level": 2
+      },
+      {
+        "id": "keep-versions-aligned",
+        "title": "Keep versions aligned",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  }
+]

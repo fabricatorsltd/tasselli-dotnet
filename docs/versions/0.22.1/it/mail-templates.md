@@ -1,0 +1,143 @@
+# Salvare template di posta localizzati
+
+Conserva i template della posta transazionale nel database, una riga per app,
+chiave e locale, e trasformali in `OutgoingMail` tramite l'`ITemplateRenderer`
+esistente. Foundation gestisce l'allowlist dei locale, la catena di fallback e la
+revisione; il prodotto gestisce il testo dei template, chi può modificarli e
+quando viene inviata la posta. Disponibile dalla
+**0.22.0**.
+
+## Registrare i template e lo store
+
+Referenzia `Fabricators.Templating.Scriban` e `Fabricators.Infrastructure`:
+
+```csharp
+services.AddFoundationMailTemplates(options =>
+{
+    options.Locales.Add("en");
+    options.Locales.Add("it");
+    options.Locales.Add("it-CH");
+    options.DefaultLocale = "en";
+});
+services.AddFoundationMailTemplateStore<AppDbContext>();
+```
+
+`AddFoundationMailTemplates` registra anche il renderer Scriban con i limiti
+predefiniti. L'avvio fallisce se l'allowlist è vuota, contiene tag non validi o
+duplicati senza distinzione tra maiuscole e minuscole, oppure non contiene il
+locale predefinito. Lo store usa l'`IDbContextFactory<AppDbContext>` dell'host.
+Applica il mapping e genera la migrazione con il tuo tooling EF; Foundation non
+distribuisce migrazioni:
+
+```csharp
+modelBuilder.ApplyConfiguration(new MailTemplateConfiguration("mail"));
+```
+
+La tabella `mail_templates` ha come chiave `AppId`, `Key` e `Locale` e contiene
+i sorgenti di oggetto, testo e HTML facoltativo, la modalità di escape HTML, la
+revisione e l'ultimo aggiornamento in tick UTC.
+
+## Scegliere il locale
+
+`MailTemplateLocales.Chain(requested)` costruisce una catena di fallback
+esplicita: il tag richiesto, poi ogni genitore ottenuto togliendo l'ultimo
+sottotag, poi il locale predefinito. Vengono mantenuti solo i valori in
+allowlist, con le maiuscole configurate. Con la configurazione sopra:
+
+| Richiesto | Catena |
+| --- | --- |
+| `it-CH` o `IT-ch` | `it-CH`, `it`, `en` |
+| `it-IT` | `it`, `en` |
+| `fr-FR`, `xx`, vuoto o malformato | `en` |
+
+Il locale richiesto può arrivare da un header del client, ma non amplia mai
+quello che viene chiesto allo store: ogni ricerca legge solo locale in
+allowlist, al massimo quanti sono gli elementi della catena, con una sola query.
+I tag sono controllati con un pattern limitato; il servizio non chiama
+`CultureInfo` su input del client.
+
+## Generare una mail
+
+```csharp
+LocalizedMail mail = await templates.RenderAsync(
+    "app",
+    "password-reset",
+    requestLocale,
+    JsonSerializer.SerializeToElement(new { Name = user.DisplayName, Link = link }),
+    cancellationToken
+);
+await transport.SubmitAsync(
+    mail.ToOutgoingMail(messageId, "noreply@app.example", [user.Email])
+);
+```
+
+- Oggetto e corpo di testo vengono generati come `TemplateOutputKind.Text`. Un
+  oggetto generato vuoto, più lungo di 998 caratteri o con un carattere di
+  controllo, di formato o separatore, come un a capo o un override
+  bidirezionale, viene rifiutato.
+- Il corpo HTML viene generato con l'`HtmlKind` della riga: `Html` applica
+  l'escape ai valori, mentre `HtmlExplicitEscaping` lascia l'escape alle
+  chiamate `html.escape` del template.
+- `LocalizedMail` riporta `Locale` e `Revision` risolti per l'audit.
+- `ResolveAsync` restituisce il `MailTemplate` risolto senza generarlo, per chi
+  divide i riepiloghi con `TemplateBatchComposer`.
+
+## Referenziare immagini inline
+
+I template possono referenziare immagini con URL `cid:`. Passa le immagini quando
+costruisci il messaggio:
+
+```csharp
+OutgoingMail outgoing = mail.ToOutgoingMail(
+    messageId,
+    from,
+    [recipient],
+    [new MailInlineImage("logo", "image/png", logoBytes)]
+);
+```
+
+I trasporti convalidano le immagini e richiedono che ognuna sia referenziata dal
+corpo HTML. Le immagini non vengono salvate nella riga del template.
+
+## Modificare template e revisioni
+
+`IMailTemplateStore.SaveAsync` crea o sostituisce una riga e ne imposta la
+revisione a partire dal contenuto: `MailTemplateContent.ComputeRevision()` è uno
+SHA-256 dei sorgenti di oggetto, testo e HTML e della modalità HTML. Ogni
+modifica cambia quindi la revisione e le migrazioni di seed possono calcolare lo
+stesso valore. Passa la revisione letta come `expectedRevision` per rifiutare
+modifiche concorrenti; in caso di conflitto viene restituito `null`. Salva
+tramite `LocalizedMailTemplates.SaveAsync`, che usa la forma del locale presente
+nell'allowlist e rifiuta gli altri; lo store da solo accetta qualsiasi tag ben
+formato, e una riga con un locale fuori dall'allowlist non viene mai servita.
+
+Non esiste una cache di ricerca dei template. Ogni generazione esegue una query
+indicizzata e la cache di parsing di Scriban usa come chiave uno SHA-256 di ogni
+sorgente, quindi una riga modificata o appena aggiunta vale dalla generazione
+successiva su ogni istanza. Aggiungi una tua cache solo se la chiave è la riga
+risolta (app, chiave, locale risolto e revisione), mai il locale richiesto.
+
+## Limiti
+
+| Campo | Limite |
+| --- | --- |
+| `AppId`, `Key` | Identificatori minuscoli, al massimo 128 caratteri |
+| `Locale` | Tag in stile BCP 47, al massimo 35 caratteri |
+| Allowlist | Da 1 a 64 locale |
+| Sorgente dell'oggetto | 2000 caratteri |
+| Sorgenti di testo e HTML | 65.536 caratteri ciascuno |
+
+La generazione mantiene i limiti di sorgente, modello e output del renderer.
+
+## Provider supportati
+
+Lo store usa solo operazioni EF indipendenti dal provider: il filtro sui locale è
+una disgiunzione di parametri semplici, non un parametro di collezione o JSON, e
+un conflitto in inserimento viene rilevato rileggendo la riga dopo una
+`DbUpdateException`, non tramite un codice di errore del provider. Foundation
+esegue lo store su SQLite e PostgreSQL. Per SQL Server verifica la DDL generata e
+l'SQL inviato da ogni operazione dello store, senza un server attivo; esegui i
+tuoi test di integrazione sul tuo SQL Server prima del rilascio.
+
+Avanti: [configurazione della posta](/dotnet-foundation/0.22.1/en/mail-setup) e
+[localizzazione della presentazione](/dotnet-foundation/0.22.1/en/presentation-localization).

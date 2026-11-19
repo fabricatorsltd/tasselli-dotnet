@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -231,7 +231,7 @@
     {
       "id": "mail-setup",
       "title": "Configure outgoing email",
-      "summary": "Choose SMTP or Graph, protect runtime credentials and preserve provider outcomes.",
+      "summary": "Choose SMTP, Graph or the Gmail API, protect runtime credentials and preserve provider outcomes.",
       "group": "Integrations",
       "kind": "guide",
       "source": "docs/content/mail-setup.md",

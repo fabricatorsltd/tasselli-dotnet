@@ -45,6 +45,66 @@ public sealed class SessionSchemaTests
     public Task PostgresUpgradeFrom0214AddsOnlyNullableIdentityColumns() =>
         UpgradeFrom0214Async(true);
 
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresClearFactorSummariesWalksKeysInBatches()
+    {
+        await using var f = new StrongAuthenticationTests.AuthenticationFixture(
+            postgres: true
+        );
+        await f.InitializeAsync();
+        foreach (string user in new[] { "user-1", "user-2", "user-3" })
+        {
+            Assert.True(
+                await f.Store.TryCommitAsync(
+                    new(
+                        AuthenticationRules.Empty(new("cloud", user)),
+                        -1,
+                        null,
+                        f.Clock.GetUtcNow(),
+                        1,
+                        "Authentication.SubjectInitialized"
+                    ),
+                    default
+                )
+            );
+        }
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        string? first = await f.Store.ClearFactorSummariesAsync(
+            null,
+            2,
+            default
+        );
+        Assert.NotNull(first);
+        Assert.Equal(
+            2,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        string? second = await f.Store.ClearFactorSummariesAsync(
+            first,
+            2,
+            default
+        );
+        Assert.NotNull(second);
+        Assert.Null(
+            await f.Store.ClearFactorSummariesAsync(second, 2, default)
+        );
+        Assert.Equal(
+            3,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        Assert.Equal(
+            3,
+            await f.Store.BackfillFactorSummariesAsync(100, default)
+        );
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+    }
+
     private static async Task UpgradeFrom0214Async(bool postgres)
     {
         await using var f = new SessionFixture(postgres);

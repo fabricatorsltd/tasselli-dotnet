@@ -4,6 +4,12 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.22.1** adds a `FoundationExceptionLogging` policy (`Full`,
+`Redacted` or `None`) to `UseFoundationExceptionHandler`, answers a client-error
+404 instead of rethrowing it when the response body is buffered, and adds
+`CountPendingFactorSummariesAsync` and `ClearFactorSummariesAsync` to finish and
+check the factor summary backfill.
+
 Version **0.22.0** adds restricted sessions, trusted factor resets with an audit
 actor key, bulk factor summaries, owner-keyed permission routing, request
 correlation, app-only Graph and Gmail system senders with inline images,
@@ -37,17 +43,6 @@ Version **0.20.0** adds explicit per-provider OIDC scopes and optional signed
 profile data for web and native completion; see [the changelog](CHANGELOG.md)
 and [the scope/profile guide](docs/content/oidc-scopes-profile.md). These additions
 are not included in 0.19.0. Existing default scopes remain `openid email`.
-
-## Packages
-
-| Package | Contains | Depends on |
-|---------|----------|------------|
-| `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
-| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping, dependency-ordered `IModule` composition | `Fabricators.Kernel`, ASP.NET Core |
-| `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts | `Fabricators.Kernel` |
-| `Fabricators.Infrastructure` | EF repositories/upserts, module model hook (`IModuleModel`), domain-event dispatch, API-key storage/cache/rotation, FusionCache | `Fabricators.Application`, EF Core, FusionCache |
-
-Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
 Version **0.18.0** adds [shared module persistence](docs/platform-integrations.md#shared-module-persistence)
 and [presentation response controls](docs/content/presentation-localization.md#response-controls).
@@ -115,9 +110,6 @@ Version **0.9.0** adds
 `Fabricators.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
 handler, mandatory durable intent/product-completion ports and Google, Apple and
 explicit Microsoft directory profiles. See [external login](docs/oidc-login.md).
-Version **0.21.1** adds explicit Microsoft `common`/`organizations`/`consumers`
-profiles with official issuer/key validation, multiple allowlisted public BFF
-origins bound to each flow, and reusable HTTP SSRF/endpoint-pinning policies.
 Consumers upgrade through explicit versions and product-owned admission adapters.
 
 Version **0.8.0** adds `Fabricators.Mailing` and
@@ -128,11 +120,38 @@ Since 0.22.0, `Fabricators.Mailing.Google` adds app-only Gmail API sending from 
 Google Workspace mailbox; the [transactional mail guide](docs/content/transactional-mail.md)
 covers it with the app-only Graph sender.
 
+Version **0.7.1** separates routine factor
+maintenance from session revocation, adds revocation of every other session and
+opt-in encrypted login information. Published 0.7.0 retains its original behavior.
+See the [session policy and metadata contract](docs/mobile-authentication.md).
+
+Version **0.7.0** adds optional strong-authentication
+and headless documentation packages, including a shared opaque-token session
+lifecycle for browser/PWA and Capacitor. See [advanced authentication](docs/advanced-authentication.md)
+and the [capability status register](docs/feature-status.md).
+
 Version **0.6.0** adds optional adapters as separate packages, selected by
 the trusted product host. Installing one does not configure an example product deployment.
 
+## Packages
+
+| Package | Contains | Depends on |
+|---------|----------|------------|
+| `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, permission catalog, pagination, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
+| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping, dependency-ordered `IModule` composition, exception handler, presentation | `Fabricators.Kernel`, ASP.NET Core |
+| `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts, provider-neutral ports for cache, sessions, strong authentication, OIDC, mail, templates, scheduling, secrets, realtime and localization | `Fabricators.Kernel` |
+| `Fabricators.Infrastructure` | EF repositories/upserts, module model hook (`IModuleModel`), domain-event dispatch, API-key storage/cache/rotation, refresh sessions with SHA-256 token hashing, Argon2id password hashing, EF mail-template store, FusionCache | `Fabricators.Application`, `Fabricators.Caching.FusionCache`, EF Core, FusionCache, Argon2 |
+
+Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
+
 | Optional package | Responsibility |
 | --- | --- |
+| `Fabricators.Authentication` | Provider-neutral strong authentication, interactive sessions, API and machine credentials, one-time intents |
+| `Fabricators.Authentication.AspNetCore` | Native passkeys, protected authentication state, session HTTP endpoints and credential bearer authentication |
+| `Fabricators.Authentication.EntityFrameworkCore` | Transactional EF storage for authentication, sessions, one-time intents, audit and action limits |
+| `Fabricators.Authentication.OpenIdConnect` | OIDC/OAuth code-flow bridges on the official handler, runtime provider configuration, Google/Apple/Microsoft profiles |
+| `Fabricators.Security.DataProtection` | Purpose-bound secret protection and certificate-protected Data Protection registration |
+| `Fabricators.Security.DataProtection.EntityFrameworkCore` | EF-backed Data Protection key ring in host-owned contexts and migrations |
 | `Fabricators.Caching.FusionCache` | Existing cache port without an EF dependency; trusted scoped keys |
 | `Fabricators.Observability` | Serilog JSON logs, trace correlation and optional OTLP; works in workers |
 | `Fabricators.Observability.AspNetCore` | HTTP instrumentation and policy-controlled response timing |
@@ -140,7 +159,10 @@ the trusted product host. Installing one does not configure an example product d
 | `Fabricators.OpenApi` | Swashbuckle generation and Scalar UI with production policy gates |
 | `Fabricators.Realtime.SignalR` | Optional authenticated transport for product-owned notifications |
 | `Fabricators.Scheduling.Cronos` | Explicit timezone/UTC next-occurrence calculation |
+| `Fabricators.Mailing` | Connection-bound mail dispatch, connection verification and bounded MIME composition |
 | `Fabricators.Mailing.MailKit` | Validated SMTP submission with required TLS by default |
+| `Fabricators.Mailing.MicrosoftGraph` | Connection-authorized and app-only Microsoft Graph MIME sending |
+| `Fabricators.Mailing.Google` | App-only Gmail API sending from one Google Workspace mailbox |
 | `Fabricators.Templating.Scriban` | Bounded JSON-only template rendering and HTML input escaping |
 | `Fabricators.Validation` | FluentValidation and explicit approved-assembly Scrutor registration |
 | `Fabricators.Mcp.Contracts` | Provider-free capability, contribution and mandatory authority contracts |
@@ -149,20 +171,12 @@ the trusted product host. Installing one does not configure an example product d
 | `Fabricators.DeveloperMcp` | Separate readonly documentation server, packaged as a stdio .NET tool |
 | `Fabricators.Authoring` | Selected StyleCop rules and copied formatter templates |
 | `Fabricators.Authoring.Tool` | Roslyn source-layout checker, packaged as a .NET tool |
+| `Fabricators.Documentation` | Headless versioned documentation contracts and deterministic bundle compilation |
+| `Fabricators.Documentation.Tool` | Documentation bundle and API metadata exporter, packaged as a .NET tool |
 
 See [integration usage, boundaries and status](docs/platform-integrations.md).
 Application ports remain free of provider types. Existing Infrastructure cache
 callers retain their public facade; new cache-only consumers avoid EF entirely.
-
-Version **0.7.0** adds optional strong-authentication
-and headless documentation packages, including a shared opaque-token session
-lifecycle for browser/PWA and Capacitor. See [advanced authentication](docs/advanced-authentication.md)
-and the [capability status register](docs/feature-status.md).
-
-Version **0.7.1** separates routine factor
-maintenance from session revocation, adds revocation of every other session and
-opt-in encrypted login information. Published 0.7.0 retains its original behavior.
-See the [session policy and metadata contract](docs/mobile-authentication.md).
 
 ## Developer documentation
 
@@ -182,7 +196,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.22.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.22.1
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

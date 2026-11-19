@@ -40,7 +40,7 @@ Use a stable MessageId for traceability, but do not promise exactly-once deliver
 from MessageId alone. A disconnect after server acceptance creates an uncertain
 outcome; the worker must preserve that uncertainty.
 
-For an end-to-end setup path, follow [SMTP or Graph mail](doc:mail-setup).
+For an end-to-end setup path, follow [outgoing mail](doc:mail-setup).
 
 Next: [Cronos API](doc:api.fabricators.scheduling.cronos),
 [MailKit API](doc:api.fabricators.mailing.mailkit) and
