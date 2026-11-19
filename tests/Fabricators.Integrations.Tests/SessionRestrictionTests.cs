@@ -54,9 +54,17 @@ public sealed partial class SessionHttpTests
                 body
             );
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-            Assert.Contains(
-                "Authentication.SessionRestricted",
+            using var error = JsonDocument.Parse(
                 await denied.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(
+                "Authentication.SessionRestricted",
+                error.RootElement.GetProperty("code").GetString()
+            );
+            Assert.False(
+                string.IsNullOrEmpty(
+                    error.RootElement.GetProperty("traceId").GetString()
+                )
             );
         }
         Assert.Equal(0, host.Writes);
