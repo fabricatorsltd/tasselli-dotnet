@@ -3,11 +3,18 @@
 ## Unreleased
 
 - Aggiunti `AuthenticationCommit.ActorKey` e una colonna nullable `ActorKey` in
-  `authentication_audit`, così le operazioni attendibili registrano quale
-  operatore o servizio le ha avviate. La chiave è opaca: 1-128 caratteri tra
-  lettere e cifre ASCII, `.`, `_`, `:` o `-`; le chiavi con `@` o spazi, come
-  gli indirizzi email, vengono rifiutate. Modifica dello schema: genera una migrazione
-  per la nuova colonna nullable (vedi la guida all'autenticazione forte,
+  `authentication_audit`, la chiave opaca dell'operatore o del servizio dietro
+  un'operazione attendibile. `ResetFactorsAsync` la richiede;
+  `InteractiveSessionService.LiftRestrictionAsync` accetta un `actorKey`
+  facoltativo; `IInteractiveSessionStore.InvalidateSubjectAsync` acquisisce un
+  overload con un `actorKey`, un metodo di interfaccia predefinito che genera
+  `NotSupportedException` negli store personalizzati, mentre l'overload
+  esistente continua a scrivere null. Ogni altra operazione, inclusi i commit
+  avviati dall'utente stesso, lascia la colonna null a meno che l'host non la
+  imposti nel proprio commit. La chiave ha 1-128 caratteri tra lettere e cifre
+  ASCII, `.`, `_`, `:` o `-`; le chiavi con `@` o spazi, come gli indirizzi
+  email, vengono rifiutate. Modifica dello schema: genera una migrazione per la
+  nuova colonna nullable (vedi la guida all'autenticazione forte,
   "Aggiornamento dalla 0.21.x").
 - Aggiunti `StrongAuthenticationService.ResetFactorsAsync(subject, eventId,
   scope, actorKey)` e `IStrongAuthenticationStore.ResetFactorsAsync` per reset
@@ -15,7 +22,9 @@
   commit CAS rimuove TOTP, passkey e codici di recupero inclusi nell'ambito,
   incrementa `CredentialVersion` e `SecurityVersion` una volta, cancella le
   completion e scrive un solo audit `Authentication.FactorsReset` con la chiave
-  dell'attore. Un ID evento ripetuto non ha effetto e restituisce false. Gli
+  dell'attore. Un ID evento ripetuto non ha effetto e restituisce false. Anche un
+  soggetto senza stato salvato non ha effetto: restituisce false e non scrive
+  nulla, quindi un ID utente digitato male non crea uno stato dell'account. Gli
   store personalizzati continuano a compilare grazie a un metodo di interfaccia
   predefinito che genera `NotSupportedException`.
 - Aggiunto `IStrongAuthenticationStore.ReadFactorSummariesAsync(authority,
@@ -39,6 +48,9 @@
   solo `InteractiveSessionService.LiftRestrictionAsync` la rimuove. Nuovo membro
   di interfaccia predefinito `IInteractiveSessionStore.LiftSessionRestrictionAsync`.
   Nessuna modifica dello schema.
+- Modifica incompatibile per i consumer rigidi: l'oggetto sessione restituito da
+  `/me`, dal login e dal refresh acquisisce un membro `restriction`, null per una
+  sessione senza restrizioni.
 - Aggiunto `PermissionOwnerRouter`, un `IPermissionAuthorizer` che invia ogni
   richiesta solo all'authorizer registrato per l'`Owner` esatto del permesso e
   nega gli owner che non ne hanno uno, con `AddFoundationPermissionOwner<T>(owner)`
@@ -55,16 +67,26 @@
   ottiene token client credentials di Entra ID con una client assertion su
   certificato PS256 o RS256 (`x5t#S256`) o con un client secret, li memorizza in
   cache, li rinnova in background con una sola richiesta prima della scadenza,
-  mantiene un token non scaduto se il rinnovo fallisce e rispetta Retry-After senza
-  chiamare il token endpoint. L'authority è
-  fissata a `login.microsoftonline.com` e il tenant deve essere un GUID o un
-  dominio.
+  mantiene un token non scaduto se il rinnovo fallisce e rispetta Retry-After
+  senza chiamare il token endpoint. L'authority è fissata a
+  `login.microsoftonline.com` e il tenant deve essere un GUID o un dominio.
+- Modifica incompatibile: `AddFabricatorsMail`, `AddFoundationGraphSystemMail` e
+  `AddFoundationGoogleSystemMail` generano `InvalidOperationException` quando un
+  `IMailTransport` è già registrato, in qualunque ordine. Prima un host che
+  manteneva `AddFabricatorsMail` accanto a un altro trasporto inviava in
+  silenzio tramite l'ultima registrazione. Un host che registra un proprio
+  `IMailTransport` prima di `AddFabricatorsMail`, o lo chiama due volte, ora
+  fallisce all'avvio.
 - Aggiunto `OutgoingMail.InlineImages` per parti PNG, JPEG e GIF referenziate
   come `cid:` dal corpo HTML e inviate come `multipart/related` con disposition
-  inline tramite SMTP e Graph. Content-ID, media type, firme, numero (10),
+  inline tramite SMTP, Gmail e Graph. Content-ID, media type, firme, numero (10),
   dimensione (1 MiB ciascuna, 4 MiB in totale) e riferimenti vengono convalidati
   prima di qualsiasi token o chiamata di rete; un'immagine non referenziata viene
-  rifiutata.
+  rifiutata. Il totale di 4 MiB rientra nel budget MIME predefinito di 10 MiB di
+  SMTP e Gmail. Su Graph la richiesta da 4.000.000 byte trasporta il MIME
+  codificato di nuovo in base64, quindi entrano solo circa 2,1 MiB di immagini
+  grezze, meno i corpi e le intestazioni; vedi
+  `docs/translations/it/connected-mail.md`, "Immagini inline".
 - Aggiunto `MailSubmissionException.ProviderErrorCode`, valorizzato con un
   `error.code` Graph o un valore OAuth `error` limitato per i risultati 4xx.
   `GraphMailTransport` ora condivide il codice `sendMail` con il nuovo mittente.
@@ -91,8 +113,7 @@
   un 403 con motivo `userRateLimitExceeded`, `rateLimitExceeded` o
   `dailyLimitExceeded` è `Throttled`.
 - Aggiunto `MailTokenCache<TToken>` a `Fabricators.Mailing`, la cache dei token
-  con una sola richiesta ora condivisa dalle fonti dei token Graph e Google. Il
-  comportamento di Graph e la sua API pubblica restano invariati.
+  con una sola richiesta ora condivisa dalle fonti dei token Graph e Google.
 - Aggiunto `MailSubmission.ProviderMessageId`, valorizzato con l'`id` del
   messaggio Gmail quando Gmail lo restituisce.
 - Aggiunta la guida "Inviare posta transazionale da Microsoft 365 o Google
@@ -103,16 +124,22 @@
   connessioni documentano Microsoft 365 in due modalità: limitata a una casella
   con RBAC for Applications (consigliata) oppure `Mail.Send` su tutto il tenant
   con consenso amministratore, e come passare dalla seconda alla prima.
-
 - Aggiunta la correlazione delle richieste. Ogni corpo di errore di Foundation
-  contiene il membro di primo livello `traceId`: errori di `ToApiResult` inclusa la
-  convalida, challenge e forbid della chiave API, rifiuti antiforgery, di sessione,
-  delle credenziali, OIDC e della presentazione. Il valore è il trace id W3C di 32
-  caratteri esadecimali dell'activity corrente, oppure `HttpContext.TraceIdentifier`
-  se manca. `ResultEnvelope<T>.TraceId` è una nuova proprietà init, omessa se null.
-  Aggiunto `UseFoundationExceptionHandler`, che risponde alle eccezioni non gestite
-  con un'envelope 500 `General.Unexpected` con `traceId` e senza dettagli
-  dell'eccezione.
+  contiene il membro di primo livello `traceId`: errori di `ToApiResult` inclusa
+  la convalida, challenge e forbid della chiave API, rifiuti antiforgery, di
+  sessione, delle credenziali, OIDC e della presentazione. Il valore è il trace
+  id W3C di 32 caratteri esadecimali dell'activity corrente, oppure
+  `HttpContext.TraceIdentifier` se manca. `ResultEnvelope<T>.TraceId` è una
+  nuova proprietà init, omessa se null. Aggiunto
+  `UseFoundationExceptionHandler`, che risponde alle eccezioni non gestite con
+  un'envelope 500 `General.Unexpected` con `traceId` e senza dettagli
+  dell'eccezione. Un'eccezione che implementa la nuova `IClientErrorException`
+  con un `ClientError` non null riceve invece quell'errore e il relativo stato.
+  `StrongAuthenticationException` lo fa solo per le verifiche di
+  `SessionIdentity`: 403 `Authentication.SessionRestricted` da
+  `RequireUnrestricted` e 401 `Authentication.StepUpRequired` da
+  `RequireAssurance`, come negli endpoint delle sessioni; gli altri codici
+  restano 500.
 - Cambio di comportamento: `X-Fabricators-TraceId` ora è presente in ogni risposta
   di un host che chiama `AddFabricatorsHttpDiagnostics` o
   `UseFabricatorsRequestDiagnostics`, anche quando l'esposizione è negata e nelle
@@ -123,13 +150,21 @@
   `AddFoundationRequestCorrelation`, che sostituisce il
   `DistributedContextPropagator` di hosting di ASP.NET Core.
   `RequestCorrelationOptions.IncomingTraceContext` vale `None` per impostazione
-  predefinita, quindi `traceparent`, `tracestate` e `baggage` in ingresso non
-  continuano più una traccia e vengono rimossi dalla richiesta. Un BFF o un proxy
-  che inoltra la propria traccia deve essere reso attendibile con `Trusted` e
-  `TrustedNetworks` (CIDR, confrontate con il peer TCP) oppure `TrustedClientSecret`
-  (inviato in `X-Fabricators-Trace-Secret` e rimosso dalla richiesta).
-  `Any` ripristina il comportamento precedente. `RecordUntrustedParent` collega un
-  parent scartato al nuovo span radice.
+  predefinita, quindi il contesto di traccia in ingresso non continua più una
+  traccia. Per un chiamante non attendibile Foundation rimuove `traceparent`,
+  `tracestate`, `baggage`, `Correlation-Context`, `Request-Id` e ogni
+  intestazione letta dal propagatore predefinito corrente di OpenTelemetry,
+  quindi il codice che si basava su una di esse, come la correlazione legacy con
+  `Request-Id`, non la vede più. Un BFF o un proxy che inoltra la propria
+  traccia deve essere reso attendibile con `Trusted` e `TrustedNetworks` (CIDR,
+  confrontate con il peer TCP) oppure `TrustedClientSecret` (inviato in
+  `X-Fabricators-Trace-Secret` e rimosso dalla richiesta). `Any` ripristina il
+  comportamento precedente. `RecordUntrustedParent` collega un parent scartato
+  al nuovo span radice.
+- Modifica incompatibile: l'avvio fallisce quando un altro
+  `DistributedContextPropagator` sostituisce quello di Foundation, per esempio
+  uno registrato dopo `AddFoundationRequestCorrelation`, a meno che
+  `IncomingTraceContext` valga `Any`.
 - Modifica incompatibile per i consumer rigidi: gli errori di `ToApiResult`
   restituiscono un `IResult` di Foundation invece di
   `JsonHttpResult<ResultEnvelope<T>>`; stato ed envelope restano accessibili
@@ -151,39 +186,87 @@
   migrazione per la nuova tabella `one_time_intents`.
 - Aggiunti `IActionLimiter` ed `EfActionLimiter` per limiti durevoli a finestra
   scorrevole, come le mail di recupero per indirizzo o i reset per attore.
-  L'acquisizione avviene nella transazione del chiamante, blocca una riga per
-  chiave in ordine di digest così le chiamate concorrenti non vanno in deadlock,
-  registra tutte le chiavi o nessuna e restituisce un `RetryAfterError`
-  (`ActionLimit.Exceeded`) con l'attesa più lunga. Le chiamate accettano da 1 a
-  8 chiavi con nomi, partizioni, finestre e massimi limitati; le partizioni sono
-  salvate solo dentro una chiave di riga HMAC-SHA256 con il segreto dell'host
-  obbligatorio `ActionLimiterOptions.PartitionKey` (almeno 32 byte, convalidato
-  all'avvio). Nessun SQL scritto a mano: le righe vengono bloccate con
-  `ExecuteUpdate` e quelle mancanti inserite dentro un savepoint, quindi funziona
-  qualsiasi provider relazionale con savepoint; SQLite e PostgreSQL vengono
-  eseguiti nei test e la DDL per SQL Server è verificata. Modifica dello schema:
-  applica
-  `ActionLimitConfiguration` e genera una migrazione per la nuova tabella
-  `action_limits`.
+  L'acquisizione richiede una transazione sul contesto del limiter, blocca una
+  riga per chiave in ordine di digest così le chiamate concorrenti non vanno in
+  deadlock, registra tutte le chiavi o nessuna e restituisce un
+  `RetryAfterError` (`ActionLimit.Exceeded`) con l'attesa più lunga. Per le
+  azioni gestite da Foundation, come intenti monouso, reset dei fattori e
+  sessioni, e per l'invio di posta, acquisisci il limite, conferma, poi chiama
+  lo store o invia: questi aprono connessioni proprie, che su SQLite attendono
+  il lock del limiter e su PostgreSQL non sono atomiche con esso. Mantieni
+  acquisizione e azione in una sola transazione solo per scritture dell'host
+  sullo stesso contesto. Le chiamate accettano da 1 a 8 chiavi con nomi,
+  partizioni, finestre e massimi limitati; le partizioni sono salvate solo
+  dentro una chiave di riga HMAC-SHA256 con il segreto dell'host obbligatorio
+  `ActionLimiterOptions.PartitionKey` (almeno 32 byte, convalidato all'avvio).
+  Nessun SQL scritto a mano: le righe vengono bloccate con `ExecuteUpdate` e
+  quelle mancanti inserite dentro un savepoint, quindi funziona qualsiasi
+  provider relazionale con savepoint; SQLite e PostgreSQL vengono eseguiti nei
+  test e la DDL per SQL Server è verificata.
+  `AddFoundationActionLimiter<TContext>` registra `EfActionLimiter<TContext>`
+  con ciclo di vita scoped, così un job di pulizia può risolverlo per
+  `PurgeAsync`, e `IActionLimiter` come la stessa istanza. Modifica dello
+  schema: applica `ActionLimitConfiguration` e genera una migrazione per la
+  nuova tabella `action_limits`.
 - Aggiunti template di posta localizzati nel database: `MailTemplateContent`,
   `IMailTemplateStore` con l'adattatore `EfMailTemplateStore` in
   `Fabricators.Infrastructure`, `MailTemplateLocales` e
-  `LocalizedMailTemplates`, registrati con `AddFoundationMailTemplates`. Le righe
-  hanno come chiave app, chiave e locale; la revisione è uno SHA-256 del
+  `LocalizedMailTemplates`, registrati con `AddFoundationMailTemplates`. Le
+  righe hanno come chiave app, chiave e locale; la revisione è uno SHA-256 del
   contenuto impostato dallo store. Un'allowlist obbligatoria limita ogni
   ricerca, la catena di fallback è il tag richiesto, i suoi genitori e il locale
   predefinito, e la generazione passa da `ITemplateRenderer` a `OutgoingMail`,
-  incluse le immagini inline CID. Non esiste una cache di ricerca. Lo store è
-  indipendente dal provider: SQLite e PostgreSQL vengono eseguiti nei test,
-  mentre DDL e comandi per SQL Server sono verificati senza un server attivo. Modifica dello
-  schema: applica `MailTemplateConfiguration` e genera una migrazione per la
-  nuova tabella `mail_templates`.
+  incluse le immagini inline CID. Non esiste una cache di ricerca.
+- Lo store dei template di posta è indipendente dal provider: SQLite e
+  PostgreSQL vengono eseguiti nei test, mentre DDL e comandi per SQL Server sono
+  verificati senza un server attivo. Modifica dello schema: applica
+  `MailTemplateConfiguration` e genera una migrazione per la nuova tabella
+  `mail_templates`.
 - Aggiunto il controllo dei sorgenti FAB0002: i pacchetti sotto `src/` non
   devono contenere SQL scritto a mano (`FromSql*`, `ExecuteSql*`, `SqlQuery*`,
   testo di comando o tipi di comando del provider), né testo SQL nelle API del
   modello (`ToSqlQuery`, `HasCheckConstraint`, `ToFunction`,
   `HasDefaultValueSql`, `HasComputedColumnSql` e `HasFilter` diverso da
   `HasFilter(null)`). Vedi `docs/engineering/persistence-rules.md`.
+
+### Aggiornamento alla 0.22.0
+
+- Schema: applica le configurazioni aggiornate, genera una migrazione nel
+  contesto che le usa e applicala prima di distribuire i nuovi pacchetti. Ogni
+  modifica è additiva:
+  - `authentication_audit.ActorKey`, una stringa nullable di al massimo 128
+    caratteri;
+  - `authentication_accounts.HasTotp`, `PasskeyCount`, `HasRecovery` e
+    `CredentialVersion`, nullable. Dopo la migrazione chiama
+    `EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)` in un
+    ciclo finché restituisce 0;
+  - la tabella `one_time_intents` da `OneTimeIntentConfiguration`, la tabella
+    `action_limits` da `ActionLimitConfiguration` e la tabella `mail_templates`
+    da `MailTemplateConfiguration`, per gli host che adottano queste funzioni.
+- Contesto di traccia: il `traceparent` in ingresso viene scartato per
+  impostazione predefinita (`IncomingTraceContext = None`). Nella
+  configurazione in stile example product, dove un BFF come SvelteKit genera il proprio
+  `traceparent` davanti all'API, rendi attendibile il BFF: `Trusted` con
+  `TrustedClientSecret` quando il BFF condivide un ingress con il traffico
+  pubblico (mantieni il nome della sua intestazione diverso da `X-Bff-Secret`),
+  oppure `TrustedNetworks` quando solo il BFF può raggiungere l'API. Rimuovi
+  ogni altra registrazione di `DistributedContextPropagator`, altrimenti
+  l'avvio fallisce.
+- Errori: chiama `app.UseFoundationExceptionHandler()` come primo elemento della
+  pipeline, così le eccezioni non gestite restituiscono l'envelope con
+  `traceId` e i fallimenti delle verifiche di restrizione o di step-up
+  restituiscono 403 o 401 invece di 500.
+- Posta: registra esattamente uno tra `AddFabricatorsMail`,
+  `AddFoundationGraphSystemMail` e `AddFoundationGoogleSystemMail`. Quando sposti
+  la posta di sistema su Microsoft 365 o Google Workspace, rimuovi
+  `AddFabricatorsMail`; una seconda registrazione ora genera un'eccezione.
+- Guide: `docs/translations/it/strong-authentication.md` ("Aggiornamento dalla
+  0.21.x"), `docs/translations/it/observability.md` ("Fidarsi del contesto di
+  traccia in ingresso"), `docs/translations/it/transactional-mail.md`,
+  `docs/translations/it/connected-mail.md`,
+  `docs/translations/it/one-time-intents.md`,
+  `docs/translations/it/action-limits.md` e
+  `docs/translations/it/mail-templates.md`.
 
 ## 0.21.4 (2026-11-18)
 
