@@ -119,7 +119,7 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
 public static class GraphSystemMailRegistration
 {
     /// <summary>Registers app-only Graph sendMail as the IMailTransport; use instead of AddFabricatorsMail.</summary>
-    public static IServiceCollection AddFabricatorsGraphSystemMail(
+    public static IServiceCollection AddFoundationGraphSystemMail(
         this IServiceCollection services,
         Action<GraphSystemMailOptions> configure
     )

@@ -159,7 +159,7 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
 public static class GoogleSystemMailRegistration
 {
     /// <summary>Registers delegated Gmail API sending as the IMailTransport; use instead of AddFabricatorsMail.</summary>
-    public static IServiceCollection AddFabricatorsGoogleSystemMail(
+    public static IServiceCollection AddFoundationGoogleSystemMail(
         this IServiceCollection services,
         Action<GoogleSystemMailOptions> configure
     )

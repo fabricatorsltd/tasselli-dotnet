@@ -185,7 +185,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
 
 public static class OneTimeIntentStoreRegistration
 {
-    public static IServiceCollection AddOneTimeIntentStore<TContext>(
+    public static IServiceCollection AddFoundationOneTimeIntentStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

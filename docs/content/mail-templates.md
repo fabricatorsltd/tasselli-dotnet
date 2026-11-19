@@ -11,17 +11,17 @@ mail is sent. This API is unreleased; it follows 0.21.4.
 Reference `Fabricators.Templating.Scriban` and `Fabricators.Infrastructure`:
 
 ```csharp
-services.AddFabricatorsMailTemplates(options =>
+services.AddFoundationMailTemplates(options =>
 {
     options.Locales.Add("en");
     options.Locales.Add("it");
     options.Locales.Add("it-CH");
     options.DefaultLocale = "en";
 });
-services.AddMailTemplateStore<AppDbContext>();
+services.AddFoundationMailTemplateStore<AppDbContext>();
 ```
 
-`AddFabricatorsMailTemplates` also registers the Scriban renderer with its
+`AddFoundationMailTemplates` also registers the Scriban renderer with its
 default bounds. Startup fails when the allowlist is empty, has invalid or
 case-insensitive duplicate tags, or does not contain the default. The store uses
 the host's `IDbContextFactory<AppDbContext>`. Apply the mapping and generate the

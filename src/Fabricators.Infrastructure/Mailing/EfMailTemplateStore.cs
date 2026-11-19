@@ -274,7 +274,7 @@ internal sealed class LocaleValue(string value)
 
 public static class MailTemplateStoreRegistration
 {
-    public static IServiceCollection AddMailTemplateStore<TContext>(
+    public static IServiceCollection AddFoundationMailTemplateStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

@@ -12,8 +12,8 @@ Referenzia `Fabricators.Authentication` e
 `Fabricators.Authentication.EntityFrameworkCore`, poi registra entrambe le parti:
 
 ```csharp
-services.AddOneTimeIntents();
-services.AddOneTimeIntentStore<AppDbContext>();
+services.AddFoundationOneTimeIntents();
+services.AddFoundationOneTimeIntentStore<AppDbContext>();
 ```
 
 Lo store usa l'`IDbContextFactory<AppDbContext>` dell'host. Applica

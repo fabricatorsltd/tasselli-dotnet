@@ -300,7 +300,7 @@ correttamente scope e trasporti.
 
 ## Mittente Microsoft Graph solo applicazione
 
-Stato: **non ancora rilasciato**. `AddFabricatorsGraphSystemMail` registra un
+Stato: **non ancora rilasciato**. `AddFoundationGraphSystemMail` registra un
 `IMailTransport` Graph per la posta di sistema gestita dall'host, come i messaggi
 transazionali, in alternativa a SMTP tramite `AddFabricatorsMail`. Registra solo
 uno dei due: vince l'ultima registrazione di `IMailTransport`. Foundation non
@@ -413,7 +413,7 @@ credenziale alternativa; deve essere impostata esattamente una delle due.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
     certificatePath,
     certificatePassword);
-builder.Services.AddFabricatorsGraphSystemMail(options =>
+builder.Services.AddFoundationGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");

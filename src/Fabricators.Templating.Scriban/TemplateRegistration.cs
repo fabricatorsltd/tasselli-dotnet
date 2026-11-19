@@ -50,7 +50,7 @@ public static class TemplateRegistration
     /// Registers LocalizedMailTemplates with a fixed locale allowlist and the
     /// template renderer; the host registers an IMailTemplateStore.
     /// </summary>
-    public static IServiceCollection AddFabricatorsMailTemplates(
+    public static IServiceCollection AddFoundationMailTemplates(
         this IServiceCollection services,
         Action<MailTemplateOptions> configure
     )

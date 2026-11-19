@@ -5,9 +5,9 @@ other transactional mail for a Foundation host. It explains why relayed mail
 fails authentication, prepares DNS, and configures one of the two app-only
 senders:
 
-- `AddFabricatorsGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, which
+- `AddFoundationGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, which
   sends through Microsoft Graph `sendMail` from one Microsoft 365 mailbox;
-- `AddFabricatorsGoogleSystemMail` in `Fabricators.Mailing.Google`, which sends
+- `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, which sends
   through the Gmail API from one Google Workspace mailbox.
 
 Status: both senders are **unreleased**. Each registers the host's `IMailTransport` in place of SMTP from
@@ -341,7 +341,7 @@ source keeps this certificate object, so do not dispose it while the host runs.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
     Convert.FromBase64String(builder.Configuration["Mail:CertificatePfx"]!),
     builder.Configuration["Mail:CertificatePassword"]);
-builder.Services.AddFabricatorsGraphSystemMail(options =>
+builder.Services.AddFoundationGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -435,7 +435,7 @@ Read the JSON key from your secret store and pass its text to the sender.
 Foundation never reads the file itself.
 
 ```csharp
-builder.Services.AddFabricatorsGoogleSystemMail(options =>
+builder.Services.AddFoundationGoogleSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");

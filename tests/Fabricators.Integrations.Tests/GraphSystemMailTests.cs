@@ -354,7 +354,7 @@ public sealed class GraphSystemMailTests
         await using GraphServer graph = await GraphServer.StartAsync();
         var services = new ServiceCollection();
         services.AddFabricatorsMail(options => options.Host = "127.0.0.1");
-        services.AddFabricatorsGraphSystemMail(options =>
+        services.AddFoundationGraphSystemMail(options =>
             Configure(options, graph, tokens.Options())
         );
         await using ServiceProvider provider = services.BuildServiceProvider(
@@ -372,7 +372,7 @@ public sealed class GraphSystemMailTests
         Assert.Single(graph.Requests);
 
         var invalid = new ServiceCollection();
-        invalid.AddFabricatorsGraphSystemMail(options =>
+        invalid.AddFoundationGraphSystemMail(options =>
         {
             Configure(options, graph, tokens.Options());
             options.AllowedSenders.Clear();

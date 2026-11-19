@@ -13,7 +13,7 @@ and generate the migration with your own EF tooling:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
-services.AddActionLimiter<AppDbContext>(options =>
+services.AddFoundationActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
 );
 ```
@@ -21,7 +21,7 @@ services.AddActionLimiter<AppDbContext>(options =>
 `PartitionKey` is required: a host secret of at least 32 random bytes, read
 from your secret store, never from configuration files in source control.
 Startup fails without it. Every replica must use the same key; rotating it
-starts every limit from zero. `AddActionLimiter` uses the scoped
+starts every limit from zero. `AddFoundationActionLimiter` uses the scoped
 `AppDbContext`. With a context factory, construct
 `new EfActionLimiter<AppDbContext>(context, options)` on the context that owns
 the transaction. The `action_limits` table has one row per key: the key digest,

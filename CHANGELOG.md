@@ -44,7 +44,7 @@
   `IPermissionAuthorizer` next to the router fail at startup. The authorization
   guide now recommends one grants-as-data authorizer for most products and
   distinct IDs for grades such as read and edit.
-- Add `AddFabricatorsGraphSystemMail`, an app-only Microsoft Graph
+- Add `AddFoundationGraphSystemMail`, an app-only Microsoft Graph
   `IMailTransport` bound to one mailbox, as an alternative to SMTP for system
   mail. `From` must be in `AllowedSenders`, otherwise the send fails before any
   network call. `GraphApplicationTokenSource` acquires Entra ID client-credentials
@@ -68,7 +68,7 @@
   compares the full parsed address ignoring case instead of ordinally, and a From
   or recipient with an obsolete source route is rejected. Display names and
   Reply-To are not checked.
-- Add `Fabricators.Mailing.Google` with `AddFabricatorsGoogleSystemMail`, an
+- Add `Fabricators.Mailing.Google` with `AddFoundationGoogleSystemMail`, an
   app-only Gmail API `IMailTransport` bound to one Google Workspace mailbox, with
   the same `AllowedSenders` check before any network call. `GoogleServiceAccountTokenSource`
   requests `gmail.send` tokens for that mailbox with an RS256 JWT bearer grant
@@ -148,7 +148,7 @@
 - Add localized database mail templates: `MailTemplateContent`,
   `IMailTemplateStore` with the `EfMailTemplateStore` adapter in
   `Fabricators.Infrastructure`, `MailTemplateLocales` and
-  `LocalizedMailTemplates`, registered with `AddFabricatorsMailTemplates`. Rows
+  `LocalizedMailTemplates`, registered with `AddFoundationMailTemplates`. Rows
   are keyed by app, key and locale; the revision is a SHA-256 of the content set
   by the store. A mandatory allowlist bounds every lookup, the fallback chain is
   the requested tag, its parents and the default, and rendering goes through

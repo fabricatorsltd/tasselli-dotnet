@@ -515,7 +515,7 @@ public sealed class GoogleSystemMailTests
         await using GoogleServer server = await GoogleServer.StartAsync();
         var services = new ServiceCollection();
         services.AddFabricatorsMail(options => options.Host = "127.0.0.1");
-        services.AddFabricatorsGoogleSystemMail(options =>
+        services.AddFoundationGoogleSystemMail(options =>
             Configure(options, server)
         );
         await using ServiceProvider provider = services.BuildServiceProvider(
@@ -539,7 +539,7 @@ public sealed class GoogleSystemMailTests
         Assert.Single(server.Uploads);
 
         var invalid = new ServiceCollection();
-        invalid.AddFabricatorsGoogleSystemMail(options =>
+        invalid.AddFoundationGoogleSystemMail(options =>
         {
             Configure(options, server);
             options.AllowedSenders.Clear();

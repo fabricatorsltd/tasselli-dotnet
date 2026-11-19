@@ -5,9 +5,9 @@ inviti e altra posta transazionale per un host Foundation. Spiega perché la pos
 inoltrata tramite relay non supera l'autenticazione, prepara il DNS e configura
 uno dei due mittenti solo applicazione:
 
-- `AddFabricatorsGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, che
+- `AddFoundationGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, che
   invia tramite `sendMail` di Microsoft Graph da una sola casella Microsoft 365;
-- `AddFabricatorsGoogleSystemMail` in `Fabricators.Mailing.Google`, che invia
+- `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, che invia
   tramite l'API Gmail da una sola casella Google Workspace.
 
 Stato: entrambi i mittenti sono **non ancora rilasciati**. Ciascuno registra
@@ -362,7 +362,7 @@ l'host è in esecuzione.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
     Convert.FromBase64String(builder.Configuration["Mail:CertificatePfx"]!),
     builder.Configuration["Mail:CertificatePassword"]);
-builder.Services.AddFabricatorsGraphSystemMail(options =>
+builder.Services.AddFoundationGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -462,7 +462,7 @@ Leggi la chiave JSON dal tuo archivio dei segreti e passa il testo al mittente.
 Foundation non legge mai il file direttamente.
 
 ```csharp
-builder.Services.AddFabricatorsGoogleSystemMail(options =>
+builder.Services.AddFoundationGoogleSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");

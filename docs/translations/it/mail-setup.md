@@ -12,8 +12,8 @@ frequenza di invio e consenso dei destinatari.
 | Un mittente SMTP gestito dalla distribuzione | `AddFabricatorsMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
 | Clienti che configurano il proprio SMTP | `AddFabricatorsConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
 | Casella Microsoft 365, anche condivisa | `AddFabricatorsGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
-| Una casella di sistema Microsoft 365 (non ancora rilasciato) | `AddFabricatorsGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
-| Una casella di sistema Google Workspace (non ancora rilasciato) | `AddFabricatorsGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
+| Una casella di sistema Microsoft 365 (non ancora rilasciato) | `AddFoundationGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
+| Una casella di sistema Google Workspace (non ancora rilasciato) | `AddFoundationGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
 | Testo o HTML da dati verificati | Adattatore Scriban facoltativo | Template verificato, dati JSON e limiti di rendering |
 
 Microsoft 365 può usare Graph con le autorizzazioni applicative o

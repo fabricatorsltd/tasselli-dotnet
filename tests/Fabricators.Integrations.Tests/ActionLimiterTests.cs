@@ -116,7 +116,7 @@ public sealed class ActionLimiterTests
         services.AddDbContext<PrimitivesContext>(options =>
             options.UseSqlite("Data Source=" + f.Path)
         );
-        services.AddActionLimiter<PrimitivesContext>(options =>
+        services.AddFoundationActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = [.. new byte[16]]
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
@@ -128,7 +128,7 @@ public sealed class ActionLimiterTests
         valid.AddDbContext<PrimitivesContext>(options =>
             options.UseSqlite("Data Source=" + f.Path)
         );
-        valid.AddActionLimiter<PrimitivesContext>(options =>
+        valid.AddFoundationActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = Options.PartitionKey
         );
         await using ServiceProvider ready = valid.BuildServiceProvider();

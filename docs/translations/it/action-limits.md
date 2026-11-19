@@ -13,7 +13,7 @@ e genera la migrazione con il tuo tooling EF:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
-services.AddActionLimiter<AppDbContext>(options =>
+services.AddFoundationActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
 );
 ```
@@ -22,7 +22,7 @@ services.AddActionLimiter<AppDbContext>(options =>
 letto dal tuo archivio di segreti e mai da file di configurazione sotto
 controllo di versione. Senza di essa l'avvio fallisce. Tutte le repliche devono
 usare la stessa chiave; ruotarla fa ripartire da zero ogni limite.
-`AddActionLimiter` usa l'`AppDbContext` con ciclo di vita scoped. Con una context
+`AddFoundationActionLimiter` usa l'`AppDbContext` con ciclo di vita scoped. Con una context
 factory, costruisci `new EfActionLimiter<AppDbContext>(context, options)` sul
 contesto che possiede la transazione. La tabella `action_limits` ha una riga per chiave:
 il digest della chiave, il nome del limite, la finestra in tick, le acquisizioni

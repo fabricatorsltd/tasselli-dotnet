@@ -361,7 +361,7 @@ public sealed class MailTemplateTests
     public async Task RegistrationValidatesTheLocaleAllowlist()
     {
         var services = new ServiceCollection();
-        services.AddFabricatorsMailTemplates(options =>
+        services.AddFoundationMailTemplates(options =>
         {
             options.Locales.Add("en");
             options.Locales.Add("it");
@@ -374,7 +374,7 @@ public sealed class MailTemplateTests
         );
 
         var invalid = new ServiceCollection();
-        invalid.AddFabricatorsMailTemplates(options =>
+        invalid.AddFoundationMailTemplates(options =>
             options.DefaultLocale = "en"
         );
         await using ServiceProvider broken = invalid.BuildServiceProvider();

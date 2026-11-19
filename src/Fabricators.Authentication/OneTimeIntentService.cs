@@ -247,7 +247,7 @@ public sealed partial class OneTimeIntentService(
 public static class OneTimeIntentRegistration
 {
     /// <summary>Registers the service; the host registers an IOneTimeIntentStore.</summary>
-    public static IServiceCollection AddOneTimeIntents(
+    public static IServiceCollection AddFoundationOneTimeIntents(
         this IServiceCollection services
     )
     {

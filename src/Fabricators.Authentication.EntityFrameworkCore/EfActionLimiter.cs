@@ -278,7 +278,7 @@ public sealed class EfActionLimiter<TContext>(
 public static class ActionLimiterRegistration
 {
     /// <summary>Uses the scoped TContext, so acquisitions join its current transaction.</summary>
-    public static IServiceCollection AddActionLimiter<TContext>(
+    public static IServiceCollection AddFoundationActionLimiter<TContext>(
         this IServiceCollection services,
         Action<ActionLimiterOptions> configure
     )

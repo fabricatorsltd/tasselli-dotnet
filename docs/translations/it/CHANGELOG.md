@@ -48,7 +48,7 @@
   La guida all'autorizzazione ora consiglia un solo authorizer con permessi come
   dati per la maggior parte dei prodotti e ID distinti per livelli come lettura e
   modifica.
-- Aggiunto `AddFabricatorsGraphSystemMail`, un `IMailTransport` Microsoft Graph
+- Aggiunto `AddFoundationGraphSystemMail`, un `IMailTransport` Microsoft Graph
   solo applicazione associato a una sola casella, in alternativa a SMTP per la
   posta di sistema. `From` deve essere in `AllowedSenders`, altrimenti l'invio
   fallisce prima di qualsiasi chiamata di rete. `GraphApplicationTokenSource`
@@ -77,7 +77,7 @@
   maiuscole e minuscole invece che in modo ordinale, e un From o un destinatario con
   una source route obsoleta viene rifiutato. Il nome visualizzato e Reply-To non
   vengono controllati.
-- Aggiunto `Fabricators.Mailing.Google` con `AddFabricatorsGoogleSystemMail`, un
+- Aggiunto `Fabricators.Mailing.Google` con `AddFoundationGoogleSystemMail`, un
   `IMailTransport` API Gmail solo applicazione associato a una sola casella
   Google Workspace, con lo stesso controllo di `AllowedSenders` prima di
   qualsiasi chiamata di rete. `GoogleServiceAccountTokenSource` richiede token
@@ -168,7 +168,7 @@
 - Aggiunti template di posta localizzati nel database: `MailTemplateContent`,
   `IMailTemplateStore` con l'adattatore `EfMailTemplateStore` in
   `Fabricators.Infrastructure`, `MailTemplateLocales` e
-  `LocalizedMailTemplates`, registrati con `AddFabricatorsMailTemplates`. Le righe
+  `LocalizedMailTemplates`, registrati con `AddFoundationMailTemplates`. Le righe
   hanno come chiave app, chiave e locale; la revisione è uno SHA-256 del
   contenuto impostato dallo store. Un'allowlist obbligatoria limita ogni
   ricerca, la catena di fallback è il tag richiesto, i suoi genitori e il locale

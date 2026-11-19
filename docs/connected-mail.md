@@ -248,7 +248,7 @@ a scope, including in background workers, and dispose scopes/transports correctl
 
 ## App-only Microsoft Graph sender
 
-Status: **unreleased**. `AddFabricatorsGraphSystemMail` registers a Graph
+Status: **unreleased**. `AddFoundationGraphSystemMail` registers a Graph
 `IMailTransport` for host-owned system mail, such as transactional messages, as an
 alternative to SMTP from `AddFabricatorsMail`. Register one of the two: the last
 `IMailTransport` registration wins. Foundation does not switch transports from
@@ -351,7 +351,7 @@ startup; a key disposed later fails with `InvalidConfiguration` before any reque
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
     certificatePath,
     certificatePassword);
-builder.Services.AddFabricatorsGraphSystemMail(options =>
+builder.Services.AddFoundationGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");

@@ -118,7 +118,7 @@ _ = new ServiceCollection().AddFabricatorsGraphMail();
 if (!new GraphMailOptions().IsValid()) throw new Exception();
 if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
     throw new Exception();
-_ = new ServiceCollection().AddFabricatorsGoogleSystemMail(_ => { });
+_ = new ServiceCollection().AddFoundationGoogleSystemMail(_ => { });
 if (!new GmailOptions().IsValid() || new GoogleSystemMailOptions().IsValid())
     throw new Exception();
 if (new MailSubmission("id", DateTimeOffset.UtcNow) { ProviderMessageId = "1" }.ProviderMessageId != "1")

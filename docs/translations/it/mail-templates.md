@@ -12,17 +12,17 @@ quando viene inviata la posta. Questa API non è ancora rilasciata; segue la
 Referenzia `Fabricators.Templating.Scriban` e `Fabricators.Infrastructure`:
 
 ```csharp
-services.AddFabricatorsMailTemplates(options =>
+services.AddFoundationMailTemplates(options =>
 {
     options.Locales.Add("en");
     options.Locales.Add("it");
     options.Locales.Add("it-CH");
     options.DefaultLocale = "en";
 });
-services.AddMailTemplateStore<AppDbContext>();
+services.AddFoundationMailTemplateStore<AppDbContext>();
 ```
 
-`AddFabricatorsMailTemplates` registra anche il renderer Scriban con i limiti
+`AddFoundationMailTemplates` registra anche il renderer Scriban con i limiti
 predefiniti. L'avvio fallisce se l'allowlist è vuota, contiene tag non validi o
 duplicati senza distinzione tra maiuscole e minuscole, oppure non contiene il
 locale predefinito. Lo store usa l'`IDbContextFactory<AppDbContext>` dell'host.
