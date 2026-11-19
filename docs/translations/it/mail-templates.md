@@ -82,12 +82,12 @@ servizi; anche nessun file trovato lancia un'eccezione, così un prefisso
 sbagliato non avvia un host senza template:
 
 ```csharp
-// <EmbeddedResource Include="MailTemplates/*.json" /> nel file di progetto.
+// <EmbeddedResource Include="MailTemplates/*.json" /> in the project file.
 PackagedMailTemplates packaged = PackagedMailTemplates.FromAssembly(
     typeof(Program).Assembly,
     "Lab.MailTemplates."
 );
-// Oppure: PackagedMailTemplates.FromFileProvider(
+// Or: PackagedMailTemplates.FromFileProvider(
 //     builder.Environment.ContentRootFileProvider, "MailTemplates");
 ```
 
