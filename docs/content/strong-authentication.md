@@ -118,9 +118,22 @@ authentication_audit record which trusted operator or service triggered a
 change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
 `-`, such as a directory ID or a service name. Text with spaces or `@`, such as
 an email address or a full display name, is rejected. The charset cannot detect
-every personal name, so keep keys opaque by convention. Self-service commits leave it null. Foundation
-still has no public audit sink: products keep their own audit trail and
-correlate it with Foundation rows through the event ID or the account key.
+every personal name, so keep keys opaque by convention. Foundation still has no
+public audit sink: products keep their own audit trail and correlate it with
+Foundation rows through the event ID or the account key.
+
+Besides a host commit that sets AuthenticationCommit.ActorKey, three trusted
+operations write the key on their audit rows:
+
+- StrongAuthenticationService.ResetFactorsAsync requires it.
+- InteractiveSessionService.LiftRestrictionAsync takes an optional actorKey.
+- IInteractiveSessionStore.InvalidateSubjectAsync has an overload with an
+  actorKey; the overload without one keeps writing null. For a custom store the
+  new overload is a default interface method that throws
+  NotSupportedException until the store implements it.
+
+Every other operation, including all self-service commits, leaves the column
+null.
 
 ### Reset a subject's factors
 

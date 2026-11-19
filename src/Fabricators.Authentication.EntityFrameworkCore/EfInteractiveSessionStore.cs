@@ -11,98 +11,27 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private const int RefreshTokenKind = 1;
     private const int LoginReceiptKind = 2;
 
-    public async Task InvalidateSubjectAsync(
+    public Task InvalidateSubjectAsync(
         AuthenticationSubject subject,
         Guid eventId,
         DateTimeOffset now,
         CancellationToken cancellationToken
-    )
-    {
-        if (eventId == Guid.Empty)
-        {
-            throw new ArgumentException(
-                "A stable security-event ID is required.",
-                nameof(eventId)
-            );
-        }
-        if (await ReadAsync(subject, cancellationToken) is null)
-        {
-            await TryCommitAsync(
-                new(
-                    AuthenticationRules.Empty(subject),
-                    -1,
-                    null,
-                    now,
-                    1,
-                    "Authentication.SubjectInitialized"
-                ),
-                cancellationToken
-            );
-        }
-        await SessionTransactionAsync(
-            async context =>
-            {
-                string key = AuthenticationRules.SubjectKey(subject);
-                AuthenticationAccountRecord row = await LockAccountAsync(
-                    context,
-                    key,
-                    cancellationToken
-                );
-                AuthenticationAccount account = DecodeAccount(row);
-                AuthenticationAuditRecord? existing = await context
-                    .Set<AuthenticationAuditRecord>()
-                    .AsNoTracking()
-                    .SingleOrDefaultAsync(
-                        value => value.Id == eventId,
-                        cancellationToken
-                    );
-                if (existing is not null)
-                {
-                    if (
-                        existing.AccountKey != key
-                        || existing.EventCode
-                            != "Authentication.IdentitySessionsInvalidated"
-                    )
-                    {
-                        throw InvalidState();
-                    }
-                    return true;
-                }
-                await context
-                    .Set<InteractiveSessionRecord>()
-                    .Where(value =>
-                        value.AccountKey == key && value.RevokedUtcTicks == null
-                    )
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update.SetProperty(
-                                value => value.RevokedUtcTicks,
-                                now.UtcTicks
-                            ),
-                        cancellationToken
-                    );
-                WriteAccount(
-                    row,
-                    account with
-                    {
-                        SessionVersion = checked(account.SessionVersion + 1),
-                        Completions = [],
-                    }
-                );
-                AuthenticationAuditRecord audit = Audit(
-                    subject.Authority,
-                    key,
-                    "Authentication.IdentitySessionsInvalidated",
-                    now
-                );
-                audit.Id = eventId;
-                context.Add(audit);
-                await context.SaveChangesAsync(cancellationToken);
-                return true;
-            },
+    ) => InvalidateAsync(subject, eventId, now, null, cancellationToken);
+
+    public Task InvalidateSubjectAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        string actorKey,
+        CancellationToken cancellationToken
+    ) =>
+        InvalidateAsync(
+            subject,
+            eventId,
+            now,
+            AuthenticationRules.ActorKey(actorKey),
             cancellationToken
         );
-    }
 
     public Task<SessionGrant> StartSessionAsync(
         SessionStart request,
@@ -608,6 +537,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     public Task<bool> LiftSessionRestrictionAsync(
         SessionState session,
         DateTimeOffset now,
+        string? actorKey,
         CancellationToken cancellationToken
     ) =>
         SessionTransactionAsync(
@@ -655,7 +585,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         account.Subject.Authority,
                         key,
                         "Authentication.SessionRestrictionLifted",
-                        now
+                        now,
+                        actorKey is null
+                            ? null
+                            : AuthenticationRules.ActorKey(actorKey)
                     )
                 );
                 await context.SaveChangesAsync(cancellationToken);
@@ -663,6 +596,104 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             },
             cancellationToken
         );
+
+    private async Task InvalidateAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        string? actorKey,
+        CancellationToken cancellationToken
+    )
+    {
+        if (eventId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "A stable security-event ID is required.",
+                nameof(eventId)
+            );
+        }
+        if (await ReadAsync(subject, cancellationToken) is null)
+        {
+            await TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(subject),
+                    -1,
+                    null,
+                    now,
+                    1,
+                    "Authentication.SubjectInitialized"
+                )
+                {
+                    ActorKey = actorKey,
+                },
+                cancellationToken
+            );
+        }
+        await SessionTransactionAsync(
+            async context =>
+            {
+                string key = AuthenticationRules.SubjectKey(subject);
+                AuthenticationAccountRecord row = await LockAccountAsync(
+                    context,
+                    key,
+                    cancellationToken
+                );
+                AuthenticationAccount account = DecodeAccount(row);
+                AuthenticationAuditRecord? existing = await context
+                    .Set<AuthenticationAuditRecord>()
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == eventId,
+                        cancellationToken
+                    );
+                if (existing is not null)
+                {
+                    if (
+                        existing.AccountKey != key
+                        || existing.EventCode
+                            != "Authentication.IdentitySessionsInvalidated"
+                    )
+                    {
+                        throw InvalidState();
+                    }
+                    return true;
+                }
+                await context
+                    .Set<InteractiveSessionRecord>()
+                    .Where(value =>
+                        value.AccountKey == key && value.RevokedUtcTicks == null
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.RevokedUtcTicks,
+                                now.UtcTicks
+                            ),
+                        cancellationToken
+                    );
+                WriteAccount(
+                    row,
+                    account with
+                    {
+                        SessionVersion = checked(account.SessionVersion + 1),
+                        Completions = [],
+                    }
+                );
+                AuthenticationAuditRecord audit = Audit(
+                    subject.Authority,
+                    key,
+                    "Authentication.IdentitySessionsInvalidated",
+                    now,
+                    actorKey
+                );
+                audit.Id = eventId;
+                context.Add(audit);
+                await context.SaveChangesAsync(cancellationToken);
+                return true;
+            },
+            cancellationToken
+        );
+    }
 
     private Task<bool> RevokeSessionsAsync(
         SessionState initiator,

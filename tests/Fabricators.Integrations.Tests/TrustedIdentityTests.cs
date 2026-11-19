@@ -228,6 +228,80 @@ public sealed class TrustedIdentityTests
     }
 
     [Fact]
+    public async Task LiftAndInvalidationRecordAnOptionalActorKey()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        f.Principals.Restriction = new(
+            SessionRestrictionKind.EnrollmentOnly,
+            TimeSpan.FromMinutes(10)
+        );
+        SessionGrant restricted = await f.LoginAsync();
+        f.Principals.Restriction = null;
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.LiftRestrictionAsync(
+                restricted.AccessToken,
+                f.Client(restricted),
+                "ops@example.com"
+            )
+        );
+        Assert.True(
+            await f.Sessions.LiftRestrictionAsync(
+                restricted.AccessToken,
+                f.Client(restricted),
+                "operator:9"
+            )
+        );
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            Guid.NewGuid(),
+            f.Base.Clock.GetUtcNow(),
+            "service.directory",
+            default
+        );
+        await f.Base.Store.InvalidateSubjectAsync(
+            f.Base.Subject,
+            Guid.NewGuid(),
+            f.Base.Clock.GetUtcNow(),
+            default
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Base.Store.InvalidateSubjectAsync(
+                f.Base.Subject,
+                Guid.NewGuid(),
+                f.Base.Clock.GetUtcNow(),
+                "Jane Doe",
+                default
+            )
+        );
+        await using AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        AuthenticationAuditRecord[] audit = await context
+            .Set<AuthenticationAuditRecord>()
+            .AsNoTracking()
+            .ToArrayAsync();
+        Assert.Equal(
+            "operator:9",
+            Assert
+                .Single(audit, row =>
+                    row.EventCode == "Authentication.SessionRestrictionLifted"
+                )
+                .ActorKey
+        );
+        Assert.Equal(
+            ["service.directory", null],
+            audit
+                .Where(row =>
+                    row.EventCode
+                    == "Authentication.IdentitySessionsInvalidated"
+                )
+                .OrderBy(row => row.OccurredUtcTicks)
+                .ThenBy(row => row.ActorKey is null)
+                .Select(row => row.ActorKey)
+        );
+    }
+
+    [Fact]
     public async Task ResetOfASubjectWithoutStateIsANoOpThatCreatesNothing()
     {
         await using var f =

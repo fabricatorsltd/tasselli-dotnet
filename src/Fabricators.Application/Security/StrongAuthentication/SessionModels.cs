@@ -236,6 +236,18 @@ public interface IInteractiveSessionStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>InvalidateSubjectAsync that records the trusted operator or service as the audit actor key.</summary>
+    Task InvalidateSubjectAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        string actorKey,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement actor-keyed subject invalidation."
+        );
+
     Task<SessionGrant> StartSessionAsync(
         SessionStart request,
         CancellationToken cancellationToken
@@ -276,6 +288,7 @@ public interface IInteractiveSessionStore
     Task<bool> LiftSessionRestrictionAsync(
         SessionState session,
         DateTimeOffset now,
+        string? actorKey,
         CancellationToken cancellationToken
     ) =>
         throw new NotSupportedException(

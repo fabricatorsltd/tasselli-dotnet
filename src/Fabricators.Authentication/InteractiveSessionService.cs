@@ -193,13 +193,18 @@ public sealed class InteractiveSessionService(
         return new(Restrict(state, principal), principal.Roles);
     }
 
-    /// <summary>Trusted transition after the product has cleared the restriction condition; the session keeps its capped lifetime.</summary>
+    /// <summary>Trusted transition after the product has cleared the restriction condition; the session keeps its capped lifetime. An actorKey, when given, is recorded on the audit row.</summary>
     public async Task<bool> LiftRestrictionAsync(
         string accessToken,
         SessionClient client,
+        string? actorKey = null,
         CancellationToken cancellationToken = default
     )
     {
+        if (actorKey is not null)
+        {
+            AuthenticationRules.ActorKey(actorKey);
+        }
         SessionIdentity identity = await AuthenticateAsync(
             accessToken,
             client,
@@ -218,6 +223,7 @@ public sealed class InteractiveSessionService(
         return await store.LiftSessionRestrictionAsync(
             identity.Session,
             clock.GetUtcNow(),
+            actorKey,
             cancellationToken
         );
     }

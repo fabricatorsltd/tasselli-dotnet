@@ -291,6 +291,25 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task CustomStoresWithoutActorKeyedInvalidationFailExplicitly()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        IInteractiveSessionStore store = new RestrictionDroppingStore(
+            f.Base.Store
+        );
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            store.InvalidateSubjectAsync(
+                f.Base.Subject,
+                Guid.NewGuid(),
+                f.Base.Clock.GetUtcNow(),
+                "operator:9",
+                default
+            )
+        );
+    }
+
+    [Fact]
     public async Task AStoreThatDropsTheRestrictionCannotIssueAFullSession()
     {
         await using var f = new SessionFixture();

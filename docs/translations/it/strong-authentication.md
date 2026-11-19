@@ -143,10 +143,23 @@ cifre ASCII, `.`, `_`, `:` o `-`, come un ID di directory o il nome di un
 servizio. I testi con spazi o `@`, come un indirizzo email o un nome
 visualizzato completo, vengono rifiutati. Il set di caratteri non può
 riconoscere ogni nome di persona, quindi mantieni le chiavi opache per
-convenzione. I commit avviati dall'utente stesso la lasciano null. Foundation
-continua a non avere un sink di audit pubblico: i prodotti mantengono il proprio
-registro di audit e lo correlano alle righe di Foundation tramite l'ID
-dell'evento o la chiave dell'account.
+convenzione. Foundation continua a non avere un sink di audit pubblico: i
+prodotti mantengono il proprio registro di audit e lo correlano alle righe di
+Foundation tramite l'ID dell'evento o la chiave dell'account.
+
+Oltre a un commit dell'host che imposta AuthenticationCommit.ActorKey, tre
+operazioni attendibili scrivono la chiave nelle proprie righe di audit:
+
+- StrongAuthenticationService.ResetFactorsAsync la richiede.
+- InteractiveSessionService.LiftRestrictionAsync accetta un actorKey
+  facoltativo.
+- IInteractiveSessionStore.InvalidateSubjectAsync ha un overload con un
+  actorKey; l'overload senza chiave continua a scrivere null. Per uno store
+  personalizzato il nuovo overload è un metodo di interfaccia predefinito che
+  genera NotSupportedException finché lo store non lo implementa.
+
+Ogni altra operazione, inclusi tutti i commit avviati dall'utente stesso, lascia
+la colonna null.
 
 ### Reimpostare i fattori di un soggetto
 
