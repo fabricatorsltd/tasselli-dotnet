@@ -42,9 +42,25 @@ traccia e non contiene dati dell'utente.
 
 Per le eccezioni non gestite chiama `app.UseFoundationExceptionHandler()` come
 primo elemento della pipeline. Il corpo non contiene mai il messaggio o il tipo
-dell'eccezione; ASP.NET Core continua a registrare l'eccezione nei log.
+dell'eccezione. Per impostazione predefinita ASP.NET Core continua a registrare
+nei log l'eccezione completa, messaggio incluso. Passa
+`new FoundationExceptionHandlerOptions { Logging = FoundationExceptionLogging.Redacted }`
+per registrare invece un Error il cui messaggio contiene solo i tipi
+dell'eccezione e delle eccezioni interne, il `traceId` e i relativi stack trace,
+oppure `FoundationExceptionLogging.None` per non registrare nulla. L'evento
+Redacted viene scritto dentro lo scope di logging della richiesta, quindi le
+proprietà dello scope, come il percorso della richiesta, restano associate.
+Entrambi sopprimono la diagnostica del gestore delle
+eccezioni di ASP.NET Core: il suo log, il suo evento diagnostico
+`HandledException` e il tag `error.type` sulle metriche delle richieste.
+Un'eccezione generata dopo l'avvio della risposta, o dal gestore stesso, viene
+comunque registrata per intero da ASP.NET Core. Il log delle richieste di
+`UseFabricatorsRequestDiagnostics` continua a registrare il nome del tipo
+dell'eccezione. La risposta è la stessa in ogni modalità.
 Un'eccezione che implementa `IClientErrorException` con un `ClientError` non
-null riceve quell'errore e il relativo stato invece di un 500.
+null riceve quell'errore e il relativo stato invece di un 500. Un 404 prodotto
+da un errore di questo tipo riceve risposta anche quando il corpo della risposta
+è bufferizzato.
 `StrongAuthenticationException` lo fa solo per due codici, ovunque vengano
 generati: 403 `Authentication.SessionRestricted`, per esempio da
 `SessionIdentity.RequireUnrestricted` o `LiftRestrictionAsync`, e 401

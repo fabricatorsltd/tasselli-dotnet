@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- Add `UseFoundationExceptionHandler(FoundationExceptionHandlerOptions)` with
+  `FoundationExceptionLogging.Full` (the default, unchanged), `Redacted` and
+  `None`. `Redacted` logs an Error whose message carries only the exception and
+  inner exception types, including aggregate inner exceptions, the `traceId` and
+  their stack traces, never a message; ambient logging scopes such as the
+  request path still apply. With `None` neither the ASP.NET Core handler nor
+  Foundation logs it. Both suppress the ASP.NET Core exception handler log, its
+  `HandledException` diagnostic event and the `error.type` request metric tag.
+  An exception thrown after the response started, or by the handler itself, is
+  still logged in full by ASP.NET Core. The response is unchanged in every mode.
+- Fix `UseFoundationExceptionHandler`, including the parameterless overload,
+  rethrowing a 404 it wrote for an `IClientErrorException` such as a NotFound
+  error when the response body is buffered; ASP.NET Core also logged the
+  exception in full. It now answers with the 404 envelope.
+- Add `EfStrongAuthenticationStore.CountPendingFactorSummariesAsync`, the number
+  of `authentication_accounts` rows with an empty factor summary column, and
+  `ClearFactorSummariesAsync(afterKey, batchSize)`, which empties summaries in
+  key-ordered batches of 1 to 1000 rows and returns the key to continue from, or
+  null when done. A 0.21.x node still writing can insert rows without a summary
+  after `BackfillFactorSummariesAsync` returned 0, and leaves filled summaries
+  stale when it rewrites a payload: finish the rollout first, clear once with
+  `string? key = null; do { key = await store.ClearFactorSummariesAsync(key,
+  500, ct); } while (key is not null);`, run the backfill until it returns 0,
+  then confirm the count is 0. A count of 0 means no row lacks a summary; only
+  the clear and backfill after the rollout make every value correct. The
+  backfill now also fills rows where only some summary columns are empty, and
+  its 0 no longer claims completion.
+
 ## 0.22.0 (2026-11-19)
 
 - Add `AuthenticationCommit.ActorKey` and a nullable `ActorKey` column on

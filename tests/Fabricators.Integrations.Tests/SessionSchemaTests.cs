@@ -169,7 +169,15 @@ public sealed class SessionSchemaTests
         );
         Assert.Equal(
             1,
+            await f.Base.Store.CountPendingFactorSummariesAsync(default)
+        );
+        Assert.Equal(
+            1,
             await f.Base.Store.BackfillFactorSummariesAsync(100, default)
+        );
+        Assert.Equal(
+            0,
+            await f.Base.Store.CountPendingFactorSummariesAsync(default)
         );
         Assert.False(
             (

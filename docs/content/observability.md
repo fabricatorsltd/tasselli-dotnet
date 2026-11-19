@@ -36,9 +36,22 @@ as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
 | Session, credential, OIDC and presentation rejections | their existing `code` or `error` member plus `traceId` |
 
 Call `app.UseFoundationExceptionHandler()` first in the pipeline for unhandled
-exceptions. The body never contains the exception message or type; ASP.NET Core
-still logs the exception. An exception that implements `IClientErrorException`
-with a non-null `ClientError` gets that error and its status instead of a 500.
+exceptions. The body never contains the exception message or type. By default
+ASP.NET Core still logs the full exception, message included. Pass
+`new FoundationExceptionHandlerOptions { Logging = FoundationExceptionLogging.Redacted }`
+to log instead an Error whose message carries only the exception and inner
+exception types, the `traceId` and their stack traces, or
+`FoundationExceptionLogging.None` to log nothing for it. The Redacted event is
+written inside the request logging scope, so scope properties such as the
+request path still attach. Both suppress the diagnostics of the ASP.NET Core
+exception handler: its log, its `HandledException` diagnostic event and the
+`error.type` tag on request metrics. An exception thrown after the response
+started, or by the handler itself, is still logged in full by ASP.NET Core. The
+request log of `UseFabricatorsRequestDiagnostics` keeps recording the exception
+type name. The response is the same in every mode. An exception that
+implements `IClientErrorException` with a non-null `ClientError` gets that error
+and its status instead of a 500. A 404 from such an error is answered even when
+the response body is buffered.
 `StrongAuthenticationException` does so only for two codes, wherever they are
 thrown: 403 `Authentication.SessionRestricted`, for example from
 `SessionIdentity.RequireUnrestricted` or `LiftRestrictionAsync`, and 401

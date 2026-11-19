@@ -737,8 +737,10 @@ public sealed class TrustedIdentityTests
             )
         );
         Assert.Equal(1, protector.Unprotected);
+        Assert.Equal(1, await store.CountPendingFactorSummariesAsync(default));
         Assert.Equal(1, await store.BackfillFactorSummariesAsync(100, default));
         Assert.Equal(0, await store.BackfillFactorSummariesAsync(100, default));
+        Assert.Equal(0, await store.CountPendingFactorSummariesAsync(default));
         int decrypted = protector.Unprotected;
         Assert.Equal(
             expected,
@@ -753,6 +755,76 @@ public sealed class TrustedIdentityTests
         Assert.Equal(decrypted, protector.Unprotected);
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             store.BackfillFactorSummariesAsync(0, default)
+        );
+
+        // A 0.21.x node still running inserts accounts without a summary:
+        // the backfill's earlier 0 no longer holds; the count shows them.
+        string[] backfilled;
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            backfilled = await context
+                .Set<AuthenticationAccountRecord>()
+                .Select(row => row.Key)
+                .ToArrayAsync();
+        }
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(new("cloud", "user-2")),
+                    -1,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Authentication.SubjectInitialized"
+                ),
+                default
+            )
+        );
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .Where(row => !backfilled.Contains(row.Key))
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.HasTotp, (bool?)null)
+                        .SetProperty(row => row.PasskeyCount, (int?)null)
+                        .SetProperty(row => row.HasRecovery, (bool?)null)
+                        .SetProperty(row => row.CredentialVersion, (long?)null)
+                );
+        }
+        Assert.Equal(1, await store.CountPendingFactorSummariesAsync(default));
+        Assert.Equal(1, await store.BackfillFactorSummariesAsync(100, default));
+        Assert.Equal(0, await store.CountPendingFactorSummariesAsync(default));
+
+        // One empty column is enough to count and backfill the row.
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .Where(row => backfilled.Contains(row.Key))
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.PasskeyCount, (int?)null)
+                );
+        }
+        Assert.Equal(1, await store.CountPendingFactorSummariesAsync(default));
+        Assert.Equal(1, await store.BackfillFactorSummariesAsync(100, default));
+        Assert.Equal(0, await store.CountPendingFactorSummariesAsync(default));
+        Assert.Equal(
+            expected,
+            Assert.Single(
+                await store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
         );
 
         await using (
@@ -780,6 +852,141 @@ public sealed class TrustedIdentityTests
                 PasskeyCount = 0,
                 CredentialVersion = seeded.CredentialVersion + 1,
             },
+            Assert.Single(
+                await f.Store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ClearingRecomputesSummariesLeftStaleByAnOlderWriter()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        AuthenticationAccount seeded = await SeedAsync(f);
+        // A 0.21.x node rewrites the payload and leaves the columns as they were.
+        await using (
+            AuthenticationContext context = f.Factory.CreateDbContext()
+        )
+        {
+            AuthenticationAccountRecord row = await context
+                .Set<AuthenticationAccountRecord>()
+                .SingleAsync();
+            row.ProtectedPayload = f.StateProtector.Protect(
+                "account:" + row.Key,
+                System.Text.Json.JsonSerializer.Serialize(
+                    seeded with
+                    {
+                        Passkeys = [],
+                    }
+                )
+            );
+            await context.SaveChangesAsync();
+        }
+        foreach (string user in new[] { "user-2", "user-3" })
+        {
+            Assert.True(
+                await f.Store.TryCommitAsync(
+                    new(
+                        AuthenticationRules.Empty(new("cloud", user)),
+                        -1,
+                        null,
+                        f.Clock.GetUtcNow(),
+                        1,
+                        "Authentication.SubjectInitialized"
+                    ),
+                    default
+                )
+            );
+        }
+        Assert.Equal(
+            2,
+            Assert
+                .Single(
+                    await f.Store.ReadFactorSummariesAsync(
+                        "cloud",
+                        ["user-1"],
+                        default
+                    )
+                )
+                .PasskeyCount
+        );
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        Assert.Equal(
+            0,
+            await f.Store.BackfillFactorSummariesAsync(100, default)
+        );
+
+        // Two batches of at most two keys cover the three rows.
+        string? first = await f.Store.ClearFactorSummariesAsync(
+            null,
+            2,
+            default
+        );
+        Assert.NotNull(first);
+        Assert.Equal(
+            2,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        string? second = await f.Store.ClearFactorSummariesAsync(
+            first,
+            2,
+            default
+        );
+        Assert.NotNull(second);
+        Assert.Null(
+            await f.Store.ClearFactorSummariesAsync(second, 2, default)
+        );
+        Assert.Equal(
+            3,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        foreach (int invalid in new[] { 0, 1001 })
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                f.Store.ClearFactorSummariesAsync(null, invalid, default)
+            );
+        }
+        Assert.Equal(
+            new AuthenticationFactorSummary(
+                "user-1",
+                true,
+                0,
+                true,
+                seeded.CredentialVersion
+            ),
+            Assert.Single(
+                await f.Store.ReadFactorSummariesAsync(
+                    "cloud",
+                    ["user-1"],
+                    default
+                )
+            )
+        );
+        Assert.Equal(
+            3,
+            await f.Store.BackfillFactorSummariesAsync(100, default)
+        );
+        Assert.Equal(
+            0,
+            await f.Store.CountPendingFactorSummariesAsync(default)
+        );
+        Assert.Equal(
+            new AuthenticationFactorSummary(
+                "user-1",
+                true,
+                0,
+                true,
+                seeded.CredentialVersion
+            ),
             Assert.Single(
                 await f.Store.ReadFactorSummariesAsync(
                     "cloud",

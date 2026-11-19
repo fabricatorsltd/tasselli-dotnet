@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- Aggiunto `UseFoundationExceptionHandler(FoundationExceptionHandlerOptions)`
+  con `FoundationExceptionLogging.Full` (il valore predefinito, invariato),
+  `Redacted` e `None`. `Redacted` registra un Error il cui messaggio contiene
+  solo i tipi dell'eccezione e delle eccezioni interne, incluse quelle di
+  un'eccezione aggregata, il `traceId` e i relativi stack trace, mai un
+  messaggio; gli scope di logging circostanti, come il percorso della richiesta,
+  restano applicati. Con `None` né il gestore di ASP.NET Core né Foundation la
+  registrano. Entrambi sopprimono il log del gestore delle eccezioni di ASP.NET
+  Core, il suo evento diagnostico `HandledException` e il tag `error.type` delle
+  metriche delle richieste. Un'eccezione generata dopo l'avvio della risposta, o
+  dal gestore stesso, viene comunque registrata per intero da ASP.NET Core. La
+  risposta resta invariata in ogni modalità.
+- Corretto `UseFoundationExceptionHandler`, incluso l'overload senza parametri,
+  che rigenerava un 404 scritto per una `IClientErrorException`, come un errore
+  NotFound, quando il corpo della risposta è bufferizzato; ASP.NET Core
+  registrava inoltre l'eccezione per intero. Ora risponde con l'envelope 404.
+- Aggiunti `EfStrongAuthenticationStore.CountPendingFactorSummariesAsync`, il
+  numero di righe di `authentication_accounts` con una colonna di riepilogo dei
+  fattori vuota, e `ClearFactorSummariesAsync(afterKey, batchSize)`, che svuota
+  i riepiloghi in batch da 1 a 1000 righe in ordine di chiave e restituisce la
+  chiave da cui continuare, oppure null al termine. Un nodo 0.21.x che scrive
+  ancora può inserire righe senza riepilogo dopo che
+  `BackfillFactorSummariesAsync` ha restituito 0, e lascia obsoleti i riepiloghi
+  già popolati quando riscrive un payload: completa prima l'aggiornamento di
+  tutti i nodi, svuota una volta con `string? key = null; do { key = await
+  store.ClearFactorSummariesAsync(key, 500, ct); } while (key is not null);`,
+  esegui il backfill finché non restituisce 0, poi verifica che il conteggio sia
+  0. Un conteggio pari a 0 significa che
+  nessuna riga è senza riepilogo; solo lo svuotamento e il backfill dopo
+  l'aggiornamento rendono corretto ogni valore. Il backfill ora riempie anche le
+  righe in cui manca solo qualche colonna di riepilogo, e il suo 0 non indica
+  più il completamento.
+
 ## 0.22.0 (2026-11-19)
 
 - Aggiunti `AuthenticationCommit.ActorKey` e una colonna nullable `ActorKey` in

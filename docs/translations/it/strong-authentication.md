@@ -217,11 +217,32 @@ continuano a leggere l'account tramite il servizio.
 
 Le righe non più scritte dalla 0.21.x hanno colonne di riepilogo vuote. Lo store
 decifra solo quelle righe, in una seconda query limitata, finché non vengono
-riscritte. Dopo la migrazione esegui
-EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) finché non
-restituisce 0 per eliminare questo fallback. Uno store personalizzato continua a
-compilare: il nuovo membro è un metodo di interfaccia predefinito che genera
-NotSupportedException.
+riscritte. Per eliminare questo fallback completa prima l'aggiornamento di tutti
+i nodi: un nodo 0.21.x che scrive ancora inserisce nuovi account con colonne
+vuote anche dopo che il backfill ha restituito 0, e riscrive i payload lasciando
+obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, svuota una
+volta ogni riepilogo con
+EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize), che
+procede in ordine di chiave e restituisce la chiave da cui continuare, oppure
+null quando non restano righe:
+
+```csharp
+string? key = null;
+do
+{
+    key = await store.ClearFactorSummariesAsync(key, 500, cancellationToken);
+} while (key is not null);
+```
+
+Poi esegui EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
+finché non restituisce 0 e verifica con
+EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), che deve
+restituire 0. Un conteggio pari a 0 significa che nessuna riga è senza
+riepilogo; solo lo svuotamento e il backfill dopo l'aggiornamento rendono
+corretto ogni valore. Nel frattempo le letture restano corrette grazie al
+fallback che decifra, e le scritture concorrenti di questa versione sono sicure.
+Uno store personalizzato continua a compilare: il nuovo membro è un metodo di
+interfaccia predefinito che genera NotSupportedException.
 
 ## Sessioni con restrizioni
 
@@ -284,8 +305,11 @@ predefinito, quindi righe, chiavi e payload cifrati esistenti restano invariati:
 
 - authentication_audit.ActorKey, stringa di al massimo 128 caratteri.
 - authentication_accounts.HasTotp, PasskeyCount, HasRecovery e
-  CredentialVersion, il riepilogo non segreto dei fattori. Popolale con
-  BackfillFactorSummariesAsync dopo la migrazione; fino ad allora le letture dei
+  CredentialVersion, il riepilogo non segreto dei fattori. Quando nessun nodo
+  0.21.x scrive più, svuotale una volta richiamando ClearFactorSummariesAsync
+  finché non restituisce null, popolale con
+  BackfillFactorSummariesAsync finché non restituisce 0, poi verifica che
+  CountPendingFactorSummariesAsync restituisca 0; fino ad allora le letture dei
   riepiloghi decifrano le righe ancora vuote.
 
 Applica la migrazione prima di distribuire i nuovi pacchetti. La suite di

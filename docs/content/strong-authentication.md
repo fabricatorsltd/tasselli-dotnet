@@ -187,10 +187,30 @@ relying on them. The summary is a status view: authorization
 decisions still read the account through the service.
 
 Rows not written since 0.21.x have empty summary columns. The store decrypts
-only those rows, in a second bounded query, until they are rewritten. Run
-EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize) after the
-migration until it returns 0 to remove that fallback. A custom store keeps
-compiling: the new member is a default interface method that throws
+only those rows, in a second bounded query, until they are rewritten. To remove
+that fallback, finish the rollout first: a 0.21.x node that is still writing
+inserts new accounts with empty columns even after the backfill returned 0, and
+rewrites payloads while leaving filled columns stale. Once no 0.21.x node is
+running, empty every summary once with
+EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize),
+which works in key order and returns the key to continue from, or null when no
+row remains:
+
+```csharp
+string? key = null;
+do
+{
+    key = await store.ClearFactorSummariesAsync(key, 500, cancellationToken);
+} while (key is not null);
+```
+
+Then run EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
+until it returns 0, and confirm with
+EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), which must return
+0. A count of 0 means no row lacks a summary; only the clear and backfill after
+the rollout make every value correct. Reads stay correct meanwhile through the
+decrypting fallback, and concurrent writes from this version are safe. A custom
+store keeps compiling: the new member is a default interface method that throws
 NotSupportedException.
 
 ## Restricted sessions
@@ -250,9 +270,12 @@ existing rows, keys and encrypted payloads stay as they are:
 
 - authentication_audit.ActorKey, string of at most 128 characters.
 - authentication_accounts.HasTotp, PasskeyCount, HasRecovery and
-  CredentialVersion, the non-secret factor summary. Backfill them with
-  BackfillFactorSummariesAsync after the migration; until then summary reads
-  decrypt the rows that are still empty.
+  CredentialVersion, the non-secret factor summary. Once no 0.21.x node is
+  writing, clear them once by looping ClearFactorSummariesAsync until it
+  returns null, backfill with
+  BackfillFactorSummariesAsync until it returns 0, then confirm that
+  CountPendingFactorSummariesAsync returns 0; until then summary reads decrypt
+  the rows that are still empty.
 
 Apply the migration before deploying the new packages. The acceptance suite
 generates the difference from the 0.21.4 model through EF's model differ and

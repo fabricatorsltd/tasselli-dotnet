@@ -218,7 +218,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         ];
     }
 
-    /// <summary>Fills factor summary columns on rows last written by 0.21.x or earlier; returns the number of rows updated, zero when none remain.</summary>
+    /// <summary>Fills factor summary columns on one batch of rows that lack them; returns the rows updated in this batch. A batch can return 0 while rows remain, for example when concurrent writes win every row, so confirm with CountPendingFactorSummariesAsync.</summary>
     public async Task<int> BackfillFactorSummariesAsync(
         int batchSize,
         CancellationToken cancellationToken
@@ -234,7 +234,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         AuthenticationAccountRecord[] rows = await context
             .Set<AuthenticationAccountRecord>()
             .AsNoTracking()
-            .Where(row => row.HasTotp == null)
+            .Where(row =>
+                row.HasTotp == null
+                || row.PasskeyCount == null
+                || row.HasRecovery == null
+                || row.CredentialVersion == null
+            )
             .OrderBy(row => row.Key)
             .Take(batchSize)
             .ToArrayAsync(cancellationToken);
@@ -252,7 +257,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 .Where(value =>
                     value.Key == row.Key
                     && value.Version == version
-                    && value.HasTotp == null
+                    && (
+                        value.HasTotp == null
+                        || value.PasskeyCount == null
+                        || value.HasRecovery == null
+                        || value.CredentialVersion == null
+                    )
                 )
                 .ExecuteUpdateAsync(
                     update =>
@@ -274,6 +284,72 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 );
         }
         return updated;
+    }
+
+    /// <summary>Empties the factor summary columns of the next batchSize rows after afterKey, in key order, so the backfill recomputes them, including summaries a 0.21.x node left stale; returns the last key of the batch to pass as afterKey next, or null when no row remains. Run it from a null key until it returns null, once, after the last 0.21.x node stops; reads decrypt the emptied rows until they are filled again.</summary>
+    public async Task<string?> ClearFactorSummariesAsync(
+        string? afterKey,
+        int batchSize,
+        CancellationToken cancellationToken
+    )
+    {
+        if (batchSize is < 1 or > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(batchSize));
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AuthenticationAccountRecord> rows =
+            context.Set<AuthenticationAccountRecord>();
+        if (afterKey is not null)
+        {
+            rows = rows.Where(row => row.Key.CompareTo(afterKey) > 0);
+        }
+        string[] keys = await rows.OrderBy(row => row.Key)
+            .Select(row => row.Key)
+            .Take(batchSize)
+            .ToArrayAsync(cancellationToken);
+        if (keys.Length == 0)
+        {
+            return null;
+        }
+        await context
+            .Set<AuthenticationAccountRecord>()
+            .Where(row => keys.Contains(row.Key))
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(value => value.HasTotp, (bool?)null)
+                        .SetProperty(value => value.PasskeyCount, (int?)null)
+                        .SetProperty(value => value.HasRecovery, (bool?)null)
+                        .SetProperty(
+                            value => value.CredentialVersion,
+                            (long?)null
+                        ),
+                cancellationToken
+            );
+        return keys[^1];
+    }
+
+    /// <summary>Counts rows with an empty factor summary column, such as rows a 0.21.x node inserted after a backfill batch; zero means no row lacks a summary, not that every summary is current.</summary>
+    public async Task<int> CountPendingFactorSummariesAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await context
+            .Set<AuthenticationAccountRecord>()
+            .CountAsync(
+                row =>
+                    row.HasTotp == null
+                    || row.PasskeyCount == null
+                    || row.HasRecovery == null
+                    || row.CredentialVersion == null,
+                cancellationToken
+            );
     }
 
     private static AuthenticationFactorSummary Summary(

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Fabricators.Application.Security.StrongAuthentication;
@@ -9,6 +10,7 @@ using Fabricators.Observability;
 using Fabricators.Observability.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -30,6 +32,10 @@ public sealed class RequestCorrelationTests
     private const string SpoofedParent =
         "00-" + SpoofedTrace + "-" + SpoofedSpan + "-01";
     private const string Secret = "synthetic-trace-secret-not-for-production";
+    private const string ExceptionMiddlewareCategory =
+        "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware";
+    private const string FoundationExceptionCategory =
+        "Fabricators.Kernel.AspNetCore.FoundationExceptionHandler";
     private static readonly IPAddress Proxy = IPAddress.Parse("10.0.4.5");
     private static readonly IPAddress Outsider = IPAddress.Parse("203.0.113.9");
 
@@ -362,6 +368,203 @@ public sealed class RequestCorrelationTests
     }
 
     [Fact]
+    public async Task ExceptionLoggingModesWriteTheSameResponse()
+    {
+        var bodies = new List<string>();
+        foreach (
+            FoundationExceptionLogging? logging in new FoundationExceptionLogging?[]
+            {
+                null,
+                FoundationExceptionLogging.Full,
+                FoundationExceptionLogging.Redacted,
+                FoundationExceptionLogging.None,
+            }
+        )
+        {
+            await using WebApplication app = await StartAsync(
+                null,
+                exceptionLogging: logging
+            );
+            HttpContext context = await SendAsync(
+                app,
+                "/throw-inner",
+                Outsider
+            );
+            Assert.Equal(500, context.Response.StatusCode);
+            string body = await BodyAsync(context);
+            Assert.Contains(Header(context), body);
+            Assert.DoesNotContain("secret-", body);
+            bodies.Add(
+                context.Response.Headers.CacheControl
+                    + " "
+                    + body.Replace(
+                        Header(context),
+                        "",
+                        StringComparison.Ordinal
+                    )
+            );
+        }
+        Assert.Single(bodies.Distinct(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task DefaultExceptionLoggingKeepsTheFullException()
+    {
+        var sink = new CaptureSink();
+        await using WebApplication app = await StartAsync(null, sink: sink);
+        await BodyAsync(await SendAsync(app, "/throw-inner", Outsider));
+        LogEvent logged = Assert.Single(sink.Events, item =>
+            Category(item) == ExceptionMiddlewareCategory
+        );
+        Assert.Equal(LogEventLevel.Error, logged.Level);
+        Assert.Contains(
+            "secret-exception-detail",
+            logged.Exception!.ToString()
+        );
+        Assert.Contains("secret-inner-detail", logged.Exception.ToString());
+        Assert.DoesNotContain(sink.Events, item =>
+            Category(item) == FoundationExceptionCategory
+        );
+    }
+
+    [Fact]
+    public async Task RedactedExceptionLoggingOmitsEveryMessage()
+    {
+        var sink = new CaptureSink();
+        await using WebApplication app = await StartAsync(
+            null,
+            sink: sink,
+            exceptionLogging: FoundationExceptionLogging.Redacted
+        );
+        HttpContext context = await SendAsync(app, "/throw-inner", Outsider);
+        await BodyAsync(context);
+        Assert.DoesNotContain(sink.Events, item =>
+            Category(item) == ExceptionMiddlewareCategory
+        );
+        Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
+        LogEvent logged = Assert.Single(sink.Events, item =>
+            Category(item) == FoundationExceptionCategory
+        );
+        Assert.Equal(LogEventLevel.Error, logged.Level);
+        string text = logged.RenderMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(
+            "System.InvalidOperationException, System.FormatException",
+            text
+        );
+        Assert.Contains(Header(context), text);
+        Assert.Contains(" at ", text);
+    }
+
+    [Fact]
+    public async Task RedactedExceptionLoggingWalksAggregateInnerExceptions()
+    {
+        var sink = new CaptureSink();
+        await using WebApplication app = await StartAsync(
+            null,
+            sink: sink,
+            exceptionLogging: FoundationExceptionLogging.Redacted
+        );
+        await BodyAsync(await SendAsync(app, "/throw-aggregate", Outsider));
+        Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
+        LogEvent logged = Assert.Single(sink.Events, item =>
+            Category(item) == FoundationExceptionCategory
+        );
+        Assert.Contains(
+            "System.AggregateException, System.FormatException, System.TimeoutException",
+            logged.RenderMessage(CultureInfo.InvariantCulture)
+        );
+    }
+
+    [Fact]
+    public async Task NotFoundClientErrorIsAnsweredWithItsEnvelope()
+    {
+        await using WebApplication app = await StartAsync(null);
+        HttpContext context = await SendAsync(app, "/not-found", Outsider);
+        Assert.Equal(404, context.Response.StatusCode);
+        using JsonDocument body = await JsonDocument.ParseAsync(
+            context.Response.Body
+        );
+        Assert.Equal(
+            "Fixture.Missing",
+            body.RootElement.GetProperty("error")
+                .GetProperty("code")
+                .GetString()
+        );
+        Assert.Equal(
+            Header(context),
+            body.RootElement.GetProperty(FoundationTraceId.FieldName)
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task BufferedNotFoundClientErrorIsNotRethrown()
+    {
+        await using WebApplication app = await StartAsync(
+            null,
+            bufferBody: true
+        );
+        HttpContext context = await SendAsync(app, "/not-found", Outsider);
+        Assert.Equal(404, context.Response.StatusCode);
+        Assert.Contains("Fixture.Missing", await BodyAsync(context));
+    }
+
+    [Fact]
+    public async Task RedactedExceptionLoggingCoversNotFoundClientErrors()
+    {
+        var sink = new CaptureSink();
+        await using WebApplication app = await StartAsync(
+            null,
+            sink: sink,
+            exceptionLogging: FoundationExceptionLogging.Redacted,
+            bufferBody: true
+        );
+        HttpContext context = await SendAsync(app, "/not-found", Outsider);
+        string body = await BodyAsync(context);
+        Assert.Equal(404, context.Response.StatusCode);
+        Assert.Contains("Fixture.Missing", body);
+        Assert.DoesNotContain(sink.Events, item =>
+            Category(item) == ExceptionMiddlewareCategory
+        );
+        Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
+        Assert.Single(sink.Events, item =>
+            Category(item) == FoundationExceptionCategory
+        );
+    }
+
+    [Fact]
+    public async Task NoExceptionLoggingLogsNothingForTheException()
+    {
+        var sink = new CaptureSink();
+        await using WebApplication app = await StartAsync(
+            null,
+            sink: sink,
+            exceptionLogging: FoundationExceptionLogging.None
+        );
+        await BodyAsync(await SendAsync(app, "/throw-inner", Outsider));
+        Assert.DoesNotContain(sink.Events, item =>
+            Category(item)
+                is ExceptionMiddlewareCategory
+                    or FoundationExceptionCategory
+        );
+        Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
+    }
+
+    [Fact]
+    public async Task UnknownExceptionLoggingModeFailsAtRegistration()
+    {
+        await using WebApplication app = WebApplication.CreateBuilder().Build();
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            app.UseFoundationExceptionHandler(
+                new FoundationExceptionHandlerOptions
+                {
+                    Logging = (FoundationExceptionLogging)3,
+                }
+            )
+        );
+    }
+
+    [Fact]
     public async Task ExistingTraceHeaderIsPresentOnSuccessAndUnmatchedResponses()
     {
         await using WebApplication app = await StartAsync(null);
@@ -520,7 +723,9 @@ public sealed class RequestCorrelationTests
         bool bffClientIp = false,
         CaptureSink? sink = null,
         CaptureSpans? spans = null,
-        CaptureLogs? logs = null
+        CaptureLogs? logs = null,
+        FoundationExceptionLogging? exceptionLogging = null,
+        bool bufferBody = false
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(
@@ -574,7 +779,20 @@ public sealed class RequestCorrelationTests
                 policy.RequireClaim("fixture-unreachable")
             );
         WebApplication app = builder.Build();
-        app.UseFoundationExceptionHandler();
+        if (bufferBody)
+        {
+            app.Use(BufferBodyAsync);
+        }
+        if (exceptionLogging is { } logging)
+        {
+            app.UseFoundationExceptionHandler(
+                new FoundationExceptionHandlerOptions { Logging = logging }
+            );
+        }
+        else
+        {
+            app.UseFoundationExceptionHandler();
+        }
         if (bffClientIp)
         {
             app.UseBffClientIp(
@@ -634,6 +852,22 @@ public sealed class RequestCorrelationTests
         );
         app.MapGet("/throw", string () =>
             throw new InvalidOperationException("secret-exception-detail")
+        );
+        app.MapGet("/throw-inner", string () =>
+            throw new InvalidOperationException(
+                "secret-exception-detail",
+                new FormatException("secret-inner-detail")
+            )
+        );
+        app.MapGet("/throw-aggregate", string () =>
+            throw new AggregateException(
+                "secret-exception-detail",
+                new FormatException("secret-inner-detail"),
+                new TimeoutException("secret-inner-detail")
+            )
+        );
+        app.MapGet("/not-found", string () =>
+            throw new FixtureNotFoundException()
         );
         app.MapGet("/bad-request", string () =>
             throw new BadHttpRequestException("secret-exception-detail")
@@ -700,6 +934,49 @@ public sealed class RequestCorrelationTests
         )!;
     }
 
+    private static string? Category(LogEvent item) =>
+        item.Properties.TryGetValue(
+            "SourceContext",
+            out LogEventPropertyValue? value
+        )
+            ? ((ScalarValue)value).Value as string
+            : null;
+
+    private static bool CarriesExceptionDetail(LogEvent item) =>
+        item.Exception is not null
+        || item.RenderMessage(CultureInfo.InvariantCulture)
+            .Contains("secret-", StringComparison.Ordinal)
+        || item.Properties.Values.Any(value =>
+            value.ToString().Contains("secret-", StringComparison.Ordinal)
+        );
+
+    // A buffered body leaves the response unstarted when the exception
+    // handler returns, which is when ASP.NET Core rejects a 404 by default.
+    private static async Task BufferBodyAsync(
+        HttpContext context,
+        RequestDelegate next
+    )
+    {
+        IHttpResponseBodyFeature original =
+            context.Features.Get<IHttpResponseBodyFeature>()!;
+        using var buffer = new MemoryStream();
+        context.Features.Set<IHttpResponseBodyFeature>(
+            new StreamResponseBodyFeature(buffer)
+        );
+        await next(context);
+        context.Features.Set(original);
+        buffer.Position = 0;
+        await buffer.CopyToAsync(context.Response.Body);
+    }
+
+    // Reading to the end waits for the pipeline, so the exception handler
+    // middleware has finished logging.
+    private static async Task<string> BodyAsync(HttpContext context)
+    {
+        using var reader = new StreamReader(context.Response.Body);
+        return await reader.ReadToEndAsync();
+    }
+
     private static string Header(HttpContext context) =>
         context.Response.Headers[FoundationTraceId.HeaderName].Single()!;
 
@@ -745,6 +1022,14 @@ public sealed class RequestCorrelationTests
             T carrier,
             Action<T, string, string> setter
         ) { }
+    }
+
+    private sealed class FixtureNotFoundException()
+        : Exception("secret-exception-detail"),
+            IClientErrorException
+    {
+        public Error? ClientError { get; } =
+            Error.NotFound("Fixture.Missing", "Missing.");
     }
 
     private sealed class CaptureSink : ILogEventSink
