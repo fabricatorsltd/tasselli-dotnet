@@ -252,6 +252,18 @@ public sealed class TrustedIdentityTests
                 "operator:9"
             )
         );
+        f.Principals.Restriction = new(
+            SessionRestrictionKind.EnrollmentOnly,
+            TimeSpan.FromMinutes(10)
+        );
+        SessionGrant anonymous = await f.LoginAsync();
+        f.Principals.Restriction = null;
+        Assert.True(
+            await f.Sessions.LiftRestrictionAsync(
+                anonymous.AccessToken,
+                f.Client(anonymous)
+            )
+        );
         await f.Base.Store.InvalidateSubjectAsync(
             f.Base.Subject,
             Guid.NewGuid(),
@@ -281,12 +293,13 @@ public sealed class TrustedIdentityTests
             .AsNoTracking()
             .ToArrayAsync();
         Assert.Equal(
-            "operator:9",
-            Assert
-                .Single(audit, row =>
+            ["operator:9", null],
+            audit
+                .Where(row =>
                     row.EventCode == "Authentication.SessionRestrictionLifted"
                 )
-                .ActorKey
+                .OrderBy(row => row.ActorKey is null)
+                .Select(row => row.ActorKey)
         );
         Assert.Equal(
             ["service.directory", null],
