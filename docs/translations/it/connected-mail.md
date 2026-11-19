@@ -218,7 +218,9 @@ rispettata:
 - `MediaType` è esattamente `image/png`, `image/jpeg` o `image/gif` e il
   contenuto deve iniziare con la firma PNG, JPEG o GIF corrispondente;
 - un messaggio contiene al massimo 10 immagini, ciascuna di al massimo 1 MiB e in
-  totale al massimo 4 MiB di contenuto grezzo. `FileName` è facoltativo, ha al
+  totale al massimo 4 MiB di contenuto grezzo. Questo è il limite del
+  compositore; il limite del trasporto descritto sotto può essere inferiore.
+  `FileName` è facoltativo, ha al
   massimo 100 caratteri tra lettere ASCII, cifre, `.`, `-` e `_` e non inizia
   con `.`.
 
@@ -228,11 +230,22 @@ base64 per immagine con `Content-Disposition: inline`. SMTP, SMTP connesso, Grap
 connesso e il mittente Graph solo applicazione compongono tutti con lo stesso
 metodo.
 
-Le immagini rientrano nella policy in byte MIME descritta sopra: base64 aggiunge
-circa un terzo e la richiesta Graph codifica di nuovo in base64 l'intero MIME,
-quindi i byte grezzi delle immagini crescono di circa 1,8 volte rispetto al limite
-di 4.000.000 byte della richiesta Graph. Un messaggio oltre un limite MIME o di
-richiesta fallisce con `MessageTooLarge` prima che venga richiesto un token.
+Le immagini rientrano nella policy in byte MIME descritta sopra: base64 con le
+interruzioni di riga CRLF aggiunge circa il 37% e la richiesta Graph codifica di
+nuovo in base64 l'intero MIME, quindi i byte grezzi delle immagini crescono di
+circa 1,8 volte rispetto al limite di 4.000.000 byte della richiesta Graph. Un
+messaggio oltre un limite MIME o di richiesta fallisce con `MessageTooLarge`
+prima che venga richiesto un token. Cosa entra in pratica:
+
+| Trasporto | Limite applicato | Immagini inline grezze |
+| --- | --- | --- |
+| SMTP e SMTP connesso | `MaximumMimeBytes`, 10 MiB per impostazione predefinita | tutti i 4 MiB |
+| Mittente di sistema Gmail | `Gmail.MaximumMimeBytes`, 10 MiB per impostazione predefinita | tutti i 4 MiB |
+| Graph, connesso o solo applicazione | richiesta da 4.000.000 byte | circa 2,1 MiB (2.190.000 byte), meno i corpi e le intestazioni |
+
+Il valore per Graph è `4.000.000 / (4/3 * 78/76 * 4/3)`. Mantieni le mail Graph
+con immagini ben sotto i 2 MiB, oppure inserisci un link alle immagini più
+grandi invece di incorporarle.
 
 `MailInlineImage.Content` è un `ImmutableArray<byte>`, che System.Text.Json
 serializza come array di numeri, e un `null` esplicito per `InlineImages` produce
