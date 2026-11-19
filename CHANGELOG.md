@@ -46,6 +46,10 @@
   schema change.
 - Breaking for strict consumers: the session object returned by `/me`, login and
   refresh gains a `restriction` member, null for an unrestricted session.
+- Breaking: the new `authentication_audit.ActorKey` column and the factor
+  summary columns on `authentication_accounts` are mapped on existing entities,
+  so 0.22.0 fails against a database that has not been migrated. Apply the
+  migration before deploying; see "Upgrade to 0.22.0" below.
 - Add `PermissionOwnerRouter`, an `IPermissionAuthorizer` that sends each request
   only to the authorizer registered for the permission's exact `Owner` and denies
   owners without one, with `AddFoundationPermissionOwner<T>(owner)` and the
@@ -64,8 +68,8 @@
   honours Retry-After without calling the token endpoint. The authority is fixed
   to `login.microsoftonline.com` and the tenant must be a GUID or domain.
 - Breaking: `AddFabricatorsMail`, `AddFoundationGraphSystemMail` and
-  `AddFoundationGoogleSystemMail` throw `InvalidOperationException` when an
-  `IMailTransport` is already registered, whatever the call order. Before, a
+  `AddFoundationGoogleSystemMail` throw `InvalidOperationException` when a
+  non-keyed `IMailTransport` is already registered, whatever the call order. Before, a
   host that kept `AddFabricatorsMail` next to another transport silently sent
   through whichever registration came last. A host that registers its own
   `IMailTransport` before `AddFabricatorsMail`, or calls it twice, now fails at
@@ -121,10 +125,11 @@
   which answers unhandled exceptions with a 500 `General.Unexpected` envelope
   carrying `traceId` and no exception detail. An exception that implements the
   new `IClientErrorException` with a non-null `ClientError` gets that error and
-  its status instead. `StrongAuthenticationException` does so only for the
-  `SessionIdentity` guards: 403 `Authentication.SessionRestricted` from
-  `RequireUnrestricted` and 401 `Authentication.StepUpRequired` from
-  `RequireAssurance`, as on the session endpoints; its other codes stay 500.
+  its status instead. `StrongAuthenticationException` does so only for two
+  codes, wherever they are thrown: 403 `Authentication.SessionRestricted`, for
+  example from `SessionIdentity.RequireUnrestricted`, and 401
+  `Authentication.StepUpRequired`, as on the session endpoints; its other codes
+  stay 500.
 - Behavior change: `X-Fabricators-TraceId` is now set on every response of a
   host that calls `AddFabricatorsHttpDiagnostics` or
   `UseFabricatorsRequestDiagnostics`, including denied disclosure and cacheable
@@ -225,7 +230,8 @@
   `Trusted` with `TrustedClientSecret` when the BFF shares an ingress with
   public traffic (keep its header name distinct from `X-Bff-Secret`), or
   `TrustedNetworks` when only the BFF can reach the API. Remove any other
-  `DistributedContextPropagator` registration, or startup fails.
+  `DistributedContextPropagator` registration, or startup fails unless the mode
+  is `Any`.
 - Errors: call `app.UseFoundationExceptionHandler()` first in the pipeline so
   unhandled exceptions return the envelope with `traceId`, and restricted or
   step-up guard failures return 403 or 401 instead of 500.

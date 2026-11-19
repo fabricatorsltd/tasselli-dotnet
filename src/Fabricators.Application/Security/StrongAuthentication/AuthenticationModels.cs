@@ -256,7 +256,7 @@ public sealed class StrongAuthenticationException(string code)
 {
     public string Code { get; } = code;
 
-    /// <summary>Set for the SessionIdentity guards a host calls directly: 403 for SessionRestricted, 401 for StepUpRequired, as on the session endpoints.</summary>
+    /// <summary>403 for Authentication.SessionRestricted and 401 for Authentication.StepUpRequired wherever thrown, as on the session endpoints; null for every other code.</summary>
     public Error? ClientError =>
         Code switch
         {

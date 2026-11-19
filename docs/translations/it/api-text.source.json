@@ -1,4 +1,5 @@
 [
+  "403 for Authentication.SessionRestricted and 401 for Authentication.StepUpRequired wherever thrown, as on the session endpoints; null for every other code.",
   "A Google service account with domain-wide delegation; the host supplies the key material.",
   "A PNG, JPEG or GIF body part sent with Content-Disposition: inline.",
   "A bounded provider error code such as a Graph error.code; never a response body.",
@@ -300,7 +301,6 @@
   "Server-only capability to read approved provider APIs; never expose it to client JSON or logs.",
   "Server-owned scope; an empty tenant identifies host-wide configuration.",
   "Set by the rotation that consumed this row. Non-null means a further redemption of the same token is a replay, which is a different outcome from a merely revoked or expired row.",
-  "Set for the SessionIdentity guards a host calls directly: 403 for SessionRestricted, 401 for StepUpRequired, as on the session endpoints.",
   "Set only by the authenticated forwarding middleware, never by a request header.",
   "Shared by every rotation descending from one login.",
   "Shared runtime-only secret; between 32 and 4096 characters when forwarding is enabled.",

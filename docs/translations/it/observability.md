@@ -45,11 +45,11 @@ primo elemento della pipeline. Il corpo non contiene mai il messaggio o il tipo
 dell'eccezione; ASP.NET Core continua a registrare l'eccezione nei log.
 Un'eccezione che implementa `IClientErrorException` con un `ClientError` non
 null riceve quell'errore e il relativo stato invece di un 500.
-`StrongAuthenticationException` lo fa solo per le verifiche di
-`SessionIdentity`: `RequireUnrestricted` risponde 403
-`Authentication.SessionRestricted` e `RequireAssurance` risponde 401
-`Authentication.StepUpRequired`, come negli endpoint delle sessioni. Ogni altro
-codice resta un 500. Il challenge del bearer delle credenziali mantiene il corpo
+`StrongAuthenticationException` lo fa solo per due codici, ovunque vengano
+generati: 403 `Authentication.SessionRestricted`, per esempio da
+`SessionIdentity.RequireUnrestricted` o `LiftRestrictionAsync`, e 401
+`Authentication.StepUpRequired`, per esempio da `RequireAssurance`, come negli
+endpoint delle sessioni. Ogni altro codice resta un 500. Il challenge del bearer delle credenziali mantiene il corpo
 401 vuoto; l'intestazione lo identifica comunque.
 
 Foundation mantiene `X-Fabricators-TraceId` invece dell'intestazione W3C

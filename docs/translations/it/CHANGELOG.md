@@ -51,6 +51,11 @@
 - Modifica incompatibile per i consumer rigidi: l'oggetto sessione restituito da
   `/me`, dal login e dal refresh acquisisce un membro `restriction`, null per una
   sessione senza restrizioni.
+- Modifica incompatibile: la nuova colonna `authentication_audit.ActorKey` e le
+  colonne di riepilogo dei fattori in `authentication_accounts` sono mappate su
+  entità esistenti, quindi la 0.22.0 fallisce su un database non migrato.
+  Applica la migrazione prima della distribuzione; vedi "Aggiornamento alla
+  0.22.0" più sotto.
 - Aggiunto `PermissionOwnerRouter`, un `IPermissionAuthorizer` che invia ogni
   richiesta solo all'authorizer registrato per l'`Owner` esatto del permesso e
   nega gli owner che non ne hanno uno, con `AddFoundationPermissionOwner<T>(owner)`
@@ -72,7 +77,7 @@
   `login.microsoftonline.com` e il tenant deve essere un GUID o un dominio.
 - Modifica incompatibile: `AddFabricatorsMail`, `AddFoundationGraphSystemMail` e
   `AddFoundationGoogleSystemMail` generano `InvalidOperationException` quando un
-  `IMailTransport` è già registrato, in qualunque ordine. Prima un host che
+  `IMailTransport` senza chiave è già registrato, in qualunque ordine. Prima un host che
   manteneva `AddFabricatorsMail` accanto a un altro trasporto inviava in
   silenzio tramite l'ultima registrazione. Un host che registra un proprio
   `IMailTransport` prima di `AddFabricatorsMail`, o lo chiama due volte, ora
@@ -135,11 +140,10 @@
   un'envelope 500 `General.Unexpected` con `traceId` e senza dettagli
   dell'eccezione. Un'eccezione che implementa la nuova `IClientErrorException`
   con un `ClientError` non null riceve invece quell'errore e il relativo stato.
-  `StrongAuthenticationException` lo fa solo per le verifiche di
-  `SessionIdentity`: 403 `Authentication.SessionRestricted` da
-  `RequireUnrestricted` e 401 `Authentication.StepUpRequired` da
-  `RequireAssurance`, come negli endpoint delle sessioni; gli altri codici
-  restano 500.
+  `StrongAuthenticationException` lo fa solo per due codici, ovunque vengano
+  generati: 403 `Authentication.SessionRestricted`, per esempio da
+  `SessionIdentity.RequireUnrestricted`, e 401 `Authentication.StepUpRequired`,
+  come negli endpoint delle sessioni; gli altri codici restano 500.
 - Cambio di comportamento: `X-Fabricators-TraceId` ora è presente in ogni risposta
   di un host che chiama `AddFabricatorsHttpDiagnostics` o
   `UseFabricatorsRequestDiagnostics`, anche quando l'esposizione è negata e nelle
@@ -251,7 +255,7 @@
   pubblico (mantieni il nome della sua intestazione diverso da `X-Bff-Secret`),
   oppure `TrustedNetworks` quando solo il BFF può raggiungere l'API. Rimuovi
   ogni altra registrazione di `DistributedContextPropagator`, altrimenti
-  l'avvio fallisce.
+  l'avvio fallisce a meno che la modalità sia `Any`.
 - Errori: chiama `app.UseFoundationExceptionHandler()` come primo elemento della
   pipeline, così le eccezioni non gestite restituiscono l'envelope con
   `traceId` e i fallimenti delle verifiche di restrizione o di step-up

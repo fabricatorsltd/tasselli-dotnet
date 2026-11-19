@@ -1,4 +1,5 @@
 {
+  "403 for Authentication.SessionRestricted and 401 for Authentication.StepUpRequired wherever thrown, as on the session endpoints; null for every other code.": "403 per Authentication.SessionRestricted e 401 per Authentication.StepUpRequired ovunque vengano generati, come negli endpoint delle sessioni; null per ogni altro codice.",
   "A Google service account with domain-wide delegation; the host supplies the key material.": "Un service account Google con delega a livello di dominio; l'host fornisce il materiale della chiave.",
   "A PNG, JPEG or GIF body part sent with Content-Disposition: inline.": "Una parte del corpo PNG, JPEG o GIF inviata con Content-Disposition: inline.",
   "A bounded provider error code such as a Graph error.code; never a response body.": "Un codice di errore del provider limitato, come un error.code di Graph; mai il corpo di una risposta.",
@@ -300,7 +301,6 @@
   "Server-only capability to read approved provider APIs; never expose it to client JSON or logs.": "Capacità solo server per leggere API del provider approvate; non esporla mai al JSON del client o ai log.",
   "Server-owned scope; an empty tenant identifies host-wide configuration.": "Ambito gestito dal server; un tenant vuoto identifica una configurazione valida per tutto l’host.",
   "Set by the rotation that consumed this row. Non-null means a further redemption of the same token is a replay, which is a different outcome from a merely revoked or expired row.": "Impostato dalla rotazione che ha consumato la riga. Un valore diverso da null indica che un ulteriore riscatto dello stesso token è un replay, distinto dal caso di una riga soltanto revocata o scaduta.",
-  "Set for the SessionIdentity guards a host calls directly: 403 for SessionRestricted, 401 for StepUpRequired, as on the session endpoints.": "Valorizzato per le verifiche di SessionIdentity che un host chiama direttamente: 403 per SessionRestricted, 401 per StepUpRequired, come negli endpoint delle sessioni.",
   "Set only by the authenticated forwarding middleware, never by a request header.": "Impostato unicamente dal middleware di inoltro autenticato. Il valore non proviene direttamente da un'intestazione della richiesta.",
   "Shared by every rotation descending from one login.": "Condiviso da tutte le rotazioni discendenti dallo stesso login.",
   "Shared runtime-only secret; between 32 and 4096 characters when forwarding is enabled.": "Segreto condiviso riservato al runtime, di lunghezza compresa tra 32 e 4096 caratteri quando l'inoltro è abilitato.",

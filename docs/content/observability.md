@@ -39,9 +39,10 @@ Call `app.UseFoundationExceptionHandler()` first in the pipeline for unhandled
 exceptions. The body never contains the exception message or type; ASP.NET Core
 still logs the exception. An exception that implements `IClientErrorException`
 with a non-null `ClientError` gets that error and its status instead of a 500.
-`StrongAuthenticationException` does so only for the `SessionIdentity` guards:
-`RequireUnrestricted` answers 403 `Authentication.SessionRestricted` and
-`RequireAssurance` answers 401 `Authentication.StepUpRequired`, as on the
+`StrongAuthenticationException` does so only for two codes, wherever they are
+thrown: 403 `Authentication.SessionRestricted`, for example from
+`SessionIdentity.RequireUnrestricted` or `LiftRestrictionAsync`, and 401
+`Authentication.StepUpRequired`, for example from `RequireAssurance`, as on the
 session endpoints. Every other code stays a 500. A credential bearer challenge
 keeps its empty 401 body; the header still identifies it.
 
