@@ -178,6 +178,10 @@
   mentre DDL e comandi per SQL Server sono verificati senza un server attivo. Modifica dello
   schema: applica `MailTemplateConfiguration` e genera una migrazione per la
   nuova tabella `mail_templates`.
+- Aggiunto il controllo dei sorgenti FAB0002: i pacchetti sotto `src/` non
+  devono contenere SQL scritto a mano (`FromSql*`, `ExecuteSql*`, `SqlQuery*`,
+  testo di comando o tipi di comando del provider). Vedi
+  `docs/engineering/persistence-rules.md`.
 
 ## 0.21.4 (2026-11-18)
 

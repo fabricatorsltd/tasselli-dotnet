@@ -156,6 +156,9 @@
   no lookup cache. The store is provider-neutral: SQLite and PostgreSQL run in
   tests, and SQL Server DDL and commands are checked without a live server. Schema change: apply `MailTemplateConfiguration` and generate
   a migration for the new `mail_templates` table.
+- Add source check FAB0002: packages under `src/` must not contain
+  hand-written SQL (`FromSql*`, `ExecuteSql*`, `SqlQuery*`, command text or
+  provider command types). See `docs/engineering/persistence-rules.md`.
 
 ## 0.21.4 (2026-11-18)
 

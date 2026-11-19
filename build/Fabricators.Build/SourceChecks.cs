@@ -1,8 +1,9 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Fabricators.Build;
 
-internal static class SourceChecks
+internal static partial class SourceChecks
 {
     private static readonly string[] VerifyOnly = ["--verify-no-changes"];
     private static readonly string[] Baseline =
@@ -70,6 +71,7 @@ internal static class SourceChecks
     public static async Task VerifyAsync(bool includeDocumentation = true)
     {
         VerifyChangelog();
+        VerifyNoHandWrittenSql();
         string[] files = OwnedFiles();
         await RunAsync("tool", "restore");
         await RunAsync("restore", "--locked-mode");
@@ -271,6 +273,72 @@ internal static class SourceChecks
                 .Select(path => Path.GetRelativePath(Program.Root, path)),
         ];
     }
+
+    // FAB0002: packages reach the database only through EF Core queries and
+    // ExecuteUpdate/ExecuteDelete. A DbCommand parameter is allowed because EF
+    // interceptor overrides receive one; reading or building SQL is not.
+    private static void VerifyNoHandWrittenSql()
+    {
+        if (
+            RawSqlLines(
+                "var sql = db.Database.ExecuteSqlRaw(\"DELETE\");"
+            ).Count != 1
+        )
+        {
+            throw new InvalidOperationException("FAB0002 self-check failed.");
+        }
+        string[] violations =
+        [
+            .. Directory
+                .EnumerateFiles(
+                    Path.Combine(Program.Root, "src"),
+                    "*.cs",
+                    SearchOption.AllDirectories
+                )
+                .Where(path =>
+                    !Path.GetRelativePath(Program.Root, path)
+                        .Split(Path.DirectorySeparatorChar)
+                        .Any(part => part is "bin" or "obj")
+                )
+                .Order(StringComparer.Ordinal)
+                .SelectMany(path =>
+                    RawSqlLines(File.ReadAllText(path))
+                        .Select(line =>
+                            $"{Path.GetRelativePath(Program.Root, path)}:{line}: "
+                            + "FAB0002: Foundation packages must not contain hand-written SQL."
+                        )
+                ),
+        ];
+        if (violations.Length > 0)
+        {
+            throw new InvalidOperationException(
+                string.Join(Environment.NewLine, violations)
+            );
+        }
+    }
+
+    private static List<int> RawSqlLines(string source)
+    {
+        var lines = new List<int>();
+        string[] text = source.Split('\n');
+        for (int i = 0; i < text.Length; i++)
+        {
+            string line = text[i].TrimStart();
+            if (
+                !line.StartsWith("//", StringComparison.Ordinal)
+                && RawSql().IsMatch(line)
+            )
+            {
+                lines.Add(i + 1);
+            }
+        }
+        return lines;
+    }
+
+    [GeneratedRegex(
+        @"\b(FromSql\w*|ExecuteSql\w*|SqlQuery\w*|CreateCommand|CommandText|(Npgsql|Sqlite|Sql|MySql|Oracle)Command)\b|\bDbCommand\b(?!\s+\w+\s*[,)])"
+    )]
+    private static partial Regex RawSql();
 
     private static void VerifyChangelog()
     {
