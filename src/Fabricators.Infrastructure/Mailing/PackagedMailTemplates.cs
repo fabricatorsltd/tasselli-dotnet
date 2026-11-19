@@ -102,6 +102,42 @@ public sealed class PackagedMailTemplates
         );
     }
 
+    /// <summary>
+    /// Combines packages loaded from several assemblies or directories, such
+    /// as one per module. The same (app, key, locale) may appear in only one
+    /// package; locales are compared without case.
+    /// </summary>
+    public static PackagedMailTemplates Combine(
+        params PackagedMailTemplates[] packages
+    )
+    {
+        ArgumentNullException.ThrowIfNull(packages);
+        if (packages.Length == 0)
+        {
+            throw new ArgumentException(
+                "Combine at least one package.",
+                nameof(packages)
+            );
+        }
+        var templates = new List<MailTemplate>();
+        var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (PackagedMailTemplates package in packages)
+        {
+            ArgumentNullException.ThrowIfNull(package, nameof(packages));
+            foreach (MailTemplate template in package.Templates)
+            {
+                if (templates.Count == MaximumFiles * MaximumTemplatesPerFile)
+                {
+                    throw new InvalidDataException(
+                        $"At most {MaximumFiles * MaximumTemplatesPerFile} packaged mail templates are allowed in total."
+                    );
+                }
+                AddUnique(identities, templates, template);
+            }
+        }
+        return new([.. templates]);
+    }
+
     private static PackagedMailTemplates Load(
         IEnumerable<(string Name, Func<Stream> Open)> files
     )
@@ -124,21 +160,7 @@ public sealed class PackagedMailTemplates
             }
             foreach (MailTemplate template in Parse(bytes, name))
             {
-                if (
-                    !identities.Add(
-                        template.AppId
-                            + "\n"
-                            + template.Key
-                            + "\n"
-                            + template.Locale
-                    )
-                )
-                {
-                    throw new InvalidDataException(
-                        $"Packaged mail template '{template.Key}' for app '{template.AppId}' and locale '{template.Locale}' is defined more than once."
-                    );
-                }
-                templates.Add(template);
+                AddUnique(identities, templates, template);
             }
         }
         if (count == 0)
@@ -148,6 +170,25 @@ public sealed class PackagedMailTemplates
             );
         }
         return new([.. templates]);
+    }
+
+    private static void AddUnique(
+        HashSet<string> identities,
+        List<MailTemplate> templates,
+        MailTemplate template
+    )
+    {
+        if (
+            !identities.Add(
+                template.AppId + "\n" + template.Key + "\n" + template.Locale
+            )
+        )
+        {
+            throw new InvalidDataException(
+                $"Packaged mail template '{template.Key}' for app '{template.AppId}' and locale '{template.Locale}' is defined more than once."
+            );
+        }
+        templates.Add(template);
     }
 
     private static byte[] ReadBounded(Stream stream, string name)

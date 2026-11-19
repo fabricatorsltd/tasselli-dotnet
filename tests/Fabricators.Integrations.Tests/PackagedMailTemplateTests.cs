@@ -238,6 +238,64 @@ public sealed class PackagedMailTemplateTests
     }
 
     [Fact]
+    public async Task CombinedModulePackagesServeEveryTemplateOnce()
+    {
+        PackagedMailTemplates identity = Package(
+            ("en.json", English),
+            ("it.json", Italian)
+        );
+        PackagedMailTemplates controlPlane = Package(
+            ("en.json", Template("en", "invite", "Join")),
+            ("it.json", Template("it", "invite", "Unisciti"))
+        );
+
+        var combined = PackagedMailTemplates.Combine(identity, controlPlane);
+        using var renderer = new ScribanTemplateRenderer();
+        var templates = new LocalizedMailTemplates(
+            new PackagedMailTemplateStore(combined),
+            renderer,
+            Locales
+        );
+
+        Assert.Equal(5, combined.Templates.Count);
+        Assert.Equal(
+            "Unisciti",
+            (await templates.RenderAsync("lab", "invite", "it", Data)).Subject
+        );
+        Assert.Equal(
+            "Reimposta per Ada <admin>",
+            (
+                await templates.RenderAsync("lab", "password-reset", "it", Data)
+            ).Subject
+        );
+        Assert.Throws<InvalidDataException>(() =>
+            PackagedMailTemplates.Combine(
+                identity,
+                Package(("it.json", Template("IT", "password-reset", "S")))
+            )
+        );
+        PackagedMailTemplates[] full =
+        [
+            .. Enumerable
+                .Range(0, 65)
+                .Select(index =>
+                    Package(("en.json", Templates("m" + index, 256)))
+                ),
+        ];
+        Assert.Throws<InvalidDataException>(() =>
+            PackagedMailTemplates.Combine(full)
+        );
+        Assert.Equal(
+            16384,
+            PackagedMailTemplates.Combine(full[..64]).Templates.Count
+        );
+        Assert.Throws<ArgumentException>(() => PackagedMailTemplates.Combine());
+        Assert.Throws<ArgumentNullException>(() =>
+            PackagedMailTemplates.Combine(identity, null!)
+        );
+    }
+
+    [Fact]
     public async Task RegistrationLoadsOnceAndRejectsASecondStore()
     {
         var services = new ServiceCollection();
@@ -477,6 +535,24 @@ public sealed class PackagedMailTemplateTests
                         text = "T",
                     },
                 },
+            }
+        );
+
+    private static string Templates(string prefix, int count) =>
+        JsonSerializer.Serialize(
+            new
+            {
+                format = 1,
+                appId = "lab",
+                locale = "en",
+                templates = Enumerable
+                    .Range(0, count)
+                    .Select(index => new
+                    {
+                        key = prefix + "-" + index,
+                        subject = "S",
+                        text = "T",
+                    }),
             }
         );
 

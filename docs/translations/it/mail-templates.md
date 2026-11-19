@@ -101,6 +101,19 @@ dell'allowlist: le righe sono confrontate sul locale esatto, quindi un file con
 come `lab.it.json` in un assembly satellite, dove `FromAssembly` non cerca, a
 meno che l'elemento non imposti `WithCulture="false"`.
 
+Un host modulare può tenere i template di ogni modulo nel suo assembly e
+combinare i pacchetti prima di registrarli. `Combine` genera
+`InvalidDataException` quando la stessa terna (app, chiave, locale) compare in
+più di un pacchetto, confrontando i locale senza distinguere maiuscole e
+minuscole:
+
+```csharp
+PackagedMailTemplates packaged = PackagedMailTemplates.Combine(
+    PackagedMailTemplates.FromAssembly(typeof(IdentityModule).Assembly, "Lab.Identity.MailTemplates."),
+    PackagedMailTemplates.FromAssembly(typeof(ControlPlaneModule).Assembly, "Lab.ControlPlane.MailTemplates.")
+);
+```
+
 ### Servirli in sola lettura
 
 ```csharp
@@ -335,7 +348,8 @@ risolta (app, chiave, locale risolto e revisione), mai il locale richiesto.
 | Allowlist | Da 1 a 64 locale |
 | Sorgente dell'oggetto | 2000 caratteri |
 | Sorgenti di testo e HTML | 65.536 caratteri ciascuno |
-| File distribuiti | Da 1 a 64 in totale, ciascuno al massimo 4 MiB con da 1 a 256 template |
+| File distribuiti | Da 1 a 64 per pacchetto, ciascuno al massimo 4 MiB con da 1 a 256 template |
+| Pacchetti combinati | Al massimo 16384 template in totale |
 
 La generazione mantiene i limiti di sorgente, modello e output del renderer.
 

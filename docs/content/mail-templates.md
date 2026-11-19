@@ -95,6 +95,18 @@ with `IT` is never served for an allowlisted `it`. Name embedded files
 `lab.it.json` into a satellite assembly, where `FromAssembly` does not look,
 unless the item sets `WithCulture="false"`.
 
+A modular host can keep each module's templates in its own assembly and combine
+the packages before registering them. `Combine` throws `InvalidDataException`
+when the same (app, key, locale) appears in more than one package, comparing
+locales without case:
+
+```csharp
+PackagedMailTemplates packaged = PackagedMailTemplates.Combine(
+    PackagedMailTemplates.FromAssembly(typeof(IdentityModule).Assembly, "Lab.Identity.MailTemplates."),
+    PackagedMailTemplates.FromAssembly(typeof(ControlPlaneModule).Assembly, "Lab.ControlPlane.MailTemplates.")
+);
+```
+
 ### Serve them read-only
 
 ```csharp
@@ -321,7 +333,8 @@ never by the requested locale.
 | Allowlist | 1 to 64 locales |
 | Subject source | 2000 characters |
 | Text and HTML sources | 65,536 characters each |
-| Packaged files | 1 to 64 in total, each at most 4 MiB with 1 to 256 templates |
+| Packaged files | 1 to 64 per package, each at most 4 MiB with 1 to 256 templates |
+| Combined packages | At most 16384 templates in total |
 
 Rendering keeps the renderer's own source, model and output budgets.
 

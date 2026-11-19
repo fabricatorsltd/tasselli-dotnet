@@ -83,6 +83,7 @@
   "Chooses the locale of an item that has none; null uses the template default.",
   "Clear runtime registrations. Intended for test isolation.",
   "Clear the override. Intended for test isolation.",
+  "Combines packages loaded from several assemblies or directories, such as one per module. The same (app, key, locale) may appear in only one package; locales are compared without case.",
   "Compiles reviewed documentation; does not execute source or Markdown.",
   "Compose with host-configured bounds.",
   "Confirms configured connection checks, not message acceptance or delivery.",
