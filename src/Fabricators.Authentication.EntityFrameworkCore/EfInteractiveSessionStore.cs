@@ -82,7 +82,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         throw InvalidSession();
                     }
                     SessionRules.RequirePolicy(
-                        DecodeSession(session).Authentication,
+                        DecodeSession(
+                            session,
+                            account.CredentialVersion
+                        ).Authentication,
                         request.Policy,
                         request.Now
                     );
@@ -303,7 +306,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 {
                     throw InvalidSession();
                 }
-                SessionState state = DecodeSession(session);
+                SessionState state = DecodeSession(
+                    session,
+                    account.CredentialVersion
+                );
                 SessionRules.RequirePolicy(
                     state.Authentication,
                     request.Policy,
@@ -333,11 +339,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                                 "Authentication.RefreshSuperseded"
                             );
                         }
-                        return ReplayResponse(
+                        SessionGrant replayed = ReplayResponse(
                             token,
                             request.RequestHash,
                             request.Now
                         );
+                        return replayed with
+                        {
+                            Session = Current(
+                                replayed.Session,
+                                account.CredentialVersion
+                            ),
+                        };
                     }
                     session.RevokedUtcTicks = request.Now.UtcTicks;
                     token.ProtectedResponse = null;
@@ -430,13 +443,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 && family.ClientId == client.ClientId
                 && family.SecurityVersion == account.SecurityVersion
                 && family.SessionVersion == account.SessionVersion
-            select new { family, token.ExpiresUtcTicks }
+            select new
+            {
+                family,
+                token.ExpiresUtcTicks,
+                account.CredentialVersion,
+            }
         )
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
         return session is null
             ? null
-            : DecodeSession(session.family) with
+            : DecodeSession(session.family, session.CredentialVersion) with
             {
                 TokenExpiresAt = Instant(session.ExpiresUtcTicks),
             };
@@ -571,14 +589,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 {
                     throw InvalidSession();
                 }
-                SessionState current = DecodeSession(family);
+                SessionState current = DecodeSession(
+                    family,
+                    account.CredentialVersion
+                );
                 if (current.Restriction is null)
                 {
                     return false;
                 }
                 family.ProtectedAuthentication = Protect(
                     "session:" + family.Id.ToString("N"),
-                    Stored(current.Authentication, null)
+                    Stored(
+                        current.Authentication,
+                        null,
+                        current.Elevation,
+                        ReadStored(family).ElevationProofHash
+                    )
                 );
                 context.Add(
                     Audit(
@@ -593,6 +619,156 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return true;
+            },
+            cancellationToken
+        );
+
+    public Task<SessionState> ElevateSessionAsync(
+        SessionElevationRequest request,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync(
+            async context =>
+            {
+                SessionState session = request.Session;
+                string key = AuthenticationRules.SubjectKey(
+                    session.Authentication.Subject
+                );
+                AuthenticationAccountRecord row = await LockAccountAsync(
+                    context,
+                    key,
+                    cancellationToken
+                );
+                AuthenticationAccount account = DecodeAccount(row);
+                InteractiveSessionRecord family = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == session.Id,
+                        cancellationToken
+                    )
+                    ?? throw InvalidSession();
+                RequireSession(
+                    family,
+                    account,
+                    session.ApplicationId,
+                    request.Client.Profile,
+                    request.Client.ClientId,
+                    request.Now
+                );
+                RequireBinding(family, request.Client);
+                SessionState current = DecodeSession(
+                    family,
+                    account.CredentialVersion
+                );
+                if (current.Restriction is not null)
+                {
+                    throw new StrongAuthenticationException(
+                        "Authentication.SessionRestricted"
+                    );
+                }
+                SessionRules.RequirePolicy(
+                    current.Authentication,
+                    request.Policy,
+                    request.Now
+                );
+                TimeSpan lifetime = request.Policy.ElevationLifetime
+                    ?? throw new StrongAuthenticationException(
+                        "Authentication.ElevationUnavailable"
+                    );
+                AuthenticationCompletion? completion =
+                    account.Completions.FirstOrDefault(value =>
+                        value.TokenHash == request.ProofHash
+                        && value.Purpose == AuthenticationPurpose.StepUp
+                        && value.ApplicationId == session.ApplicationId
+                        && value.SessionBinding == request.Client.Binding
+                        && value.ExpiresAt > request.Now
+                        && value.AuthenticatedAt <= request.Now
+                        && request.Now - value.AuthenticatedAt < lifetime
+                        && value.SecurityVersion == account.SecurityVersion
+                        && value.SessionVersion == account.SessionVersion
+                        && value.Method
+                            is StrongAuthenticationMethods.Passkey
+                                or StrongAuthenticationMethods.Totp
+                                or StrongAuthenticationMethods.Primary
+                        && (request.Policy.Methods & value.Method)
+                            == value.Method
+                        && value.Assurance
+                            is not (
+                                AuthenticationAssurance.None
+                                or AuthenticationAssurance.Recovery
+                            )
+                    );
+                // The window the current policy still allows, as the service
+                // reports it.
+                SessionElevation? open =
+                    current.Elevation is { } stored
+                    && (request.Policy.Methods & stored.Method) == stored.Method
+                    && Earlier(
+                        stored.ExpiresAt,
+                        stored.AuthenticatedAt + lifetime
+                    ) > request.Now
+                        ? stored
+                        : null;
+                if (completion is null)
+                {
+                    // A retry after a lost response finds its proof consumed.
+                    return
+                        open is not null
+                        && ReadStored(family).ElevationProofHash
+                            == request.ProofHash
+                        ? current
+                        : throw new StrongAuthenticationException(
+                            "Authentication.InvalidProof"
+                        );
+                }
+                if (
+                    open is not null
+                    && !AuthenticationRules.Meets(
+                        completion.Assurance,
+                        open.Assurance
+                    )
+                )
+                {
+                    return current;
+                }
+                var elevation = new SessionElevation(
+                    completion.Method,
+                    completion.Assurance,
+                    completion.AuthenticatedAt,
+                    Earlier(
+                        completion.AuthenticatedAt + lifetime,
+                        current.AbsoluteExpiresAt
+                    ),
+                    account.SecurityVersion,
+                    account.SessionVersion,
+                    account.CredentialVersion
+                );
+                WriteAccount(
+                    row,
+                    account with
+                    {
+                        Completions = account.Completions.Remove(completion),
+                    }
+                );
+                family.ProtectedAuthentication = Protect(
+                    "session:" + family.Id.ToString("N"),
+                    Stored(
+                        current.Authentication,
+                        null,
+                        elevation,
+                        request.ProofHash
+                    )
+                );
+                context.Add(
+                    Audit(
+                        account.Subject.Authority,
+                        key,
+                        "Authentication.SessionElevated",
+                        request.Now
+                    )
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return current with { Elevation = elevation };
             },
             cancellationToken
         );
@@ -891,7 +1067,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     private static StoredAuthentication Stored(
         SessionAuthentication proof,
-        SessionRestriction? restriction
+        SessionRestriction? restriction,
+        SessionElevation? elevation = null,
+        string? elevationProofHash = null
     ) =>
         new(
             proof.Subject,
@@ -903,14 +1081,36 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         )
         {
             Restriction = restriction,
+            Elevation = elevation,
+            ElevationProofHash = elevation is null ? null : elevationProofHash,
         };
 
-    private SessionState DecodeSession(InteractiveSessionRecord row)
-    {
-        StoredAuthentication stored = Unprotect<StoredAuthentication>(
+    private StoredAuthentication ReadStored(InteractiveSessionRecord row) =>
+        Unprotect<StoredAuthentication>(
             "session:" + row.Id.ToString("N"),
             row.ProtectedAuthentication
         );
+
+    // A factor change bumps only the credential revision, so an elevation
+    // captured before it is dropped rather than rejected.
+    private static SessionState Current(
+        SessionState state,
+        long? credentialVersion
+    ) =>
+        state.Elevation is { } elevation
+        && elevation.CredentialVersion != credentialVersion
+            ? state with
+            {
+                Elevation = null,
+            }
+            : state;
+
+    private SessionState DecodeSession(
+        InteractiveSessionRecord row,
+        long? credentialVersion
+    )
+    {
+        StoredAuthentication stored = ReadStored(row);
         var proof = new SessionAuthentication(
             stored.Subject,
             stored.Method,
@@ -930,6 +1130,25 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             throw InvalidState();
         }
         if (
+            stored.Elevation is { } elevation
+            && (
+                elevation.Method
+                    is not (
+                        StrongAuthenticationMethods.Passkey
+                        or StrongAuthenticationMethods.Totp
+                        or StrongAuthenticationMethods.Primary
+                    )
+                || !Enum.IsDefined(elevation.Assurance)
+                || elevation.ExpiresAt.UtcTicks > row.AbsoluteExpiresUtcTicks
+                || elevation.ExpiresAt <= elevation.AuthenticatedAt
+                || elevation.SecurityVersion != row.SecurityVersion
+                || elevation.SessionVersion != row.SessionVersion
+            )
+        )
+        {
+            throw InvalidState();
+        }
+        if (
             AuthenticationRules.SubjectKey(proof.Subject) != row.AccountKey
             || proof.SecurityVersion != row.SecurityVersion
             || proof.SessionVersion != row.SessionVersion
@@ -937,7 +1156,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             throw InvalidState();
         }
-        return new(
+        SessionState state = new(
             row.Id,
             row.ApplicationId,
             (SessionProfile)row.Profile,
@@ -957,7 +1176,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     row.ProtectedLoginInformation
                 ),
             Restriction = stored.Restriction,
+            Elevation = stored.Elevation,
         };
+        return Current(state, credentialVersion);
     }
 
     private void WriteAccount(
@@ -1056,7 +1277,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         new("Authentication.InvalidSession");
 
     // Same JSON shape as SessionAuthentication, so rows from 0.21.x decode
-    // with no restriction.
+    // with no restriction and rows from 0.23.x with no elevation.
     private sealed record StoredAuthentication(
         AuthenticationSubject Subject,
         StrongAuthenticationMethods Method,
@@ -1067,5 +1288,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     )
     {
         public SessionRestriction? Restriction { get; init; }
+
+        public SessionElevation? Elevation { get; init; }
+
+        public string? ElevationProofHash { get; init; }
     }
 }

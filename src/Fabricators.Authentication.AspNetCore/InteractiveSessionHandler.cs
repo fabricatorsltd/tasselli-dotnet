@@ -25,6 +25,9 @@ public static class InteractiveSessionDefaults
         "fabricators:strong_security_version";
     public const string SessionIdClaim = "fabricators:session_id";
     public const string RestrictionClaim = "fabricators:session_restriction";
+
+    /// <summary>Advisory only: the end of the session's elevation window in Unix seconds. Authorize sensitive operations with StrongAuthenticationService.RequireCurrentAssuranceAsync, never with this claim.</summary>
+    public const string ElevatedUntilClaim = "fabricators:elevated_until";
 }
 
 public sealed record SessionHttpIdentityFeature(
@@ -121,6 +124,17 @@ public sealed class InteractiveSessionHandler(
                         new Claim(
                             InteractiveSessionDefaults.RestrictionClaim,
                             kind.Kind.ToString()
+                        ),
+                    }
+                    : [],
+                .. identity.Session.Elevation is { } elevation
+                    ? new[]
+                    {
+                        new Claim(
+                            InteractiveSessionDefaults.ElevatedUntilClaim,
+                            elevation
+                                .ExpiresAt.ToUnixTimeSeconds()
+                                .ToString(CultureInfo.InvariantCulture)
                         ),
                     }
                     : [],

@@ -711,7 +711,14 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
+    /// <summary>Same as RequireCurrentAssuranceAsync(true): accepts the actor's elevation window when the host copied it into the actor.</summary>
+    public Task RequireCurrentAssuranceAsync(
+        CancellationToken cancellationToken = default
+    ) => RequireCurrentAssuranceAsync(true, cancellationToken);
+
+    /// <summary>Checks the actor's session authentication against the step-up policy; when that fails and acceptElevation is true, a current elevation window that meets the same policy passes instead. Otherwise the session check's error is thrown.</summary>
     public async Task RequireCurrentAssuranceAsync(
+        bool acceptElevation,
         CancellationToken cancellationToken = default
     )
     {
@@ -727,16 +734,25 @@ public sealed partial class StrongAuthenticationService(
             subject,
             cancellationToken
         );
-        RequireFresh(actor, policy);
-        if (
-            actor.SecurityVersion != account.SecurityVersion
+        DateTimeOffset now = clock.GetUtcNow();
+        string? failure =
+            actor.AuthenticatedAt is not { } at
+            || at > now
+            || now - at > policy.MaximumAuthenticationAge
+                ? "Authentication.ReauthenticationRequired"
+            : actor.SecurityVersion != account.SecurityVersion
             || !AuthenticationRules.Meets(
                 actor.Assurance,
                 policy.RequiredAssurance
             )
+                ? "Authentication.StepUpRequired"
+            : null;
+        if (
+            failure is not null
+            && !(acceptElevation && Elevated(actor, policy, account, now))
         )
         {
-            throw Error("Authentication.StepUpRequired");
+            throw Error(failure);
         }
     }
 
@@ -1113,6 +1129,36 @@ public sealed partial class StrongAuthenticationService(
             throw Error("Authentication.MethodUnavailable");
         }
     }
+
+    private bool Elevated(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationAccount account,
+        DateTimeOffset now
+    ) =>
+        actor.Elevation is { } elevation
+        && elevation.Method
+            is StrongAuthenticationMethods.Passkey
+                or StrongAuthenticationMethods.Totp
+                or StrongAuthenticationMethods.Primary
+        && (_options.Methods & policy.Methods & elevation.Method)
+            == elevation.Method
+        && elevation.Assurance
+            is not (
+                AuthenticationAssurance.None
+                or AuthenticationAssurance.Recovery
+            )
+        && AuthenticationRules.Meets(
+            elevation.Assurance,
+            policy.RequiredAssurance
+        )
+        && elevation.AuthenticatedAt <= now
+        && now < elevation.ExpiresAt
+        && now - elevation.AuthenticatedAt <= policy.MaximumAuthenticationAge
+        && elevation.SecurityVersion == account.SecurityVersion
+        && actor.SecurityVersion == account.SecurityVersion
+        && elevation.SessionVersion == account.SessionVersion
+        && elevation.CredentialVersion == account.CredentialVersion;
 
     private void RequireFresh(
         AuthenticationActor actor,

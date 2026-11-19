@@ -280,6 +280,102 @@ change is needed, and sessions created by 0.21.x read as unrestricted. Do not
 issue restricted sessions until every node runs this version: an older node
 ignores the restriction.
 
+## Session elevation
+
+Available since **0.24.0**. A session elevation lets one fresh step-up cover
+the sensitive calls that follow it for a few minutes, instead of a proof per
+call. The client completes a step-up as today and then posts its proof to
+`POST /auth/session/browser/elevate` or `POST /auth/session/native/elevate`
+with the body `{ "proof": "..." }`. The route belongs to the FoundationSession
+scheme, so the browser profile needs its X-Session-CSRF token and the native
+profile its X-Session-Binding header. The response is `{ "session": ... }`
+with `elevatedUntil` and `elevatedAssurance` (the numeric assurance value, as
+for `assurance`), which GET /me also returns; both are null without an open
+window. A missing or rejected proof answers 400 (Authentication.InvalidProof or
+Authentication.InvalidInput) and leaves the session as it was; a missing CSRF
+token, a wrong binding or an expired session answers 401 as on the other
+session routes.
+
+Elevation is off twice. SessionPolicy.ElevationLifetime is null by default;
+set it to 1 to 15 minutes (SessionPolicy.MaximumElevationLifetime), 5 minutes
+is a good start. A value outside that range fails with
+Authentication.InvalidPolicy, and while it is null the route answers 403
+Authentication.ElevationUnavailable. The host must also copy the window into
+the actor it builds from the validated session. Keep the session's own login
+time and assurance; never fold the elevation into them:
+
+```csharp
+SessionHttpIdentityFeature session = http.Features.Get<SessionHttpIdentityFeature>()!;
+SessionAuthentication login = session.Identity.Session.Authentication;
+var actor = new AuthenticationActor(
+    login.Subject,
+    session.Client.Binding,
+    login.AuthenticatedAt,
+    login.Assurance,
+    login.SecurityVersion
+)
+{
+    Elevation = session.Identity.Session.Elevation,
+};
+```
+
+Only StepUp proofs elevate: TOTP (MultiFactor), a user-verified passkey
+(PhishingResistant, Primary without user verification) and
+CompletePrimaryStepUpAsync (Primary). Recovery codes never elevate. The proof
+must be bound to the session's binding, its authentication time must be within
+ElevationLifetime, and its method must be in SessionPolicy.Methods. The store
+consumes it in the session transaction under the account row lock and writes
+one Authentication.SessionElevated audit. Repeating the request with the same
+proof after a lost response returns the current window without another write.
+A weaker proof does not replace a stronger open window and is not consumed, so
+it can still be redeemed.
+
+The window starts at the proof's authentication time, not at the request, and
+ends after ElevationLifetime or at the session's absolute expiry, whichever
+comes first. Every request applies the current policy: a shorter lifetime
+shortens the window, and a null lifetime or a method removed from the policy
+drops it. Refresh keeps the window and never extends it. SessionState.Elevation
+carries it, and the FoundationSession principal gets the
+fabricators:elevated_until claim (Unix seconds). The claim is advisory, for
+display only: authorize sensitive operations with RequireCurrentAssuranceAsync,
+never with the claim.
+
+StrongAuthenticationService.RequireCurrentAssuranceAsync() first runs the
+existing session check. Only when that fails does it try the actor's elevation
+against the same operation policy: the required assurance, the method enabled
+in both the options and the policy, an authentication time within
+MaximumAuthenticationAge and current security, session and credential
+versions. When neither passes it throws the session check's error, so the
+codes are those of earlier versions. RequireCurrentAssuranceAsync(false)
+ignores the elevation. RedeemAsync is unchanged and still consumes one proof
+per request. Factor enrollment, removal and recovery regeneration, login and
+session revocation never accept an elevation.
+
+Logout, revocation of the session or of all sessions,
+InvalidateSubjectAsync, a factor reset and a factor change with
+FactorChangeSessionEffect.RevokeAll end the session and its window. A factor
+change that preserves sessions drops the window and keeps the session. A
+restricted session cannot elevate (403 Authentication.SessionRestricted), and
+a restriction added by the principal source hides an open window. Version
+0.24.0 has no route to end a window early; it expires.
+
+Once ElevationLifetime is set and the host copies Elevation into the actor,
+every parameterless RequireCurrentAssuranceAsync call is sudo-eligible: it
+passes on an open window. Host-owned owner-style actions, such as changing the
+email address, adding an administrator, changing payout details or transferring
+ownership, must call RequireCurrentAssuranceAsync(false) or redeem a proof of
+their own with RedeemAsync.
+
+The window lives in the protected session column, so there is no schema
+change. Sessions written by 0.23.x read without a window. A 0.23.x node
+ignores the window, so a request it serves is not elevated, and lifting a
+restriction there drops the window. Set ElevationLifetime only once every node
+runs 0.24.0, or users may be asked to step up again in the middle of a
+rollout. A custom IInteractiveSessionStore keeps compiling: the new
+ElevateSessionAsync member is a default interface method that throws
+NotSupportedException until the store implements it, and ElevateAsync reports
+that as Authentication.ElevationUnavailable (403 on the route).
+
 ## Upgrade from 0.21.x
 
 Apply the updated configurations and generate a migration in the consuming

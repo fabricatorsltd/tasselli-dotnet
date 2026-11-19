@@ -88,6 +88,7 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | POST /browser/logout or /native/logout | Revokes the bound family; native body: refreshToken; works after access expiry |
 | POST /browser/revoke-all or /native/revoke-all | Requires active access; revokes the subject's families and outstanding completion proofs |
 | POST /browser/revoke-others or /native/revoke-others | Requires active access and management policy; retains the authenticated caller's family and credentials, revokes all other families for the same authority/subject and clears outstanding completion proofs |
+| POST /browser/elevate or /native/elevate | Body: proof; requires active access, rejects restricted sessions; opens an elevation window when SessionPolicy.ElevationLifetime is set (403 Authentication.ElevationUnavailable otherwise); a missing or rejected proof answers 400 |
 | POST /browser/revoke/{sessionId} or /native/revoke/{sessionId} | Requires active access; only the owner's session can be revoked |
 | GET /me | Requires the FoundationSession scheme; returns bounded session metadata |
 

@@ -318,6 +318,112 @@ non serve una modifica dello schema, e le sessioni create dalla 0.21.x risultano
 senza restrizioni. Non emettere sessioni con restrizioni finché tutti i nodi non
 eseguono questa versione: un nodo precedente ignora la restrizione.
 
+## Elevazione della sessione
+
+Disponibile dalla **0.24.0**. Un'elevazione della sessione permette a una sola
+verifica rafforzata recente di coprire per qualche minuto le chiamate sensibili
+successive, invece di richiedere una prova per ogni chiamata. Il client
+completa la verifica rafforzata come oggi e poi invia la prova a
+`POST /auth/session/browser/elevate` o `POST /auth/session/native/elevate`
+con il corpo `{ "proof": "..." }`. La route appartiene allo schema
+FoundationSession, quindi il profilo browser richiede il token X-Session-CSRF
+e il profilo nativo l'header X-Session-Binding. La risposta è
+`{ "session": ... }` con `elevatedUntil` e `elevatedAssurance` (il valore
+numerico del livello di garanzia, come per `assurance`), restituiti anche da
+GET /me; entrambi sono null quando non c'è una finestra aperta. Una prova
+mancante o rifiutata risponde 400 (Authentication.InvalidProof o
+Authentication.InvalidInput) e lascia la sessione invariata; un token CSRF
+mancante, un binding errato o una sessione scaduta rispondono 401 come nelle
+altre route di sessione.
+
+L'elevazione è disattivata due volte. SessionPolicy.ElevationLifetime è null
+per impostazione predefinita; impostalo tra 1 e 15 minuti
+(SessionPolicy.MaximumElevationLifetime), 5 minuti sono un buon punto di
+partenza. Un valore fuori da questo intervallo fallisce con
+Authentication.InvalidPolicy e, finché è null, la route risponde 403
+Authentication.ElevationUnavailable. L'host deve anche copiare la finestra
+nell'attore che costruisce dalla sessione convalidata. Mantieni l'ora di
+accesso e il livello di garanzia propri della sessione; non incorporarvi mai
+l'elevazione:
+
+```csharp
+SessionHttpIdentityFeature session = http.Features.Get<SessionHttpIdentityFeature>()!;
+SessionAuthentication login = session.Identity.Session.Authentication;
+var actor = new AuthenticationActor(
+    login.Subject,
+    session.Client.Binding,
+    login.AuthenticatedAt,
+    login.Assurance,
+    login.SecurityVersion
+)
+{
+    Elevation = session.Identity.Session.Elevation,
+};
+```
+
+Solo le prove StepUp elevano la sessione: TOTP (MultiFactor), una passkey con
+verifica dell'utente (PhishingResistant, Primary senza verifica dell'utente) e
+CompletePrimaryStepUpAsync (Primary). I codici di recupero non elevano mai. La
+prova deve essere legata al binding della sessione, la sua ora di
+autenticazione deve rientrare in ElevationLifetime e il suo metodo deve essere
+in SessionPolicy.Methods. Lo store la consuma nella transazione della sessione
+sotto il lock della riga dell'account e scrive un solo audit
+Authentication.SessionElevated. Ripetere la richiesta con la stessa prova dopo
+una risposta persa restituisce la finestra corrente senza un'altra scrittura.
+Una prova più debole non sostituisce una finestra più forte già aperta e non
+viene consumata, quindi si può ancora riscattare.
+
+La finestra parte dall'ora di autenticazione della prova, non dalla richiesta,
+e termina dopo ElevationLifetime o alla scadenza assoluta della sessione, se
+precede. Ogni richiesta applica la policy corrente: una durata più breve
+accorcia la finestra, mentre una durata null o un metodo tolto dalla policy la
+eliminano. Il refresh mantiene la finestra e non la estende mai.
+SessionState.Elevation la riporta e il principal FoundationSession riceve il
+claim fabricators:elevated_until (secondi Unix). Il claim è solo indicativo,
+da usare per la visualizzazione: autorizza le operazioni sensibili con
+RequireCurrentAssuranceAsync, mai con il claim.
+
+StrongAuthenticationService.RequireCurrentAssuranceAsync() esegue prima il
+controllo esistente sulla sessione. Solo se fallisce prova l'elevazione
+dell'attore con la stessa policy dell'operazione: il livello di garanzia
+richiesto, il metodo abilitato sia nelle opzioni sia nella policy, un'ora di
+autenticazione entro MaximumAuthenticationAge e le versioni di sicurezza,
+sessione e credenziali correnti. Se nessuno dei due passa, genera l'errore del
+controllo sulla sessione, quindi i codici sono quelli delle versioni
+precedenti. RequireCurrentAssuranceAsync(false) ignora l'elevazione.
+RedeemAsync non cambia e consuma ancora una prova per richiesta. Registrazione
+e rimozione dei fattori, rigenerazione dei codici di recupero, login e revoca
+delle sessioni non accettano mai un'elevazione.
+
+Logout, revoca della sessione o di tutte le sessioni, InvalidateSubjectAsync,
+un reset dei fattori e una modifica dei fattori con
+FactorChangeSessionEffect.RevokeAll terminano la sessione e la sua finestra.
+Una modifica dei fattori che conserva le sessioni elimina la finestra e
+mantiene la sessione. Una sessione con restrizioni non può essere elevata (403
+Authentication.SessionRestricted) e una restrizione aggiunta dalla fonte del
+principal nasconde una finestra aperta. La versione 0.24.0 non ha una route per
+chiudere prima una finestra; scade da sola.
+
+Quando ElevationLifetime è impostato e l'host copia Elevation nell'attore, ogni
+chiamata a RequireCurrentAssuranceAsync senza parametri è idonea all'elevazione:
+passa con una finestra aperta. Le azioni da proprietario gestite dall'host, come
+cambiare l'indirizzo email, aggiungere un amministratore, modificare i dati di
+pagamento o trasferire la proprietà, devono chiamare
+RequireCurrentAssuranceAsync(false) o riscattare una prova propria con
+RedeemAsync.
+
+La finestra è salvata nella colonna protetta della sessione, quindi non serve
+una modifica dello schema. Le sessioni scritte dalla 0.23.x risultano senza
+finestra. Un nodo 0.23.x ignora la finestra, quindi una richiesta servita da
+quel nodo non è elevata, e la rimozione di una restrizione su quel nodo elimina
+la finestra. Imposta ElevationLifetime solo quando tutti i nodi eseguono la
+0.24.0, altrimenti durante il rollout agli utenti può essere chiesta di nuovo
+una verifica rafforzata. Un IInteractiveSessionStore personalizzato continua a
+compilare: il nuovo membro ElevateSessionAsync è un metodo di interfaccia
+predefinito che genera NotSupportedException finché lo store non lo implementa,
+e ElevateAsync lo riporta come Authentication.ElevationUnavailable (403 sulla
+route).
+
 ## Aggiornamento dalla 0.21.x
 
 Applica le configurazioni aggiornate e genera una migrazione nel contesto del

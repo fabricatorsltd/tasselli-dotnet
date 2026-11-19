@@ -22,6 +22,14 @@ public static class SessionEndpoints
         RespectRequiredConstructorParameters = true,
         MaxDepth = 16,
     };
+
+    // A rejected proof on /elevate leaves the session valid, so it must not
+    // look like an expired session to client interceptors.
+    private static readonly string[] ElevationInputErrors =
+    [
+        "Authentication.InvalidProof",
+        "Authentication.InvalidInput",
+    ];
     private static readonly string[] CredentialRelations =
     [
         "delegate_permission/common.get_login_creds",
@@ -361,6 +369,43 @@ public static class SessionEndpoints
             .AllowAnonymous();
         group
             .MapPost(
+                "/elevate",
+                (
+                    HttpContext http,
+                    InteractiveSessionService sessions,
+                    SessionHttpTransport transport
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
+                        {
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
+                            );
+                            ElevateInput input = await ReadAsync<ElevateInput>(
+                                http
+                            );
+                            SessionState state = await sessions.ElevateAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                input.Proof,
+                                http.RequestAborted
+                            );
+                            return Results.Ok(new { session = Info(state) });
+                        },
+                        ElevationInputErrors
+                    )
+            )
+            .RequireAuthorization(
+                new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
+                {
+                    AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
+                }
+            );
+        group
+            .MapPost(
                 "/revoke-all",
                 (
                     HttpContext http,
@@ -511,11 +556,14 @@ public static class SessionEndpoints
             state.AbsoluteExpiresAt,
             state.LoginInformation,
             state.Restriction,
+            ElevatedUntil = state.Elevation?.ExpiresAt,
+            ElevatedAssurance = state.Elevation?.Assurance,
         };
 
     private static async Task<IResult> HandleAsync(
         HttpContext http,
-        Func<Task<IResult>> action
+        Func<Task<IResult>> action,
+        string[]? badRequestCodes = null
     )
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -526,7 +574,9 @@ public static class SessionEndpoints
         catch (StrongAuthenticationException error)
         {
             int status =
-                error.Code == "Authentication.InvalidLoginInformation" ? 400
+                error.Code == "Authentication.InvalidLoginInformation"
+                || badRequestCodes?.Contains(error.Code) == true
+                    ? 400
                 : error.Code
                     is "Authentication.RefreshConflict"
                         or "Authentication.RefreshSuperseded"
@@ -534,6 +584,7 @@ public static class SessionEndpoints
                 : error.Code
                     is "Authentication.ClientRejected"
                         or "Authentication.CsrfRejected"
+                        or "Authentication.ElevationUnavailable"
                         or "Authentication.RevocationDenied"
                         or "Authentication.SessionRestricted"
                     ? 403
@@ -623,4 +674,6 @@ public static class SessionEndpoints
     );
 
     private sealed record LogoutInput(string RefreshToken);
+
+    private sealed record ElevateInput(string Proof);
 }

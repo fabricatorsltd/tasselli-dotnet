@@ -23,6 +23,9 @@ public sealed record SessionPolicy(
     TimeSpan MaximumAuthenticationAge
 )
 {
+    public static TimeSpan MaximumElevationLifetime { get; } =
+        TimeSpan.FromMinutes(15);
+
     public SessionRevocationPolicy? Revocation { get; init; }
 
     /// <summary>Additional admission requirement for new sessions only.</summary>
@@ -30,6 +33,9 @@ public sealed record SessionPolicy(
 
     /// <summary>Explicit degraded recovery sessions; products must restrict sensitive operations.</summary>
     public bool AllowRecoverySessions { get; init; }
+
+    /// <summary>Window opened by a fresh step-up proof on the session, 1 to 15 minutes from the proof's authentication time; null disables elevation.</summary>
+    public TimeSpan? ElevationLifetime { get; init; }
 }
 
 public sealed record SessionRevocationPolicy(
@@ -91,6 +97,17 @@ public sealed record SessionAuthentication(
     long SessionVersion
 );
 
+/// <summary>A short window opened by a fresh step-up proof on one session. It never changes the session's own authentication time or assurance.</summary>
+public sealed record SessionElevation(
+    StrongAuthenticationMethods Method,
+    AuthenticationAssurance Assurance,
+    DateTimeOffset AuthenticatedAt,
+    DateTimeOffset ExpiresAt,
+    long SecurityVersion,
+    long SessionVersion,
+    long CredentialVersion
+);
+
 public sealed record SessionState(
     Guid Id,
     string ApplicationId,
@@ -110,6 +127,9 @@ public sealed record SessionState(
     public DateTimeOffset? TokenExpiresAt { get; init; }
 
     public SessionRestriction? Restriction { get; init; }
+
+    /// <summary>Current elevation window; null when none is open, the session is restricted or the policy disables elevation.</summary>
+    public SessionElevation? Elevation { get; init; }
 }
 
 public sealed record SessionGrant(
@@ -166,6 +186,18 @@ public sealed record SessionRefresh(
     TimeSpan RefreshLifetime,
     TimeSpan RetryWindow
 );
+
+/// <summary>Store request to consume a step-up proof bound to the session and open an elevation window.</summary>
+public sealed record SessionElevationRequest(
+    SessionState Session,
+    SessionClient Client,
+    string ProofHash,
+    SessionPolicy Policy,
+    DateTimeOffset Now
+)
+{
+    public override string ToString() => "[session elevation request]";
+}
 
 public sealed record SessionIdentity(
     SessionState Session,
@@ -293,6 +325,15 @@ public interface IInteractiveSessionStore
     ) =>
         throw new NotSupportedException(
             "The store must implement session restriction lifting."
+        );
+
+    /// <summary>Consumes the matching step-up completion and stores the elevation in one transaction. A retry with the consumed proof returns the current state without writing.</summary>
+    Task<SessionState> ElevateSessionAsync(
+        SessionElevationRequest request,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement session elevation."
         );
 
     Task<int> PruneSessionsAsync(

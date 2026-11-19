@@ -163,7 +163,13 @@ public sealed class InteractiveSessionService(
             ),
             cancellationToken
         ) ?? throw Invalid();
-        return grant with { Session = Restrict(grant.Session, principal) };
+        return grant with
+        {
+            Session = Elevated(
+                Restrict(grant.Session, principal),
+                principal.Policy
+            ),
+        };
     }
 
     public async Task<SessionIdentity> AuthenticateAsync(
@@ -190,7 +196,66 @@ public sealed class InteractiveSessionService(
             principal.Policy,
             clock.GetUtcNow()
         );
-        return new(Restrict(state, principal), principal.Roles);
+        return new(
+            Elevated(Restrict(state, principal), principal.Policy),
+            principal.Roles
+        );
+    }
+
+    /// <summary>Consumes a fresh step-up proof bound to this session and opens an elevation window. Requires SessionPolicy.ElevationLifetime and a store that implements ElevateSessionAsync, otherwise Authentication.ElevationUnavailable; recovery proofs never elevate.</summary>
+    public async Task<SessionState> ElevateAsync(
+        string accessToken,
+        SessionClient client,
+        string proof,
+        CancellationToken cancellationToken = default
+    )
+    {
+        AuthenticationRules.Text(proof, 128);
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        identity.RequireUnrestricted();
+        SessionPrincipal principal = await PrincipalAsync(
+            identity.Session.Authentication.Subject,
+            cancellationToken
+        );
+        // The principal is read again here, so a restriction added since
+        // AuthenticateAsync must stop the request before the proof is consumed.
+        if (principal.Restriction is not null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.SessionRestricted"
+            );
+        }
+        if (principal.Policy.ElevationLifetime is null)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ElevationUnavailable"
+            );
+        }
+        SessionState state;
+        try
+        {
+            state = await store.ElevateSessionAsync(
+                new(
+                    identity.Session,
+                    client,
+                    AuthenticationRules.Hash(proof),
+                    principal.Policy,
+                    clock.GetUtcNow()
+                ),
+                cancellationToken
+            );
+        }
+        catch (NotSupportedException)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.ElevationUnavailable"
+            );
+        }
+        return Elevated(Restrict(state, principal), principal.Policy);
     }
 
     /// <summary>Trusted transition after the product has cleared the restriction condition; the session keeps its capped lifetime. An actorKey, when given, is recorded on the audit row.</summary>
@@ -390,6 +455,36 @@ public sealed class InteractiveSessionService(
             : state;
     }
 
+    // Applies the current policy to a stored window: it can shorten or drop
+    // the elevation, never extend it.
+    private SessionState Elevated(SessionState state, SessionPolicy policy)
+    {
+        if (state.Elevation is not { } elevation)
+        {
+            return state;
+        }
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset until =
+            policy.ElevationLifetime is { } lifetime
+            && elevation.AuthenticatedAt + lifetime < elevation.ExpiresAt
+                ? elevation.AuthenticatedAt + lifetime
+                : elevation.ExpiresAt;
+        return
+            state.Restriction is null
+            && policy.ElevationLifetime is not null
+            && (policy.Methods & elevation.Method) == elevation.Method
+            && elevation.AuthenticatedAt <= now
+            && until > now
+            ? state with
+            {
+                Elevation = elevation with { ExpiresAt = until },
+            }
+            : state with
+            {
+                Elevation = null,
+            };
+    }
+
     private static void ValidateClient(SessionClient client)
     {
         if (!Enum.IsDefined(client.Profile))
@@ -442,6 +537,11 @@ public static class SessionRules
                     || revocation.MaximumAuthenticationAge <= TimeSpan.Zero
                     || revocation.MaximumAuthenticationAge
                         > TimeSpan.FromDays(90)
+                )
+            || policy.ElevationLifetime is { } elevation
+                && (
+                    elevation < TimeSpan.FromMinutes(1)
+                    || elevation > SessionPolicy.MaximumElevationLifetime
                 )
         )
         {

@@ -73,6 +73,15 @@ ship a generic typed-name challenge store, action ticket, verification endpoint 
 frontend interceptor. The legacy Simple/Password DTOs alone do not enforce one.
 Keep business confirmation in the product until an explicit reusable contract ships.
 
+From **0.24.0** a product can instead open a short
+[session elevation](doc:strong-authentication#session-elevation) with one
+step-up proof, so the sensitive calls of the next few minutes pass
+RequireCurrentAssuranceAsync without a new prompt. An elevation proves recent
+authentication on that session only; it is not bound to an operation. Keep a
+per-operation proof redeemed with RedeemAsync, and call
+RequireCurrentAssuranceAsync(false), for actions such as an ownership transfer
+that must not ride an open window.
+
 ## Integration checks
 
 Test same-identity freshness, wrong identity with matching email, expired and future

@@ -85,6 +85,19 @@ that result and sets its own session cookies. Never put a provider token or unbo
 ContextId into a redirect as a completion credential. Do not sign the upstream
 provider principal directly into the application's session.
 
+## Elevate the session through the proxy
+
+From **0.24.0**, `POST /auth/session/browser/elevate` sits under the same
+`/auth/session/browser/*` prefix as login, refresh and logout, so a path-prefix
+proxy that already forwards that prefix reaches it without a new route. Forward
+the session cookies and the X-Session-CSRF header as for the other writes; a
+request without them is rejected with 401 before the proof is read, while a
+rejected proof answers 400 so the client does not mistake it for an expired
+session. The proof comes from
+the host's step-up flow, such as fresh OIDC reauthentication completed with
+CompletePrimaryStepUpAsync, and must be bound to the same session. See
+[session elevation](doc:strong-authentication#session-elevation).
+
 ## Add native SDK sign-in
 
 Configure a named `NativeClients` profile with exact `ValidAudiences` and approved

@@ -960,6 +960,7 @@ public sealed partial class SessionHttpTests
                 })
                 .RequireAuthorization();
             MapRestrictionFixtures(App);
+            MapElevationFixtures(App);
             App.MapGet("/fixture/ticket-expiry", async (HttpContext http) =>
                     (
                         await http.AuthenticateAsync(

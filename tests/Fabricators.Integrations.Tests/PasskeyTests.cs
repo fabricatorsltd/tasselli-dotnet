@@ -215,7 +215,7 @@ public sealed class PasskeyTests
         );
     }
 
-    private static NativePasskeyVerifier Verifier(
+    internal static NativePasskeyVerifier Verifier(
         StrongAuthenticationTests.AuthenticationFixture fixture,
         IServiceProvider services
     ) =>

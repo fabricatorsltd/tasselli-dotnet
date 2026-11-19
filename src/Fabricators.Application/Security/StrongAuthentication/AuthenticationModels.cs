@@ -75,6 +75,9 @@ public sealed record AuthenticationActor(
     long? SecurityVersion
 )
 {
+    /// <summary>The session's elevation window, copied by the host from the session it validated. Never fold it into AuthenticatedAt or Assurance.</summary>
+    public SessionElevation? Elevation { get; init; }
+
     public override string ToString() => "[authentication actor]";
 }
 
