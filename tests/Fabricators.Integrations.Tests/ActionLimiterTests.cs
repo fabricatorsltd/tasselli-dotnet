@@ -1,11 +1,15 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -20,6 +24,119 @@ public sealed class ActionLimiterTests
         0,
         TimeSpan.Zero
     );
+
+    private static readonly ActionLimiterOptions Options = new()
+    {
+        PartitionKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)],
+    };
+
+    [Fact]
+    public async Task RowKeyIsAnHmacOfThePartitionUnderTheHostKey()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        ActionLimitKey key = new(
+            "recovery.address",
+            "ada@example.com",
+            TimeSpan.FromHours(1),
+            3
+        );
+        var other = new ActionLimiterOptions
+        {
+            PartitionKey = [.. Enumerable.Repeat((byte)7, 32)],
+        };
+
+        await AcquireAsync(f, Start, key);
+        await using (PrimitivesContext db = f.CreateDbContext())
+        {
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            await new EfActionLimiter<PrimitivesContext>(
+                db,
+                other
+            ).TryAcquireAsync([key], Start);
+            await transaction.CommitAsync();
+        }
+
+        await using PrimitivesContext read = f.CreateDbContext();
+        string[] hashes = await read.Set<ActionLimitRecord>()
+            .Select(row => row.KeyHash)
+            .ToArrayAsync();
+        string canonical = string.Join(
+            '\0',
+            "action-limit",
+            key.Name,
+            key.Window.Ticks.ToString(CultureInfo.InvariantCulture),
+            key.Partition
+        );
+        Assert.Equal(2, hashes.Distinct().Count());
+        Assert.Contains(
+            Convert.ToHexStringLower(
+                HMACSHA256.HashData(
+                    Options.PartitionKey.ToArray(),
+                    Encoding.UTF8.GetBytes(canonical)
+                )
+            ),
+            hashes
+        );
+        Assert.DoesNotContain(
+            Fabricators.Authentication.AuthenticationRules.Hash(canonical),
+            hashes
+        );
+        string[] stored = await read.Set<ActionLimitRecord>()
+            .Select(row => row.KeyHash + row.Name + row.Events)
+            .ToArrayAsync();
+        Assert.DoesNotContain(stored, value =>
+            value.Contains("ada@example.com", StringComparison.Ordinal)
+        );
+        Assert.Equal("[action limiter options]", Options.ToString());
+        Assert.Equal("[action limit recovery.address]", key.ToString());
+    }
+
+    [Fact]
+    public async Task PartitionKeyIsRequiredAndValidatedOnStart()
+    {
+        await using var f = new PrimitivesFixture();
+        await using PrimitivesContext db = f.CreateDbContext();
+        foreach (
+            ActionLimiterOptions invalid in new ActionLimiterOptions[]
+            {
+                new(),
+                new() { PartitionKey = [.. new byte[31]] },
+                new() { PartitionKey = default },
+            }
+        )
+        {
+            Assert.Throws<OptionsValidationException>(() =>
+                new EfActionLimiter<PrimitivesContext>(db, invalid)
+            );
+        }
+
+        var services = new ServiceCollection();
+        services.AddDbContext<PrimitivesContext>(options =>
+            options.UseSqlite("Data Source=" + f.Path)
+        );
+        services.AddActionLimiter<PrimitivesContext>(options =>
+            options.PartitionKey = [.. new byte[16]]
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Throws<OptionsValidationException>(() =>
+            provider.GetRequiredService<IOptions<ActionLimiterOptions>>().Value
+        );
+
+        var valid = new ServiceCollection();
+        valid.AddDbContext<PrimitivesContext>(options =>
+            options.UseSqlite("Data Source=" + f.Path)
+        );
+        valid.AddActionLimiter<PrimitivesContext>(options =>
+            options.PartitionKey = Options.PartitionKey
+        );
+        await using ServiceProvider ready = valid.BuildServiceProvider();
+        await using AsyncServiceScope scope = ready.CreateAsyncScope();
+        Assert.IsType<EfActionLimiter<PrimitivesContext>>(
+            scope.ServiceProvider.GetRequiredService<IActionLimiter>()
+        );
+    }
 
     [Fact]
     public async Task SlidingWindowComputesRetryAfterFromTheOldestCountedAcquisition()
@@ -278,7 +395,7 @@ public sealed class ActionLimiterTests
         );
         await using PrimitivesContext db = f.CreateDbContext();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new EfActionLimiter<PrimitivesContext>(db).TryAcquireAsync(
+            new EfActionLimiter<PrimitivesContext>(db, Options).TryAcquireAsync(
                 [valid],
                 Start
             )
@@ -301,7 +418,7 @@ public sealed class ActionLimiterTests
         await AcquireAsync(f, Start, hour, day);
 
         await using PrimitivesContext db = f.CreateDbContext();
-        var limiter = new EfActionLimiter<PrimitivesContext>(db);
+        var limiter = new EfActionLimiter<PrimitivesContext>(db, Options);
         Assert.Equal(0, await limiter.PurgeAsync(Start.AddMinutes(59)));
         Assert.Equal(1, await limiter.PurgeAsync(Start.AddHours(1)));
         Assert.Equal(1, await db.Set<ActionLimitRecord>().CountAsync());
@@ -344,7 +461,8 @@ public sealed class ActionLimiterTests
         await using IDbContextTransaction transaction =
             await db.Database.BeginTransactionAsync();
         Result result = await new EfActionLimiter<PrimitivesContext>(
-            db
+            db,
+            Options
         ).TryAcquireAsync(keys, now);
         await transaction.CommitAsync();
         return result;

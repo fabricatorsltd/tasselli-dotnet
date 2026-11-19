@@ -156,9 +156,9 @@
   registra tutte le chiavi o nessuna e restituisce un `RetryAfterError`
   (`ActionLimit.Exceeded`) con l'attesa più lunga. Le chiamate accettano da 1 a
   8 chiavi con nomi, partizioni, finestre e massimi limitati; le partizioni sono
-  salvate solo dentro una chiave di riga SHA-256 senza segreto, invertibile per
-  email o IP, quindi la tabella resta un dato personale. Solo PostgreSQL e
-  SQLite. Modifica dello schema: applica
+  salvate solo dentro una chiave di riga HMAC-SHA256 con il segreto dell'host
+  obbligatorio `ActionLimiterOptions.PartitionKey` (almeno 32 byte, convalidato
+  all'avvio). Solo PostgreSQL e SQLite. Modifica dello schema: applica
   `ActionLimitConfiguration` e genera una migrazione per la nuova tabella
   `action_limits`.
 - Aggiunti template di posta localizzati nel database: `MailTemplateContent`,

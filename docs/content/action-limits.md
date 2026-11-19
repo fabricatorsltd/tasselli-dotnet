@@ -13,11 +13,17 @@ and generate the migration with your own EF tooling:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
-services.AddActionLimiter<AppDbContext>();
+services.AddActionLimiter<AppDbContext>(options =>
+    options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
+);
 ```
 
-`AddActionLimiter` uses the scoped `AppDbContext`. With a context factory,
-construct `new EfActionLimiter<AppDbContext>(context)` on the context that owns
+`PartitionKey` is required: a host secret of at least 32 random bytes, read
+from your secret store, never from configuration files in source control.
+Startup fails without it. Every replica must use the same key; rotating it
+starts every limit from zero. `AddActionLimiter` uses the scoped
+`AppDbContext`. With a context factory, construct
+`new EfActionLimiter<AppDbContext>(context, options)` on the context that owns
 the transaction. The `action_limits` table has one row per key: the key digest,
 the limit name, the window in ticks, the acquisitions still inside the window
 and an indexed expiry.
@@ -84,12 +90,12 @@ partition are two keys with two rows.
 
 ## Partitions and personal data
 
-The partition is never stored. The row key is a SHA-256 digest of the name,
-window and partition. A digest of a low-entropy value such as an email address
-or an IP address can be reversed by hashing candidate values, so treat the
-table as personal data under your retention rules, or pass an already keyed
-value (for example an HMAC of the address with a host secret) as the partition.
-`ActionLimitKey.ToString()` shows only the name, and the error description names
+The partition is never stored. The row key is an HMAC-SHA256 of the name,
+window and partition under `PartitionKey`, so an email address or IP address
+cannot be recovered from the table by hashing candidate values without the
+host secret. Anyone holding both the table and the key still can, so protect the
+key like other host secrets. `ActionLimitKey.ToString()` shows only the name,
+`ActionLimiterOptions.ToString()` hides the key, and the error description names
 the limit, never the partition.
 
 ## Clean up

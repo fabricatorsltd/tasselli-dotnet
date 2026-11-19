@@ -13,12 +13,18 @@ e genera la migrazione con il tuo tooling EF:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
-services.AddActionLimiter<AppDbContext>();
+services.AddActionLimiter<AppDbContext>(options =>
+    options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
+);
 ```
 
+`PartitionKey` è obbligatoria: un segreto dell'host di almeno 32 byte casuali,
+letto dal tuo archivio di segreti e mai da file di configurazione sotto
+controllo di versione. Senza di essa l'avvio fallisce. Tutte le repliche devono
+usare la stessa chiave; ruotarla fa ripartire da zero ogni limite.
 `AddActionLimiter` usa l'`AppDbContext` con ciclo di vita scoped. Con una context
-factory, costruisci `new EfActionLimiter<AppDbContext>(context)` sul contesto
-che possiede la transazione. La tabella `action_limits` ha una riga per chiave:
+factory, costruisci `new EfActionLimiter<AppDbContext>(context, options)` sul
+contesto che possiede la transazione. La tabella `action_limits` ha una riga per chiave:
 il digest della chiave, il nome del limite, la finestra in tick, le acquisizioni
 ancora dentro la finestra e una scadenza indicizzata.
 
@@ -88,14 +94,14 @@ stessa partizione sono due chiavi con due righe.
 
 ## Partizioni e dati personali
 
-La partizione non viene mai salvata. La chiave della riga è un digest SHA-256 di
-nome, finestra e partizione. Il digest di un valore a bassa entropia, come un
-indirizzo email o un indirizzo IP, può essere invertito calcolando l'hash dei
-valori candidati: tratta quindi la tabella come dato personale secondo le tue
-regole di conservazione, oppure passa come partizione un valore già derivato con
-una chiave (per esempio un HMAC dell'indirizzo con un segreto dell'host).
-`ActionLimitKey.ToString()` mostra solo il nome e la descrizione dell'errore
-indica il limite, mai la partizione.
+La partizione non viene mai salvata. La chiave della riga è un HMAC-SHA256 di
+nome, finestra e partizione con `PartitionKey`, quindi senza il segreto
+dell'host non è possibile ricavare dalla tabella un indirizzo email o IP
+calcolando l'hash dei valori candidati. Chi possiede sia la tabella sia la
+chiave può comunque farlo: proteggi la chiave come gli altri segreti dell'host.
+`ActionLimitKey.ToString()` mostra solo il nome, `ActionLimiterOptions.ToString()`
+nasconde la chiave e la descrizione dell'errore indica il limite, mai la
+partizione.
 
 ## Pulizia
 

@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +11,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Fabricators.Authentication.EntityFrameworkCore;
 
@@ -18,6 +22,22 @@ public sealed class ActionLimitRecord
     public long WindowTicks { get; set; }
     public string Events { get; set; } = "";
     public long ExpiresUtcTicks { get; set; }
+}
+
+/// <summary>
+/// Trusted host configuration. PartitionKey is a secret of at least 32 random
+/// bytes that keys the HMAC-SHA256 row digest; rotating it restarts every limit.
+/// </summary>
+public sealed class ActionLimiterOptions
+{
+    public const int MinimumKeyBytes = 32;
+
+    public ImmutableArray<byte> PartitionKey { get; set; } = [];
+
+    public bool IsValid() =>
+        !PartitionKey.IsDefault && PartitionKey.Length >= MinimumKeyBytes;
+
+    public override string ToString() => "[action limiter options]";
 }
 
 public sealed class ActionLimitConfiguration(string? schema = null)
@@ -42,9 +62,21 @@ public sealed class ActionLimitConfiguration(string? schema = null)
 /// Rows are locked in ordinal key-digest order, so concurrent calls with the
 /// same keys in any order cannot deadlock each other.
 /// </summary>
-public sealed class EfActionLimiter<TContext>(TContext context) : IActionLimiter
+public sealed class EfActionLimiter<TContext>(
+    TContext context,
+    ActionLimiterOptions options
+) : IActionLimiter
     where TContext : DbContext
 {
+    private readonly byte[] _key =
+        options?.IsValid() == true
+            ? [.. options.PartitionKey]
+            : throw new OptionsValidationException(
+                nameof(ActionLimiterOptions),
+                typeof(ActionLimiterOptions),
+                ["The action limit partition key needs at least 32 bytes."]
+            );
+
     public async Task<Result> TryAcquireAsync(
         IReadOnlyList<ActionLimitKey> keys,
         DateTimeOffset now,
@@ -197,14 +229,19 @@ public sealed class EfActionLimiter<TContext>(TContext context) : IActionLimiter
             + ") VALUES ({0}, {1}, {2}, {3}, {4}) ON CONFLICT DO NOTHING";
     }
 
-    private static string KeyHash(ActionLimitKey key) =>
-        AuthenticationRules.Hash(
-            string.Join(
-                '\0',
-                "action-limit",
-                key.Name,
-                key.Window.Ticks.ToString(CultureInfo.InvariantCulture),
-                key.Partition
+    private string KeyHash(ActionLimitKey key) =>
+        Convert.ToHexStringLower(
+            HMACSHA256.HashData(
+                _key,
+                Encoding.UTF8.GetBytes(
+                    string.Join(
+                        '\0',
+                        "action-limit",
+                        key.Name,
+                        key.Window.Ticks.ToString(CultureInfo.InvariantCulture),
+                        key.Partition
+                    )
+                )
             )
         );
 
@@ -229,14 +266,27 @@ public static class ActionLimiterRegistration
 {
     /// <summary>Uses the scoped TContext, so acquisitions join its current transaction.</summary>
     public static IServiceCollection AddActionLimiter<TContext>(
-        this IServiceCollection services
+        this IServiceCollection services,
+        Action<ActionLimiterOptions> configure
     )
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<ActionLimiterOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "The action limit partition key needs at least 32 bytes."
+            )
+            .ValidateOnStart();
         services.TryAddScoped<IActionLimiter>(
             provider => new EfActionLimiter<TContext>(
-                provider.GetRequiredService<TContext>()
+                provider.GetRequiredService<TContext>(),
+                provider
+                    .GetRequiredService<IOptions<ActionLimiterOptions>>()
+                    .Value
             )
         );
         return services;

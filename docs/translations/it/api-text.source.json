@@ -363,6 +363,7 @@
   "Trusted directory/security-event hook; never bind this operation to anonymous input.",
   "Trusted host adapter. Read a stable API user ID; email verification requires explicit provider evidence.",
   "Trusted host budgets; never bind directly from a render request.",
+  "Trusted host configuration. PartitionKey is a secret of at least 32 random bytes that keys the HMAC-SHA256 row digest; rotating it restarts every limit.",
   "Trusted host configuration; certificates remain owned by the host.",
   "Trusted host configuration; never bind it from a request.",
   "Trusted host operation: resets another subject's factors without an actor session or authority call. Never expose it to anonymous or self-service input.",

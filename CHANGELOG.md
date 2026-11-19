@@ -137,9 +137,11 @@
   concurrent calls cannot deadlock, records all keys or none and returns a
   `RetryAfterError` (`ActionLimit.Exceeded`) with the longest wait. Calls take 1
   to 8 keys with bounded names, partitions, windows and maximums; partitions are
-  stored only inside an unkeyed SHA-256 row key, which can be reversed for
-  emails or IPs, so the table remains personal data. PostgreSQL and SQLite only. Schema change: apply `ActionLimitConfiguration`
-  and generate a migration for the new `action_limits` table.
+  stored only inside an HMAC-SHA256 row key under the required
+  `ActionLimiterOptions.PartitionKey` host secret (at least 32 bytes, validated
+  on start). PostgreSQL and SQLite only. Schema change: apply
+  `ActionLimitConfiguration` and generate a migration for the new
+  `action_limits` table.
 - Add localized database mail templates: `MailTemplateContent`,
   `IMailTemplateStore` with the `EfMailTemplateStore` adapter in
   `Fabricators.Infrastructure`, `MailTemplateLocales` and
