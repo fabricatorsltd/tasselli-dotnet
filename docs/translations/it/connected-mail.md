@@ -303,7 +303,8 @@ correttamente scope e trasporti.
 Stato: **non ancora rilasciato**. `AddFoundationGraphSystemMail` registra un
 `IMailTransport` Graph per la posta di sistema gestita dall'host, come i messaggi
 transazionali, in alternativa a SMTP tramite `AddFabricatorsMail`. Registra solo
-uno dei due: vince l'ultima registrazione di `IMailTransport`. Foundation non
+uno dei due: ciascuna chiamata genera `InvalidOperationException` se un
+`IMailTransport` è già registrato, in qualunque ordine. Foundation non
 cambia trasporto in base alla configurazione: l'host sceglie la registrazione nel
 codice, di solito in base a una propria impostazione, e carica da sé il
 certificato.

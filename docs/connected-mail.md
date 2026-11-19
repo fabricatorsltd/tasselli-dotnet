@@ -250,8 +250,9 @@ a scope, including in background workers, and dispose scopes/transports correctl
 
 Status: **unreleased**. `AddFoundationGraphSystemMail` registers a Graph
 `IMailTransport` for host-owned system mail, such as transactional messages, as an
-alternative to SMTP from `AddFabricatorsMail`. Register one of the two: the last
-`IMailTransport` registration wins. Foundation does not switch transports from
+alternative to SMTP from `AddFabricatorsMail`. Register one of the two: each
+call throws `InvalidOperationException` when an `IMailTransport` is already
+registered, in either order. Foundation does not switch transports from
 configuration: the host chooses the registration in code, typically from its own
 setting, and loads the certificate itself.
 

@@ -10,8 +10,9 @@ senders:
 - `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, which sends
   through the Gmail API from one Google Workspace mailbox.
 
-Status: both senders are **unreleased**. Each registers the host's `IMailTransport` in place of SMTP from
-`AddFabricatorsMail`; register only one. The Foundation contract for the Graph
+Status: both senders are **unreleased**. Each registers the host's
+`IMailTransport` in place of SMTP from `AddFabricatorsMail`; register only one,
+because a second registration of any of the three throws at startup. The Foundation contract for the Graph
 sender is in [connected mail](doc:connected-mail#app-only-microsoft-graph-sender).
 Foundation does not run any of the tenant steps below or check that they were
 done.

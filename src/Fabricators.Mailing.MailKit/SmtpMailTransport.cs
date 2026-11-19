@@ -280,6 +280,16 @@ public static class MailRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
+        if (
+            services.Any(service =>
+                service.ServiceType == typeof(IMailTransport)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "An IMailTransport is already registered. Register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+            );
+        }
         services
             .AddOptions<SmtpOptions>()
             .Configure(configure)

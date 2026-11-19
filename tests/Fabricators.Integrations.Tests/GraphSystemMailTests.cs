@@ -348,14 +348,32 @@ public sealed class GraphSystemMailTests
     }
 
     [Fact]
-    public async Task RegistrationReplacesTheSystemTransportAndValidatesOnStart()
+    public async Task RegistrationRejectsASecondTransportAndValidatesOnStart()
     {
         await using TokenServer tokens = await TokenServer.StartAsync();
         await using GraphServer graph = await GraphServer.StartAsync();
+        var smtpFirst = new ServiceCollection();
+        smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1");
+        Assert.Throws<InvalidOperationException>(() =>
+            smtpFirst.AddFoundationGraphSystemMail(options =>
+                Configure(options, graph, tokens.Options())
+            )
+        );
+        Assert.DoesNotContain(smtpFirst, service =>
+            service.ServiceType == typeof(GraphSystemMailOptions)
+        );
+
         var services = new ServiceCollection();
-        services.AddFabricatorsMail(options => options.Host = "127.0.0.1");
         services.AddFoundationGraphSystemMail(options =>
             Configure(options, graph, tokens.Options())
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFoundationGraphSystemMail(options =>
+                Configure(options, graph, tokens.Options())
+            )
         );
         await using ServiceProvider provider = services.BuildServiceProvider(
             new ServiceProviderOptions

@@ -126,6 +126,16 @@ public static class GraphSystemMailRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
+        if (
+            services.Any(service =>
+                service.ServiceType == typeof(IMailTransport)
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "An IMailTransport is already registered. Register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+            );
+        }
         services
             .AddOptions<GraphSystemMailOptions>()
             .Configure(configure)

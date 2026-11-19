@@ -4,6 +4,7 @@ using Fabricators.Application.Mailing;
 using Fabricators.Mailing;
 using Fabricators.Mailing.Google;
 using Fabricators.Mailing.MailKit;
+using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
@@ -510,13 +511,26 @@ public sealed class GoogleSystemMailTests
     }
 
     [Fact]
-    public async Task RegistrationReplacesTheSystemTransportAndValidatesOnStart()
+    public async Task RegistrationRejectsASecondTransportAndValidatesOnStart()
     {
         await using GoogleServer server = await GoogleServer.StartAsync();
+        var smtpFirst = new ServiceCollection();
+        smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1");
+        Assert.Throws<InvalidOperationException>(() =>
+            smtpFirst.AddFoundationGoogleSystemMail(options =>
+                Configure(options, server)
+            )
+        );
+
         var services = new ServiceCollection();
-        services.AddFabricatorsMail(options => options.Host = "127.0.0.1");
         services.AddFoundationGoogleSystemMail(options =>
             Configure(options, server)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            services.AddFoundationGraphSystemMail(_ => { })
         );
         await using ServiceProvider provider = services.BuildServiceProvider(
             new ServiceProviderOptions

@@ -12,7 +12,8 @@ uno dei due mittenti solo applicazione:
 
 Stato: entrambi i mittenti sono **non ancora rilasciati**. Ciascuno registra
 l'`IMailTransport` dell'host al posto di SMTP di `AddFabricatorsMail`; registrane
-uno solo. Il contratto Foundation del mittente Graph è descritto in
+uno solo, perché una seconda registrazione di uno qualsiasi dei tre genera
+un'eccezione all'avvio. Il contratto Foundation del mittente Graph è descritto in
 [posta con connessioni](doc:connected-mail#app-only-microsoft-graph-sender).
 Foundation non esegue nessuno dei passaggi sul tenant descritti sotto e non
 verifica che siano stati completati.
