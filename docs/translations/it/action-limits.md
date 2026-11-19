@@ -3,8 +3,8 @@
 Usa `IActionLimiter` per limiti che devono valere tra istanze e riavvii, come 3
 mail di recupero per indirizzo all'ora o 20 reset di sicurezza per attore al
 giorno. Il rate limiter HTTP continua a proteggere gli endpoint; questo limiter
-protegge una singola azione di business dentro la sua transazione. Questa API
-non è ancora rilasciata; segue la 0.21.4.
+protegge una singola azione di business e registra ogni acquisizione in una
+transazione del database. Questa API non è ancora rilasciata; segue la 0.21.4.
 
 ## Registrare il limiter
 
@@ -22,46 +22,77 @@ services.AddFoundationActionLimiter<AppDbContext>(options =>
 letto dal tuo archivio di segreti e mai da file di configurazione sotto
 controllo di versione. Senza di essa l'avvio fallisce. Tutte le repliche devono
 usare la stessa chiave; ruotarla fa ripartire da zero ogni limite.
-`AddFoundationActionLimiter` usa l'`AppDbContext` con ciclo di vita scoped. Con una context
-factory, costruisci `new EfActionLimiter<AppDbContext>(context, options)` sul
-contesto che possiede la transazione. La tabella `action_limits` ha una riga per chiave:
-il digest della chiave, il nome del limite, la finestra in tick, le acquisizioni
-ancora dentro la finestra e una scadenza indicizzata.
+`AddFoundationActionLimiter` registra `EfActionLimiter<AppDbContext>` con ciclo
+di vita scoped sull'`AppDbContext` scoped, e risolve `IActionLimiter` sulla
+stessa istanza. Con una context factory, costruisci
+`new EfActionLimiter<AppDbContext>(context, options)` sul contesto che possiede
+la transazione. La tabella `action_limits` ha una riga per chiave: il digest
+della chiave, il nome del limite, la finestra in tick, le acquisizioni ancora
+dentro la finestra e una scadenza indicizzata.
 
-## Acquisire dentro la transazione del chiamante
+## Acquisire, confermare, poi agire
+
+Gli store e i trasporti di posta di Foundation non partecipano alla tua
+transazione: `OneTimeIntentService`, i reset dei fattori e le operazioni sulle
+sessioni aprono connessioni al database proprie, e `IMailTransport` invia
+subito. Acquisisci il limite in
+una transazione breve, confermala e solo dopo chiama lo store o invia la mail:
 
 ```csharp
-await using IDbContextTransaction transaction =
-    await context.Database.BeginTransactionAsync(cancellationToken);
-Result limit = await limiter.TryAcquireAsync(
-    [
-        new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
-        new("reset.actor", actorUserId, TimeSpan.FromDays(1), 20),
-    ],
-    clock.GetUtcNow(),
+await using (
+    IDbContextTransaction transaction =
+        await context.Database.BeginTransactionAsync(cancellationToken)
+)
+{
+    Result limit = await limiter.TryAcquireAsync(
+        [
+            new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
+            new("reset.actor", actorKey, TimeSpan.FromDays(1), 20),
+        ],
+        clock.GetUtcNow(),
+        cancellationToken
+    );
+    if (limit.IsFailure)
+    {
+        return limit.ToApiResult();
+    }
+    await transaction.CommitAsync(cancellationToken);
+}
+await authentication.ResetFactorsAsync(
+    subject,
+    eventId,
+    FactorResetScope.All,
+    actorKey,
     cancellationToken
 );
-if (limit.IsFailure)
-{
-    return limit.ToApiResult();
-}
-// Esegui l'azione, salva e conferma.
-await transaction.CommitAsync(cancellationToken);
 ```
+
+Non chiamare uno store di Foundation e non inviare posta mentre la transazione
+del limiter è aperta. Su SQLite la seconda connessione dello store attende il
+lock di scrittura tenuto dal limiter e fallisce allo scadere del busy timeout.
+Su PostgreSQL non si blocca, ma l'azione viene confermata da sola e il limite non è
+atomico con essa. Confermare prima significa che anche un'azione fallita conta
+per il limite, il comportamento predefinito corretto per le azioni di
+sicurezza.
+
+Mantieni acquisizione e azione nella stessa transazione solo quando l'azione è
+una scrittura dell'host sullo stesso `DbContext`, per esempio una riga in una
+tua tabella: in quel caso un rollback rimuove anche l'acquisizione.
 
 - La chiamata genera un'eccezione se il contesto non ha una transazione
   corrente. Senza transazione i lock sulle righe terminerebbero subito e due
   richieste potrebbero passare entrambe.
 - La finestra è scorrevole: una chiave ammette al massimo `Max` acquisizioni in
   qualsiasi periodo di durata `Window` che termina in `now`.
-- Tutte le chiavi o nessuna. Se una chiave è piena non viene registrata alcuna acquisizione e il
-  risultato è un `RetryAfterError` con codice `ActionLimit.Exceeded`. Il suo
-  `RetryAfterSeconds` è l'attesa più lunga tra le chiavi piene, arrotondata per
-  eccesso ai secondi, così `ToApiResult` risponde 429 con un header
-  `Retry-After` corretto.
+- Tutte le chiavi o nessuna. Se una chiave è piena non viene registrata alcuna
+  acquisizione e il risultato è un `RetryAfterError` con codice
+  `ActionLimit.Exceeded`. Il suo `RetryAfterSeconds` è l'attesa più lunga tra
+  le chiavi piene, arrotondata per eccesso ai secondi, così `ToApiResult`
+  risponde 429 con un header `Retry-After` corretto.
 - Se la transazione viene annullata, anche l'acquisizione viene annullata. Per
-  contare i tentativi falliti, come codici errati, conferma l'acquisizione prima
-  che il tentativo fallisca oppure acquisisci in una transazione breve separata.
+  una scrittura dell'host nella stessa transazione che può fallire, come un
+  codice errato, conferma prima l'acquisizione se il tentativo fallito deve
+  contare.
 - Esegui una sola chiamata `TryAcquireAsync` per transazione, con tutte le
   chiavi necessarie. L'ordinamento copre le chiavi di una chiamata; due chiamate
   nella stessa transazione possono comunque andare in deadlock con due chiamate
@@ -117,9 +148,10 @@ partizione.
 
 ## Pulizia
 
-Chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un job in background.
-Elimina le righe le cui acquisizioni sono tutte fuori dalla finestra, senza
-perdere lo stato dei limiti.
+Chiama `EfActionLimiter<TContext>.PurgeAsync(now)` da un job in background:
+risolvi `EfActionLimiter<AppDbContext>` da uno scope oppure costruiscilo su un
+contesto. Elimina le righe le cui acquisizioni sono tutte fuori dalla finestra,
+senza perdere lo stato dei limiti.
 
 Avanti: [link monouso per email](doc:one-time-intents) e
 [sicurezza delle richieste](doc:request-security).

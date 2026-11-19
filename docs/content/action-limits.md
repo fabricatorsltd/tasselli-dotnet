@@ -3,8 +3,8 @@
 Use `IActionLimiter` for limits that must hold across instances and restarts,
 such as 3 recovery mails per address per hour or 20 security resets per actor
 per day. The HTTP rate limiter still protects endpoints; this limiter protects
-one business action inside its own transaction. This API is unreleased; it
-follows 0.21.4.
+one business action and records each acquisition in a database transaction.
+This API is unreleased; it follows 0.21.4.
 
 ## Register the limiter
 
@@ -21,45 +21,73 @@ services.AddFoundationActionLimiter<AppDbContext>(options =>
 `PartitionKey` is required: a host secret of at least 32 random bytes, read
 from your secret store, never from configuration files in source control.
 Startup fails without it. Every replica must use the same key; rotating it
-starts every limit from zero. `AddFoundationActionLimiter` uses the scoped
-`AppDbContext`. With a context factory, construct
+starts every limit from zero. `AddFoundationActionLimiter` registers the scoped
+`EfActionLimiter<AppDbContext>` on the scoped `AppDbContext`, and resolves
+`IActionLimiter` to the same instance. With a context factory, construct
 `new EfActionLimiter<AppDbContext>(context, options)` on the context that owns
 the transaction. The `action_limits` table has one row per key: the key digest,
 the limit name, the window in ticks, the acquisitions still inside the window
 and an indexed expiry.
 
-## Acquire inside the caller's transaction
+## Acquire, commit, then act
+
+Foundation stores and mail transports do not join your transaction:
+`OneTimeIntentService`, factor resets and session operations open their own
+database connections, and `IMailTransport` sends at once. Acquire the limit in a
+short transaction, commit it, and only then call the store or send the mail:
 
 ```csharp
-await using IDbContextTransaction transaction =
-    await context.Database.BeginTransactionAsync(cancellationToken);
-Result limit = await limiter.TryAcquireAsync(
-    [
-        new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
-        new("reset.actor", actorUserId, TimeSpan.FromDays(1), 20),
-    ],
-    clock.GetUtcNow(),
+await using (
+    IDbContextTransaction transaction =
+        await context.Database.BeginTransactionAsync(cancellationToken)
+)
+{
+    Result limit = await limiter.TryAcquireAsync(
+        [
+            new("reset.target", targetUserId, TimeSpan.FromDays(1), 3),
+            new("reset.actor", actorKey, TimeSpan.FromDays(1), 20),
+        ],
+        clock.GetUtcNow(),
+        cancellationToken
+    );
+    if (limit.IsFailure)
+    {
+        return limit.ToApiResult();
+    }
+    await transaction.CommitAsync(cancellationToken);
+}
+await authentication.ResetFactorsAsync(
+    subject,
+    eventId,
+    FactorResetScope.All,
+    actorKey,
     cancellationToken
 );
-if (limit.IsFailure)
-{
-    return limit.ToApiResult();
-}
-// Perform the action, save and commit.
-await transaction.CommitAsync(cancellationToken);
 ```
+
+Do not call a Foundation store or send mail while the limiter transaction is
+open. On SQLite the store's second connection waits for the write lock the
+limiter holds and fails when the busy timeout expires. On PostgreSQL it does not
+block, but the action commits on its own and the limit is not atomic with it.
+Committing first means a failed action still counts against the limit, which is
+the right default for security actions.
+
+Keep the acquisition and the action in one transaction only when the action is
+a host-owned write on the same `DbContext`, for example a row in your own table:
+then a rollback also removes the acquisition.
 
 - The call throws when the context has no current transaction. Without one the
   row locks would end at once and two requests could both pass.
 - The window is sliding: a key admits at most `Max` acquisitions in any period
   of length `Window` ending at `now`.
-- All keys or none. If any key is full, no acquisition is recorded and the result is a
-  `RetryAfterError` with code `ActionLimit.Exceeded`. Its `RetryAfterSeconds` is
-  the longest wait among the full keys, rounded up to whole seconds, so
-  `ToApiResult` answers 429 with a correct `Retry-After` header.
-- When the transaction rolls back, the acquisition rolls back with it. To count
-  failed attempts, such as wrong codes, commit the acquisition before the
-  attempt fails, or acquire in a separate short transaction.
+- All keys or none. If any key is full, no acquisition is recorded and the
+  result is a `RetryAfterError` with code `ActionLimit.Exceeded`. Its
+  `RetryAfterSeconds` is the longest wait among the full keys, rounded up to
+  whole seconds, so `ToApiResult` answers 429 with a correct `Retry-After`
+  header.
+- When the transaction rolls back, the acquisition rolls back with it. For a
+  host-owned write in the same transaction that can fail, such as a wrong code,
+  commit the acquisition first if the failed attempt must count.
 - Make one `TryAcquireAsync` call per transaction with every key it needs. The
   ordering covers the keys of one call; two calls in one transaction can still
   deadlock against two calls in the opposite order.
@@ -114,7 +142,8 @@ the limit, never the partition.
 
 ## Clean up
 
-Call `EfActionLimiter<TContext>.PurgeAsync(now)` from a background job. It
+Call `EfActionLimiter<TContext>.PurgeAsync(now)` from a background job: resolve
+`EfActionLimiter<AppDbContext>` from a scope, or construct it on a context. It
 deletes rows whose acquisitions are all outside their window, which loses no
 limit state.
 
