@@ -114,7 +114,7 @@ public sealed class ActionLimiterTests
 
         var services = new ServiceCollection();
         services.AddDbContext<PrimitivesContext>(options =>
-            options.UseSqlite("Data Source=" + f.Path)
+            options.UseSqlite("Data Source=" + f.Path + ";Pooling=False")
         );
         services.AddFoundationActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = [.. new byte[16]]
@@ -126,7 +126,7 @@ public sealed class ActionLimiterTests
 
         var valid = new ServiceCollection();
         valid.AddDbContext<PrimitivesContext>(options =>
-            options.UseSqlite("Data Source=" + f.Path)
+            options.UseSqlite("Data Source=" + f.Path + ";Pooling=False")
         );
         valid.AddFoundationActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = Options.PartitionKey
