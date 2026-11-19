@@ -444,6 +444,39 @@ public sealed class RequestCorrelationTests
         });
     }
 
+    [Fact]
+    public async Task TraceSecretCannotShareTheBffIpSecretHeader()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+        {
+            await using WebApplication app = await StartAsync(options =>
+            {
+                options.IncomingTraceContext = TraceContextTrust.Trusted;
+                options.TrustedClientSecret = Secret;
+                options.TrustedClientSecretHeaderName = "x-bff-secret";
+            });
+        });
+    }
+
+    [Fact]
+    public void FirstPinnedTraceIdWins()
+    {
+        var context = new DefaultHttpContext { TraceIdentifier = "first" };
+        Activity? previous = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            Assert.Equal("first", FoundationTraceId.Pin(context));
+            context.TraceIdentifier = "second";
+            Assert.Equal("first", FoundationTraceId.Pin(context));
+            Assert.Equal("first", FoundationTraceId.Get(context));
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+    }
+
     private static void TrustProxyNetwork(RequestCorrelationOptions options)
     {
         options.IncomingTraceContext = TraceContextTrust.Trusted;

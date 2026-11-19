@@ -46,8 +46,8 @@ public sealed class RequestCorrelationOptions
     public string? TrustedClientSecret { get; set; }
 
     /// <summary>
-    /// Header carrying TrustedClientSecret. Removed from every request once read, so it must differ from the
-    /// header UseBffClientIp authenticates.
+    /// Header carrying TrustedClientSecret. Removed from every request once read; X-Bff-Secret is rejected
+    /// because UseBffClientIp needs it.
     /// </summary>
     public string TrustedClientSecretHeaderName { get; set; } =
         "X-Fabricators-Trace-Secret";
@@ -159,6 +159,11 @@ internal sealed class TraceContextPolicy
             || string.IsNullOrEmpty(header)
             || header.Length > 64
             || !header.All(IsTokenCharacter)
+            || string.Equals(
+                header,
+                "X-Bff-Secret",
+                StringComparison.OrdinalIgnoreCase
+            )
             || secret is not null && secret.Length is < 32 or > 4096
         )
         {
@@ -419,7 +424,10 @@ internal sealed class TrustedTraceContextPropagator(
         }
         if (carrier is IHeaderDictionary headers)
         {
-            return policy.Apply(headers, null);
+            // The first call already removed the secret, so a repeated decision would differ; baggage is dropped.
+            return fresh
+                ? policy.Apply(headers, null)
+                : new TraceContextDecision(false, null, null, default);
         }
         return policy.Decide(
             Read(carrier, getter, "traceparent"),

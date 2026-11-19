@@ -114,6 +114,15 @@
   `X-Fabricators-Trace-Secret` and removed from the request). `Any` restores the
   previous behavior. `RecordUntrustedParent` links a dropped parent to the new
   root span.
+- Breaking for strict consumers: `ToApiResult` failures return a Foundation
+  `IResult` instead of `JsonHttpResult<ResultEnvelope<T>>`; status and envelope
+  stay reachable through `IStatusCodeHttpResult` and `IValueHttpResult`. Every
+  `code` or `error` body gains `traceId`, so exact-match parsers must accept the
+  extra member. `ResultEnvelope<T>` equality includes `TraceId`.
+  `AddFoundationRequestCorrelation` registers `IHttpContextAccessor`. New public
+  API: `FoundationTraceId` (`FieldName`, `HeaderName`, `Get`, `Pin`),
+  `UseFoundationExceptionHandler`, `RequestCorrelationOptions` and
+  `TraceContextTrust`.
 
 ## 0.21.4 (2026-11-18)
 

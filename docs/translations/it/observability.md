@@ -22,7 +22,8 @@ il contenuto dei documenti, le credenziali e gli identificatori dei clienti.
 
 Stato: **non rilasciato**. Ogni risposta di un host che chiama
 AddFabricatorsHttpDiagnostics o AddFoundationRequestCorrelation contiene
-`X-Fabricators-TraceId`. Ogni corpo di errore di Foundation contiene lo stesso
+`X-Fabricators-TraceId`; anche `UseFabricatorsRequestDiagnostics` la imposta
+sulle risposte che gestisce. Ogni corpo di errore di Foundation contiene lo stesso
 valore nel membro di primo livello `traceId`. Il valore è il trace id W3C di 32
 caratteri esadecimali dell'activity corrente. Se la richiesta non ha una traccia
 W3C, si usa `HttpContext.TraceIdentifier`. Il middleware di correlazione lo
@@ -97,8 +98,8 @@ autenticato" indica il secret condiviso in `TrustedClientSecretHeaderName`
 (predefinita `X-Fabricators-Trace-Secret`), confrontato in tempo costante quando
 viene creata l'activity. Gli schemi di autenticazione di ASP.NET Core vengono
 eseguiti dopo, quindi non possono decidere la fiducia. Foundation rimuove questa
-intestazione da ogni richiesta, quindi non deve coincidere con quella verificata
-da `UseBffClientIp`. Un chiamante attendibile decide anche il campionamento
+intestazione da ogni richiesta, quindi `X-Bff-Secret`, necessaria a
+`UseBffClientIp`, viene rifiutata all'avvio. Un chiamante attendibile decide anche il campionamento
 tramite i flag di `traceparent`.
 
 `RecordUntrustedParent` aggiunge il parent scartato come link dello span e

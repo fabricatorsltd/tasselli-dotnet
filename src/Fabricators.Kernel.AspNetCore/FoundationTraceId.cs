@@ -28,10 +28,17 @@ public static class FoundationTraceId
             : Compute(context);
     }
 
-    /// <summary>Fixes the correlation id for the rest of the request so headers, bodies and logs agree.</summary>
+    /// <summary>
+    /// Fixes the correlation id for the rest of the request so headers, bodies and logs agree. The first pin wins.
+    /// </summary>
     public static string Pin(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.Items.TryGetValue(ItemKey, out object? pinned) && pinned is string value)
+        {
+            return value;
+        }
+
         string id = Compute(context);
         context.Items[ItemKey] = id;
         return id;

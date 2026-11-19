@@ -19,7 +19,8 @@ do not put document bodies, credentials or customer identifiers into span names.
 
 Status: **unreleased**. Every response from a host that calls
 AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
-`X-Fabricators-TraceId`. Every Foundation error body carries the same value in a
+`X-Fabricators-TraceId`; `UseFabricatorsRequestDiagnostics` also sets it on the
+responses it sees. Every Foundation error body carries the same value in a
 top-level `traceId` member. The value is the 32-hex W3C trace id of the current
 activity. When the request has no W3C trace, it falls back to
 `HttpContext.TraceIdentifier`. The correlation middleware pins it with
@@ -85,7 +86,8 @@ networks, are not rejected. "Authenticated client" means the shared secret in
 `TrustedClientSecretHeaderName` (default `X-Fabricators-Trace-Secret`), compared
 in constant time when the activity is created. ASP.NET Core authentication
 schemes run later, so they cannot decide trust. Foundation removes that header
-from every request, so it must not be the header `UseBffClientIp` checks. A
+from every request, so `X-Bff-Secret`, which `UseBffClientIp` needs, is rejected
+at startup. A
 trusted caller also decides sampling through the `traceparent` flags.
 
 `RecordUntrustedParent` adds the dropped parent as a span link and sets

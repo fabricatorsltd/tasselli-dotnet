@@ -130,6 +130,16 @@
   (inviato in `X-Fabricators-Trace-Secret` e rimosso dalla richiesta).
   `Any` ripristina il comportamento precedente. `RecordUntrustedParent` collega un
   parent scartato al nuovo span radice.
+- Modifica incompatibile per i consumer rigidi: gli errori di `ToApiResult`
+  restituiscono un `IResult` di Foundation invece di
+  `JsonHttpResult<ResultEnvelope<T>>`; stato ed envelope restano accessibili
+  tramite `IStatusCodeHttpResult` e `IValueHttpResult`. Ogni corpo con `code` o
+  `error` acquisisce `traceId`, quindi i parser a corrispondenza esatta devono
+  accettare il membro aggiuntivo. L'uguaglianza di `ResultEnvelope<T>` include
+  `TraceId`. `AddFoundationRequestCorrelation` registra `IHttpContextAccessor`.
+  Nuove API pubbliche: `FoundationTraceId` (`FieldName`, `HeaderName`, `Get`,
+  `Pin`), `UseFoundationExceptionHandler`, `RequestCorrelationOptions` e
+  `TraceContextTrust`.
 
 ## 0.21.4 (2026-11-18)
 
