@@ -136,7 +136,8 @@ permission adapters remain enforced. The low-level middleware also
 accepts `DisclosurePredicate`; when present, false never falls back to the
 Development opt-in or the legacy policy.
 
-The trace id header is always present; see [correlate requests](#correlate-requests).
+The trace id header is always present; see
+[correlate requests](doc:observability#correlate-requests).
 The middleware omits timing and JSON headers when the response declares
 caching/revalidation or carries validators/cache metadata. It preserves those
 headers, including public CDN caching, rather than replacing them with no-store.

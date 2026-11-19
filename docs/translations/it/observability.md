@@ -156,8 +156,8 @@ Quando è presente, un risultato false esclude la deroga di Development e la
 policy precedente.
 
 L'intestazione del trace id è sempre presente; vedi
-[correlare le richieste](#correlare-le-richieste). Il middleware omette le
-intestazioni di timing e JSON se la risposta dichiara direttive di cache o
+[correlare le richieste](doc:observability#correlare-le-richieste). Il
+middleware omette le intestazioni di timing e JSON se la risposta dichiara direttive di cache o
 riconvalida, oppure contiene validatori o metadati della cache. Mantiene le
 intestazioni esistenti, incluse quelle per la cache CDN pubblica. Mantiene una
 policy no-store già presente e la aggiunge quando l'esposizione è consentita e
