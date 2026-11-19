@@ -169,6 +169,7 @@ public static class GoogleSystemMailRegistration
         if (
             services.Any(service =>
                 service.ServiceType == typeof(IMailTransport)
+                && !service.IsKeyedService
             )
         )
         {

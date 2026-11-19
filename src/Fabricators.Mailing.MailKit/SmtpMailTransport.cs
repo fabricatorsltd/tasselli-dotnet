@@ -283,6 +283,7 @@ public static class MailRegistration
         if (
             services.Any(service =>
                 service.ServiceType == typeof(IMailTransport)
+                && !service.IsKeyedService
             )
         )
         {

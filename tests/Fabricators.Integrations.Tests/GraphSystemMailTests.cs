@@ -360,7 +360,18 @@ public sealed class GraphSystemMailTests
             )
         );
         Assert.DoesNotContain(smtpFirst, service =>
-            service.ServiceType == typeof(GraphSystemMailOptions)
+            service.ServiceType
+            == typeof(IConfigureOptions<GraphSystemMailOptions>)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+        );
+        var keyed = new ServiceCollection();
+        keyed.AddKeyedSingleton<IMailTransport>("archive", (_, _) =>
+            throw new NotSupportedException()
+        );
+        keyed.AddFoundationGraphSystemMail(options =>
+            Configure(options, graph, tokens.Options())
         );
 
         var services = new ServiceCollection();
