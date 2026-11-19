@@ -133,9 +133,16 @@ public sealed class ActionLimiterTests
         );
         await using ServiceProvider ready = valid.BuildServiceProvider();
         await using AsyncServiceScope scope = ready.CreateAsyncScope();
-        Assert.IsType<EfActionLimiter<PrimitivesContext>>(
+        EfActionLimiter<PrimitivesContext> concrete =
+            scope.ServiceProvider.GetRequiredService<
+                EfActionLimiter<PrimitivesContext>
+            >();
+        Assert.Same(
+            concrete,
             scope.ServiceProvider.GetRequiredService<IActionLimiter>()
         );
+        await f.InitializeAsync();
+        Assert.Equal(0, await concrete.PurgeAsync(Start));
     }
 
     [Fact]

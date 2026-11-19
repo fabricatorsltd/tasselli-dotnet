@@ -294,13 +294,12 @@ public static class ActionLimiterRegistration
                 "The action limit partition key needs at least 32 bytes."
             )
             .ValidateOnStart();
-        services.TryAddScoped<IActionLimiter>(
-            provider => new EfActionLimiter<TContext>(
-                provider.GetRequiredService<TContext>(),
-                provider
-                    .GetRequiredService<IOptions<ActionLimiterOptions>>()
-                    .Value
-            )
+        services.TryAddScoped(provider => new EfActionLimiter<TContext>(
+            provider.GetRequiredService<TContext>(),
+            provider.GetRequiredService<IOptions<ActionLimiterOptions>>().Value
+        ));
+        services.TryAddScoped<IActionLimiter>(provider =>
+            provider.GetRequiredService<EfActionLimiter<TContext>>()
         );
         return services;
     }
