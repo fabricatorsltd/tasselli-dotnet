@@ -241,7 +241,7 @@
   "Reject unknown operations or missing adapters without caching decisions.",
   "Rejects empty, oversized, duplicate or out-of-range keys.",
   "Rejects tampered, wrong-scope or unknown-key data; never returns plaintext fallback.",
-  "Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied.",
+  "Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.",
   "Rendered parts of a resolved template; the content may hold personal data.",
   "Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Fabricators-TraceId on every response and opens a TraceId log scope for each request. AddFabricatorsHttpDiagnostics calls this with defaults; call it again to configure the policy.",
   "Request correlation id, set by the HTTP layer on failures and omitted when null.",

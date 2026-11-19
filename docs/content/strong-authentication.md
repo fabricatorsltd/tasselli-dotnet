@@ -149,6 +149,11 @@ replay does not kill sessions created after the reset. The same ID can also
 drive InvalidateSubjectAsync for that event; reusing it for another subject
 throws. Retain the audit rows for the redelivery window.
 
+A subject without stored state has no factors to reset, so the call returns
+false and writes nothing: no account row and no audit row. A mistyped user ID
+therefore cannot create account state. Check the return value when the operator
+expects a reset to happen.
+
 A custom IStrongAuthenticationStore keeps compiling: the new member is a
 default interface method that throws NotSupportedException until the store
 implements it.

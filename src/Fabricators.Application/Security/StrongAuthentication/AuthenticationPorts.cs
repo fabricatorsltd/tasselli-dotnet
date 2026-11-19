@@ -68,7 +68,7 @@ public interface IStrongAuthenticationStore
             "The store must implement factor summaries."
         );
 
-    /// <summary>Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied.</summary>
+    /// <summary>Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.</summary>
     Task<bool> ResetFactorsAsync(
         AuthenticationFactorReset reset,
         CancellationToken cancellationToken

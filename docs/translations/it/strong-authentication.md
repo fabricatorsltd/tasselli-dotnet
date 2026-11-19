@@ -176,6 +176,12 @@ chiude le sessioni create dopo il reset. Lo stesso ID può anche guidare
 InvalidateSubjectAsync per quell'evento; riusarlo per un altro soggetto genera
 un'eccezione. Conserva le righe di audit per la finestra di riconsegna.
 
+Un soggetto senza stato salvato non ha fattori da reimpostare, quindi la
+chiamata restituisce false e non scrive nulla: né una riga dell'account né una
+riga di audit. Un ID utente digitato male non può quindi creare uno stato
+dell'account. Controlla il valore restituito quando l'operatore si aspetta che
+il reset avvenga.
+
 Un IStrongAuthenticationStore personalizzato continua a compilare: il nuovo
 membro è un metodo di interfaccia predefinito che genera NotSupportedException
 finché lo store non lo implementa.

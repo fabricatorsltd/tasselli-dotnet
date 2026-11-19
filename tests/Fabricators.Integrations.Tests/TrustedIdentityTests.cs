@@ -200,6 +200,19 @@ public sealed class TrustedIdentityTests
                 )
         );
         AuthenticationSubject other = new("cloud", "user-2");
+        Assert.True(
+            await f.Base.Store.TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(other),
+                    -1,
+                    null,
+                    f.Base.Clock.GetUtcNow(),
+                    1,
+                    "Authentication.SubjectInitialized"
+                ),
+                default
+            )
+        );
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             f.Base.Service.ResetFactorsAsync(
                 other,
@@ -212,6 +225,27 @@ public sealed class TrustedIdentityTests
             0,
             (await f.Base.Store.ReadAsync(other, default))!.CredentialVersion
         );
+    }
+
+    [Fact]
+    public async Task ResetOfASubjectWithoutStateIsANoOpThatCreatesNothing()
+    {
+        await using var f =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await f.InitializeAsync();
+        Assert.False(
+            await f.Service.ResetFactorsAsync(
+                new("cloud", "mistyped-user"),
+                Guid.NewGuid(),
+                FactorResetScope.All,
+                "operator:7"
+            )
+        );
+        await using AuthenticationContext context = f.Factory.CreateDbContext();
+        Assert.False(
+            await context.Set<AuthenticationAccountRecord>().AnyAsync()
+        );
+        Assert.False(await context.Set<AuthenticationAuditRecord>().AnyAsync());
     }
 
     [Fact]
@@ -380,6 +414,19 @@ public sealed class TrustedIdentityTests
         {
             RequireEnrolledFactor = false,
         };
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(f.Subject),
+                    -1,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Authentication.SubjectInitialized"
+                ),
+                default
+            )
+        );
         TotpEnrollment pending = await f.Service.BeginTotpEnrollmentAsync(
             "Phone"
         );

@@ -32,22 +32,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         }
         AuthenticationRules.ActorKey(reset.ActorKey);
         string key = AuthenticationRules.SubjectKey(reset.Subject);
+        // A subject without state has no factors; a mistyped id must not create one.
         if (await ReadAsync(reset.Subject, cancellationToken) is null)
         {
-            await TryCommitAsync(
-                new(
-                    AuthenticationRules.Empty(reset.Subject),
-                    -1,
-                    null,
-                    reset.Now,
-                    1,
-                    "Authentication.SubjectInitialized"
-                )
-                {
-                    ActorKey = reset.ActorKey,
-                },
-                cancellationToken
-            );
+            return false;
         }
         // Separate from the raw event ID so the same security event can also
         // drive InvalidateSubjectAsync, which keys its audit row on it.
