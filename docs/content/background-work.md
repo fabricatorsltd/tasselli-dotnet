@@ -160,7 +160,8 @@ an error known to mean that nothing was sent:
 
 - a `MailSubmissionException` whose `Failure` is `Unavailable`,
   `InvalidConfiguration`, `AuthenticationRequired`, `AccessDenied`,
-  `Throttled`, `Rejected` or `MessageTooLarge`;
+  `Throttled`, `Rejected` or `MessageTooLarge`.
+
 Any other verdict after submission started, a `Fail` or an invalid value
 included, becomes `Unknown`, so a custom classifier cannot weaken the no-resend
 default. A bare `OperationCanceledException` is unknown too: an HTTP timeout

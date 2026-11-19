@@ -1,5 +1,166 @@
 # Changelog
 
+## 0.24.0 (2026-11-19)
+
+- Add session elevation: with `SessionPolicy.ElevationLifetime` set (1 to 15
+  minutes, null by default), `InteractiveSessionService.ElevateAsync` and
+  `POST /auth/session/{browser|native}/elevate` consume a fresh StepUp proof
+  bound to the session (TOTP, passkey or `CompletePrimaryStepUpAsync`, never a
+  recovery code) and store a window that starts at the proof's authentication
+  time and ends after the lifetime or at the session's absolute expiry,
+  whichever comes first, with one `Authentication.SessionElevated` audit.
+  `SessionState.Elevation`, `AuthenticationActor.Elevation`, the advisory
+  `fabricators:elevated_until` claim and `elevatedUntil`/`elevatedAssurance` on
+  session responses expose it. Refresh keeps it; a factor change, a restriction
+  or a tighter policy drops it. A rejected proof on `/elevate` answers 400
+  (`Authentication.InvalidProof` or `Authentication.InvalidInput`) and leaves
+  the session as it was; a missing CSRF token or an expired session stays 401.
+- Behavior change: `/elevate` is mapped on every host that calls
+  `MapFoundationSessions` and answers 403 `Authentication.ElevationUnavailable`
+  while elevation is not configured or the store does not implement it.
+- Breaking for strict consumers: the session object returned by login, refresh,
+  `/elevate` and `/me` gains `elevatedUntil` and `elevatedAssurance`, null when
+  no window is open.
+- Add `StrongAuthenticationService.RequireCurrentAssuranceAsync(bool
+  acceptElevation)`. The parameterless overload accepts the actor's elevation
+  when the session check fails and throws that check's error otherwise. Factor
+  management, login, revocation and `RedeemAsync` never accept an elevation.
+- Add `IInteractiveSessionStore.ElevateSessionAsync` as a default interface
+  method that throws `NotSupportedException`; `ElevateAsync` reports it as
+  `Authentication.ElevationUnavailable`. `EfInteractiveSessionStore` implements
+  it.
+- Add a durable mail outbox. `AddFoundationMailOutbox<TContext>` persists mail
+  in the caller's transaction (`IMailOutboxWriter.EnqueueAsync`) or in its own
+  (`IMailOutbox.EnqueueAndSaveAsync`). `AddFoundationMailOutboxDispatcher<TContext>`
+  claims due items with one conditional statement per row on SQLite,
+  PostgreSQL and SQL Server, renders each item once and submits it through
+  `IMailTransport` or `IConnectedMailTransport` with the same Message-ID on
+  every attempt. It adds deduplication markers (never purged unless
+  `MarkerRetention` is set), supersede keys, a back-off that doubles with
+  jitter, a per-sender pause on a 429, an SMTP 421 or a Retry-After, the
+  `IMailFailureClassifier`, `IMailOutboxRenderer` and `IMailOutboxObserver`
+  extension points, `MaxObserverAttempts` (10 by default) and an opt-in
+  `ResendUnknownOutcome`, off by default. Payloads are encrypted with the new
+  `IBinarySecretProtector` and bound to the recipient, from and sender columns,
+  so a row changed in the table reads as `PayloadUnreadable`.
+  `IMailOutbox.ProbeKeyRingAsync` checks that stored payloads still decrypt.
+- After submission starts, a verdict is kept only when the error is a
+  `MailSubmissionException` whose failure is not `UnknownOutcome`, so `Retry`
+  and `Fail` stand only for failures known to mean that nothing was sent. Any
+  other error, a bare `OperationCanceledException` included, ends as
+  `UnknownOutcome`, so a custom classifier cannot cause a resend. An invalid
+  verdict is first replaced by the default classifier's verdict. A supersede that arrives between claim and submit stops the send,
+  and a host stop during rendering releases the item unchanged.
+- Add the delivery log: `IMailDeliveryLog` records one row per submission
+  attempt (`Accepted`, `Failed` or `UnknownOutcome`), queries newest first and
+  purges by age. `MailDeliveryLogConfiguration` and
+  `MailOutboxMarkerConfiguration` take a `customize` hook and expose
+  `TicksAsDateTimeOffset`, so an existing log or marker table can be mapped in
+  place.
+- Add opt-in redacted previews (`MailPreviewOptions`, `MailModelRedactor`,
+  `IMailPreviewReader`), off by default. The dispatcher renders each accepted
+  mail again with links and secret-named members masked, refuses the preview
+  when a masked value or a token part of one still appears in it, and stores the
+  result encrypted for `RetentionDays` (30 by default). A free-text member whose
+  name matches no `SecretNameParts` entry is not masked.
+- Add mail template layouts: `MailTemplateContent.LayoutKey` names a layout row
+  of the same app, rendered around the template with `subject`, `text`, `body`
+  and `data`. `LocalizedMailTemplates.ApplyLayoutAsync` wraps parts rendered
+  elsewhere, and a host-registered `IMailLayoutImages` supplies a layout's fixed
+  images. A null `TextSource` derives the text from the rendered HTML through
+  `IMailTextDeriver`; `HtmlMailTextDeriver` is registered by
+  `AddFabricatorsMail`, `AddFabricatorsConnectedMail`,
+  `AddFoundationGraphSystemMail` and `AddFoundationGoogleSystemMail`. Packaged
+  JSON accepts `layout`, and `text` is optional when `html` is present. Content
+  without a layout and with a text source keeps its 0.23.0 revision.
+- Add `PackagedMailTemplates.Combine(params PackagedMailTemplates[])`, which
+  merges packages loaded from several assemblies or directories, such as one
+  per module. It throws `InvalidDataException` when the same (app, key, locale)
+  appears more than once, compared without case, or when the packages hold more
+  than 16384 templates in total, and `ArgumentException` when no package is
+  given.
+- Add `MailSubmission.Transport`, `MailSubmissionException.Transport`,
+  `MailSubmissionException.WithTransport` and `MailTransportNames` (`smtp`,
+  `graph`, `gmail`). The SMTP, Microsoft Graph and Gmail adapters set the name
+  on every submission and failure and keep the original stack trace.
+- Add `IBinarySecretProtector`, implemented by `DataProtectionSecretProtector`,
+  for byte payloads of at most 16 MiB, and `ILegacySecretReader` with
+  `SecretProtectionOptions.LegacyReadPurposes`, which unprotects data stored
+  under raw Data Protection purposes before a host adopted Foundation. The
+  reader is registered only when the list is not empty, never protects and
+  refuses purposes that start with `foundation.`.
+- Behavior change: a missing template or layout throws
+  `MailTemplateNotFoundException`, which derives from
+  `InvalidOperationException`.
+- Behavior change: `ScribanTemplateRenderer` reports a cancelled render as
+  `OperationCanceledException` instead of Scriban's `ScriptAbortException`.
+- Breaking: `MailTemplateContent.TextSource`, `MailTemplateRecord.TextSource`
+  and `LocalizedMail.Revision` are now nullable; code built with warnings as
+  errors gets CS8602 where it dereferences them.
+- Schema change for mail: `mail_templates.TextSource` becomes nullable and
+  `mail_templates` gains a nullable `LayoutKey` of at most 128 characters. Hosts
+  that adopt the outbox add four tables through its configurations:
+  `mail_outbox`, `mail_outbox_markers`, `mail_delivery_log` and
+  `mail_previews`. Session elevation needs no schema change: the window lives in
+  the protected session column, and sessions written by 0.23.x read without one.
+
+### Upgrade to 0.24.0
+
+- Schema: Foundation ships no migrations. Apply the updated
+  `MailTemplateConfiguration` and generate a migration (on SQLite, EF rebuilds
+  the table); to use the outbox, also apply `MailOutboxConfiguration`,
+  `MailOutboxMarkerConfiguration`, `MailDeliveryLogConfiguration` and
+  `MailPreviewConfiguration` before generating it. An existing delivery log or
+  send-marker table can be mapped in place with the `customize` hooks instead.
+- Mail templates: roll layouts and derived text out in two steps. A 0.23.0 node
+  sends a layout template without its layout and fails on rows whose
+  `TextSource` is null, so author no such rows until every node runs 0.24.0.
+  Tests that assert the exact type `InvalidOperationException` for a missing
+  template must expect `MailTemplateNotFoundException`. In a layout's HTML,
+  print `subject`, `text` and `data.*` through `html.escape`; only `body` is
+  printed raw.
+- Mail outbox: it needs an `IBinarySecretProtector`, which
+  `AddFoundationDataProtection` registers; the default renderer needs
+  `AddFoundationMailTemplates`, and `AddFoundationMailOutboxDispatcher` requires
+  `DefaultFrom`. The dispatcher never cancels a started submission, so set
+  `HostOptions.ShutdownTimeout` to at least `SubmitTimeout` plus 30 seconds
+  (the .NET default is 30 seconds and `SubmitTimeout` defaults to 60). Give
+  the dispatcher its own connection pool, for example through a context type
+  whose connection string has a distinct `Application Name`.
+- Custom mail code: a transport that throws a bare `OperationCanceledException`
+  to mean "not sent" must throw `MailSubmissionException(MailFailure.Unavailable)`
+  instead, otherwise its timeouts end as `UnknownOutcome`, which is not resent
+  by default. A custom classifier's `Fail` or `Retry` after submission started
+  becomes `Unknown` unless the error is a known not-sent failure. A custom `IMailOutboxRenderer` must take every secret from the
+  model it receives.
+- Previews: masking covers links and members whose name contains a
+  `SecretNameParts` entry; a token in a free-text member is neither masked nor
+  searched for. Name secret members accordingly or add their names. The default
+  `pin` part also matches names such as `Shipping`.
+- Session elevation: clients that reject unknown fields must accept
+  `elevatedUntil` and `elevatedAssurance`, and SPA interceptors should treat a
+  400 from `/elevate` as a rejected proof, not an expired session. To enable
+  elevation, set `SessionPolicy.ElevationLifetime` (5 minutes is a good start)
+  once every node runs 0.24.0, since a 0.23.x node ignores the window, and copy
+  `SessionState.Elevation` into the `AuthenticationActor` the host builds,
+  keeping the session's own `AuthenticatedAt` and `Assurance`. After both steps
+  every parameterless `RequireCurrentAssuranceAsync` call passes on an open
+  window: host-owned owner-style actions, such as changing the email address,
+  adding an administrator, changing payout details or transferring ownership,
+  must call `RequireCurrentAssuranceAsync(false)` or redeem their own proof with
+  `RedeemAsync`. Never authorize with `fabricators:elevated_until`. Custom
+  `IInteractiveSessionStore` implementations keep compiling and report
+  `ElevationUnavailable` until they implement `ElevateSessionAsync`.
+- Guides: `docs/content/strong-authentication.md` ("Session elevation"),
+  `docs/content/background-work.md` ("Persist before delivery", including "Read
+  and map the delivery log" and "Store redacted previews"),
+  `docs/content/mail-templates.md` ("Wrap mail in a layout", "Derive the text
+  from HTML" and "Ship templates with the application") and
+  `docs/secret-protection.md` ("Protect binary payloads" and "Read data
+  protected before Foundation") and `docs/content/transactional-mail.md`
+  ("List-Unsubscribe through Microsoft 365": Exchange Online drops
+  `List-Unsubscribe-Post`, so one-click is unavailable through Graph).
+
 ## 0.23.0 (2026-11-19)
 
 - Add `OutgoingMail.ListUnsubscribe` with `MailListUnsubscribe(Uri Url)`, an

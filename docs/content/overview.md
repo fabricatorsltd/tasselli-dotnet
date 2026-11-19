@@ -19,25 +19,28 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.23.0**. It adds `List-Unsubscribe` headers on
-[transactional mail](doc:transactional-mail),
-[mail templates](doc:mail-templates) shipped with the application,
-configurable translation catalog bounds and a zoned calendar-day clock
-([presentation](doc:presentation-localization)), and a key ring probe before
-clearing [factor summaries](doc:strong-authentication). It needs no schema
-change but changes three behaviors: a second `AddFoundationMailTemplates` call
-fails, `ClearFactorSummariesAsync` throws without clearing when a payload does
-not decrypt, and with `Redacted` or `None`
-[exception logging](doc:observability), an exception after the response started
-or a handler failure no longer reaches the ASP.NET Core and Kestrel logs.
-Version 0.22.0 added restricted sessions, trusted factor resets and bulk factor
-summaries, an owner-keyed [permission router](doc:authorization),
-[request correlation](doc:observability), app-only Graph and Gmail system
-senders with inline images, [single-use emailed intents](doc:one-time-intents),
+This bundle describes **0.24.0**. It adds
+[session elevation](doc:strong-authentication#session-elevation), which lets one
+fresh step-up cover sensitive calls for a few minutes, a durable
+[mail outbox](doc:background-work#persist-before-delivery) with a delivery log
+and opt-in redacted previews, [mail template](doc:mail-templates) layouts with
+text derived from HTML, and combined template packages for modular hosts. Mail
+needs a schema migration: `mail_templates.TextSource` becomes nullable and gains
+`LayoutKey`, and the outbox adds four tables. The `/elevate` route is mapped on
+every host and answers 403 until elevation is configured, session responses
+gain `elevatedUntil` and `elevatedAssurance`, and a missing template throws
+`MailTemplateNotFoundException`.
+Version 0.23.0 added `List-Unsubscribe` headers on
+[transactional mail](doc:transactional-mail), templates shipped with the
+application, configurable translation catalog bounds and a zoned calendar-day
+clock ([presentation](doc:presentation-localization)), a key ring probe before
+clearing factor summaries and [exception logging](doc:observability)
+containment after the response started. Version 0.22.0 added restricted
+sessions, trusted factor resets, an owner-keyed
+[permission router](doc:authorization), request correlation, app-only Graph and
+Gmail system senders, [single-use emailed intents](doc:one-time-intents),
 durable [action limits](doc:action-limits) and localized database mail
-templates, with a schema migration. Version 0.22.1 added the
-`FoundationExceptionLogging` policy and the checks that finish the factor
-summary backfill.
+templates, and version 0.22.1 the `FoundationExceptionLogging` policy.
 Consumers retain their explicitly selected release line. The exported version
 must match compiled assemblies; select an explicit package version from the feed.
 Page status distinguishes released capabilities from future integrations.

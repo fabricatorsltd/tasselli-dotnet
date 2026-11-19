@@ -4,6 +4,13 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.24.0** adds session elevation after a fresh step-up, a durable mail
+outbox with a dispatcher, a delivery log and opt-in redacted previews, mail
+template layouts with text derived from HTML and combined template packages for
+modular hosts. It needs a schema migration for mail and changes some behaviors:
+the `/elevate` route is mapped on every host and session responses gain two
+fields; see "Upgrade to 0.24.0" in [the changelog](CHANGELOG.md).
+
 Version **0.23.0** adds `List-Unsubscribe` headers on outgoing mail, mail
 templates shipped as JSON with a read-only store and a database sync,
 configurable translation catalog bounds, a zoned calendar-day clock and a key
@@ -202,7 +209,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.23.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.24.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

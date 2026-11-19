@@ -1,0 +1,81 @@
+# Sviluppare un prodotto con Foundation
+
+Foundation offre componenti .NET riutilizzabili per il backend dei prodotti. Scegli
+le funzionalità che servono al tuo host, mantieni il controllo del dominio e del
+deployment e aggiorna i pacchetti NuGet indicando la versione. La directory dei
+clienti, le appartenenze ai tenant, le migrazioni del database e il frontend
+restano a carico del prodotto. Foundation non installa un example product.
+
+## Scegli il tuo percorso
+
+- Prima integrazione. [Crea un'API funzionante](/dotnet-foundation/0.24.0/en/first-api).
+- Accesso ai pacchetti. [Configura NuGet ed esegui un'applicazione che usa la cache](/dotnet-foundation/0.24.0/en/getting-started).
+- Identità. [Scegli l'autenticazione per browser, app native o client macchina](/dotnet-foundation/0.24.0/en/authentication-paths).
+- Email in uscita. [Configura SMTP, Microsoft 365 o Google Workspace](/dotnet-foundation/0.24.0/en/mail-setup).
+- Architettura del prodotto. [Definisci le responsabilità dei pacchetti](/dotnet-foundation/0.24.0/en/packages).
+- Sviluppo API. [Proteggi le richieste dei browser e dei client macchina](/dotnet-foundation/0.24.0/en/request-security).
+- Esercizio. [Configura i log e le misurazioni delle richieste](/dotnet-foundation/0.24.0/en/observability).
+- Sviluppo di app. [Usa il contratto di sviluppo](/dotnet-foundation/0.24.0/en/authoring).
+- Frontend della documentazione. [Usa il bundle di contenuti](/dotnet-foundation/0.24.0/en/documentation).
+
+## Release e funzionalità
+
+Questo bundle descrive la release **0.24.0**. Aggiunge
+l'[elevazione della sessione](/dotnet-foundation/0.24.0/en/strong-authentication#session-elevation), che
+permette a un solo step-up recente di coprire per qualche minuto le chiamate
+sensibili successive, una [outbox persistente per la posta](/dotnet-foundation/0.24.0/en/background-work#persist-before-delivery)
+con un registro degli invii e anteprime oscurate facoltative, layout per i
+[template di posta](/dotnet-foundation/0.24.0/en/mail-templates) con testo ricavato dall'HTML e pacchetti
+di template combinati per gli host modulari. La posta richiede una migrazione
+dello schema: `mail_templates.TextSource` accetta null e ottiene `LayoutKey`, e
+la outbox aggiunge quattro tabelle. La route `/elevate` è mappata su ogni host e
+risponde 403 finché l'elevazione non è configurata, le risposte di sessione
+ottengono `elevatedUntil` ed `elevatedAssurance`, e un template mancante genera
+`MailTemplateNotFoundException`.
+La versione 0.23.0 ha aggiunto le intestazioni `List-Unsubscribe` alla
+[posta transazionale](/dotnet-foundation/0.24.0/en/transactional-mail), i template distribuiti con
+l'applicazione, limiti configurabili per i cataloghi di traduzione e un clock
+dei giorni di calendario in un fuso ([presentazione](/dotnet-foundation/0.24.0/en/presentation-localization)),
+una verifica del key ring prima di svuotare i riepiloghi dei fattori e il
+contenimento del [log delle eccezioni](/dotnet-foundation/0.24.0/en/observability) dopo l'avvio della
+risposta. La versione 0.22.0 ha aggiunto sessioni limitate, reset attendibili
+dei fattori, un [router dei permessi](/dotnet-foundation/0.24.0/en/authorization) per proprietario, la
+correlazione delle richieste, mittenti di sistema solo applicazione per Graph e
+Gmail, [intent monouso inviati per email](/dotnet-foundation/0.24.0/en/one-time-intents),
+[limiti alle azioni](/dotnet-foundation/0.24.0/en/action-limits) persistenti e template di posta
+localizzati nel database, e la versione 0.22.1 la policy
+`FoundationExceptionLogging`. Ogni
+applicazione mantiene la linea di rilascio che ha scelto. La
+versione esportata deve corrispondere a quella degli assembly compilati. Indica
+la versione esatta dei pacchetti da installare dal feed. Lo stato di ogni pagina
+distingue le funzionalità rilasciate dalle integrazioni future.
+
+L'autenticazione forte fornisce l'integrazione backend. Le integrazioni client e
+il collaudo sui dispositivi fisici restano a carico del prodotto. [Verifica le responsabilità](/dotnet-foundation/0.24.0/en/strong-authentication)
+prima di attivare un metodo nel prodotto.
+
+## Componenti disponibili
+
+Kernel contiene primitive per risultati, errori e identità e non ha dipendenze.
+Application definisce interfacce indipendenti dal provider. Gli adattatori
+facoltativi implementano cache, diagnostica, posta, template, pianificazione,
+validazione, comunicazione in tempo reale e MCP. L'host sceglie esplicitamente gli
+adattatori e ne configura middleware, credenziali, persistenza, policy di accesso
+e servizi remoti.
+
+Parti da un'integrazione funzionante, poi consulta la guida concettuale e il
+riferimento API corrispondenti. Le firme generate completano le guide. Il
+riferimento segnala le descrizioni API mancanti.
+
+## Segui un percorso di integrazione completo
+
+Per un prodotto che gira nel browser, parti dalla prima API e prosegui con
+[la scelta dell'autenticazione](/dotnet-foundation/0.24.0/en/authentication-paths), [il BFF](/dotnet-foundation/0.24.0/en/bff-authentication),
+[le sessioni locali](/dotnet-foundation/0.24.0/en/mobile-authentication) e [la presentazione](/dotnet-foundation/0.24.0/en/presentation-localization).
+Per un worker, comincia dalla [configurazione della posta](/dotnet-foundation/0.24.0/en/mail-setup), dalla [protezione dei segreti](/dotnet-foundation/0.24.0/en/secret-protection)
+e dall'[esecuzione durevole](/dotnet-foundation/0.24.0/en/background-work). Per applicazioni modulari, consulta la
+[composizione della persistenza](/dotnet-foundation/0.24.0/en/module-persistence) prima di aggiungere mapping condivisi.
+
+L'[introduzione al riferimento API](/dotnet-foundation/0.24.0/en/api-reference) collega queste attività
+ai contratti esatti dei pacchetti. Consulta la [risoluzione dei problemi](/dotnet-foundation/0.24.0/en/troubleshooting)
+per il componente in cui osservi il problema.

@@ -1,5 +1,189 @@
 # Changelog
 
+## 0.24.0 (2026-11-19)
+
+- Aggiunta l'elevazione della sessione: con `SessionPolicy.ElevationLifetime`
+  impostato (da 1 a 15 minuti, null per impostazione predefinita),
+  `InteractiveSessionService.ElevateAsync` e
+  `POST /auth/session/{browser|native}/elevate` consumano una prova StepUp
+  recente legata alla sessione (TOTP, passkey o `CompletePrimaryStepUpAsync`,
+  mai un codice di recupero) e salvano una finestra che parte dall'ora di
+  autenticazione della prova e termina dopo la durata o alla scadenza assoluta
+  della sessione, a seconda di quale arriva prima, con un solo audit
+  `Authentication.SessionElevated`. `SessionState.Elevation`,
+  `AuthenticationActor.Elevation`, il claim indicativo
+  `fabricators:elevated_until` ed `elevatedUntil`/`elevatedAssurance` nelle
+  risposte di sessione la espongono. Il refresh la mantiene; una modifica dei
+  fattori, una restrizione o una policy più restrittiva la eliminano. Una prova
+  rifiutata su `/elevate` risponde 400 (`Authentication.InvalidProof` o
+  `Authentication.InvalidInput`) e lascia la sessione invariata; un token CSRF
+  mancante o una sessione scaduta restano 401.
+- Modifica di comportamento: `/elevate` è mappata su ogni host che chiama
+  `MapFoundationSessions` e risponde 403 `Authentication.ElevationUnavailable`
+  finché l'elevazione non è configurata o lo store non la implementa.
+- Modifica incompatibile per i consumer rigidi: l'oggetto di sessione
+  restituito da login, refresh, `/elevate` e `/me` ottiene `elevatedUntil` ed
+  `elevatedAssurance`, null quando non c'è una finestra aperta.
+- Aggiunto `StrongAuthenticationService.RequireCurrentAssuranceAsync(bool
+  acceptElevation)`. L'overload senza parametri accetta l'elevazione
+  dell'attore quando il controllo sulla sessione fallisce e altrimenti genera
+  l'errore di quel controllo. Gestione dei fattori, login, revoca e
+  `RedeemAsync` non accettano mai un'elevazione.
+- Aggiunto `IInteractiveSessionStore.ElevateSessionAsync` come metodo di
+  interfaccia predefinito che genera `NotSupportedException`; `ElevateAsync` lo
+  riporta come `Authentication.ElevationUnavailable`.
+  `EfInteractiveSessionStore` lo implementa.
+- Aggiunta una outbox persistente per la posta.
+  `AddFoundationMailOutbox<TContext>` salva la mail nella transazione del
+  chiamante (`IMailOutboxWriter.EnqueueAsync`) o in una propria
+  (`IMailOutbox.EnqueueAndSaveAsync`). `AddFoundationMailOutboxDispatcher<TContext>`
+  acquisisce gli elementi pronti con un'istruzione condizionale per riga su
+  SQLite, PostgreSQL e SQL Server, genera ogni elemento una sola volta e lo
+  invia tramite `IMailTransport` o `IConnectedMailTransport` con lo stesso
+  Message-ID a ogni tentativo. Aggiunge marcatori di deduplicazione (mai
+  eliminati se non si imposta `MarkerRetention`), chiavi di sostituzione, attese
+  che raddoppiano con una componente casuale, una pausa per mittente su un 429,
+  un SMTP 421 o un Retry-After, i punti di estensione `IMailFailureClassifier`,
+  `IMailOutboxRenderer` e `IMailOutboxObserver`, `MaxObserverAttempts` (10 per
+  impostazione predefinita) e `ResendUnknownOutcome` facoltativo, disattivato
+  per impostazione predefinita. I payload sono cifrati con il nuovo
+  `IBinarySecretProtector` e legati alle colonne di destinatario, mittente e
+  sender, quindi una riga modificata nella tabella risulta `PayloadUnreadable`.
+  `IMailOutbox.ProbeKeyRingAsync` verifica che i payload salvati si decifrino
+  ancora.
+- Dopo l'avvio dell'invio, un verdetto viene mantenuto solo quando l'errore è
+  una `MailSubmissionException` il cui failure non è `UnknownOutcome`, quindi
+  `Retry` e `Fail` valgono solo per errori che indicano con certezza che non è
+  stato inviato nulla. Ogni altro errore, compresa una
+  `OperationCanceledException` semplice, termina come `UnknownOutcome`, quindi
+  un classificatore personalizzato non può causare un nuovo invio. Un verdetto
+  non valido viene prima sostituito da quello del classificatore predefinito. Una sostituzione che arriva
+  tra l'acquisizione e l'invio blocca l'invio, e l'arresto dell'host durante la
+  generazione rilascia l'elemento invariato.
+- Aggiunto il registro degli invii: `IMailDeliveryLog` registra una riga per
+  ogni tentativo di invio (`Accepted`, `Failed` o `UnknownOutcome`), interroga
+  dal più recente ed elimina in base all'età. `MailDeliveryLogConfiguration` e
+  `MailOutboxMarkerConfiguration` accettano un hook `customize` ed espongono
+  `TicksAsDateTimeOffset`, quindi una tabella esistente di registro o di
+  marcatori può essere mappata così com'è.
+- Aggiunte anteprime oscurate facoltative (`MailPreviewOptions`,
+  `MailModelRedactor`, `IMailPreviewReader`), disattivate per impostazione
+  predefinita. Il dispatcher genera di nuovo ogni mail accettata con i link e i
+  membri dal nome segreto oscurati, rifiuta l'anteprima quando un valore
+  oscurato o una sua parte token compare ancora, e salva il risultato cifrato
+  per `RetentionDays` (30 per impostazione predefinita). Un membro di testo
+  libero il cui nome non corrisponde a nessuna voce di `SecretNameParts` non
+  viene oscurato.
+- Aggiunti i layout dei template di posta: `MailTemplateContent.LayoutKey`
+  indica una riga di layout della stessa app, generata attorno al template con
+  `subject`, `text`, `body` e `data`. `LocalizedMailTemplates.ApplyLayoutAsync`
+  avvolge parti generate altrove, e un `IMailLayoutImages` registrato dall'host
+  fornisce le immagini fisse di un layout. Un `TextSource` null ricava il testo
+  dall'HTML generato tramite `IMailTextDeriver`; `HtmlMailTextDeriver` è
+  registrato da `AddFabricatorsMail`, `AddFabricatorsConnectedMail`,
+  `AddFoundationGraphSystemMail` e `AddFoundationGoogleSystemMail`. Il JSON
+  distribuito accetta `layout`, e `text` è facoltativo quando è presente
+  `html`. Un contenuto senza layout e con un testo sorgente mantiene la
+  revisione della 0.23.0.
+- Aggiunto `PackagedMailTemplates.Combine(params PackagedMailTemplates[])`, che
+  unisce pacchetti caricati da più assembly o directory, per esempio uno per
+  modulo. Genera `InvalidDataException` quando la stessa terna (app, chiave,
+  locale) compare più di una volta, confrontata senza distinzione tra maiuscole
+  e minuscole, o quando i pacchetti contengono più di 16384 template in totale,
+  e `ArgumentException` quando non riceve alcun pacchetto.
+- Aggiunti `MailSubmission.Transport`, `MailSubmissionException.Transport`,
+  `MailSubmissionException.WithTransport` e `MailTransportNames` (`smtp`,
+  `graph`, `gmail`). Gli adattatori SMTP, Microsoft Graph e Gmail impostano il
+  nome su ogni invio e su ogni errore e mantengono lo stack trace originale.
+- Aggiunti `IBinarySecretProtector`, implementato da
+  `DataProtectionSecretProtector`, per payload binari di al massimo 16 MiB, e
+  `ILegacySecretReader` con `SecretProtectionOptions.LegacyReadPurposes`, che
+  decifra dati salvati con purpose Data Protection grezzi prima che l'host
+  adottasse Foundation. Il lettore viene registrato solo quando l'elenco non è
+  vuoto, non cifra mai e rifiuta i purpose che iniziano con `foundation.`.
+- Modifica di comportamento: un template o un layout mancante genera
+  `MailTemplateNotFoundException`, che deriva da `InvalidOperationException`.
+- Modifica di comportamento: `ScribanTemplateRenderer` segnala una generazione
+  annullata come `OperationCanceledException` invece della
+  `ScriptAbortException` di Scriban.
+- Modifica incompatibile: `MailTemplateContent.TextSource`,
+  `MailTemplateRecord.TextSource` e `LocalizedMail.Revision` ora accettano
+  null; il codice compilato con i warning come errori riceve CS8602 dove li
+  dereferenzia.
+- Modifica dello schema per la posta: `mail_templates.TextSource` accetta null e
+  `mail_templates` ottiene una colonna `LayoutKey` nullable di al massimo 128
+  caratteri. Gli host che adottano la outbox aggiungono quattro tabelle tramite
+  le sue configurazioni: `mail_outbox`, `mail_outbox_markers`,
+  `mail_delivery_log` e `mail_previews`. L'elevazione della sessione non
+  richiede modifiche allo schema: la finestra vive nella colonna protetta della
+  sessione, e le sessioni scritte dalla 0.23.x si leggono senza finestra.
+
+### Aggiornamento alla 0.24.0
+
+- Schema: Foundation non distribuisce migrazioni. Applica la
+  `MailTemplateConfiguration` aggiornata e genera una migrazione (su SQLite EF
+  ricostruisce la tabella); per usare la outbox applica anche
+  `MailOutboxConfiguration`, `MailOutboxMarkerConfiguration`,
+  `MailDeliveryLogConfiguration` e `MailPreviewConfiguration` prima di
+  generarla. In alternativa, una tabella esistente di registro degli invii o di
+  marcatori può essere mappata così com'è con gli hook `customize`.
+- Template di posta: introduci layout e testo ricavato in due passaggi. Un nodo
+  0.23.0 invia un template con layout senza il suo layout e fallisce sulle righe
+  con `TextSource` null, quindi non creare righe di questo tipo finché ogni
+  nodo non esegue la 0.24.0. I test che verificano il tipo esatto
+  `InvalidOperationException` per un template mancante devono attendersi
+  `MailTemplateNotFoundException`. Nell'HTML di un layout stampa `subject`,
+  `text` e `data.*` tramite `html.escape`; solo `body` va stampato senza escape.
+- Outbox della posta: richiede un `IBinarySecretProtector`, che
+  `AddFoundationDataProtection` registra; il renderer predefinito richiede
+  `AddFoundationMailTemplates`, e `AddFoundationMailOutboxDispatcher` richiede
+  `DefaultFrom`. Il dispatcher non annulla mai un invio avviato, quindi imposta
+  `HostOptions.ShutdownTimeout` ad almeno `SubmitTimeout` più 30 secondi (il
+  valore predefinito di .NET è 30 secondi e `SubmitTimeout` vale 60 per
+  impostazione predefinita). Assegna al dispatcher un pool di connessioni
+  proprio, per esempio tramite un tipo di contesto la cui stringa di
+  connessione ha un `Application Name` distinto.
+- Codice di posta personalizzato: un trasporto che genera una
+  `OperationCanceledException` semplice per indicare "non inviata" deve invece
+  generare `MailSubmissionException(MailFailure.Unavailable)`, altrimenti i suoi
+  timeout terminano come `UnknownOutcome`, che per impostazione predefinita non
+  viene reinviato. Un `Fail` o un `Retry` di un classificatore personalizzato
+  dopo l'avvio dell'invio diventa `Unknown`, salvo che l'errore indichi con
+  certezza un mancato invio. Un `IMailOutboxRenderer` personalizzato deve
+  prendere ogni segreto dal modello che riceve.
+- Anteprime: l'oscuramento copre i link e i membri il cui nome contiene una voce
+  di `SecretNameParts`; un token in un membro di testo libero non viene né
+  oscurato né cercato. Dai ai membri segreti un nome adatto oppure aggiungi il
+  loro nome. La parte predefinita `pin` corrisponde anche a nomi come
+  `Shipping`.
+- Elevazione della sessione: i client che rifiutano i campi sconosciuti devono
+  accettare `elevatedUntil` ed `elevatedAssurance`, e gli interceptor delle SPA
+  devono trattare un 400 da `/elevate` come una prova rifiutata, non come una
+  sessione scaduta. Per attivare l'elevazione imposta
+  `SessionPolicy.ElevationLifetime` (5 minuti è un buon inizio) quando ogni nodo
+  esegue la 0.24.0, perché un nodo 0.23.x ignora la finestra, e copia
+  `SessionState.Elevation` nell'`AuthenticationActor` costruito dall'host,
+  mantenendo `AuthenticatedAt` e `Assurance` della sessione. Dopo entrambi i
+  passaggi ogni chiamata a `RequireCurrentAssuranceAsync` senza parametri passa
+  con una finestra aperta: le azioni da proprietario gestite dall'host, come
+  cambiare l'indirizzo email, aggiungere un amministratore, cambiare i dati di
+  pagamento o trasferire la proprietà, devono chiamare
+  `RequireCurrentAssuranceAsync(false)` o riscattare una propria prova con
+  `RedeemAsync`. Non autorizzare mai con `fabricators:elevated_until`. Le
+  implementazioni personalizzate di `IInteractiveSessionStore` continuano a
+  compilare e riportano `ElevationUnavailable` finché non implementano
+  `ElevateSessionAsync`.
+- Guide: `docs/translations/it/strong-authentication.md` ("Elevazione della
+  sessione"), `docs/content/background-work.md` ("Persist before delivery",
+  compresi "Read and map the delivery log" e "Store redacted previews"),
+  `docs/translations/it/mail-templates.md` ("Avvolgere la mail in un layout",
+  "Ricavare il testo dall'HTML" e "Distribuire i template con l'applicazione"),
+  `docs/secret-protection.md` ("Protect binary payloads" e "Read data
+  protected before Foundation") e `docs/translations/it/transactional-mail.md`
+  ("List-Unsubscribe tramite Microsoft 365": Exchange Online elimina
+  `List-Unsubscribe-Post`, quindi la disiscrizione con un clic non è
+  disponibile tramite Graph).
+
 ## 0.23.0 (2026-11-19)
 
 - Aggiunto `OutgoingMail.ListUnsubscribe` con `MailListUnsubscribe(Uri Url)`, un

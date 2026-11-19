@@ -1,0 +1,5 @@
+{
+  "title": "Configurare scope OIDC e dati di profilo facoltativi",
+  "summary": "Scegli gli scope esatti del provider e usa nomi e URL delle foto da claim firmati facoltativi nell'accesso web e nativo.",
+  "group": "Sicurezza"
+}
