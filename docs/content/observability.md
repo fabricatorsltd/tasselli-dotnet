@@ -56,20 +56,21 @@ event 13 `ApplicationError`, as of ASP.NET Core 10):
   client sees a truncated response as in Full mode. Redacted logs it as
   `Unhandled exception {ExceptionTypes} in trace {TraceId} after the response
   started; request aborted`. The exception no longer reaches hosting, so the
-  server span and the request metric keep the status already sent, usually
-  200. Foundation sets `error.type` to the exception type's full name on both
-  and marks the span with Error status, never with the message.
-- A failure of the Foundation handler itself answers an empty 500, as Kestrel
-  does in Full mode, with the `no-store` and `no-cache` headers of the ASP.NET
-  Core exception handler. Redacted logs `Exception handler failed with
-  {ExceptionTypes}` next to the redacted original exception. The metric and
-  span get the same `error.type` and Error status for the original exception.
+  server span and the request metric keep the status already sent, usually 200.
+  Foundation sets `error.type` to the exception type's full name on both and
+  sets Error status on the span, never the message.
+- A failure of the Foundation handler itself answers an empty 500, or aborts the
+  request if the handler already started the response, as Kestrel does in Full
+  mode, with the `no-store` and `no-cache` headers of the ASP.NET Core exception
+  handler. Redacted logs `Exception handler failed with {ExceptionTypes}` next
+  to the redacted original exception. The metric and span get the same
+  `error.type` and Error status for the original exception.
 
-A client abort, an `OperationCanceledException` or `IOException` once
-`RequestAborted` fired, still reaches ASP.NET Core, which logs it at Debug
-without the exception. The request log of `UseFabricatorsRequestDiagnostics`
-keeps recording the exception type name. Apart from those cache headers, the
-response is the same in every mode.
+On the path after the response started, a client abort, an
+`OperationCanceledException` or `IOException` once `RequestAborted` fired, still
+reaches ASP.NET Core, which logs it at Debug without the exception. The request
+log of `UseFabricatorsRequestDiagnostics` keeps recording the exception type
+name. Apart from those cache headers, the response is the same in every mode.
 
 Not covered: an `IExceptionHandler` service you register yourself, middleware
 placed before `UseFoundationExceptionHandler`, `Response.OnStarting` and

@@ -193,20 +193,20 @@ inserts new accounts with empty columns even after the backfill returned 0, and
 rewrites payloads while leaving filled columns stale. Once no 0.21.x node is
 running, first check that this host's data-protection key ring decrypts the
 stored accounts with EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
-available since **0.23.0**.
-It decrypts the first sampleSize payloads in key order, as the backfill does,
-and returns the number sampled and the number that failed; a payload that is
-not valid base64url counts as failed. Sampled is 0 when the table has no
-account. Stop if Failed is not 0: a host pointed at the wrong
-key directory gets a fresh key ring, and a summary cleared there could never be
-recomputed. Then empty every summary once with
+available since **0.23.0**. sampleSize is 1 to 1000; any other value throws
+ArgumentOutOfRangeException. It decrypts the first sampleSize payloads in key
+order, as the backfill does, and returns the number sampled and the number that
+failed; a payload that is not valid base64url counts as failed. Sampled is 0
+when the table has no account. Stop if Failed is not 0: a host pointed at the
+wrong key directory gets a fresh key ring, and a summary cleared there could
+never be recomputed. Then empty every summary once with
 EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize),
 which works in key order and returns the key to continue from, or null when no
 row remains. Since **0.23.0**, each batch decrypts its own rows first and throws
 InvalidOperationException without clearing anything when one fails or is not
-valid base64url; the message carries counts only. A run resumed from a saved
-key is checked too. Both methods read account rows one at a time, so memory does
-not grow with sampleSize or batchSize:
+valid base64url; the message carries counts only. A run resumed from a saved key
+is checked too. The probe and the clear stream account rows, so only one
+protected payload is in memory at a time:
 
 ```csharp
 FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);

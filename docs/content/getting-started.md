@@ -36,7 +36,7 @@ must match your configuration. Never interpolate a token into a command argument
 
 ```sh
 dotnet new console --framework net10.0
-dotnet add package Fabricators.Caching.FusionCache --version 0.22.1
+dotnet add package Fabricators.Caching.FusionCache --version 0.23.0
 ```
 
 Replace Program.cs with this complete example. The verification runner compiles

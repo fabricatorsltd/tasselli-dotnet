@@ -4,6 +4,12 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.23.0** adds `List-Unsubscribe` headers on outgoing mail, mail
+templates shipped as JSON with a read-only store and a database sync,
+configurable translation catalog bounds, a zoned calendar-day clock and a key
+ring probe before clearing factor summaries. It needs no schema change but
+changes three behaviors; see "Upgrade to 0.23.0" in [the changelog](CHANGELOG.md).
+
 Version **0.22.1** adds a `FoundationExceptionLogging` policy (`Full`,
 `Redacted` or `None`) to `UseFoundationExceptionHandler`, answers a client-error
 404 instead of rethrowing it when the response body is buffered, and adds
@@ -196,7 +202,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.22.1
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.23.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

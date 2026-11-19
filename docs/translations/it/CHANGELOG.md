@@ -1,5 +1,119 @@
 # Changelog
 
+## 0.23.0 (2026-11-19)
+
+- Aggiunto `OutgoingMail.ListUnsubscribe` con `MailListUnsubscribe(Uri Url)`, un
+  `MailTo` facoltativo e `OneClick`. `MailMessageComposer.Create` scrive
+  l'intestazione `List-Unsubscribe` della RFC 2369 e, con `OneClick`,
+  l'intestazione `List-Unsubscribe-Post: List-Unsubscribe=One-Click` della RFC
+  8058, per SMTP, Microsoft Graph e Gmail. L'URL deve essere `https` assoluto
+  senza informazioni utente, di al massimo 512 caratteri; `MailTo` è una casella
+  semplice di al massimo 320 caratteri, senza nome visualizzato né query. Un
+  valore non valido genera `ArgumentException` alla composizione del messaggio,
+  prima di qualsiasi invio. Che una firma DKIM copra le intestazioni dipende dal
+  provider di invio.
+- Aggiunti `PackagedMailTemplates.FromAssembly` e `FromFileProvider`, che
+  caricano e convalidano i template di posta distribuiti come file JSON
+  (formato 1, un file per app e locale, da 1 a 64 file di al massimo 4 MiB con
+  da 1 a 256 template ciascuno) e generano `InvalidDataException` per un
+  contenuto non valido o quando nessun file corrisponde. Aggiunto lo store di
+  sola lettura `PackagedMailTemplateStore`, registrato con
+  `AddFoundationPackagedMailTemplateStore`, che genera un'eccezione quando un
+  `IMailTemplateStore` è già registrato.
+- Aggiunto `EfMailTemplateStore.SyncAsync(templates, mode, now)`, che
+  restituisce `MailTemplateSyncResult(Added, Updated, Unchanged, Conflicted)`.
+  Entrambe le modalità aggiungono le righe mancanti per (app, chiave, locale)
+  con un solo `SaveChanges`. `MailTemplateSyncMode.InsertMissing` mantiene ogni
+  riga salvata, quindi le modifiche fatte con `SaveAsync` restano;
+  `ReplaceChanged` sostituisce anche ogni riga con revisione diversa, modifiche
+  comprese, con un aggiornamento condizionale che salta e conta come
+  `Conflicted` una riga modificata o eliminata da una scrittura concorrente dopo
+  la lettura. Le righe assenti dal pacchetto restano, ed eseguirlo di nuovo con
+  lo stesso pacchetto non cambia nulla.
+- Modifica di comportamento: una seconda chiamata a `AddFoundationMailTemplates`
+  genera `InvalidOperationException` prima di registrare qualsiasi cosa. Prima
+  venivano eseguite entrambe le callback di configurazione.
+- Aggiunto `EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize)`, che
+  restituisce `FactorKeyRingProbe(Sampled, Failed)`, con una dimensione del
+  campione da 1 a 1000 (`ArgumentOutOfRangeException` al di fuori): decifra i
+  primi payload degli account in ordine di chiave, come fa il backfill, e conta
+  come non decifrato un payload che non è base64url valido, così un host che
+  punta alla directory delle chiavi sbagliata viene individuato prima di
+  svuotare riepiloghi che non potrebbe ricalcolare.
+- Modifica di comportamento: `ClearFactorSummariesAsync` decifra prima ogni
+  batch e genera `InvalidOperationException`, con solo conteggi nel messaggio,
+  senza svuotare nulla quando un payload non si decifra o non è base64url
+  valido, anche in un'esecuzione ripresa da una chiave salvata. La verifica e lo
+  svuotamento leggono le righe degli account in streaming, quindi in memoria c'è
+  un solo payload protetto alla volta.
+- Aggiunti `TranslationCatalogOptions` (`MaximumMessages` 5000,
+  `MaximumKeyLength` 256, `MaximumMessageLength` 16384, `MaximumCatalogLength`
+  1048576 e `MaximumComposedMessages` 5000, ciascuno sotto un limite massimo
+  fisso) e l'overload `TranslationCatalogComposer.Compose(scope, app, tenant,
+  options)`, che rifiuta con `ArgumentException` le opzioni fuori intervallo.
+  L'overload esistente mantiene i valori predefiniti, che sono i limiti
+  precedenti (1.048.576 caratteri di chiavi e valori per catalogo); per
+  cataloghi più grandi passa opzioni con un `MaximumCatalogLength` più alto.
+- Aggiunti `IZonedClock` e `ZonedClock` in `Fabricators.Kernel.Common`: `Today`,
+  `StartOfDay` e la fine esclusiva `EndOfDay` in un unico fuso orario. Una
+  mezzanotte saltata restituisce il primo istante valido e una mezzanotte
+  ripetuta la prima occorrenza; un ritorno all'ora solare che attraversa la
+  mezzanotte assegna la parte ripetuta alla data successiva.
+  `StartOfDay(DateOnly.MinValue)` ed `EndOfDay(DateOnly.MaxValue)` generano
+  `ArgumentOutOfRangeException`. Aggiunto `AddFoundationZonedClock(ianaZoneId)`
+  in `Fabricators.Kernel.AspNetCore`, che risolve il fuso alla registrazione,
+  registra un `IZonedClock` singleton che le intestazioni della richiesta non
+  spostano mai, aggiunge `TimeProvider.System` se assente e genera
+  `InvalidOperationException` quando un `IZonedClock` è già registrato.
+  `AddFoundationPresentation` non registra alcun clock.
+- Con `FoundationExceptionLogging.Redacted` o `None`, un'eccezione generata dopo
+  l'avvio della risposta, o un errore del gestore di Foundation stesso, non
+  raggiunge più ASP.NET Core o Kestrel, che la registravano per intero
+  (`ExceptionHandlerMiddleware` eventi 1 e 3, Kestrel evento 13). Modifica di
+  comportamento in queste modalità: la richiesta viene interrotta invece di
+  rigenerare l'eccezione, e lo span del server e la metrica della richiesta
+  mantengono lo stato già inviato; un errore del gestore risponde con un 500
+  vuoto con le intestazioni `no-store` e `no-cache`. In entrambi i casi
+  Foundation imposta `error.type` al nome completo del tipo dell'eccezione sulla
+  metrica della richiesta e sullo span del server e assegna allo span lo stato
+  Error, senza mai il messaggio. Non sono coperti: un `IExceptionHandler`
+  registrato dall'host, il middleware prima del gestore, le callback
+  `OnStarting` e `OnCompleted` e `RecordException` di OpenTelemetry; la guida
+  all'osservabilità contiene un filtro Serilog per questi casi. `Full` resta
+  invariato.
+- Nessuna modifica allo schema.
+
+### Aggiornamento alla 0.23.0
+
+- Template di posta: chiama `AddFoundationMailTemplates` una sola volta; una
+  seconda chiamata ora genera un'eccezione all'avvio. Sincronizza con
+  `InsertMissing` per mantenere le modifiche fatte con `SaveAsync`; usa
+  `ReplaceChanged` solo per le chiavi di cui è proprietario il pacchetto, perché
+  sovrascrive quelle modifiche. Registra un solo store dei template:
+  `AddFoundationPackagedMailTemplateStore` dopo `AddFoundationMailTemplateStore`
+  genera un'eccezione, e l'ordine inverso mantiene in silenzio lo store
+  distribuito.
+- Autenticazione forte: prima di `ClearFactorSummariesAsync` esegui
+  `ProbeKeyRingAsync` e fermati se `Failed` non è 0. Poi svuota finché non
+  restituisce null, esegui il backfill con una dimensione del batch di 100
+  finché `BackfillFactorSummariesAsync` non restituisce 0 e verifica che
+  `CountPendingFactorSummariesAsync` restituisca 0. Uno svuotamento che incontra
+  un payload non decifrabile ora genera un'eccezione invece di svuotare.
+- Errori: con `Redacted` o `None`, un'eccezione dopo l'avvio della risposta
+  interrompe la richiesta invece di essere rigenerata, lo span e la metrica
+  mantengono lo stato già inviato e un errore del gestore risponde con un 500
+  vuoto. Gli avvisi che per queste richieste si basavano sul log degli errori di
+  ASP.NET Core o di Kestrel devono usare il tag `error.type` sulla metrica della
+  richiesta o sullo span, oppure il log Error di Foundation in `Redacted`;
+  `None` non registra nulla.
+- Guide: `docs/translations/it/transactional-mail.md` ("Aggiungere
+  l'intestazione List-Unsubscribe"), `docs/translations/it/mail-templates.md`
+  ("Distribuire i template con l'applicazione"),
+  `docs/translations/it/strong-authentication.md` ("Leggere i riepiloghi dei
+  fattori in blocco"), `docs/translations/it/presentation-localization.md`
+  ("Limiti dei cataloghi" e "Giorni di calendario in un fuso") e
+  `docs/translations/it/observability.md` ("Correlare le richieste").
+
 ## 0.22.1 (2026-11-19)
 
 - Aggiunto `UseFoundationExceptionHandler(FoundationExceptionHandlerOptions)`

@@ -153,10 +153,11 @@ these are fixed. The other bounds come from `TranslationCatalogOptions`:
 
 `MaximumComposedMessages` must be at least `MaximumMessages`. The composer
 rejects options outside these ranges with an ArgumentException. The existing
-`Compose(scope, app, tenant)` overload keeps the defaults, which allow 1 MiB per
-catalog. To accept every catalog that example product validation admits (5000 keys, 16384
-characters per value) when the tenant layer adds keys the app does not define,
-raise the aggregate and merged bounds and pass the options to the composer:
+`Compose(scope, app, tenant)` overload keeps the defaults, which allow 1,048,576
+key plus value characters per catalog. To accept every catalog that example product
+validation admits (5000 keys, 16384 characters per value) when the tenant layer
+adds keys the app does not define, raise the aggregate and merged bounds and
+pass the options to the composer:
 
 ```csharp
 var catalogOptions = new TranslationCatalogOptions
@@ -277,10 +278,11 @@ Register one clock for the business zone with
 `AddFoundationZonedClock(ianaZoneId)` from Fabricators.Kernel.AspNetCore. It
 resolves the IANA ID when it registers, so an unknown ID fails at startup,
 registers a singleton `IZonedClock` and adds `TimeProvider.System` unless the
-host registered its own. A second call throws `InvalidOperationException`.
-Request headers such as `x-timezone` never move it, so API requests and jobs
-see the same `Today`. `AddFoundationPresentation` does not register a clock.
-Without the registration, construct one directly:
+host registered its own. It throws `InvalidOperationException` when an
+`IZonedClock` is already registered. Request headers such as `x-timezone` never
+move it, so API requests and jobs see the same `Today`.
+`AddFoundationPresentation` does not register a clock. Without the registration,
+construct one directly:
 
 ```csharp
 services.AddFoundationZonedClock("Europe/Rome");

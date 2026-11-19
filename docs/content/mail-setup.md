@@ -1,7 +1,7 @@
 # Configure outgoing email
 
 Choose SMTP, Microsoft Graph or the Gmail API, protect runtime secrets and preserve the difference
-between provider acceptance and delivery. Foundation 0.22.1 supplies sending
+between provider acceptance and delivery. Foundation 0.23.0 supplies sending
 adapters; campaigns, mailing lists, outboxes, pacing and recipient consent belong
 to the application.
 

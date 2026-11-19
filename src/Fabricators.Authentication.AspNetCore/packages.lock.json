@@ -11,13 +11,13 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.22.1, )"
+          "Fabricators.Kernel": "[0.23.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.22.1, )"
+          "Fabricators.Application": "[0.23.0, )"
         }
       },
       "fabricators.kernel": {
@@ -26,7 +26,7 @@
       "fabricators.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.22.1, )"
+          "Fabricators.Kernel": "[0.23.0, )"
         }
       }
     }

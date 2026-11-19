@@ -1,5 +1,107 @@
 # Changelog
 
+## 0.23.0 (2026-11-19)
+
+- Add `OutgoingMail.ListUnsubscribe` with `MailListUnsubscribe(Uri Url)`, an
+  optional `MailTo` and `OneClick`. `MailMessageComposer.Create` writes the RFC
+  2369 `List-Unsubscribe` header and, with `OneClick`, the RFC 8058
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click` header, for SMTP,
+  Microsoft Graph and Gmail. The URL must be absolute `https` without user info,
+  at most 512 characters; `MailTo` is a bare mailbox of at most 320 characters,
+  without a display name or query. An invalid value throws `ArgumentException`
+  when the message is composed, before anything is sent. Whether a DKIM
+  signature covers the headers depends on the sending provider.
+- Add `PackagedMailTemplates.FromAssembly` and `FromFileProvider`, which load
+  and validate mail templates shipped as JSON files (format 1, one file per app
+  and locale, 1 to 64 files of at most 4 MiB with 1 to 256 templates each), and
+  throw `InvalidDataException` on invalid content or when nothing matches. Add
+  the read-only `PackagedMailTemplateStore`, registered with
+  `AddFoundationPackagedMailTemplateStore`, which throws when an
+  `IMailTemplateStore` is already registered.
+- Add `EfMailTemplateStore.SyncAsync(templates, mode, now)`, returning
+  `MailTemplateSyncResult(Added, Updated, Unchanged, Conflicted)`. Both modes
+  add missing rows by (app, key, locale) in one `SaveChanges`.
+  `MailTemplateSyncMode.InsertMissing` keeps every stored row, so edits made
+  through `SaveAsync` survive; `ReplaceChanged` also replaces each row whose
+  revision differs, edits included, with a conditional update that skips and
+  counts as `Conflicted` a row a concurrent writer changed or deleted after the
+  read. Rows absent from the package are kept, and running it again with the
+  same package changes nothing.
+- Behavior change: a second `AddFoundationMailTemplates` call throws
+  `InvalidOperationException` before it registers anything. Before, both
+  configure callbacks ran.
+- Add `EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize)`, returning
+  `FactorKeyRingProbe(Sampled, Failed)`, with a sample size of 1 to 1000
+  (`ArgumentOutOfRangeException` outside): it decrypts the first account
+  payloads in key order, as the backfill does, and counts a payload that is not
+  valid base64url as failed, so a host pointed at the wrong key directory is
+  caught before it clears summaries it could not recompute.
+- Behavior change: `ClearFactorSummariesAsync` decrypts each batch first and
+  throws `InvalidOperationException`, with counts only in the message, without
+  clearing anything when a payload fails or is not valid base64url, including in
+  a run resumed from a saved key. The probe and the clear stream account rows,
+  so only one protected payload is in memory at a time.
+- Add `TranslationCatalogOptions` (`MaximumMessages` 5000, `MaximumKeyLength`
+  256, `MaximumMessageLength` 16384, `MaximumCatalogLength` 1048576 and
+  `MaximumComposedMessages` 5000, each under a fixed hard cap) and the
+  `TranslationCatalogComposer.Compose(scope, app, tenant, options)` overload,
+  which rejects out-of-range options with `ArgumentException`. The existing
+  overload keeps the defaults, which are the previous limits (1,048,576 key plus
+  value characters per catalog); pass options with a raised
+  `MaximumCatalogLength` for larger catalogs.
+- Add `IZonedClock` and `ZonedClock` in `Fabricators.Kernel.Common`: `Today`,
+  `StartOfDay` and the exclusive `EndOfDay` in one time zone. A skipped midnight
+  yields the first valid instant and a repeated midnight the earliest one; a
+  fall-back that crosses midnight assigns the repeated tail to the next date.
+  `StartOfDay(DateOnly.MinValue)` and `EndOfDay(DateOnly.MaxValue)` throw
+  `ArgumentOutOfRangeException`. Add `AddFoundationZonedClock(ianaZoneId)` in
+  `Fabricators.Kernel.AspNetCore`, which resolves the zone at registration,
+  registers a singleton `IZonedClock` that request headers never move, adds
+  `TimeProvider.System` when absent and throws `InvalidOperationException` when
+  an `IZonedClock` is already registered. `AddFoundationPresentation` registers
+  no clock.
+- With `FoundationExceptionLogging.Redacted` or `None`, an exception thrown
+  after the response started, or a failure of the Foundation handler itself, no
+  longer reaches ASP.NET Core or Kestrel, which logged it in full
+  (`ExceptionHandlerMiddleware` events 1 and 3, Kestrel event 13). Behavior
+  change in those modes: such a request is aborted instead of rethrown, and its
+  server span and request metric keep the status already sent; a handler failure
+  answers an empty 500 with the `no-store` and `no-cache` headers. On both paths
+  Foundation sets `error.type` to the exception type's full name on the request
+  metric and server span and sets Error status on the span, never the message.
+  Not covered: an `IExceptionHandler` the host registers, middleware before the
+  handler, `OnStarting` and `OnCompleted` callbacks and OpenTelemetry
+  `RecordException`; the observability guide has a Serilog filter for them.
+  `Full` is unchanged.
+- No schema change.
+
+### Upgrade to 0.23.0
+
+- Mail templates: call `AddFoundationMailTemplates` once; a second call now
+  throws at startup. Sync with `InsertMissing` to keep edits made through
+  `SaveAsync`; use `ReplaceChanged` only for keys the package owns, since it
+  overwrites those edits. Register one template store:
+  `AddFoundationPackagedMailTemplateStore` after `AddFoundationMailTemplateStore`
+  throws, and the reverse order silently keeps the packaged store.
+- Strong authentication: before `ClearFactorSummariesAsync`, run
+  `ProbeKeyRingAsync` and stop unless `Failed` is 0. Then clear until it returns
+  null, backfill with a batch size of 100 until `BackfillFactorSummariesAsync`
+  returns 0 and confirm that
+  `CountPendingFactorSummariesAsync` returns 0. A clear that hits an undecryptable
+  payload now throws instead of clearing.
+- Errors: with `Redacted` or `None`, an exception after the response started
+  aborts the request instead of being rethrown, the span and metric keep the
+  status already sent, and a handler failure answers an empty 500. Alerts that
+  relied on the ASP.NET Core or Kestrel error log for these requests must use
+  the `error.type` tag on the request metric or span, or the Foundation Error
+  log in `Redacted`; `None` logs nothing.
+- Guides: `docs/content/transactional-mail.md` ("Add a List-Unsubscribe
+  header"), `docs/content/mail-templates.md` ("Ship templates with the
+  application"), `docs/content/strong-authentication.md` ("Read factor
+  summaries in bulk"), `docs/content/presentation-localization.md` ("Catalog
+  bounds" and "Calendar days in a zone") and `docs/content/observability.md`
+  ("Correlate requests").
+
 ## 0.22.1 (2026-11-19)
 
 - Add `UseFoundationExceptionHandler(FoundationExceptionHandlerOptions)` with

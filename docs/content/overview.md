@@ -19,21 +19,25 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.22.1**. Version 0.22.0 added restricted setup and
-enrollment-only sessions, trusted factor resets with an audit actor key and bulk
-factor summaries ([strong authentication](doc:strong-authentication)), an
-owner-keyed [permission router](doc:authorization), [request correlation](doc:observability)
-with trusted W3C trace context, app-only Graph and Gmail
-[system senders](doc:transactional-mail) with inline images,
-[single-use emailed intents](doc:one-time-intents), durable
-[action limits](doc:action-limits) and localized [mail templates](doc:mail-templates).
-It needs a schema migration and changes some existing behavior: incoming trace
-context is dropped by default, error bodies gain `traceId` and a second mail
-transport registration fails at startup. Version 0.22.1 adds a
-`FoundationExceptionLogging` policy to `UseFoundationExceptionHandler`, answers a
-client-error 404 instead of rethrowing it when the response body is buffered,
-and adds `CountPendingFactorSummariesAsync` and a key-ordered
-`ClearFactorSummariesAsync` to finish and check the factor summary backfill.
+This bundle describes **0.23.0**. It adds `List-Unsubscribe` headers on
+[transactional mail](doc:transactional-mail),
+[mail templates](doc:mail-templates) shipped with the application,
+configurable translation catalog bounds and a zoned calendar-day clock
+([presentation](doc:presentation-localization)), and a key ring probe before
+clearing [factor summaries](doc:strong-authentication). It needs no schema
+change but changes three behaviors: a second `AddFoundationMailTemplates` call
+fails, `ClearFactorSummariesAsync` throws without clearing when a payload does
+not decrypt, and with `Redacted` or `None`
+[exception logging](doc:observability), an exception after the response started
+or a handler failure no longer reaches the ASP.NET Core and Kestrel logs.
+Version 0.22.0 added restricted sessions, trusted factor resets and bulk factor
+summaries, an owner-keyed [permission router](doc:authorization),
+[request correlation](doc:observability), app-only Graph and Gmail system
+senders with inline images, [single-use emailed intents](doc:one-time-intents),
+durable [action limits](doc:action-limits) and localized database mail
+templates, with a schema migration. Version 0.22.1 added the
+`FoundationExceptionLogging` policy and the checks that finish the factor
+summary backfill.
 Consumers retain their explicitly selected release line. The exported version
 must match compiled assemblies; select an explicit package version from the feed.
 Page status distinguishes released capabilities from future integrations.

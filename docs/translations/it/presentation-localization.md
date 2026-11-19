@@ -123,14 +123,13 @@ staff e team restano responsabilità del prodotto.
 
 ## Contratto dei cataloghi a runtime
 
-`ITranslationCatalogSource`, in Fabricators.Application.Localization,
-legge a runtime l'ambito esatto autorizzato di autorità, app, tenant e
-locale. Un tenant null identifica il catalogo di base dell'app.
-`TranslationCatalogComposer` copia il catalogo di base per il locale
-esatto, entro limiti prefissati, e le eventuali sostituzioni per il tenant
-corrispondente in uno snapshot immutabile. La chiave di cache dello
-snapshot è vincolata ad ambito, locale e revisione. La composizione è
-limitata ad app, tenant e locale indicati.
+`ITranslationCatalogSource`, in Fabricators.Application.Localization, legge a
+runtime l'ambito esatto autorizzato di autorità, app, tenant e locale. Un tenant
+null identifica il catalogo di base dell'app. `TranslationCatalogComposer` copia
+il catalogo di base per il locale esatto, entro i limiti configurati, e le
+eventuali sostituzioni per il tenant corrispondente in uno snapshot immutabile.
+La chiave di cache dello snapshot è vincolata ad ambito, locale e revisione. La
+composizione è limitata ad app, tenant e locale indicati.
 
 Pubblicazione persistente, autorizzazione e audit spettano al prodotto.
 Solo un editore ammesso può aggiornare il catalogo della propria app.
@@ -185,12 +184,12 @@ fissi a 64 e 128 caratteri. Gli altri limiti provengono da
 
 `MaximumComposedMessages` deve essere almeno pari a `MaximumMessages`. Il
 compositore rifiuta con una ArgumentException le opzioni fuori da questi
-intervalli. L'overload esistente `Compose(scope, app, tenant)` mantiene i
-valori predefiniti, che ammettono 1 MiB per catalogo. Per accettare ogni
-catalogo ammesso dalla validazione dell'example product (5000 chiavi, 16384 caratteri per
-valore) quando il livello del tenant aggiunge chiavi che l'app non definisce,
-alza i limiti aggregato e del risultato composto e passa le opzioni al
-compositore:
+intervalli. L'overload esistente `Compose(scope, app, tenant)` mantiene i valori
+predefiniti, che ammettono 1.048.576 caratteri di chiavi e valori per catalogo.
+Per accettare ogni catalogo ammesso dalla validazione dell'example product (5000 chiavi,
+16384 caratteri per valore) quando il livello del tenant aggiunge chiavi che
+l'app non definisce, alza i limiti aggregato e del risultato composto e passa le
+opzioni al compositore:
 
 ```csharp
 var catalogOptions = new TranslationCatalogOptions
@@ -332,9 +331,9 @@ Registra un solo clock per il fuso aziendale con
 `AddFoundationZonedClock(ianaZoneId)` di Fabricators.Kernel.AspNetCore. Risolve
 l'ID IANA alla registrazione, quindi un ID sconosciuto fa fallire l'avvio,
 registra un `IZonedClock` singleton e aggiunge `TimeProvider.System` se l'host
-non ne ha registrato uno proprio. Una seconda chiamata genera
-`InvalidOperationException`. Intestazioni della richiesta come `x-timezone` non
-lo spostano mai, quindi le richieste API e i job vedono lo stesso `Today`.
+non ne ha registrato uno proprio. Genera `InvalidOperationException` quando un
+`IZonedClock` è già registrato. Intestazioni della richiesta come `x-timezone`
+non lo spostano mai, quindi le richieste API e i job vedono lo stesso `Today`.
 `AddFoundationPresentation` non registra alcun clock. Senza la registrazione,
 costruiscine uno direttamente:
 

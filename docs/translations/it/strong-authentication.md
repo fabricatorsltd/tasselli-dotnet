@@ -223,21 +223,22 @@ vuote anche dopo che il backfill ha restituito 0, e riscrive i payload lasciando
 obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, verifica
 prima che il key ring di data protection di questo host decifri gli account
 memorizzati con EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
-disponibile dalla **0.23.0**.
-Decifra i primi sampleSize payload in ordine di chiave, come fa il backfill, e
-restituisce il numero di payload campionati e quello dei payload non decifrati;
-un payload che non è base64url valido conta come non decifrato. Sampled vale 0 quando la tabella non contiene account. Fermati se Failed non è
-0: un host che punta alla directory delle chiavi sbagliata ottiene un key ring
-nuovo, e un riepilogo svuotato lì non potrebbe più essere ricalcolato. Poi
-svuota una volta ogni riepilogo con
+disponibile dalla **0.23.0**. sampleSize va da 1 a 1000; ogni altro valore
+genera ArgumentOutOfRangeException. Decifra i primi sampleSize payload in ordine
+di chiave, come fa il backfill, e restituisce il numero di payload campionati e
+quello dei payload non decifrati; un payload che non è base64url valido conta
+come non decifrato. Sampled vale 0 quando la tabella non contiene account.
+Fermati se Failed non è 0: un host che punta alla directory delle chiavi
+sbagliata ottiene un key ring nuovo, e un riepilogo svuotato lì non potrebbe più
+essere ricalcolato. Poi svuota una volta ogni riepilogo con
 EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize), che
 procede in ordine di chiave e restituisce la chiave da cui continuare, oppure
-null quando non restano righe. Dalla **0.23.0** ogni batch decifra prima le proprie righe e, se
-una non si decifra o non è base64url valido, genera InvalidOperationException
-senza svuotare nulla; il messaggio contiene solo conteggi. Anche un'esecuzione
-ripresa da una chiave salvata viene verificata. Entrambi i metodi leggono le
-righe degli account una alla volta, quindi la memoria non cresce con
-sampleSize o batchSize:
+null quando non restano righe. Dalla **0.23.0** ogni batch decifra prima le
+proprie righe e, se una non si decifra o non è base64url valido, genera
+InvalidOperationException senza svuotare nulla; il messaggio contiene solo
+conteggi. Anche un'esecuzione ripresa da una chiave salvata viene verificata. La
+verifica e lo svuotamento leggono le righe degli account in streaming, quindi in
+memoria c'è un solo payload protetto alla volta:
 
 ```csharp
 FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);

@@ -67,17 +67,19 @@ evento 13 `ApplicationError`, in ASP.NET Core 10):
   all'hosting, quindi lo span del server e la metrica della richiesta mantengono
   lo stato già inviato, di solito 200. Foundation imposta su entrambi
   `error.type` al nome completo del tipo dell'eccezione e assegna allo span lo
-  stato Error, mai con il messaggio.
-- Un errore del gestore Foundation stesso risponde con un 500 vuoto, come fa
+  stato Error, senza mai il messaggio.
+- Un errore del gestore Foundation stesso risponde con un 500 vuoto, oppure
+  interrompe la richiesta se il gestore ha già avviato la risposta, come fa
   Kestrel in modalità Full, con le intestazioni `no-store` e `no-cache` del
   gestore delle eccezioni di ASP.NET Core. Redacted registra `Exception handler
   failed with {ExceptionTypes}` accanto all'eccezione originale redatta. La
   metrica e lo span ricevono lo stesso `error.type` e lo stato Error per
   l'eccezione originale.
 
-Un abort del client, cioè una `OperationCanceledException` o una `IOException`
-dopo l'attivazione di `RequestAborted`, arriva comunque ad ASP.NET Core, che lo
-registra a livello Debug senza l'eccezione. Il log delle richieste di
+Nel percorso dopo l'avvio della risposta, un abort del client, cioè una
+`OperationCanceledException` o una `IOException` dopo l'attivazione di
+`RequestAborted`, arriva comunque ad ASP.NET Core, che lo registra a livello
+Debug senza l'eccezione. Il log delle richieste di
 `UseFabricatorsRequestDiagnostics` continua a registrare il nome del tipo
 dell'eccezione. A parte quelle intestazioni di cache, la risposta è la stessa in
 ogni modalità.

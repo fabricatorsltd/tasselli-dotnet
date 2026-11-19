@@ -1,0 +1,346 @@
+# Integra autenticazione forte e sessioni
+
+L'integrazione backend è disponibile dalla **0.7.0**. La **0.7.1** aggiunge le
+correzioni di policy e metadati descritte qui sotto. Il prodotto gestisce la
+directory, la risoluzione attendibile dell'attore, le policy, il deployment e
+l'integrazione dei client. Foundation fornisce il ciclo di vita backend
+riutilizzabile.
+
+## Metodi e livello di garanzia
+
+Le passkey usano WebAuthn/FIDO2 e il verificatore nativo di ASP.NET Core 10.
+La biometria della piattaforma o il PIN del dispositivo possono sbloccare
+l'autenticatore. Il server riceve una prova crittografica e l'evidenza
+della verifica utente senza accedere a dati biometrici. Le chiavi di sicurezza FIDO2
+portatili compatibili usano lo stesso protocollo. TOTP supporta le app di
+autenticazione conformi agli standard. I codici di recupero sono credenziali
+di emergenza monouso. Il loro uso non attesta automaticamente MFA o
+resistenza al phishing. Le approvazioni push proprietarie e YubiOTP
+richiedono integrazioni separate.
+
+Per impostazione predefinita, i metodi sono disabilitati. Quando l'MFA è
+obbligatoria, completala prima di emettere una sessione ordinaria.
+CompletePrimaryLoginAsync richiede un attore attendibile fornito dall'host
+e autenticato di recente, oltre alla policy corrente. L'host verifica
+password, OIDC e link di accesso. Un flag di esito biometrico fornito dal
+client e claim OIDC amr o acr arbitrari non sono prove attendibili.
+
+## Registra e proteggi il ciclo di vita
+
+Combina AddStrongAuthentication, AddNativePasskeys,
+AddStrongAuthenticationStore<TContext>, AddInteractiveSessions e
+AddFoundationSessionHttp. Fornisci IStrongAuthenticationAuthority e
+ISessionPrincipalSource con lo stato di abilitazione, i ruoli e la policy
+correnti. Applica i quattro mapping di autenticazione ed entrambi quelli per
+sessioni interattive. Gestisci la migrazione EF e persisti e proteggi le chiavi di
+Data Protection condivise tra repliche.
+
+UseRouting, UseCors, UseAuthentication e UseAuthorization precedono
+MapFoundationSessions. Seleziona lo schema di autenticazione FoundationSession
+per gli endpoint del prodotto. Browser e PWA usano cookie di accesso e refresh
+Secure e HttpOnly, limitati all'host, e un token X-Session-CSRF specifico
+del binding. Capacitor usa un token di accesso bearer opaco, un token di refresh
+a rotazione e X-Session-Binding nello storage sicuro nativo. Le richieste native
+rifiutano i cookie. L'adattatore rifiuta l'uso misto dei profili e le origini
+estranee. Frontend e plugin Capacitor per lo storage sicuro sono a carico
+dell'integrazione.
+
+La creazione della sessione, il consumo della prova monouso, le credenziali e
+l'audit avvengono nella stessa transazione. La rotazione consuma e sostituisce
+atomicamente il token di refresh. I tentativi ripetuti per la stessa operazione
+restituiscono il risultato originale cifrato e di breve durata. Le richieste in
+conflitto o superate ricevono 409. Un replay tardivo revoca solo la famiglia
+interessata. Ogni richiesta protetta verifica lo stato autorevole, entrambe le
+versioni di sicurezza e i ruoli e la policy correnti. Il refresh mantiene il
+livello di garanzia, il metodo e l'ora di autenticazione originali, oltre alla
+scadenza assoluta. Dalla 0.7.1, la gestione ordinaria dei fattori conserva le
+sessioni e una revisione separata delle credenziali invalida challenge e prove
+pendenti. L'host decide esplicitamente la policy di revoca globale. Nella 0.7.0
+pubblicata, ogni modifica a un fattore invalida ancora tutte le sessioni.
+
+La 0.7.1 aggiunge la revoca delle altre sessioni mantenendo la famiglia e le
+credenziali del chiamante autenticato, insieme a una policy esplicita per
+livello di garanzia, recenza e permessi delle operazioni di gestione. I metadati
+facoltativi di accesso sono disabilitati per impostazione predefinita e vengono
+cifrati se abilitati. IP e user agent sono informazioni osservate dal server.
+Posizione GPS ed etichette dei dispositivi, dichiarate con consenso, sono
+informazioni fornite dal client e prive di verifica. Consulta [policy e metadati delle sessioni](/dotnet-foundation/0.23.0/en/mobile-authentication).
+
+Lo stack legacy IUserSessionStore/IAccessTokenIssuer è separato e richiede
+una migrazione esplicita a questo adattatore con token opachi. Gli eventi
+attendibili della directory e della sicurezza usano InvalidateSubjectAsync,
+che è idempotente. Il prodotto pianifica una pulizia limitata, conservando
+le prove di replay fino alla scadenza e gli ID di audit degli eventi di sicurezza
+per il periodo richiesto.
+
+## Identità nativa e collaudo
+
+Configura le origini HTTPS esatte dei browser, gli ID team e bundle Apple, gli
+ID dei pacchetti Android e le impronte dei certificati di firma della release.
+Gli endpoint di associazione pubblicano i metadati approvati sull'host del
+relying party. Le origini native Android devono corrispondere all'hash di firma
+approvato del client associato. iOS usa l'origine HTTPS approvata. Le origini
+della WebView configurano il trasporto. La fiducia in un'origine WebAuthn
+richiede una configurazione esplicita.
+
+I test HTTP con passkey software, le prove di concorrenza su SQLite e PostgreSQL
+reali e i test di rollback, revoca e aggiornamento di schemi popolati verificano
+il comportamento del backend. Il prodotto deve collaudare Touch ID, Face ID,
+Windows Hello, YubiKey e le build Capacitor effettive. Lo sblocco biometrico
+locale di una credenziale di refresh mantiene la recenza e il livello di
+garanzia già registrati dal server.
+
+Consulta [sessioni browser e Capacitor](/dotnet-foundation/0.23.0/en/mobile-authentication) per route esatte,
+configurazione, semantica dei tentativi, migrazione e requisiti di deployment.
+Prosegui con la [protezione delle richieste](/dotnet-foundation/0.23.0/en/request-security) e il
+[contratto della documentazione](/dotnet-foundation/0.23.0/en/documentation).
+
+## Ammissione di nuove sessioni nella 0.11.0
+
+SessionPolicy.LoginRequiredAssurance aggiunge un requisito allo scambio di
+una prova recente, mentre RequiredAssurance continua a regolare sessioni
+esistenti e rinnovi. Aumentare il solo requisito di accesso conserva le
+sessioni esistenti. Cambiare la policy per le sessioni attive o revocarle
+esplicitamente sono azioni separate del prodotto. Le modifiche ai fattori
+continuano a invalidare atomicamente le prove pendenti. AllowRecoverySessions
+ammette esplicitamente prove di recupero con un livello di garanzia inferiore.
+Il prodotto deve impedire l'emissione e il collegamento di credenziali e le
+altre operazioni sensibili fino a una riautenticazione adeguata. Il recupero
+mantiene il proprio livello di garanzia e non equivale all'MFA.
+
+## Connessioni realtime nella 0.21.3
+
+Il ticket FoundationSession riporta la scadenza dell'access token presentato e
+gli hub mappati con MapFabricatorsRealtime si chiudono quando viene superata.
+Il socket di una sessione revocata resta quindi aperto al massimo per una durata
+dell'access token (5 minuti per impostazione predefinita, 15 al massimo). La
+chiusura immediata alla revoca non è prevista.
+
+Ogni connessione si riconnette almeno una volta per durata dell'access token.
+Ogni riconnessione riceve un nuovo connection id, quindi l'hub deve rientrare
+nei propri gruppi in OnConnectedAsync. Le notifiche inviate durante
+l'interruzione vanno perse: dopo la riconnessione i client ricaricano lo stato
+corrente. Usa la riconnessione automatica di SignalR con un accessTokenFactory,
+che viene atteso prima della negoziazione: i client browser rinnovano la
+sessione cookie al suo interno (non in onreconnecting), i client nativi
+restituiscono da lì un access token rinnovato. Rinnova prima di connetterti
+quando il token è prossimo alla scadenza.
+
+Un IInteractiveSessionStore personalizzato deve valorizzare
+SessionState.TokenExpiresAt in ReadSessionAsync per ottenere questo
+comportamento; in caso contrario la connessione resta aperta come prima.
+
+## Operazioni attendibili sui fattori
+
+Disponibili dalla **0.22.0**.
+
+### Attore dell'audit
+
+AuthenticationCommit.ActorKey e la colonna nullable ActorKey di
+authentication_audit registrano quale operatore o servizio attendibile ha
+avviato una modifica. Passa una chiave opaca di 1-128 caratteri tra lettere e
+cifre ASCII, `.`, `_`, `:` o `-`, come un ID di directory o il nome di un
+servizio. I testi con spazi o `@`, come un indirizzo email o un nome
+visualizzato completo, vengono rifiutati. Il set di caratteri non può
+riconoscere ogni nome di persona, quindi mantieni le chiavi opache per
+convenzione. Foundation continua a non avere un sink di audit pubblico: i
+prodotti mantengono il proprio registro di audit e lo correlano alle righe di
+Foundation tramite l'ID dell'evento o la chiave dell'account.
+
+Oltre a un commit dell'host che imposta AuthenticationCommit.ActorKey, tre
+operazioni attendibili scrivono la chiave nelle proprie righe di audit:
+
+- StrongAuthenticationService.ResetFactorsAsync la richiede.
+- InteractiveSessionService.LiftRestrictionAsync accetta un actorKey
+  facoltativo.
+- IInteractiveSessionStore.InvalidateSubjectAsync ha un overload con un
+  actorKey; l'overload senza chiave continua a scrivere null. Per uno store
+  personalizzato il nuovo overload è un metodo di interfaccia predefinito che
+  genera NotSupportedException finché lo store non lo implementa.
+
+Ogni altra operazione, inclusi tutti i commit avviati dall'utente stesso, lascia
+la colonna null.
+
+### Reimpostare i fattori di un soggetto
+
+StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope, actorKey)
+è il percorso attendibile per gli operatori, per esempio un reset dell'MFA
+avviato da un responsabile o da una CLI di supporto. Non legge la sessione di un
+attore e non chiama IStrongAuthenticationAuthority, quindi l'host non deve
+simulare un attore Recovery. L'host autorizza l'operatore in autonomia e non
+collega mai questa chiamata a input anonimo o self-service.
+
+FactorResetScope seleziona Totp, Passkeys, Recovery o All. In un solo commit
+dell'account lo store rimuove i fattori selezionati, cancella i codici di
+recupero quando non resta né TOTP né passkey, elimina le completion in sospeso,
+rimuove le righe dell'indice delle passkey e incrementa CredentialVersion e
+SecurityVersion esattamente una volta. La nuova SecurityVersion invalida ogni
+sessione e refresh token esistente del soggetto su entrambi i profili; la
+CredentialVersion blocca le challenge di registrazione o verifica avviate prima
+del reset. Il commit scrive una sola riga di audit Authentication.FactorsReset
+con la chiave dell'attore, non una riga per fattore.
+
+Il lock sulla riga dell'account serializza il reset con registrazioni, rimozioni
+o verifiche concorrenti: l'operazione che esegue il commit per seconda fallisce
+con Authentication.Conflict o Authentication.InvalidProof e deve ripartire.
+Passa un ID di evento di sicurezza stabile. Ripetere lo stesso ID restituisce
+false senza un nuovo incremento delle versioni, quindi una riconsegna non
+chiude le sessioni create dopo il reset. Lo stesso ID può anche guidare
+InvalidateSubjectAsync per quell'evento; riusarlo per un altro soggetto genera
+un'eccezione. Conserva le righe di audit per la finestra di riconsegna.
+
+Un soggetto senza stato salvato non ha fattori da reimpostare, quindi la
+chiamata restituisce false e non scrive nulla: né una riga dell'account né una
+riga di audit. Un ID utente digitato male non può quindi creare uno stato
+dell'account. Controlla il valore restituito quando l'operatore si aspetta che
+il reset avvenga.
+
+Un IStrongAuthenticationStore personalizzato continua a compilare: il nuovo
+membro è un metodo di interfaccia predefinito che genera NotSupportedException
+finché lo store non lo implementa.
+
+### Leggere i riepiloghi dei fattori in blocco
+
+IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds)
+restituisce HasTotp, PasskeyCount, HasRecovery e CredentialVersion per ogni ID
+utente distinto, nell'ordine di input, per viste di directory come lo stato MFA
+di ciascun membro. Accetta al massimo AuthenticationFactorSummary.MaximumBatchSize
+(500) ID distinti e rifiuta quelli non validi. Gli utenti senza stato salvato
+risultano senza fattori e con versione 0. Lo store EF risponde con una sola query
+sulle colonne di riepilogo non segrete di authentication_accounts e non decifra i
+payload degli account. Ogni scrittura dell'account mantiene quelle colonne
+allineate al payload. Un nodo 0.21.x ancora attivo durante un rilascio riscrive
+il payload senza aggiornarle, quindi i riepiloghi possono essere obsoleti finché
+un nodo aggiornato non scrive di nuovo quell'account; completa il rilascio prima
+di farvi affidamento. Il riepilogo è una vista di stato: le decisioni di autorizzazione
+continuano a leggere l'account tramite il servizio.
+
+Le righe non più scritte dalla 0.21.x hanno colonne di riepilogo vuote. Lo store
+decifra solo quelle righe, in una seconda query limitata, finché non vengono
+riscritte. Per eliminare questo fallback completa prima l'aggiornamento di tutti
+i nodi: un nodo 0.21.x che scrive ancora inserisce nuovi account con colonne
+vuote anche dopo che il backfill ha restituito 0, e riscrive i payload lasciando
+obsolete le colonne già popolate. Quando nessun nodo 0.21.x è attivo, verifica
+prima che il key ring di data protection di questo host decifri gli account
+memorizzati con EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
+disponibile dalla **0.23.0**. sampleSize va da 1 a 1000; ogni altro valore
+genera ArgumentOutOfRangeException. Decifra i primi sampleSize payload in ordine
+di chiave, come fa il backfill, e restituisce il numero di payload campionati e
+quello dei payload non decifrati; un payload che non è base64url valido conta
+come non decifrato. Sampled vale 0 quando la tabella non contiene account.
+Fermati se Failed non è 0: un host che punta alla directory delle chiavi
+sbagliata ottiene un key ring nuovo, e un riepilogo svuotato lì non potrebbe più
+essere ricalcolato. Poi svuota una volta ogni riepilogo con
+EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize), che
+procede in ordine di chiave e restituisce la chiave da cui continuare, oppure
+null quando non restano righe. Dalla **0.23.0** ogni batch decifra prima le
+proprie righe e, se una non si decifra o non è base64url valido, genera
+InvalidOperationException senza svuotare nulla; il messaggio contiene solo
+conteggi. Anche un'esecuzione ripresa da una chiave salvata viene verificata. La
+verifica e lo svuotamento leggono le righe degli account in streaming, quindi in
+memoria c'è un solo payload protetto alla volta:
+
+```csharp
+FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);
+if (!probe.Succeeded)
+{
+    throw new InvalidOperationException("The key ring cannot decrypt accounts.");
+}
+string? key = null;
+do
+{
+    key = await store.ClearFactorSummariesAsync(key, 500, cancellationToken);
+} while (key is not null);
+```
+
+Poi esegui EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
+finché non restituisce 0. Il backfill carica ancora le righe intere di ogni
+batch, fino a 1000 righe con payload fino a 1 MiB, quindi usa una dimensione del
+batch di 100. Verifica con
+EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), che deve
+restituire 0. Un conteggio pari a 0 significa che nessuna riga è senza
+riepilogo; solo lo svuotamento e il backfill dopo l'aggiornamento rendono
+corretto ogni valore. Nel frattempo le letture restano corrette grazie al
+fallback che decifra, e le scritture concorrenti di questa versione sono sicure.
+Uno store personalizzato continua a compilare: il nuovo membro è un metodo di
+interfaccia predefinito che genera NotSupportedException.
+
+## Sessioni con restrizioni
+
+Usa una sessione con restrizioni quando un utente può accedere ma deve prima
+completare un passaggio di configurazione, per esempio registrare un nuovo
+fattore dopo un reset. Imposta SessionPrincipal.Restriction su una
+SessionRestrictionPolicy con il tipo (SetupRequired o EnrollmentOnly) e una
+durata massima compresa tra 1 minuto e 1 giorno. Al login lo store limita la
+scadenza assoluta della sessione a quella durata e salva la restrizione nel
+record protetto della sessione. SessionState.Restriction riporta il tipo e la
+scadenza limitata.
+
+Il gestore FoundationSession rifiuta una sessione con restrizioni su ogni
+endpoint che non la ammette esplicitamente, prima che venga eseguita qualsiasi
+policy di autorizzazione: RequireAuthorization semplice, policy personalizzate,
+RequireFoundationPermission e hub realtime vedono tutti una richiesta non
+autenticata e rispondono 403 Authentication.SessionRestricted. Il controllo usa
+l'endpoint risolto dal routing, quindi UseRouting deve precedere
+UseAuthentication; senza endpoint una sessione con restrizioni viene sempre
+rifiutata. Ammetti gli endpoint con AllowRestrictedSession(kinds), oppure senza
+tipi per qualsiasi restrizione. Tra le route di Foundation, GET /me la ammette e
+restituisce la restrizione, mentre refresh e logout funzionano perché usano la
+credenziale di refresh. Le route di revoca non la ammettono. Foundation non ha
+route HTTP per la registrazione dei fattori, quindi l'host mappa i propri
+endpoint di registrazione e li ammette esplicitamente. Sugli endpoint ammessi il
+principal contiene il claim fabricators:session_restriction e
+SessionHttpIdentityFeature espone la restrizione. RequireUnrestrictedSession()
+su un endpoint, o su un AuthorizationPolicyBuilder, nega le sessioni con
+restrizioni anche all'interno di un gruppo ammesso.
+
+Il refresh mantiene la restrizione salvata e non estende mai la scadenza
+limitata, sia con il profilo browser a cookie sia con il profilo nativo bearer,
+e il binding del client scade insieme alla sessione. La fonte del principal può
+aggiungere una restrizione a una sessione esistente a ogni richiesta, ma non può
+rimuovere quella salvata. L'unico modo per rimuoverla è
+InteractiveSessionService.LiftRestrictionAsync, una transizione attendibile lato
+server che l'host chiama quando la propria condizione è soddisfatta: fallisce
+con Authentication.SessionRestricted finché il principal riporta ancora una
+restrizione, scrive un audit Authentication.SessionRestrictionLifted e mantiene
+la durata limitata. Per una sessione con la durata normale serve un nuovo
+accesso. Gli host che chiamano direttamente
+InteractiveSessionService.AuthenticateAsync invece del gestore devono chiamare
+loro stessi SessionIdentity.RequireUnrestricted; i metodi di revoca del servizio
+rifiutano già le sessioni con restrizioni. Dietro UseFoundationExceptionHandler,
+l'eccezione che genera risponde 403 Authentication.SessionRestricted con il
+traceId della richiesta invece di un 500. Se uno store personalizzato
+restituisce una concessione di login senza la restrizione richiesta o con una
+durata maggiore, il servizio la revoca e rifiuta il login.
+
+La restrizione è salvata nella colonna protetta esistente della sessione, quindi
+non serve una modifica dello schema, e le sessioni create dalla 0.21.x risultano
+senza restrizioni. Non emettere sessioni con restrizioni finché tutti i nodi non
+eseguono questa versione: un nodo precedente ignora la restrizione.
+
+## Aggiornamento dalla 0.21.x
+
+Applica le configurazioni aggiornate e genera una migrazione nel contesto del
+prodotto. Ogni modifica è una colonna nullable aggiuntiva senza valore
+predefinito, quindi righe, chiavi e payload cifrati esistenti restano invariati:
+
+- authentication_audit.ActorKey, stringa di al massimo 128 caratteri.
+- authentication_accounts.HasTotp, PasskeyCount, HasRecovery e
+  CredentialVersion, il riepilogo non segreto dei fattori. Quando nessun nodo
+  0.21.x scrive più, verifica il key ring con ProbeKeyRingAsync e fermati se
+  Failed non è 0, svuotale una volta richiamando ClearFactorSummariesAsync
+  finché non restituisce null, popolale con
+  BackfillFactorSummariesAsync(100) finché non restituisce 0, poi verifica che
+  CountPendingFactorSummariesAsync restituisca 0; fino ad allora le letture dei
+  riepiloghi decifrano le righe ancora vuote.
+
+Applica la migrazione prima di distribuire i nuovi pacchetti. La suite di
+accettazione genera la differenza rispetto al modello 0.21.4 con il model differ
+e il generatore SQL di EF, annulla il DDL, lo applica e poi autentica e rinnova
+una sessione creata con il modello 0.21.4, su SQLite e PostgreSQL.
+
+## Guide di integrazione correlate
+
+Parti dalla [scelta del percorso di autenticazione](/dotnet-foundation/0.23.0/en/authentication-paths) per decidere
+client e fonte dell'identità, quindi consulta [la guida BFF](/dotnet-foundation/0.23.0/en/bff-authentication) per
+l'accesso tramite provider.

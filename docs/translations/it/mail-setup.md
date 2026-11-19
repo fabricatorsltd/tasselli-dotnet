@@ -1,7 +1,7 @@
 # Configurare la posta in uscita
 
 Scegli SMTP, Microsoft Graph o la Gmail API, proteggi i segreti a runtime e distingui
-l'accettazione del provider dal recapito. Foundation 0.22.1 fornisce gli
+l'accettazione del provider dal recapito. Foundation 0.23.0 fornisce gli
 adattatori di invio. L'applicazione gestisce campagne, liste, outbox,
 frequenza di invio e consenso dei destinatari.
 
