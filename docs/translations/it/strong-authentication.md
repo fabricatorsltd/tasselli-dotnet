@@ -424,6 +424,42 @@ predefinito che genera NotSupportedException finché lo store non lo implementa,
 e ElevateAsync lo riporta come Authentication.ElevationUnavailable (403 sulla
 route).
 
+### Gestire le risposte di /elevate
+
+Decidi in base a `code`, non solo allo stato: 403 copre anche
+Authentication.ClientRejected, che il client riceve quando invia la richiesta
+alla route dell'altro profilo.
+
+| Risposta | Prova consumata | Azione del client |
+| --- | --- | --- |
+| 200 | Sì, oppure conservata quando è già aperta una finestra più forte | Ripeti la richiesta sensibile |
+| 400 Authentication.InvalidInput | No | Richiesta malformata: non JSON, un membro sconosciuto o mancante, un corpo oltre 8 KB, oppure una prova vuota, più lunga di 128 caratteri o con caratteri di controllo. Correggi il client; non chiedere nulla all'utente |
+| 400 Authentication.InvalidProof | No | La prova non è riscattabile: sconosciuta, già consumata, scaduta, legata a un'altra sessione, più vecchia di ElevationLifetime, un codice di recupero, oppure con un metodo fuori dalla policy. Chiedi una nuova verifica rafforzata |
+| 403 Authentication.SessionRestricted | No | Porta l'utente al flusso che rimuove la restrizione, poi eleva |
+| 403 Authentication.ElevationUnavailable | No | L'elevazione è disattivata o lo store non la supporta; invia invece una prova di verifica rafforzata con ogni richiesta sensibile |
+| 401 Authentication.InvalidSession | No | Sessione scaduta o revocata, un errore di CSRF, origine o binding, oppure un cambio della versione di sicurezza o di sessione dell'account; gestiscilo come nelle altre route di sessione |
+
+Lo store consuma la prova e scrive la finestra in un'unica transazione, quindi
+dopo un 5xx o un timeout sono avvenute entrambe le cose o nessuna delle due.
+Invia di nuovo la stessa prova: 200 significa che la finestra aperta da quella
+prova è ancora aperta, mentre Authentication.InvalidProof significa che
+nessuna finestra aperta deriva da essa, quindi chiedi una nuova verifica
+rafforzata. Il client non ha bisogno di GET /me per saperlo.
+
+La Foundation non applica alcun rate limiter a /elevate. Un 429 può arrivare
+solo da un limiter dell'host o del proxy, che rifiuta la richiesta prima che
+l'endpoint venga eseguito, quindi la prova non è consumata e può essere inviata
+di nuovo finché è valida.
+
+Una prova ottenuta prima di un refresh della sessione eleva anche dopo, perché
+il refresh mantiene il binding della sessione. Il logout, la revoca di tutte le
+sessioni e ogni evento che cambia la versione di sicurezza o di sessione
+dell'account la invalidano.
+
+I valori numerici di `elevatedAssurance` sono 0 None, 1 Primary,
+2 Recovery, 3 MultiFactor, 4 PhishingResistant. È una stringa solo quando
+l'host registra JsonStringEnumConverter nelle opzioni JSON HTTP.
+
 ## Aggiornamento dalla 0.21.x
 
 Applica le configurazioni aggiornate e genera una migrazione nel contesto del

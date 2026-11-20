@@ -376,6 +376,39 @@ ElevateSessionAsync member is a default interface method that throws
 NotSupportedException until the store implements it, and ElevateAsync reports
 that as Authentication.ElevationUnavailable (403 on the route).
 
+### Handle /elevate responses
+
+Branch on `code`, not on the status alone: 403 also covers
+Authentication.ClientRejected, which a client gets by posting to the other
+profile's route.
+
+| Response | Proof consumed | Client action |
+| --- | --- | --- |
+| 200 | Yes, or kept when a stronger window is already open | Retry the sensitive request |
+| 400 Authentication.InvalidInput | No | Malformed request: not JSON, an unknown or missing member, a body over 8 KB, or a proof that is blank, longer than 128 characters or has control characters. Fix the client; do not prompt the user |
+| 400 Authentication.InvalidProof | No | The proof cannot be redeemed: unknown, already consumed, expired, bound to another session, older than ElevationLifetime, a recovery code, or a method outside the policy. Ask for a new step-up |
+| 403 Authentication.SessionRestricted | No | Send the user to the flow that lifts the restriction, then elevate |
+| 403 Authentication.ElevationUnavailable | No | Elevation is off or the store does not support it; send a step-up proof with each sensitive request instead |
+| 401 Authentication.InvalidSession | No | Expired or revoked session, a CSRF, origin or binding failure, or a change of the account's security or session version; handle it as on the other session routes |
+
+The store consumes the proof and writes the window in one transaction, so
+after a 5xx or a timeout either both happened or neither did. Post the same
+proof again: 200 means the window that proof opened is still open, and
+Authentication.InvalidProof means no open window came from it, so ask for a
+new step-up. The client does not need GET /me to find out.
+
+Foundation maps no rate limiter on /elevate. A 429 can only come from a host or
+proxy limiter, which rejects the request before the endpoint runs, so the proof
+is not consumed and can be posted again while it is still valid.
+
+A proof obtained before a session refresh still elevates after it, because
+refresh keeps the session binding. Logout, revocation of all sessions and any
+event that changes the account's security or session version invalidate it.
+
+The numeric `elevatedAssurance` values are 0 None, 1 Primary,
+2 Recovery, 3 MultiFactor, 4 PhishingResistant. It is a string only when the
+host registers JsonStringEnumConverter in its HTTP JSON options.
+
 ## Upgrade from 0.21.x
 
 Apply the updated configurations and generate a migration in the consuming
