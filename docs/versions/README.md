@@ -28,6 +28,7 @@ incoming Graph/IMAP adapters remain explicitly outside the supplied reading port
 | foundation-documentation-0.22.1.zip | 2c1a60b477536702aa8a811a8aa359a5d0bb15bf6351ff12f28f30325311d61b |
 | foundation-documentation-0.23.0.zip | 1d0e86090bb2f83ee1518bfc0456b32877e9968c84fa51646200319e82d8cff8 |
 | foundation-documentation-0.24.0.zip | e5e22442612ce202b9f75dc05d7fe23b54a44b75c187a375096d1f1f924cbdb4 |
+| foundation-documentation-0.25.0.zip | 0d284f61fed2c05a5630f40e6e24f5f5f2ac9bb20dffedaa05069792e7a2f2e1 |
 
 Download originals from their matching `v<version>` GitHub release. Preserve their
 bytes and hashes. The private `the documentation portal` publisher prepares editorial
