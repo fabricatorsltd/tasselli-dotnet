@@ -1,0 +1,5 @@
+{
+  "title": "Riautentica l’utente prima di un’azione sensibile",
+  "summary": "Usa la riautenticazione OIDC e le prove recenti dei fattori. Il prodotto applica i controlli sull’azione.",
+  "group": "Sicurezza"
+}

@@ -1,5 +1,165 @@
 # Changelog
 
+## 0.25.0 (2026-11-22)
+
+- Add password credentials. `AddFoundationPasswords` registers
+  `PasswordCredentialService` and `IPasswordCredentialImporter`;
+  `AddFoundationPasswordStore<TContext>` stores one hash per account in the new
+  `authentication_passwords` table, encrypted under a purpose bound to the
+  account key, and registers `EfAuthenticationAttemptLimiter`, which counts
+  attempts in its own committed transaction. `VerifyLoginAsync` returns
+  `Succeeded` with a Login proof for `/auth/session/{profile}/login`,
+  `SecondFactorRequired` without a proof, `Failed` or `Throttled`; unknown
+  logins, missing passwords, wrong passwords and unsupported hashes run one
+  verification against the stored hash or a dummy, do the same store reads and
+  write one `Authentication.PasswordRejected` audit row. They take the same time
+  only while the stored hash has the dummy's parameters:
+  `PasswordCredentialOptions.DummyHash` sets the dummy, for example to the
+  parameters of imported hashes, and must pass `IsSupportedHash`.
+  `ReauthenticateAsync` returns a Primary StepUp proof. `SetPasswordAsync`
+  bumps the credential version and, by default, ends every session.
+  `ImportAsync` stores existing hashes the hasher accepts, as they are: an
+  `IfAbsent` import into an empty slot changes no version. A weaker supported
+  hash is rehashed on the next successful verification.
+- Add the attempt limits: login pair (login plus network) 10 per 15 minutes,
+  login name 100 per hour and 500 per day, network 300 per 15 minutes,
+  reauthentication 10 per minute and 200 per day per subject, and a
+  process-wide cap on concurrent hash computations
+  (`MaximumConcurrentVerifications`, the processor count by default). Every key
+  is taken before verification and counts successes, except the login name key,
+  which a password that verifies gives back through the new
+  `IAuthenticationAttemptLimiter.ReleaseAsync`, best effort, with failures
+  counted on `fabricators.password_login.release_failures`. A third party can
+  still spend failures on a login and block its password login, the correct
+  password included, for up to a day. A null or `"anonymous"` network skips the network
+  keys.
+- Add `IPasswordHasher.IsSupportedHash` as a default interface method that
+  throws `NotSupportedException`; `AddFoundationPasswords` probes it at start.
+  `Argon2idPasswordHasher` accepts argon2id and argon2i v19 up to four times its
+  memory cost, t and p up to 4.
+- Add `PasswordResetService` (service only; routes come in 0.26.0) and the
+  `IPasswordResetMailer` port, enabled by `ResetEnabled`. `RequestAsync`
+  answers alike, and takes at least `ResetMinimumDuration`, for known and
+  unknown logins, reports only the network limit and swallows delivery
+  failures; `CompleteAsync` redeems a single-use `foundation.password-reset`
+  link bound to the credential version. Failures and padding overruns are
+  reported on the `Fabricators.Authentication` meter, which
+  `AddFoundationObservability` now subscribes to.
+- Add the Foundation identity policy: `FoundationIdentityOptions` (MFA by
+  global rule, subject roles, tenant roles and `EnforceFrom`; login, step-up and
+  reauthentication methods; session age, step-up age, elevation lifetime and
+  passkey-login limits), the `IAuthenticationFactsSource` port,
+  `AuthenticationPolicyEvaluator`, `FoundationAuthenticationPolicy` for host
+  authorities to delegate to and `FoundationSessionPrincipalSource`, which
+  issues SetupRequired sessions to subjects that need a factor.
+  `RequireFoundationTenantMfaAsync` enforces the tenant rule where the product
+  calls it.
+- Add `AddFoundationIdentity` and `MapFoundationIdentity` (`/auth/identity`):
+  authentication state version 1 at `/state`, password reauthentication, factor
+  listing, enrollment and removal, recovery codes, TOTP and passkey step-up, and
+  discoverable-only passkey login for both profiles. A factor enrollment lifts a
+  Foundation SetupRequired restriction once the rules are met. The step-up
+  routes admit SetupRequired and EnrollmentOnly sessions. While the restriction
+  is in place, their proofs reach only the routes it admits; once it is lifted,
+  an unexpired one is accepted like any other. A TOTP or passkey enrollment
+  begun with a step-up proof records it on the challenge
+  (`AuthenticationChallenge.StepUp`, `ChallengeStepUp`), on one challenge per
+  request at most, and its completion accepts that proof in place of a new or
+  weaker one while the challenge, the session and the account's security and
+  session versions are unchanged; this applies to any route that calls the
+  enrollment services behind `AcceptFoundationStepUp()`.
+- Add endpoint assurance: `RequireFoundationAssurance(level, maximumAge,
+  allowElevation)` and `AcceptFoundationStepUp()` redeem a proof sent in the
+  `X-Fabricators-Step-Up` header after authorization admitted the request, once
+  per request. `FoundationAssuranceOptions.LegacyStepUpHeader` accepts a second
+  header name, null by default. Add `AssuranceRequirement` and the
+  `RequireCurrentAssuranceAsync(AssuranceRequirement, bool)` and
+  `RedeemAsync(..., AssuranceRequirement)` overloads, and
+  `AuthenticationActorScope` with the `RunAsAsync` seam and the step-up overlay.
+  `StrongAuthenticationService` gains a constructor that takes the scope before
+  the optional passkey verifier, which `AddStrongAuthentication` selects; the
+  5-argument constructor is kept.
+- Add opt-in denials: `WithFoundationDenials()` and
+  `AddFoundationAuthorizationResults()` answer an endpoint's challenges and
+  forbids with a `ResultEnvelope`. Add `FoundationAuthorizationFailureReason`,
+  `IFoundationAuthenticationFailureFeature`, which the FoundationSession scheme
+  now sets when it rejects a request, and `FoundationDenialMetadata`.
+- Add `IRetryAfterException` in Kernel: `UseFoundationExceptionHandler` sends
+  `Retry-After` for an exception that implements it and carries
+  `RetryAfterSeconds` with a 429 or 503 `RetryAfterError`.
+  `StrongAuthenticationException` implements it.
+- Add `IReauthenticationProviderCatalog`, registered by `AddFoundationOidc` with
+  the providers whose `SupportsReauthentication` is true, and the product port
+  `IExternalAccountLinks`.
+- New codes: `Authentication.InvalidCredentials` (400),
+  `Authentication.PasswordPolicy` (422), `Authentication.AttemptsExceeded` (429
+  with `Retry-After`), `Authentication.MfaLoginRequired` (401) and
+  `Authentication.MfaSetupRequired` (403) map through
+  `StrongAuthenticationException.ClientError`; `Authentication.AccessDenied`
+  maps to 403 when the identity policy, the tenant check or `/state` throws it
+  and stays unmapped elsewhere. The existing codes
+  `Authentication.PrimaryRequired` (password reauthentication below Primary)
+  and `Authentication.Unauthorized` (the API-key code, now also for the
+  assurance wrapper without a session) are answered as 401 by the new routes and
+  wrapper.
+  New audit events: `Authentication.PasswordSet`, `PasswordReset`,
+  `PasswordImported`, `PasswordRehashed` and `PasswordRejected`.
+- Schema: no change for a host that opts into nothing. A host that adopts
+  passwords adds `authentication_passwords` through
+  `AuthenticationPasswordConfiguration`, plus `action_limits` and, with reset,
+  `one_time_intents` when it does not have them yet.
+
+### Upgrade to 0.25.0
+
+- A host that calls none of the new registrations keeps its schema, wire
+  output, policy and binaries: the denial handler acts only on endpoints that
+  opt in, `ClientError` only gains new codes (see the next item for a host that
+  throws them itself), `Retry-After` is added only for
+  exceptions that carry `RetryAfterSeconds`, the session handler writes the same
+  bodies and `/auth/session/*` keep their flat `{code, traceId}` shape.
+  `AddFoundationOidc` registers the provider catalog, which only the identity
+  state reads.
+- A host that throws its own `StrongAuthenticationException` with
+  `Authentication.InvalidCredentials`, `Authentication.PasswordPolicy`,
+  `Authentication.AttemptsExceeded`, `Authentication.MfaLoginRequired` or
+  `Authentication.MfaSetupRequired` behind `UseFoundationExceptionHandler` now
+  gets 400, 422, 429 (with `Retry-After`), 401 or 403 instead of 500.
+- To adopt passwords: put `Primary` in `StrongAuthenticationOptions.Methods`,
+  call `AddFoundationActionLimiter` and `AddFoundationPasswordStore`, register a
+  hasher that implements `IsSupportedHash` (`Argon2idPasswordHasher` does) and an
+  `IAuthenticationAccountResolver`, apply `AuthenticationPasswordConfiguration`
+  and generate the migration. While imported hashes keep older parameters, set
+  `DummyHash` to a hash at those parameters so that wrong passwords and unknown
+  logins take the same time. `AddFoundationIdentity` with passwords fails at
+  start without an `IPasswordCredentialStore` and an
+  `IAuthenticationAttemptLimiter`. Supply the client IP through `UseBffClientIp` or
+  forwarded headers so the network keys apply.
+- To adopt the identity routes: implement `IAuthenticationFactsSource`, register
+  any custom `ICorsPolicyProvider` and `IAuthorizationMiddlewareResultHandler`
+  before `AddFoundationIdentity`, build host actors with `SessionClient.Binding`,
+  and allow `X-Fabricators-Step-Up` in the CORS policy of product endpoints that
+  accept it. Do not add assurance conventions to the group
+  `MapFoundationIdentity` returns: they also apply to the anonymous passkey-login
+  routes.
+- A host `IStrongAuthenticationStore` must keep `AuthenticationChallenge.StepUp`
+  as it keeps `CredentialVersion`, on `ReadChallengeAsync` and
+  `TryReserveAttemptAsync` alike. A store that drops it everywhere only loses
+  the one-proof enrollment; one that keeps it on read but drops it on reserve
+  answers that completion 400 `Authentication.InvalidProof`, and the enrollment
+  starts again. The Entity Framework store keeps it in the protected payload,
+  with no schema change.
+- Clients: branch on the new codes. 401 `Authentication.MfaLoginRequired` means
+  sign in again with a second factor, not step up; a 429 carries `Retry-After`.
+  A passkey-login complete request is not replayable; after a lost response,
+  restart from begin.
+- Enable MFA rules and `ElevationLifetime` only once every node runs 0.25.0.
+  `LegacyStepUpHeader` is for one release and goes away in 0.26.0.
+- Guides: `docs/content/passwords.md`, `docs/content/identity-http.md`,
+  `docs/content/authorization.md` ("Combine permission and assurance"),
+  `docs/content/strong-authentication.md` ("Endpoint assurance and the actor
+  seam"), `docs/content/action-limits.md` ("Limits used by Foundation") and
+  `docs/content/one-time-intents.md` ("Password reset links").
+
 ## 0.24.0 (2026-11-19)
 
 - Add session elevation: with `SessionPolicy.ElevationLifetime` set (1 to 15

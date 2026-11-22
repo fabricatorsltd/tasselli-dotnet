@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "dotnet-foundation",
   "title": "fabricators .NET foundation",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
@@ -182,6 +182,38 @@
         "MFA",
         "WebAuthn",
         "biometric"
+      ]
+    },
+    {
+      "id": "identity-http",
+      "title": "Map the Foundation identity routes",
+      "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication and passkey login routes.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/identity-http.md",
+      "keywords": [
+        "MFA",
+        "step-up",
+        "tenant",
+        "passkey login",
+        "authentication state"
+      ]
+    },
+    {
+      "id": "passwords",
+      "title": "Verify and store passwords",
+      "summary": "Store protected Argon2id hashes, verify logins without enumeration, reauthenticate, import and reset.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/passwords.md",
+      "keywords": [
+        "password",
+        "Argon2id",
+        "lockout",
+        "password reset",
+        "import"
       ]
     },
     {

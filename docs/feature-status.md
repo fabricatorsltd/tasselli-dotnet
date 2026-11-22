@@ -1,7 +1,20 @@
 # Foundation capability status
 
-Updated 2026-11-19. Release version: **0.24.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-22. Release version: **0.25.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.25.0** adds opt-in password credentials (protected Argon2id storage
+in `authentication_passwords`, enumeration-safe login verification,
+reauthentication to a Primary proof, attempt limits, a verification gate,
+import of existing hashes and a reset service without routes), a Foundation
+MFA policy over product facts with `AddFoundationIdentity` and
+`MapFoundationIdentity`, endpoint assurance with the `X-Fabricators-Step-Up`
+header, opt-in `ResultEnvelope` denials and `Retry-After` for exceptions that
+carry it. A host that opts into nothing keeps its schema, wire output and
+binaries. The SDK-only
+suites pass **1672 tests**; 2 attack tests remain skipped as recorded open
+findings. The 48 PostgreSQL cases, 6 of them new for passwords, pass against a
+local PostgreSQL 16, and a live SQL Server remains unverified.
 
 Version **0.24.0** adds session elevation, which lets one fresh step-up cover
 sensitive calls for 1 to 15 minutes, a durable mail outbox with a dispatcher for
@@ -223,7 +236,7 @@ the release workflow separately verifies the exact commit before publication.
 | Key ring probe before clearing factor summaries | Supplied in 0.23.0 | [Strong authentication](content/strong-authentication.md#read-factor-summaries-in-bulk); `ProbeKeyRingAsync` samples payloads in key order, counting invalid base64url as failed, and `ClearFactorSummariesAsync` decrypts each batch before clearing, throwing without changes on a failure; both stream rows one at a time |
 | Restricted setup and enrollment-only sessions | Supplied in 0.22.0 | [Strong authentication](content/strong-authentication.md#restricted-sessions); handler-level default deny for plain, custom and permission policies on browser and native profiles, refresh persistence, capped lifetime, live principal tightening and explicit lift tests; host enrollment endpoints opt in |
 | Session elevation after a fresh step-up | Supplied in 0.24.0 | [Strong authentication](content/strong-authentication.md#session-elevation); off by default, a 1 to 15 minute window from the proof's authentication time capped by the absolute expiry, StepUp proofs only and never recovery codes, one audit and an idempotent repeat, kept by refresh and dropped by a factor change, a restriction or a tighter policy, `RequireCurrentAssuranceAsync(false)` for owner-style actions, browser and native HTTP tests; copying the window into the actor and choosing which calls accept it remain host decisions |
-| Product identity endpoints, risk admission, protected key ring and OIDC assurance mapping | Product integration required | Mandatory authority/directory contracts; no permissive fallback; shared session endpoints supplied |
+| Product identity endpoints, risk admission, protected key ring and OIDC assurance mapping | Product integration required | Mandatory authority/directory contracts; no permissive fallback; shared session endpoints supplied; since 0.25.0 opt-in [identity routes](content/identity-http.md) for factors, step-up, password reauthentication and passkey login, with login, reset and OIDC routes still product-owned |
 | Google, Apple and explicit Microsoft directory OIDC bridge/profiles | Supplied in 0.9.0 | [OIDC guide](oidc-login.md); 22 OIDC/Apple signing tests, official handler, durable-intent/product-completion ports, PKCE/form POST and controlled HTTPS issuer fixtures; no product sessions, generic Microsoft multitenant aliases or live-provider claim |
 | Provider-neutral mail connections and token-source ports | Supplied in 0.8.0 | Current authority, scoped DI, sender/capability/revision/audience checks; product owns OAuth consent, acquisition/cache/protected storage and refresh fencing |
 | Microsoft Graph sending alongside connected SMTP | Supplied in 0.8.0 | [Connected mail](connected-mail.md); MIME, delegated/application modes, SMTP password/XOAUTH2 and explicit acceptance/failure/unknown outcomes; compatibility retained |
@@ -240,6 +253,10 @@ the release workflow separately verifies the exact commit before publication.
 | Redacted mail previews | Supplied in 0.24.0 | [Redacted previews](content/background-work.md#store-redacted-previews); off by default, links and secret-named members masked, refused when a masked value or token part appears in raw, encoded or decoded form, encrypted for `RetentionDays`; free-text members whose name matches no `SecretNameParts` entry are not masked |
 | Mail template layouts and derived text | Supplied in 0.24.0 | [Layouts](content/mail-templates.md#wrap-mail-in-a-layout) and [derived text](content/mail-templates.md#derive-the-text-from-html); two-pass rendering with the layout resolved through the template's locale chain, `ApplyLayoutAsync`, host-registered layout images, `HtmlMailTextDeriver` registered by every mail registration, 0.23.0 revisions kept for content without a layout; layout rows must wait until no 0.23.x node runs |
 | Combined packaged mail templates | Supplied in 0.24.0 | [Mail templates](content/mail-templates.md#ship-templates-with-the-application); `PackagedMailTemplates.Combine` merges one package per module and rejects a duplicate (app, key, locale), compared without case, or more than 16384 templates in total |
+| Password credentials, verification and import | Supplied in 0.25.0 | [Passwords](content/passwords.md); hash encrypted per account key, one verification per admitted attempt against the stored or a dummy hash (`DummyHash` sets its parameters) with equal store reads and audit rows, pair, name, network and subject limits committed before verification with the name attempt given back on a verified password, process-wide verification gate, CAS rehash, `IfAbsent` import without version changes, SQLite tests and PostgreSQL concurrency tests; the login and second-factor routes remain host-owned in 0.25.0 |
+| Password reset service | Supplied in 0.25.0 | [Reset a password](content/passwords.md#reset-a-password); single-use link bound to the credential version, padded and enumeration-safe request, only the network limit reported, eligibility rechecked, metrics on the `Fabricators.Authentication` meter; request and completion routes and mail content remain host-owned until 0.26.0 |
+| Foundation identity policy and routes | Supplied in 0.25.0 | [Identity routes](content/identity-http.md); MFA by global, role and tenant rules over `IAuthenticationFactsSource`, SetupRequired sessions with a lift after enrollment, factor, step-up, password reauthentication and discoverable passkey login routes on both profiles, authentication state version 1, identity CORS policy; non-discoverable passkey login and tenant enforcement outside `RequireFoundationTenantMfaAsync` remain host-owned |
+| Endpoint assurance and opt-in denials | Supplied in 0.25.0 | [Combine permission and assurance](content/authorization.md#combine-permission-and-assurance); proof redeemed after authorization and once per request, folded group and endpoint requirements, actor seam and overlay with a binding check, `ResultEnvelope` denials only on marked endpoints with `/auth/session/*`, API-key and MCP bodies unchanged |
 | Incoming Graph/IMAP mailbox reading | Contracts supplied in 0.8.0; adapters planned | Confirmed first increment includes contracts only; no reader, synchronization, attachment fetch or webhook worker is implemented |
 | Reusable documentation contract/exporter | Supplied in 0.7.0 | Bounded explicit inputs, deterministic Markdown/JSON assets and installed-tool checks |
 | First foundation documentation corpus | Supplied in 0.7.0 | 13 authored pages plus generated reference for 25 declared packages; source examples reuse tested fixtures |

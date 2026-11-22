@@ -1,7 +1,7 @@
 # Released documentation snapshots
 
 These authored Markdown snapshots supply the English and Italian portal content
-for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1, 0.21.2, 0.21.3, 0.21.4, 0.22.0, 0.22.1, 0.23.0 and 0.24.0. Each snapshot documents its package
+for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1, 0.21.2, 0.21.3, 0.21.4, 0.22.0, 0.22.1, 0.23.0, 0.24.0 and 0.25.0. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
 

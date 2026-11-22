@@ -4,6 +4,14 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.25.0** adds opt-in password credentials (protected Argon2id
+storage, enumeration-safe login verification, attempt limits, reauthentication,
+import and a reset service), a Foundation MFA policy with identity routes for
+factors, step-up, passkey login and the authentication state, and endpoint
+assurance with opt-in `ResultEnvelope` denials. A host that opts into nothing
+keeps its schema and wire output; see "Upgrade to 0.25.0" in
+[the changelog](CHANGELOG.md).
+
 Version **0.24.0** adds session elevation after a fresh step-up, a durable mail
 outbox with a dispatcher, a delivery log and opt-in redacted previews, mail
 template layouts with text derived from HTML and combined template packages for
@@ -209,7 +217,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.24.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.25.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

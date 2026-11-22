@@ -1,5 +1,179 @@
 # Changelog
 
+## 0.25.0 (2026-11-22)
+
+- Aggiunte le credenziali password. `AddFoundationPasswords` registra
+  `PasswordCredentialService` e `IPasswordCredentialImporter`;
+  `AddFoundationPasswordStore<TContext>` salva un hash per account nella nuova
+  tabella `authentication_passwords`, cifrato con uno scopo legato alla chiave
+  dell'account, e registra `EfAuthenticationAttemptLimiter`, che conta i
+  tentativi in una transazione propria già confermata. `VerifyLoginAsync`
+  restituisce `Succeeded` con una prova Login per
+  `/auth/session/{profile}/login`, `SecondFactorRequired` senza prova, `Failed`
+  o `Throttled`; login sconosciuti, password assenti, password errate e hash non
+  supportati eseguono una sola verifica sull'hash salvato o su uno fittizio,
+  fanno le stesse letture dello store e scrivono una riga di audit
+  `Authentication.PasswordRejected`. Richiedono lo stesso tempo solo finché
+  l'hash salvato ha i parametri di quello fittizio:
+  `PasswordCredentialOptions.DummyHash` imposta l'hash fittizio, per esempio
+  con i parametri degli hash importati, e deve superare `IsSupportedHash`. `ReauthenticateAsync` restituisce una prova
+  StepUp di livello Primary. `SetPasswordAsync` incrementa la versione delle
+  credenziali e, per impostazione predefinita, termina tutte le sessioni.
+  `ImportAsync` salva così come sono gli hash esistenti accettati dall'hasher:
+  un'importazione `IfAbsent` in uno slot vuoto non cambia alcuna versione. Un
+  hash supportato ma più debole viene ricalcolato alla verifica riuscita
+  successiva.
+- Aggiunti i limiti di tentativi: coppia login e rete 10 ogni 15 minuti, nome
+  di login 100 all'ora e 500 al giorno, rete 300 ogni 15 minuti,
+  riautenticazione 10 al minuto e 200 al giorno per soggetto, e un tetto per
+  processo ai calcoli di hash concorrenti (`MaximumConcurrentVerifications`, per
+  impostazione predefinita il numero di processori). Ogni chiave viene presa
+  prima della verifica e conta anche i successi, tranne la chiave del nome di
+  login, che una password verificata restituisce tramite il nuovo
+  `IAuthenticationAttemptLimiter.ReleaseAsync`, in modalità best effort, con gli
+  errori contati su `fabricators.password_login.release_failures`. Una terza
+  parte può comunque spendere fallimenti su un login e bloccarne il login con
+  password, password corretta compresa, fino a un giorno. Una rete null o `"anonymous"` salta le
+  chiavi di rete.
+- Aggiunto `IPasswordHasher.IsSupportedHash` come metodo di interfaccia
+  predefinito che genera `NotSupportedException`; `AddFoundationPasswords` lo
+  verifica all'avvio. `Argon2idPasswordHasher` accetta argon2id e argon2i v19
+  fino a quattro volte il proprio costo di memoria, con t e p fino a 4.
+- Aggiunto `PasswordResetService` (solo servizio; le route arrivano nella
+  0.26.0) e la porta `IPasswordResetMailer`, attivati da `ResetEnabled`.
+  `RequestAsync` risponde allo stesso modo, e dura almeno
+  `ResetMinimumDuration`, per login noti e sconosciuti, segnala solo il limite
+  di rete e ignora gli errori di consegna; `CompleteAsync` riscatta un link
+  `foundation.password-reset` monouso legato alla versione delle credenziali.
+  Errori e superamenti del tempo minimo sono riportati sul meter
+  `Fabricators.Authentication`, che `AddFoundationObservability` ora ascolta.
+- Aggiunta la policy di identità di Foundation: `FoundationIdentityOptions`
+  (MFA per regola globale, ruoli del soggetto, ruoli del tenant ed
+  `EnforceFrom`; metodi di login, di verifica rafforzata e di riautenticazione;
+  età della sessione, età della verifica rafforzata, durata dell'elevazione e
+  limiti del login con passkey), la porta `IAuthenticationFactsSource`,
+  `AuthenticationPolicyEvaluator`, `FoundationAuthenticationPolicy` a cui le
+  authority dell'host possono delegare e `FoundationSessionPrincipalSource`, che
+  emette sessioni SetupRequired ai soggetti che devono configurare un fattore.
+  `RequireFoundationTenantMfaAsync` applica la regola del tenant dove il
+  prodotto la chiama.
+- Aggiunti `AddFoundationIdentity` e `MapFoundationIdentity`
+  (`/auth/identity`): stato di autenticazione versione 1 su `/state`,
+  riautenticazione con password, elenco, registrazione e rimozione dei fattori,
+  codici di recupero, verifica rafforzata con TOTP e passkey e login con passkey
+  solo individuabili per entrambi i profili. La registrazione di un fattore
+  rimuove una restrizione SetupRequired di Foundation quando le regole sono
+  soddisfatte. Le route di verifica rafforzata ammettono le sessioni
+  SetupRequired ed EnrollmentOnly. Finché la restrizione è in vigore, le loro
+  prove raggiungono solo le route che ammette; una volta rimossa, una prova non
+  scaduta viene accettata come ogni altra. Una registrazione TOTP o passkey
+  avviata con una prova di verifica rafforzata la registra sulla challenge
+  (`AuthenticationChallenge.StepUp`, `ChallengeStepUp`), al massimo su una
+  challenge per richiesta, e il completamento accetta quella prova al posto di
+  una nuova o più debole finché la challenge, la sessione e le versioni di
+  sicurezza e di sessione dell'account restano invariate; vale per ogni route
+  che chiama i servizi di registrazione dietro `AcceptFoundationStepUp()`.
+- Aggiunti i requisiti di garanzia degli endpoint:
+  `RequireFoundationAssurance(level, maximumAge, allowElevation)` e
+  `AcceptFoundationStepUp()` riscattano una prova inviata nell'header
+  `X-Fabricators-Step-Up` dopo che l'autorizzazione ha ammesso la richiesta, una
+  volta per richiesta. `FoundationAssuranceOptions.LegacyStepUpHeader` accetta
+  un secondo nome di header, null per impostazione predefinita. Aggiunti
+  `AssuranceRequirement`, gli overload
+  `RequireCurrentAssuranceAsync(AssuranceRequirement, bool)` e
+  `RedeemAsync(..., AssuranceRequirement)`, e `AuthenticationActorScope` con il
+  punto di estensione `RunAsAsync` e la sovrapposizione della verifica
+  rafforzata. `StrongAuthenticationService` ottiene un costruttore che riceve
+  lo scope prima del verificatore di passkey opzionale, scelto da
+  `AddStrongAuthentication`; il costruttore a 5 argomenti resta.
+- Aggiunti i rifiuti su adesione: `WithFoundationDenials()` e
+  `AddFoundationAuthorizationResults()` rispondono ai challenge e ai forbid di un
+  endpoint con un `ResultEnvelope`. Aggiunti
+  `FoundationAuthorizationFailureReason`,
+  `IFoundationAuthenticationFailureFeature`, che lo schema FoundationSession ora
+  imposta quando rifiuta una richiesta, e `FoundationDenialMetadata`.
+- Aggiunto `IRetryAfterException` in Kernel: `UseFoundationExceptionHandler`
+  invia `Retry-After` per un'eccezione che lo implementa e porta
+  `RetryAfterSeconds` con un `RetryAfterError` 429 o 503.
+  `StrongAuthenticationException` lo implementa.
+- Aggiunti `IReauthenticationProviderCatalog`, registrato da `AddFoundationOidc`
+  con i provider il cui `SupportsReauthentication` è true, e la porta di
+  prodotto `IExternalAccountLinks`.
+- Nuovi codici: `Authentication.InvalidCredentials` (400),
+  `Authentication.PasswordPolicy` (422), `Authentication.AttemptsExceeded` (429
+  con `Retry-After`), `Authentication.MfaLoginRequired` (401) e
+  `Authentication.MfaSetupRequired` (403) sono mappati da
+  `StrongAuthenticationException.ClientError`; `Authentication.AccessDenied`
+  diventa 403 quando lo generano la policy di identità, il controllo del tenant
+  o `/state` e resta non mappato altrove. I codici esistenti
+  `Authentication.PrimaryRequired` (riautenticazione con password sotto
+  Primary) e `Authentication.Unauthorized` (il codice delle chiavi API, ora
+  anche per il wrapper del livello di garanzia senza sessione) sono restituiti
+  come 401 dalle nuove route e dal wrapper. Nuovi eventi di audit:
+  `Authentication.PasswordSet`, `PasswordReset`, `PasswordImported`,
+  `PasswordRehashed` e `PasswordRejected`.
+- Schema: nessuna modifica per un host che non aderisce a nulla. Un host che
+  adotta le password aggiunge `authentication_passwords` tramite
+  `AuthenticationPasswordConfiguration`, più `action_limits` e, con la
+  reimpostazione, `one_time_intents` se non le ha ancora.
+
+### Aggiornamento alla 0.25.0
+
+- Un host che non chiama nessuna delle nuove registrazioni mantiene schema,
+  output, policy e binari: il gestore dei rifiuti agisce solo sugli endpoint che
+  aderiscono, `ClientError` aggiunge solo nuovi codici (vedi la voce successiva
+  per un host che li genera da sé), `Retry-After` viene
+  aggiunto solo per le eccezioni che portano `RetryAfterSeconds`, l'handler di
+  sessione scrive gli stessi corpi e le route `/auth/session/*` mantengono la
+  forma piatta `{code, traceId}`. `AddFoundationOidc` registra il catalogo dei
+  provider, che legge solo lo stato di identità.
+- Un host che genera una propria `StrongAuthenticationException` con
+  `Authentication.InvalidCredentials`, `Authentication.PasswordPolicy`,
+  `Authentication.AttemptsExceeded`, `Authentication.MfaLoginRequired` o
+  `Authentication.MfaSetupRequired` dietro `UseFoundationExceptionHandler` ora
+  riceve 400, 422, 429 (con `Retry-After`), 401 o 403 invece di 500.
+- Per adottare le password: aggiungi `Primary` a
+  `StrongAuthenticationOptions.Methods`, chiama `AddFoundationActionLimiter` e
+  `AddFoundationPasswordStore`, registra un hasher che implementa
+  `IsSupportedHash` (`Argon2idPasswordHasher` lo fa) e un
+  `IAuthenticationAccountResolver`, applica `AuthenticationPasswordConfiguration`
+  e genera la migrazione. Finché gli hash importati mantengono parametri
+  precedenti, imposta `DummyHash` su un hash con quei parametri, così password
+  errate e login sconosciuti richiedono lo stesso tempo. `AddFoundationIdentity`
+  con le password fallisce all'avvio senza un `IPasswordCredentialStore` e un
+  `IAuthenticationAttemptLimiter`. Fornisci l'IP del client tramite
+  `UseBffClientIp` o gli header inoltrati, così le chiavi di rete si applicano.
+- Per adottare le route di identità: implementa `IAuthenticationFactsSource`,
+  registra ogni `ICorsPolicyProvider` e `IAuthorizationMiddlewareResultHandler`
+  personalizzato prima di `AddFoundationIdentity`, costruisci gli attori
+  dell'host con `SessionClient.Binding` e consenti `X-Fabricators-Step-Up` nella
+  policy CORS degli endpoint del prodotto che lo accettano. Non aggiungere
+  convenzioni di garanzia al gruppo restituito da `MapFoundationIdentity`: si
+  applicano anche alle route anonime del login con passkey.
+- Un `IStrongAuthenticationStore` dell'host deve conservare
+  `AuthenticationChallenge.StepUp` come conserva `CredentialVersion`, sia in
+  `ReadChallengeAsync` sia in `TryReserveAttemptAsync`. Uno store che lo perde
+  ovunque disattiva solo la registrazione con una sola prova; uno che lo
+  conserva in lettura ma lo perde nella prenotazione risponde a quel
+  completamento 400 `Authentication.InvalidProof` e la registrazione riparte da
+  capo. Lo store Entity Framework lo conserva nel payload protetto, senza
+  modifiche allo schema.
+- Client: distingui i nuovi codici. 401 `Authentication.MfaLoginRequired`
+  significa accedere di nuovo con un secondo fattore, non eseguire una verifica
+  rafforzata; un 429 porta `Retry-After`. Una richiesta complete del login con
+  passkey non è ripetibile; dopo una risposta persa, ricomincia da begin.
+- Attiva le regole MFA ed `ElevationLifetime` solo quando ogni nodo esegue la
+  0.25.0. `LegacyStepUpHeader` vale per una sola release e viene rimosso nella
+  0.26.0.
+- Guide: `docs/translations/it/passwords.md`,
+  `docs/translations/it/identity-http.md`,
+  `docs/translations/it/authorization.md` ("Combina permesso e livello di
+  garanzia"), `docs/translations/it/strong-authentication.md` ("Requisiti di
+  garanzia degli endpoint e punto di estensione dell'attore"),
+  `docs/translations/it/action-limits.md` ("Limiti usati da Foundation") e
+  `docs/translations/it/one-time-intents.md` ("Link di reimpostazione della
+  password").
+
 ## 0.24.0 (2026-11-19)
 
 - Aggiunta l'elevazione della sessione: con `SessionPolicy.ElevationLifetime`

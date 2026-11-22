@@ -1,0 +1,5 @@
+{
+  "title": "Proteggi le richieste dei browser e dei client macchina",
+  "summary": "Imponi la protezione antiforgery, l’inoltro attendibile, i limiti di ambito delle chiavi e la revoca delle sessioni.",
+  "group": "Sicurezza"
+}

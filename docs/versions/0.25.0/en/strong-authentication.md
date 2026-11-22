@@ -1,0 +1,495 @@
+# Integrate strong authentication and sessions
+
+Status: backend integration supplied in **0.7.0**. Version **0.7.1** adds
+the policy/metadata corrections below; they are not in 0.7.0.
+Products own their directory, trusted actor resolution, policy, deployment and
+client integration; foundation supplies the reusable backend lifecycle.
+
+## Methods and assurance
+
+Passkeys use WebAuthn/FIDO2 and the native ASP.NET Core 10 verifier. Platform
+biometrics or a device PIN can unlock the authenticator. The server receives
+cryptographic proof and user-verification evidence, never biometric data.
+Compatible roaming FIDO2 security keys use the same protocol. TOTP supports
+standards-based Authenticator applications. Recovery codes are one-use emergency
+credentials; they do not automatically establish MFA or phishing resistance.
+Proprietary push approvals and YubiOTP remain separate integrations.
+
+No method is enabled by default. Mandatory MFA must complete before ordinary
+session issuance. CompletePrimaryLoginAsync accepts only a trusted, fresh host
+actor and current policy; OIDC and magic-link verification remain with the
+host, and since 0.25.0 Foundation can [verify passwords](/dotnet-foundation/0.25.0/en/passwords). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
+
+## Register and protect the lifecycle
+
+Compose AddStrongAuthentication, AddNativePasskeys,
+AddStrongAuthenticationStore<TContext>, AddInteractiveSessions and
+AddFoundationSessionHttp. Supply IStrongAuthenticationAuthority and
+ISessionPrincipalSource with current enabled status, roles and policy. Apply the
+four authentication mappings and both interactive-session mappings. Own the EF
+migration and persist/protect shared Data Protection keys across replicas.
+
+UseRouting, UseCors, UseAuthentication and UseAuthorization precede
+MapFoundationSessions. Select the FoundationSession authentication scheme for
+product endpoints. Browser/PWA uses Secure/HttpOnly host-only access/refresh
+cookies and a binding-specific X-Session-CSRF token. Capacitor uses opaque bearer
+access, rotating refresh and X-Session-Binding in native secure storage. Native
+requests reject cookies; profile mixing and unrelated origins are rejected.
+The adapter provides no frontend or Capacitor secure-storage plugin.
+
+A one-use completion proof becomes a session in the same transaction as proof
+consumption, credentials and audit. Rotation atomically consumes and replaces the
+refresh token. Same-operation retries return the encrypted short-lived original
+result; conflicting or superseded requests receive 409. Late replay revokes only
+the affected family. Every protected request checks authoritative state, both
+epochs and current roles/policy. Refresh preserves original assurance, method,
+authentication time and the absolute expiry. In 0.7.1, ordinary factor
+maintenance preserves sessions while a separate credential revision fences
+pending challenges/proofs. Global revocation is explicit host policy. In published
+0.7.0 every factor mutation still invalidates all sessions.
+
+Version 0.7.1 adds revoke-others, retaining the authenticated caller's family
+and credentials, plus explicit management assurance/freshness/permission policy.
+Optional login metadata is disabled by default and encrypted when enabled. IP and
+user agent are server-observed descriptions; consent-declared GPS/device labels
+remain unverified client information. See [session policy and metadata](/dotnet-foundation/0.25.0/en/mobile-authentication).
+
+The legacy IUserSessionStore/IAccessTokenIssuer stack is separate and has no
+automatic migration to this opaque-token adapter. Trusted directory/security
+events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
+without deleting unexpired replay evidence or security-event audit IDs too soon.
+
+## Native identity and acceptance
+
+Configure exact HTTPS browser origins, Apple team/bundle IDs, Android package
+IDs and release signing-certificate fingerprints. Association endpoints serve
+approved metadata on the RP host. Android native origins must match the bound
+client's approved signing hash; iOS uses the approved HTTPS origin. WebView
+origins are transport configuration, not implicitly trusted WebAuthn origins.
+
+HTTP software passkey fixtures, real SQLite/PostgreSQL concurrency, rollback,
+revocation and populated-schema upgrade tests establish backend behavior. Physical
+Touch ID, Face ID, Windows Hello, YubiKey and actual Capacitor builds still need
+product acceptance. A local biometric unlock of a stored refresh credential does
+not renew authentication freshness or raise server assurance.
+
+See [browser and Capacitor sessions](/dotnet-foundation/0.25.0/en/mobile-authentication) for exact routes, configuration,
+retry semantics, migration and deployment requirements. Next: [request security](/dotnet-foundation/0.25.0/en/request-security)
+and [documentation contract](/dotnet-foundation/0.25.0/en/documentation).
+
+## New-session admission in 0.11.0
+
+SessionPolicy.LoginRequiredAssurance adds a requirement at fresh proof exchange,
+while RequiredAssurance continues to govern existing sessions and refresh. Raising
+the login requirement alone preserves established sessions; changing ongoing policy
+or explicit revocation remains a separate product action. Factor changes still fence
+pending proofs atomically. AllowRecoverySessions explicitly admits degraded recovery
+proofs; products must deny credential issuance/linking and other sensitive actions
+until appropriate reauthentication. Recovery is never silently promoted to MFA.
+
+## Realtime connections in 0.21.3
+
+The FoundationSession ticket carries the presented access token's expiry, and
+hubs mapped with MapFabricatorsRealtime close when it passes. A revoked
+session's socket therefore survives at most one access lifetime (default 5
+minutes, maximum 15). Immediate close on revocation is not provided.
+
+Every connection reconnects at least once per access lifetime. Each
+reconnect gets a new connection id, so the hub rejoins its groups in
+OnConnectedAsync. Pushes sent during the gap are lost; clients refresh current
+state after reconnecting. Use SignalR automatic reconnect with an
+accessTokenFactory, which is awaited before negotiate: browser clients refresh
+the cookie session inside it (not in onreconnecting), native clients return a
+refreshed access token from it. Refresh before connecting when the token is
+close to expiry.
+
+A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
+ReadSessionAsync to get this behavior; without it the connection stays open as
+before.
+
+## Trusted factor operations
+
+Available since **0.22.0**.
+
+### Audit actor
+
+AuthenticationCommit.ActorKey and the nullable ActorKey column on
+authentication_audit record which trusted operator or service triggered a
+change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
+`-`, such as a directory ID or a service name. Text with spaces or `@`, such as
+an email address or a full display name, is rejected. The charset cannot detect
+every personal name, so keep keys opaque by convention. Foundation still has no
+public audit sink: products keep their own audit trail and correlate it with
+Foundation rows through the event ID or the account key.
+
+Besides a host commit that sets AuthenticationCommit.ActorKey, three trusted
+operations write the key on their audit rows:
+
+- StrongAuthenticationService.ResetFactorsAsync requires it.
+- InteractiveSessionService.LiftRestrictionAsync takes an optional actorKey.
+- IInteractiveSessionStore.InvalidateSubjectAsync has an overload with an
+  actorKey; the overload without one keeps writing null. For a custom store the
+  new overload is a default interface method that throws
+  NotSupportedException until the store implements it.
+
+Every other operation, including all self-service commits, leaves the column
+null.
+
+### Reset a subject's factors
+
+StrongAuthenticationService.ResetFactorsAsync(subject, eventId, scope, actorKey)
+is the trusted operator path, for example a manager-triggered MFA reset or a
+support CLI. It does not read an actor session or call
+IStrongAuthenticationAuthority, so the host needs no faked Recovery actor. The
+host authorizes the operator itself and never binds this call to anonymous or
+self-service input.
+
+FactorResetScope selects Totp, Passkeys, Recovery or All. In one account commit
+the store removes the selected factors, clears recovery codes when no TOTP or
+passkey is left, drops pending completions, removes the passkey index rows and
+increments CredentialVersion and SecurityVersion exactly once. The new
+SecurityVersion invalidates every existing session and refresh token of the
+subject on both profiles; the CredentialVersion fences enrollment or
+verification challenges started before the reset. The commit writes one
+Authentication.FactorsReset audit row carrying the actor key, not one row per
+factor.
+
+The account row lock serializes the reset with concurrent enrollment, removal
+or verification: whichever commits second fails with Authentication.Conflict or
+Authentication.InvalidProof and must restart. Pass a stable security-event ID.
+Redelivering the same ID returns false without another version bump, so a
+replay does not kill sessions created after the reset. The same ID can also
+drive InvalidateSubjectAsync for that event; reusing it for another subject
+throws. Retain the audit rows for the redelivery window.
+
+A subject without stored state has no factors to reset, so the call returns
+false and writes nothing: no account row and no audit row. A mistyped user ID
+therefore cannot create account state. Check the return value when the operator
+expects a reset to happen.
+
+A custom IStrongAuthenticationStore keeps compiling: the new member is a
+default interface method that throws NotSupportedException until the store
+implements it.
+
+### Read factor summaries in bulk
+
+IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds) returns
+HasTotp, PasskeyCount, HasRecovery and CredentialVersion for each distinct user
+ID, in input order, for directory views such as per-member MFA status. It
+accepts at most AuthenticationFactorSummary.MaximumBatchSize (500) distinct IDs
+and rejects invalid ones. Users without stored state report no factors and
+version 0. The EF store answers with one query over non-secret summary columns
+of authentication_accounts and does not decrypt account payloads. Every account
+write keeps those columns in step with the payload. A 0.21.x node still running
+during a rollout rewrites the payload without them, so summaries can be stale
+until an upgraded node writes that account again; finish the rollout before
+relying on them. The summary is a status view: authorization
+decisions still read the account through the service.
+
+Rows not written since 0.21.x have empty summary columns. The store decrypts
+only those rows, in a second bounded query, until they are rewritten. To remove
+that fallback, finish the rollout first: a 0.21.x node that is still writing
+inserts new accounts with empty columns even after the backfill returned 0, and
+rewrites payloads while leaving filled columns stale. Once no 0.21.x node is
+running, first check that this host's data-protection key ring decrypts the
+stored accounts with EfStrongAuthenticationStore.ProbeKeyRingAsync(sampleSize),
+available since **0.23.0**. sampleSize is 1 to 1000; any other value throws
+ArgumentOutOfRangeException. It decrypts the first sampleSize payloads in key
+order, as the backfill does, and returns the number sampled and the number that
+failed; a payload that is not valid base64url counts as failed. Sampled is 0
+when the table has no account. Stop if Failed is not 0: a host pointed at the
+wrong key directory gets a fresh key ring, and a summary cleared there could
+never be recomputed. Then empty every summary once with
+EfStrongAuthenticationStore.ClearFactorSummariesAsync(afterKey, batchSize),
+which works in key order and returns the key to continue from, or null when no
+row remains. Since **0.23.0**, each batch decrypts its own rows first and throws
+InvalidOperationException without clearing anything when one fails or is not
+valid base64url; the message carries counts only. A run resumed from a saved key
+is checked too. The probe and the clear stream account rows, so only one
+protected payload is in memory at a time:
+
+```csharp
+FactorKeyRingProbe probe = await store.ProbeKeyRingAsync(100, cancellationToken);
+if (!probe.Succeeded)
+{
+    throw new InvalidOperationException("The key ring cannot decrypt accounts.");
+}
+string? key = null;
+do
+{
+    key = await store.ClearFactorSummariesAsync(key, 500, cancellationToken);
+} while (key is not null);
+```
+
+Then run EfStrongAuthenticationStore.BackfillFactorSummariesAsync(batchSize)
+until it returns 0. The backfill still loads whole rows for each batch, up to
+1000 rows with payloads of up to 1 MiB, so use a batch size of 100. Confirm with
+EfStrongAuthenticationStore.CountPendingFactorSummariesAsync(), which must return
+0. A count of 0 means no row lacks a summary; only the clear and backfill after
+the rollout make every value correct. Reads stay correct meanwhile through the
+decrypting fallback, and concurrent writes from this version are safe. A custom
+store keeps compiling: the new member is a default interface method that throws
+NotSupportedException.
+
+## Restricted sessions
+
+Use a restricted session when a user may sign in but must finish a setup step
+first, for example enrolling a new factor after a reset. Set
+SessionPrincipal.Restriction to a SessionRestrictionPolicy with the kind
+(SetupRequired or EnrollmentOnly) and a maximum lifetime of 1 minute to 1 day.
+At login the store caps the session's absolute expiry at that lifetime and
+persists the restriction inside the protected session record.
+SessionState.Restriction carries the kind and the capped expiry.
+
+The FoundationSession handler rejects a restricted session on every endpoint
+that does not opt in, before any authorization policy runs: plain
+RequireAuthorization, custom policies, RequireFoundationPermission and realtime
+hubs all see an unauthenticated request and answer 403
+Authentication.SessionRestricted. The check uses the routed endpoint, so
+UseRouting must precede UseAuthentication; without an endpoint a restricted
+session is always rejected. Opt endpoints in with
+AllowRestrictedSession(kinds), or with no kinds for any restriction. Of
+Foundation's own routes, GET /me opts in and returns the restriction, and
+refresh and logout work because they use the refresh credential. Revocation
+routes do not opt in. Before 0.25.0 Foundation had no factor-enrollment HTTP
+routes, so the host maps its enrollment endpoints and opts them in; since
+0.25.0 [MapFoundationIdentity](/dotnet-foundation/0.25.0/en/identity-http) maps them already opted in. On allowed endpoints the
+principal carries the fabricators:session_restriction claim and
+SessionHttpIdentityFeature exposes the restriction.
+RequireUnrestrictedSession() on an endpoint, or on an AuthorizationPolicyBuilder,
+denies restricted sessions even inside an allowed group.
+
+Refresh keeps the persisted restriction and never extends the capped expiry,
+on both the browser cookie and the native bearer profile, and the client
+binding expires with it. The principal source can add a restriction to an
+existing session on any request but cannot remove a persisted one. The only way
+to remove it is InteractiveSessionService.LiftRestrictionAsync, a trusted
+server-side transition the host calls once its own condition is cleared: it
+fails with Authentication.SessionRestricted while the principal still reports a
+restriction, writes an Authentication.SessionRestrictionLifted audit and keeps
+the capped lifetime. Sign in again for a session with the normal lifetime.
+Hosts that call InteractiveSessionService.AuthenticateAsync directly instead of
+the handler must call SessionIdentity.RequireUnrestricted themselves; the
+service's own revocation methods already reject restricted sessions. Behind
+UseFoundationExceptionHandler, the exception it throws answers 403
+Authentication.SessionRestricted with the request traceId instead of a 500. If a
+custom store returns a login grant without the requested restriction or with a
+longer lifetime, the service revokes it and rejects the login.
+
+The restriction lives in the existing protected session column, so no schema
+change is needed, and sessions created by 0.21.x read as unrestricted. Do not
+issue restricted sessions until every node runs this version: an older node
+ignores the restriction.
+
+## Session elevation
+
+Available since **0.24.0**. A session elevation lets one fresh step-up cover
+the sensitive calls that follow it for a few minutes, instead of a proof per
+call. The client completes a step-up as today and then posts its proof to
+`POST /auth/session/browser/elevate` or `POST /auth/session/native/elevate`
+with the body `{ "proof": "..." }`. The route belongs to the FoundationSession
+scheme, so the browser profile needs its X-Session-CSRF token and the native
+profile its X-Session-Binding header. The response is `{ "session": ... }`
+with `elevatedUntil` and `elevatedAssurance` (the numeric assurance value, as
+for `assurance`), which GET /me also returns; both are null without an open
+window. A missing or rejected proof answers 400 (Authentication.InvalidProof or
+Authentication.InvalidInput) and leaves the session as it was; a missing CSRF
+token, a wrong binding or an expired session answers 401 as on the other
+session routes.
+
+Elevation is off twice. SessionPolicy.ElevationLifetime is null by default;
+set it to 1 to 15 minutes (SessionPolicy.MaximumElevationLifetime), 5 minutes
+is a good start. A value outside that range fails with
+Authentication.InvalidPolicy, and while it is null the route answers 403
+Authentication.ElevationUnavailable. The host must also copy the window into
+the actor it builds from the validated session. Keep the session's own login
+time and assurance; never fold the elevation into them:
+
+```csharp
+SessionHttpIdentityFeature session = http.Features.Get<SessionHttpIdentityFeature>()!;
+SessionAuthentication login = session.Identity.Session.Authentication;
+var actor = new AuthenticationActor(
+    login.Subject,
+    session.Client.Binding,
+    login.AuthenticatedAt,
+    login.Assurance,
+    login.SecurityVersion
+)
+{
+    Elevation = session.Identity.Session.Elevation,
+};
+```
+
+Only StepUp proofs elevate: TOTP (MultiFactor), a user-verified passkey
+(PhishingResistant, Primary without user verification) and
+CompletePrimaryStepUpAsync (Primary). Recovery codes never elevate. The proof
+must be bound to the session's binding, its authentication time must be within
+ElevationLifetime, and its method must be in SessionPolicy.Methods. The store
+consumes it in the session transaction under the account row lock and writes
+one Authentication.SessionElevated audit. Repeating the request with the same
+proof after a lost response returns the current window without another write.
+A weaker proof does not replace a stronger open window and is not consumed, so
+it can still be redeemed.
+
+The window starts at the proof's authentication time, not at the request, and
+ends after ElevationLifetime or at the session's absolute expiry, whichever
+comes first. Every request applies the current policy: a shorter lifetime
+shortens the window, and a null lifetime or a method removed from the policy
+drops it. Refresh keeps the window and never extends it. SessionState.Elevation
+carries it, and the FoundationSession principal gets the
+fabricators:elevated_until claim (Unix seconds). The claim is advisory, for
+display only: authorize sensitive operations with RequireCurrentAssuranceAsync,
+never with the claim.
+
+StrongAuthenticationService.RequireCurrentAssuranceAsync() first runs the
+existing session check. Only when that fails does it try the actor's elevation
+against the same operation policy: the required assurance, the method enabled
+in both the options and the policy, an authentication time within
+MaximumAuthenticationAge and current security, session and credential
+versions. When neither passes it throws the session check's error, so the
+codes are those of earlier versions. RequireCurrentAssuranceAsync(false)
+ignores the elevation. RedeemAsync is unchanged and still consumes one proof
+per request. Factor enrollment, removal and recovery regeneration, login and
+session revocation never accept an elevation.
+
+Logout, revocation of the session or of all sessions,
+InvalidateSubjectAsync, a factor reset and a factor change with
+FactorChangeSessionEffect.RevokeAll end the session and its window. A factor
+change that preserves sessions drops the window and keeps the session. A
+restricted session cannot elevate (403 Authentication.SessionRestricted), and
+a restriction added by the principal source hides an open window. Version
+0.24.0 has no route to end a window early; it expires.
+
+Once ElevationLifetime is set and the host copies Elevation into the actor,
+every parameterless RequireCurrentAssuranceAsync call is sudo-eligible: it
+passes on an open window. Host-owned owner-style actions, such as changing the
+email address, adding an administrator, changing payout details or transferring
+ownership, must call RequireCurrentAssuranceAsync(false) or redeem a proof of
+their own with RedeemAsync.
+
+The window lives in the protected session column, so there is no schema
+change. Sessions written by 0.23.x read without a window. A 0.23.x node
+ignores the window, so a request it serves is not elevated, and lifting a
+restriction there drops the window. Set ElevationLifetime only once every node
+runs 0.24.0, or users may be asked to step up again in the middle of a
+rollout. A custom IInteractiveSessionStore keeps compiling: the new
+ElevateSessionAsync member is a default interface method that throws
+NotSupportedException until the store implements it, and ElevateAsync reports
+that as Authentication.ElevationUnavailable (403 on the route).
+
+### Handle /elevate responses
+
+Branch on `code`, not on the status alone: 403 also covers
+Authentication.ClientRejected, which a client gets by posting to the other
+profile's route.
+
+| Response | Proof consumed | Client action |
+| --- | --- | --- |
+| 200 | Yes, or kept when a stronger window is already open | Retry the sensitive request |
+| 400 Authentication.InvalidInput | No | Malformed request: not JSON, an unknown or missing member, a body over 8 KB, or a proof that is blank, longer than 128 characters or has control characters. Fix the client; do not prompt the user |
+| 400 Authentication.InvalidProof | No | The proof cannot be redeemed: unknown, already consumed, expired, bound to another session, older than ElevationLifetime, a recovery code, or a method outside the policy. Ask for a new step-up |
+| 403 Authentication.SessionRestricted | No | Send the user to the flow that lifts the restriction, then elevate |
+| 403 Authentication.ElevationUnavailable | No | Elevation is off or the store does not support it; send a step-up proof with each sensitive request instead |
+| 401 Authentication.InvalidSession | No | Expired or revoked session, a CSRF, origin or binding failure, or a change of the account's security or session version; handle it as on the other session routes |
+
+The store consumes the proof and writes the window in one transaction, so
+after a 5xx or a timeout either both happened or neither did. Post the same
+proof again: 200 means the window that proof opened is still open, and
+Authentication.InvalidProof means no open window came from it, so ask for a
+new step-up. The client does not need GET /me to find out.
+
+Foundation maps no rate limiter on /elevate. A 429 can only come from a host or
+proxy limiter, which rejects the request before the endpoint runs, so the proof
+is not consumed and can be posted again while it is still valid.
+
+A proof obtained before a session refresh still elevates after it, because
+refresh keeps the session binding. Logout, revocation of all sessions and any
+event that changes the account's security or session version invalidate it.
+
+The numeric `elevatedAssurance` values are 0 None, 1 Primary,
+2 Recovery, 3 MultiFactor, 4 PhishingResistant. It is a string only when the
+host registers JsonStringEnumConverter in its HTTP JSON options.
+
+## Endpoint assurance and the actor seam
+
+Available since **0.25.0**. An `AssuranceRequirement(level, maximumAge)` is an
+endpoint's floor on top of the host's step-up policy. Level is Primary,
+MultiFactor or PhishingResistant and the age 10 seconds to 1 day; the
+constructor throws `ArgumentOutOfRangeException` for anything else. Two
+overloads take it:
+
+```csharp
+await authentication.RequireCurrentAssuranceAsync(
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    acceptElevation: false,
+    cancellationToken);
+
+VerifiedAuthentication verified = await authentication.RedeemAsync(
+    proof,
+    subject,
+    AuthenticationPurpose.StepUp,
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    cancellationToken);
+```
+
+The stricter of the endpoint and the policy applies: both levels must be met
+and the shorter age wins, so a requirement can tighten the policy and never
+relax it. `RedeemAsync` with a minimum answers `Authentication.InvalidProof`
+for a proof below the level or older than the age and leaves it unconsumed.
+The existing overloads keep their behavior. `RequireFoundationAssurance` on an
+endpoint uses these overloads; see
+[endpoint requirements](/dotnet-foundation/0.25.0/en/authorization#combine-permission-and-assurance).
+
+`AuthenticationActorScope` is a scoped service, one per request and not for
+concurrent use inside it. `RunAsAsync(actor, body)` is a trusted host seam:
+while `body` runs, a `StrongAuthenticationService` built with the scope uses
+that actor instead of calling `IStrongAuthenticationAuthority.GetActorAsync`.
+Calls nest, and the previous actor comes back when `body` ends, also on an
+exception. Foundation's own flows (password login and reauthentication,
+passkey login, the identity routes and the assurance wrapper) always act
+through it, so they work under any host authority, including one that keeps
+per-request state. Build the actor only from server-verified state, never from
+request input; Foundation's anonymous flows use a null subject.
+
+When the assurance wrapper redeemed a step-up proof for the request,
+`AuthenticationActorScope.StepUp` holds it, and every actor the service reads
+for the same subject carries the proof's assurance and authentication time.
+The overlay applies only when the actor's security version matches the
+proof's and the proof does not lower the actor's or the session's assurance;
+it keeps the actor's elevation. The actor must use the session binding of the
+request, `SessionClient.Binding`, as in the elevation example above. An actor
+with a different binding for the same subject is a host bug: the service
+throws `InvalidOperationException` instead of applying or ignoring the proof.
+
+`StrongAuthenticationService` has a constructor that takes the scope before
+the optional passkey verifier. `AddStrongAuthentication` registers the service
+by type as before and the container selects that constructor, so the actor
+scope applies whether or not a passkey verifier is registered, and a missing
+store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
+kept for code built against 0.24.0.
+
+## Upgrade from 0.21.x
+
+Apply the updated configurations and generate a migration in the consuming
+context. Every change is an additive nullable column with no default, so
+existing rows, keys and encrypted payloads stay as they are:
+
+- authentication_audit.ActorKey, string of at most 128 characters.
+- authentication_accounts.HasTotp, PasskeyCount, HasRecovery and
+  CredentialVersion, the non-secret factor summary. Once no 0.21.x node is
+  writing, check the key ring with ProbeKeyRingAsync and stop unless Failed
+  is 0, clear them once by looping ClearFactorSummariesAsync until it
+  returns null, backfill with
+  BackfillFactorSummariesAsync(100) until it returns 0, then confirm that
+  CountPendingFactorSummariesAsync returns 0; until then summary reads decrypt
+  the rows that are still empty.
+
+Apply the migration before deploying the new packages. The acceptance suite
+generates the difference from the 0.21.4 model through EF's model differ and
+SQL generator, rolls the DDL back, applies it and then authenticates and
+refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
+
+## Related integration guides
+
+Start with [choose an authentication path](/dotnet-foundation/0.25.0/en/authentication-paths) for the client/identity decision, then [the BFF guide](/dotnet-foundation/0.25.0/en/bff-authentication) for provider login.
+For Foundation-owned MFA policy and routes see [the identity routes](/dotnet-foundation/0.25.0/en/identity-http), and for password storage and verification [passwords](/dotnet-foundation/0.25.0/en/passwords).

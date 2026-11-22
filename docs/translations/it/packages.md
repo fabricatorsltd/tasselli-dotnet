@@ -1,7 +1,7 @@
 # Scegli i pacchetti in base alle responsabilità
 
 Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
-è la 0.24.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
+è la 0.25.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
 L'host resta responsabile di configurare middleware, credenziali, dati, job e
 policy di accesso dopo l'installazione di ogni adattatore.
 
