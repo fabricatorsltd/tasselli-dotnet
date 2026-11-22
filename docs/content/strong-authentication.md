@@ -17,8 +17,8 @@ Proprietary push approvals and YubiOTP remain separate integrations.
 
 No method is enabled by default. Mandatory MFA must complete before ordinary
 session issuance. CompletePrimaryLoginAsync accepts only a trusted, fresh host
-actor and current policy; password/OIDC/magic-link verification remains with the
-host. Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
+actor and current policy; OIDC and magic-link verification remain with the
+host, and since 0.25.0 Foundation can [verify passwords](doc:passwords). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
 
 ## Register and protect the lifecycle
 
@@ -251,8 +251,9 @@ session is always rejected. Opt endpoints in with
 AllowRestrictedSession(kinds), or with no kinds for any restriction. Of
 Foundation's own routes, GET /me opts in and returns the restriction, and
 refresh and logout work because they use the refresh credential. Revocation
-routes do not opt in. Foundation has no factor-enrollment HTTP routes, so the
-host maps its enrollment endpoints and opts them in. On allowed endpoints the
+routes do not opt in. Before 0.25.0 Foundation had no factor-enrollment HTTP
+routes, so the host maps its enrollment endpoints and opts them in; since
+0.25.0 [MapFoundationIdentity](doc:identity-http) maps them already opted in. On allowed endpoints the
 principal carries the fabricators:session_restriction claim and
 SessionHttpIdentityFeature exposes the restriction.
 RequireUnrestrictedSession() on an endpoint, or on an AuthorizationPolicyBuilder,
@@ -409,6 +410,64 @@ The numeric `elevatedAssurance` values are 0 None, 1 Primary,
 2 Recovery, 3 MultiFactor, 4 PhishingResistant. It is a string only when the
 host registers JsonStringEnumConverter in its HTTP JSON options.
 
+## Endpoint assurance and the actor seam
+
+Available since **0.25.0**. An `AssuranceRequirement(level, maximumAge)` is an
+endpoint's floor on top of the host's step-up policy. Level is Primary,
+MultiFactor or PhishingResistant and the age 10 seconds to 1 day; the
+constructor throws `ArgumentOutOfRangeException` for anything else. Two
+overloads take it:
+
+```csharp
+await authentication.RequireCurrentAssuranceAsync(
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    acceptElevation: false,
+    cancellationToken);
+
+VerifiedAuthentication verified = await authentication.RedeemAsync(
+    proof,
+    subject,
+    AuthenticationPurpose.StepUp,
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    cancellationToken);
+```
+
+The stricter of the endpoint and the policy applies: both levels must be met
+and the shorter age wins, so a requirement can tighten the policy and never
+relax it. `RedeemAsync` with a minimum answers `Authentication.InvalidProof`
+for a proof below the level or older than the age and leaves it unconsumed.
+The existing overloads keep their behavior. `RequireFoundationAssurance` on an
+endpoint uses these overloads; see
+[endpoint requirements](doc:authorization#combine-permission-and-assurance).
+
+`AuthenticationActorScope` is a scoped service, one per request and not for
+concurrent use inside it. `RunAsAsync(actor, body)` is a trusted host seam:
+while `body` runs, a `StrongAuthenticationService` built with the scope uses
+that actor instead of calling `IStrongAuthenticationAuthority.GetActorAsync`.
+Calls nest, and the previous actor comes back when `body` ends, also on an
+exception. Foundation's own flows (password login and reauthentication,
+passkey login, the identity routes and the assurance wrapper) always act
+through it, so they work under any host authority, including one that keeps
+per-request state. Build the actor only from server-verified state, never from
+request input; Foundation's anonymous flows use a null subject.
+
+When the assurance wrapper redeemed a step-up proof for the request,
+`AuthenticationActorScope.StepUp` holds it, and every actor the service reads
+for the same subject carries the proof's assurance and authentication time.
+The overlay applies only when the actor's security version matches the
+proof's and the proof does not lower the actor's or the session's assurance;
+it keeps the actor's elevation. The actor must use the session binding of the
+request, `SessionClient.Binding`, as in the elevation example above. An actor
+with a different binding for the same subject is a host bug: the service
+throws `InvalidOperationException` instead of applying or ignoring the proof.
+
+`StrongAuthenticationService` has a constructor that takes the scope before
+the optional passkey verifier. `AddStrongAuthentication` registers the service
+by type as before and the container selects that constructor, so the actor
+scope applies whether or not a passkey verifier is registered, and a missing
+store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
+kept for code built against 0.24.0.
+
 ## Upgrade from 0.21.x
 
 Apply the updated configurations and generate a migration in the consuming
@@ -433,3 +492,4 @@ refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
 ## Related integration guides
 
 Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.
+For Foundation-owned MFA policy and routes see [the identity routes](doc:identity-http), and for password storage and verification [passwords](doc:passwords).

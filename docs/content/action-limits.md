@@ -108,6 +108,23 @@ other. Acquire limits before the transaction locks other rows. On SQLite the
 whole database is locked by the first write, so the order matters on PostgreSQL
 and SQL Server.
 
+## Limits used by Foundation
+
+Since 0.25.0 the [password services](doc:passwords) and the identity passkey
+login take attempts through `IAuthenticationAttemptLimiter`.
+`AddFoundationPasswordStore` implements it with `EfAuthenticationAttemptLimiter`,
+which runs this limiter in its own context and transaction under the context's
+execution strategy and commits before the caller continues, so an attempt
+counts even when the caller fails later. A transient failure retries the whole
+acquisition; a retry after a lost commit can count one attempt twice, never
+zero times. `ReleaseAsync` gives back one acquisition per key, in the same way;
+password login uses it to return the `password.login.name` attempt of a
+password that verified. The keys are `password.login.pair`, `password.login.name`,
+`password.network`, `password.reauth`, `password.reset.pair`,
+`password.reset.login`, `password.reset.network`, `passkey.login.network` and
+`passkey.login.global`, in the same `action_limits` table and under the same
+`PartitionKey` as your own limits. Do not reuse these names for product limits.
+
 ## Supported providers
 
 The limiter uses no hand-written SQL, only EF queries, `ExecuteUpdate`,

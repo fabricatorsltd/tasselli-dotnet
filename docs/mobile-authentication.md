@@ -46,8 +46,10 @@ The host must implement IStrongAuthenticationAuthority and
 ISessionPrincipalSource. Resolve the actor from verified server identity or a
 protected pending-login context, never from an anonymous user ID or biometric
 flag. Resolve current enabled status, roles and required methods/assurance on
-login, refresh and protected requests. Password, OIDC and magic-link verification
-remain host integrations. CompletePrimaryLoginAsync exchanges a verified, fresh
+login, refresh and protected requests. OIDC and magic-link verification remain
+host integrations; since 0.25.0 password verification can use the
+[password services](doc:passwords) and the policy can come from
+[the identity routes](doc:identity-http). CompletePrimaryLoginAsync exchanges a verified, fresh
 host actor for a one-use completion proof; it cannot bypass required MFA or make
 an old upstream login fresh again.
 

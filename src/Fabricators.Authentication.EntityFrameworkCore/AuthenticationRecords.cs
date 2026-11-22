@@ -47,6 +47,15 @@ public sealed class AuthenticationAuditRecord
     public string? ActorKey { get; set; }
 }
 
+/// <summary>One password hash per account, protected with a purpose bound to the account key.</summary>
+public sealed class AuthenticationPasswordRecord
+{
+    public string AccountKey { get; set; } = "";
+    public long Version { get; set; }
+    public string ProtectedHash { get; set; } = "";
+    public long UpdatedUtcTicks { get; set; }
+}
+
 public sealed class AuthenticationAccountConfiguration(string? schema = null)
     : IEntityTypeConfiguration<AuthenticationAccountRecord>
 {
@@ -123,5 +132,28 @@ public sealed class AuthenticationAuditConfiguration(string? schema = null)
         builder.Property(row => row.EventCode).IsRequired().HasMaxLength(100);
         builder.Property(row => row.ActorKey).HasMaxLength(128);
         builder.HasIndex(row => new { row.AccountKey, row.OccurredUtcTicks });
+    }
+}
+
+public sealed class AuthenticationPasswordConfiguration(string? schema = null)
+    : IEntityTypeConfiguration<AuthenticationPasswordRecord>
+{
+    public void Configure(
+        EntityTypeBuilder<AuthenticationPasswordRecord> builder
+    )
+    {
+        builder.ToTable("authentication_passwords", schema);
+        builder.HasKey(row => row.AccountKey);
+        builder.Property(row => row.AccountKey).HasMaxLength(64);
+        builder.Property(row => row.Version).IsConcurrencyToken();
+        builder
+            .Property(row => row.ProtectedHash)
+            .IsRequired()
+            .HasMaxLength(2048);
+        builder
+            .HasOne<AuthenticationAccountRecord>()
+            .WithOne()
+            .HasForeignKey<AuthenticationPasswordRecord>(row => row.AccountKey)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

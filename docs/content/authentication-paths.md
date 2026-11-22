@@ -8,7 +8,7 @@ current admission and the business effects of a successful login.
 
 | Requirement | Foundation path | Product work |
 | --- | --- | --- |
-| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow | User records, hashing or mail proof, uniqueness, expiry and throttling |
+| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow; since 0.25.0 [password verification](doc:passwords) can be Foundation's | User records and login lookup, mail proof, uniqueness and the login route |
 | Google, Apple or Microsoft in a browser | Correlated OIDC code flow | Provider application, durable intent store, account resolution and consent |
 | Provider SDK token on Capacitor | Native OIDC challenge and token exchange | Native SDK, approved audiences/nonce convention and original client binding |
 | Touch ID, Face ID or a security key | WebAuthn/passkey verification | Native/browser bridge, relying-party associations and credential ownership |

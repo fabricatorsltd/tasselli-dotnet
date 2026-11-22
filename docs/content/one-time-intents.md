@@ -112,6 +112,14 @@ Schedule `IOneTimeIntentStore.PurgeAsync(cutoff)` from a background job. It
 deletes intents that expired before the cutoff. Keep the cutoff far enough in
 the past for your audit needs.
 
+## Password reset links
+
+Since 0.25.0 `PasswordResetService` issues and redeems reset links through this
+service with the purpose `foundation.password-reset`, the strong authentication
+credential version and `ResetLifetime`; see
+[reset a password](doc:passwords#reset-a-password). Do not issue intents with
+that purpose from product code.
+
 ## What stays product-owned
 
 - Request throttling per address, actor and target; use an

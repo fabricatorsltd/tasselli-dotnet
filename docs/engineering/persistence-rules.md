@@ -36,3 +36,4 @@ guide names the providers it runs against in tests.
 | `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, no live server |
 | `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
 | `EfMailPreviewStore` | Infrastructure | SQLite in tests | DDL checked, no live server |
+| Password store (`EfStrongAuthenticationStore` password operations) and `EfAuthenticationAttemptLimiter` | Authentication.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent logins, writes and an account-row race | DDL checked, no live server |

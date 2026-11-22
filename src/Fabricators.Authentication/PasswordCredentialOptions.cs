@@ -1,0 +1,365 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using Fabricators.Application.Security;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.OneTimeIntents;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+public sealed class PasswordCredentialOptions
+{
+    /// <summary>Fixed input ceiling for verification; longer input fails after a dummy verify.</summary>
+    public const int VerifyMaximumLength = 1024;
+
+    private const int MaximumDummyLength = 2048;
+
+    /// <summary>Applied on set and reset only.</summary>
+    public int MinimumLength { get; set; } = 12;
+
+    /// <summary>Applied on set and reset only.</summary>
+    public int MaximumLength { get; set; } = 128;
+
+    /// <summary>Key: the session subject.</summary>
+    public ImmutableArray<AttemptLimit> ReauthSubjectLimits { get; set; } =
+    [new(TimeSpan.FromMinutes(1), 10), new(TimeSpan.FromDays(1), 200)];
+
+    /// <summary>Key: login plus network. A third party at another address cannot fill it.</summary>
+    public AttemptLimit LoginPairLimit { get; set; } =
+        new(TimeSpan.FromMinutes(15), 10);
+
+    /// <summary>Key: login only, from any network. The online-guessing ceiling per login; a correct password gives its attempt back.</summary>
+    public ImmutableArray<AttemptLimit> LoginNameLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 100), new(TimeSpan.FromDays(1), 500)];
+
+    /// <summary>Key: network only.</summary>
+    public AttemptLimit NetworkLimit { get; set; } =
+        new(TimeSpan.FromMinutes(15), 300);
+
+    /// <summary>
+    /// A stored hash of a random value, verified for unknown logins, missing
+    /// passwords and unsupported hashes. Null makes one at start with the
+    /// hasher's current parameters. A wrong password costs what the dummy
+    /// costs only when the stored hash has the dummy's parameters, so while
+    /// imported hashes keep other parameters, set it to a hash at those.
+    /// Must pass IPasswordHasher.IsSupportedHash.
+    /// </summary>
+    public string? DummyHash { get; set; }
+
+    /// <summary>Process-wide cap on concurrent hash computations; a caller waits at most 5 seconds.</summary>
+    public int MaximumConcurrentVerifications { get; set; } =
+        Math.Clamp(Environment.ProcessorCount, 1, 64);
+
+    /// <summary>Enables PasswordResetService; it then needs its dependencies at start.</summary>
+    public bool ResetEnabled { get; set; }
+
+    /// <summary>Reset link lifetime, 5 minutes to 24 hours.</summary>
+    public TimeSpan ResetLifetime { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Key: login plus network. A full key ends the request silently.</summary>
+    public AttemptLimit ResetPairLimit { get; set; } =
+        new(TimeSpan.FromHours(1), 3);
+
+    /// <summary>Key: login only, from any network; caps mail sent to one account. A full key ends the request silently.</summary>
+    public ImmutableArray<AttemptLimit> ResetLoginLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
+
+    /// <summary>Key: network only. A full key answers Authentication.AttemptsExceeded.</summary>
+    public AttemptLimit ResetNetworkLimit { get; set; } =
+        new(TimeSpan.FromHours(1), 20);
+
+    /// <summary>Every reset request takes at least this long, 0 to 2 seconds, so known and unknown logins answer alike.</summary>
+    public TimeSpan ResetMinimumDuration { get; set; } =
+        TimeSpan.FromMilliseconds(400);
+
+    public FactorChangeSessionEffect ResetSessionEffect { get; set; } =
+        FactorChangeSessionEffect.RevokeAll;
+
+    public bool IsValid() =>
+        MinimumLength is >= 8 and <= 64
+        && MaximumLength >= MinimumLength
+        && MaximumLength <= 256
+        && ValidLimits(ReauthSubjectLimits)
+        && ValidLimit(LoginPairLimit)
+        && ValidLimits(LoginNameLimits)
+        && ValidLimit(NetworkLimit)
+        && MaximumConcurrentVerifications is >= 1 and <= 64
+        && DummyHash is null or { Length: > 0 and <= MaximumDummyLength }
+        && ResetLifetime >= TimeSpan.FromMinutes(5)
+        && ResetLifetime <= TimeSpan.FromHours(24)
+        && ValidLimit(ResetPairLimit)
+        && ValidLimits(ResetLoginLimits)
+        && ValidLimit(ResetNetworkLimit)
+        && ResetMinimumDuration >= TimeSpan.Zero
+        && ResetMinimumDuration <= TimeSpan.FromSeconds(2)
+        && Enum.IsDefined(ResetSessionEffect);
+
+    internal void CopyTo(PasswordCredentialOptions target)
+    {
+        target.MinimumLength = MinimumLength;
+        target.MaximumLength = MaximumLength;
+        target.ReauthSubjectLimits = ReauthSubjectLimits;
+        target.LoginPairLimit = LoginPairLimit;
+        target.LoginNameLimits = LoginNameLimits;
+        target.NetworkLimit = NetworkLimit;
+        target.MaximumConcurrentVerifications = MaximumConcurrentVerifications;
+        target.DummyHash = DummyHash;
+        target.ResetEnabled = ResetEnabled;
+        target.ResetLifetime = ResetLifetime;
+        target.ResetPairLimit = ResetPairLimit;
+        target.ResetLoginLimits = ResetLoginLimits;
+        target.ResetNetworkLimit = ResetNetworkLimit;
+        target.ResetMinimumDuration = ResetMinimumDuration;
+        target.ResetSessionEffect = ResetSessionEffect;
+    }
+
+    internal static bool ValidLimit(AttemptLimit? limit) =>
+        limit is not null
+        && limit.Window >= ActionLimits.MinimumWindow
+        && limit.Window <= ActionLimits.MaximumWindow
+        && limit.Max is >= 1 and <= ActionLimits.MaximumPerWindow;
+
+    private static bool ValidLimits(ImmutableArray<AttemptLimit> limits) =>
+        !limits.IsDefault
+        && limits.Length is >= 1 and <= 4
+        && limits.All(ValidLimit)
+        && limits.Select(limit => limit.Window).Distinct().Count()
+            == limits.Length;
+}
+
+public static class PasswordCredentialRegistration
+{
+    /// <summary>
+    /// Registers PasswordCredentialService, the importer and
+    /// PasswordResetService, which resolves only with ResetEnabled. Requires
+    /// AddStrongAuthentication with Primary in its methods, an
+    /// IPasswordHasher that implements IsSupportedHash (probed at start), an
+    /// IPasswordCredentialStore, an IAuthenticationAttemptLimiter and, for
+    /// login, an IAuthenticationAccountResolver. ResetEnabled also requires
+    /// the resolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore,
+    /// an IPasswordResetMailer and AddInteractiveSessions with its
+    /// ISessionPrincipalSource, checked at start. With AddFoundationIdentity,
+    /// FoundationIdentityOptions.Password replaces these settings and the
+    /// identity login and reauthentication methods apply.
+    /// </summary>
+    public static IServiceCollection AddFoundationPasswords(
+        this IServiceCollection services,
+        Action<PasswordCredentialOptions>? configure = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<PasswordCredentialOptions>()
+            .Configure(configure ?? (_ => { }))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid password configuration."
+            )
+            .Validate<IPasswordHasher>(
+                (_, hasher) => Probe(hasher),
+                "The password hasher must accept its own hashes in IsSupportedHash."
+            )
+            .Validate<IPasswordHasher>(
+                (options, hasher) => DummySupported(options, hasher),
+                "PasswordCredentialOptions.DummyHash must pass IsSupportedHash."
+            )
+            .Validate<IServiceProviderIsService>(
+                (options, registered) =>
+                    !options.ResetEnabled || ResetReady(registered),
+                "Password reset needs an IAuthenticationAccountResolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore, an IPasswordResetMailer and AddInteractiveSessions with an ISessionPrincipalSource."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<AuthenticationActorScope>();
+        services.TryAddSingleton(provider => new PasswordVerifier(
+            provider.GetRequiredService<IPasswordHasher>(),
+            provider
+                .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                .Value
+        ));
+        services.TryAddScoped(provider => new PasswordCredentialService(
+            provider.GetRequiredService<PasswordVerifier>(),
+            provider.GetRequiredService<IPasswordCredentialStore>(),
+            provider.GetRequiredService<IAuthenticationAttemptLimiter>(),
+            provider.GetService<IAuthenticationAccountResolver>(),
+            provider.GetRequiredService<IStrongAuthenticationStore>(),
+            provider.GetRequiredService<IStrongAuthenticationAuthority>(),
+            provider.GetRequiredService<
+                IOptions<StrongAuthenticationOptions>
+            >(),
+            provider.GetRequiredService<IOptions<PasswordCredentialOptions>>(),
+            provider.GetRequiredService<AuthenticationActorScope>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<AuthenticationPolicyEvaluator>()
+        ));
+        services.TryAddScoped<IPasswordCredentialImporter>(provider =>
+            provider.GetRequiredService<PasswordCredentialService>()
+        );
+        services.TryAddScoped(provider =>
+        {
+            PasswordCredentialOptions options = provider
+                .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                .Value;
+            if (!options.ResetEnabled)
+            {
+                throw new InvalidOperationException(
+                    "Password reset is disabled; set PasswordCredentialOptions.ResetEnabled."
+                );
+            }
+            return new PasswordResetService(
+                provider.GetRequiredService<PasswordVerifier>(),
+                provider.GetRequiredService<IPasswordCredentialStore>(),
+                provider.GetRequiredService<IAuthenticationAttemptLimiter>(),
+                provider.GetRequiredService<IAuthenticationAccountResolver>(),
+                provider.GetRequiredService<IStrongAuthenticationStore>(),
+                provider.GetRequiredService<OneTimeIntentService>(),
+                provider.GetRequiredService<IPasswordResetMailer>(),
+                provider.GetRequiredService<ISessionPrincipalSource>(),
+                provider.GetRequiredService<
+                    IOptions<InteractiveSessionOptions>
+                >(),
+                provider.GetRequiredService<
+                    IOptions<StrongAuthenticationOptions>
+                >(),
+                options,
+                provider.GetRequiredService<TimeProvider>()
+            );
+        });
+        return services;
+    }
+
+    internal static bool DummySupported(
+        PasswordCredentialOptions options,
+        IPasswordHasher hasher
+    )
+    {
+        try
+        {
+            return options.DummyHash is not { } dummy
+                || hasher.IsSupportedHash(dummy);
+        }
+        catch (Exception)
+        {
+            // Any hasher failure on the configured value fails start with
+            // the DummyHash message.
+            return false;
+        }
+    }
+
+    private static bool ResetReady(IServiceProviderIsService registered) =>
+        registered.IsService(typeof(IAuthenticationAccountResolver))
+        && registered.IsService(typeof(OneTimeIntentService))
+        && registered.IsService(typeof(IOneTimeIntentStore))
+        && registered.IsService(typeof(IPasswordResetMailer))
+        && registered.IsService(typeof(InteractiveSessionService))
+        && registered.IsService(typeof(ISessionPrincipalSource));
+
+    private static bool Probe(IPasswordHasher hasher)
+    {
+        try
+        {
+            return hasher.IsSupportedHash(
+                hasher.Hash(
+                    Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+                )
+            );
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Process-wide gate around every hash computation, with a dummy hash
+/// (DummyHash, or one made once at the current parameters) so a missing or
+/// unreadable hash costs one real verification at the dummy's parameters.
+/// </summary>
+internal sealed class PasswordVerifier(
+    IPasswordHasher hasher,
+    PasswordCredentialOptions options
+) : IDisposable
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(5);
+
+    private readonly SemaphoreSlim _gate = new(
+        options.MaximumConcurrentVerifications,
+        options.MaximumConcurrentVerifications
+    );
+
+    private readonly string _dummy =
+        options.DummyHash is null ? hasher.Hash(AuthenticationRules.Token())
+        : PasswordCredentialRegistration.DummySupported(options, hasher)
+            ? options.DummyHash
+        : throw new OptionsValidationException(
+            nameof(PasswordCredentialOptions),
+            typeof(PasswordCredentialOptions),
+            ["PasswordCredentialOptions.DummyHash must pass IsSupportedHash."]
+        );
+
+    public IPasswordHasher Hasher => hasher;
+
+    public void Dispose() => _gate.Dispose();
+
+    /// <summary>Exactly one Verify; null when the gate stayed full for the whole wait.</summary>
+    public async Task<PasswordVerification?> VerifyAsync(
+        string password,
+        string? storedHash,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!await _gate.WaitAsync(Wait, cancellationToken))
+        {
+            return null;
+        }
+        try
+        {
+            // One IsSupportedHash and one Verify on every path, so a missing
+            // hash costs what a stored one at the dummy's parameters does.
+            bool supported = hasher.IsSupportedHash(storedHash ?? _dummy);
+            if (password.Length > PasswordCredentialOptions.VerifyMaximumLength)
+            {
+                hasher.Verify(
+                    password[..PasswordCredentialOptions.VerifyMaximumLength],
+                    _dummy
+                );
+                return PasswordVerification.Failed;
+            }
+            if (storedHash is null || !supported)
+            {
+                hasher.Verify(password, _dummy);
+                return PasswordVerification.Failed;
+            }
+            return hasher.Verify(password, storedHash);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Null when the gate stayed full for the whole wait.</summary>
+    public async Task<string?> HashAsync(
+        string password,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!await _gate.WaitAsync(Wait, cancellationToken))
+        {
+            return null;
+        }
+        try
+        {
+            return hasher.Hash(password);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+}

@@ -379,6 +379,11 @@ public sealed partial class SessionHttpTests
                 "test.secret.read",
                 "test",
                 "Read a secret in the restriction fixture."
+            ),
+            new PermissionDefinition(
+                "test.secret.denied",
+                "test",
+                "A permission no fixture user holds."
             )
         );
         services.AddScoped<IPermissionRequestBinder, AnyUserBinder>();
@@ -460,7 +465,7 @@ public sealed partial class SessionHttpTests
         public Task<bool> IsGrantedAsync(
             PermissionRequest request,
             CancellationToken cancellationToken = default
-        ) => Task.FromResult(true);
+        ) => Task.FromResult(request.Permission.Id != "test.secret.denied");
     }
 
     private sealed class Caller
@@ -517,11 +522,36 @@ public sealed partial class SessionHttpTests
 
         public Task<HttpResponseMessage> SendAsync(
             string path,
-            object? body = null
+            object? body = null,
+            params (string Name, string Value)[] headers
         ) =>
             _browser is not null
-                ? _browser.SendAsync(path, body)
-                : _host.SendAsync(path, body, _binding, _access);
+                ? _browser.SendAsync(path, body, headers: headers)
+                : _host.SendAsync(
+                    path,
+                    body,
+                    _binding,
+                    _access,
+                    headers: headers
+                );
+
+        public Task<HttpResponseMessage> DeleteAsync(
+            string path,
+            params (string Name, string Value)[] headers
+        ) =>
+            _browser is not null
+                ? _browser.SendAsync(
+                    path,
+                    headers: headers,
+                    method: HttpMethod.Delete
+                )
+                : _host.SendAsync(
+                    path,
+                    binding: _binding,
+                    access: _access,
+                    headers: headers,
+                    method: HttpMethod.Delete
+                );
 
         public Task<HttpResponseMessage> SendRefreshAsync() =>
             _browser is not null

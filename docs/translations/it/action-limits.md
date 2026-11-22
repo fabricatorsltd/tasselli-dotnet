@@ -114,6 +114,25 @@ chiavi non possono andare in deadlock tra loro. Acquisisci i limiti prima che la
 transazione blocchi altre righe. Su SQLite la prima scrittura blocca l'intero
 database, quindi l'ordine conta su PostgreSQL e SQL Server.
 
+## Limiti usati da Foundation
+
+Dalla 0.25.0 i [servizi per le password](doc:passwords) e il login con passkey
+delle route di identità registrano i tentativi tramite
+`IAuthenticationAttemptLimiter`. `AddFoundationPasswordStore` lo implementa con
+`EfAuthenticationAttemptLimiter`, che esegue questo limiter in un contesto e in
+una transazione propri, con la strategia di esecuzione del contesto, e conferma
+prima che il chiamante prosegua, così un tentativo conta anche quando il
+chiamante fallisce dopo. Un errore transitorio ripete l'intera acquisizione; una
+ripetizione dopo una conferma persa può contare un tentativo due volte, mai
+zero. `ReleaseAsync` restituisce un'acquisizione per chiave, allo stesso modo;
+il login con password lo usa per restituire il tentativo di
+`password.login.name` di una password verificata. Le chiavi sono `password.login.pair`, `password.login.name`,
+`password.network`, `password.reauth`, `password.reset.pair`,
+`password.reset.login`, `password.reset.network`, `passkey.login.network` e
+`passkey.login.global`, nella stessa tabella `action_limits` e con la stessa
+`PartitionKey` dei tuoi limiti. Non riusare questi nomi per i limiti del
+prodotto.
+
 ## Provider supportati
 
 Il limiter non usa SQL scritto a mano, solo query EF, `ExecuteUpdate`,

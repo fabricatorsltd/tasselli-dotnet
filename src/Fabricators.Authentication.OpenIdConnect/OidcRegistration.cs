@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Encodings.Web;
 using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication;
@@ -53,6 +54,14 @@ public static class OidcRegistration
                     (options, channel) => options.Backchannel = channel.Client
                 );
         }
+        // Read only by the Foundation authentication state.
+        services.TryAddSingleton<IReauthenticationProviderCatalog>(
+            new ReauthenticationProviderCatalog([
+                .. providers
+                    .Where(provider => provider.SupportsReauthentication)
+                    .Select(provider => provider.Id),
+            ])
+        );
         return authentication;
     }
 
@@ -262,4 +271,11 @@ internal sealed class NoSessionHandler(
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
         Task.FromResult(AuthenticateResult.NoResult());
+}
+
+internal sealed class ReauthenticationProviderCatalog(
+    ImmutableArray<string> providerIds
+) : IReauthenticationProviderCatalog
+{
+    public ImmutableArray<string> ProviderIds { get; } = providerIds;
 }

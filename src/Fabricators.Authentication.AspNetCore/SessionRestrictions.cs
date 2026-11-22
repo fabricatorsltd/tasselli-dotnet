@@ -1,4 +1,6 @@
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -45,13 +47,24 @@ public sealed class UnrestrictedSessionHandler
         UnrestrictedSessionRequirement requirement
     )
     {
-        if (
-            context.Resource is HttpContext http
-            && http.Features.Get<SessionHttpIdentityFeature>()
-                is { Identity.Session.Restriction: null }
-        )
+        SessionHttpIdentityFeature? feature = (
+            context.Resource as HttpContext
+        )?.Features.Get<SessionHttpIdentityFeature>();
+        if (feature is { Identity.Session.Restriction: null })
         {
             context.Succeed(requirement);
+        }
+        else if (feature is not null)
+        {
+            context.Fail(
+                new FoundationAuthorizationFailureReason(
+                    this,
+                    Error.Forbidden(
+                        "Authentication.SessionRestricted",
+                        "The session is restricted."
+                    )
+                )
+            );
         }
         else
         {

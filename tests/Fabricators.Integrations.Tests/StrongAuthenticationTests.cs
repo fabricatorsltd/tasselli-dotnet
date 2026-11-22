@@ -6,6 +6,7 @@ using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Fabricators.Integrations.Tests;
@@ -496,6 +497,253 @@ public sealed class StrongAuthenticationTests
                 default
             )
         );
+    }
+
+    // An enrollment begun under a redeemed step-up proof completes without a
+    // new one, or with a weaker one, only on the session and versions the
+    // proof was redeemed for and within the policy's authentication age.
+    [Theory]
+    [InlineData(CarryChange.None)]
+    [InlineData(CarryChange.WeakerProof)]
+    [InlineData(CarryChange.MaximumAge)]
+    [InlineData(CarryChange.Binding)]
+    [InlineData(CarryChange.SecurityVersion)]
+    [InlineData(CarryChange.SessionVersion)]
+    [InlineData(CarryChange.Expiry)]
+    public async Task EnrollmentCompletionAcceptsTheProofItsChallengeWasBegunUnder(
+        CarryChange change
+    )
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        NativePasskeyVerifier verifier = PasskeyTests.Verifier(
+            fixture,
+            services
+        );
+        StrongAuthenticationService Request(AuthenticationActorScope scope) =>
+            new(
+                fixture.Store,
+                fixture.Authority,
+                Options.Create(
+                    new StrongAuthenticationOptions
+                    {
+                        Authority = fixture.Subject.Authority,
+                        Issuer = "Test product",
+                        Methods =
+                            StrongAuthenticationMethods.Totp
+                            | StrongAuthenticationMethods.Passkey
+                            | StrongAuthenticationMethods.Recovery,
+                    }
+                ),
+                fixture.Clock,
+                scope,
+                verifier
+            );
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        StrongAuthenticationService plain = Request(new());
+        AuthenticationOptions registration =
+            await plain.BeginPasskeyEnrollmentAsync();
+        await plain.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "Device passkey"
+        );
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            AllowStepUpFromExistingSession = true,
+        };
+        fixture.Clock.Advance(TimeSpan.FromMinutes(20));
+        AuthenticationOptions stepUp = await plain.BeginVerificationAsync(
+            StrongAuthenticationMethods.Passkey
+        );
+        AuthenticationTicket ticket = await plain.CompletePasskeyStepUpAsync(
+            stepUp.ChallengeId,
+            device.Assert(stepUp.PublicKeyJson)
+        );
+
+        if (change == CarryChange.MaximumAge)
+        {
+            // Shorter than the 5-minute enrollment lifetime.
+            fixture.Authority.Policy = fixture.Authority.Policy with
+            {
+                MaximumAuthenticationAge = TimeSpan.FromMinutes(2),
+            };
+        }
+
+        // The request that carries the proof, as the assurance wrapper runs it.
+        var scope = new AuthenticationActorScope();
+        StrongAuthenticationService begin = Request(scope);
+        AuthenticationActor actor = fixture.Authority.Actor;
+        scope.SetStepUp(
+            await begin.RedeemStepUpAsync(
+                ticket.Token,
+                fixture.Subject,
+                null,
+                actor.Assurance,
+                default
+            ),
+            actor.Assurance,
+            actor.SessionBinding
+        );
+        TotpEnrollment enrollment = await begin.BeginTotpEnrollmentAsync(
+            "Phone"
+        );
+        // A second enrollment in the same request does not carry the proof.
+        TotpEnrollment second = await begin.BeginTotpEnrollmentAsync("Tablet");
+        Assert.Null(
+            (
+                await fixture.Store.ReadChallengeAsync(
+                    second.ChallengeId,
+                    default
+                )
+            )!.StepUp
+        );
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        Assert.Equal(
+            new ChallengeStepUp(
+                AuthenticationAssurance.PhishingResistant,
+                fixture.Clock.GetUtcNow(),
+                account.SecurityVersion,
+                account.SessionVersion
+            ),
+            (
+                await fixture.Store.ReadChallengeAsync(
+                    enrollment.ChallengeId,
+                    default
+                )
+            )!.StepUp
+        );
+        // Only the completion of that challenge accepts it.
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    Request(new()).RegenerateRecoveryCodesAsync()
+                )
+            ).Code
+        );
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    Request(new())
+                        .CompletePasskeyEnrollmentAsync(
+                            enrollment.ChallengeId,
+                            "{}",
+                            "Other"
+                        )
+                )
+            ).Code
+        );
+
+        switch (change)
+        {
+            case CarryChange.Binding:
+                fixture.Authority.Actor = actor with
+                {
+                    SessionBinding = "another-session-binding",
+                };
+                break;
+            case CarryChange.SecurityVersion:
+                await ChangeAsync(
+                    account with
+                    {
+                        SecurityVersion = account.SecurityVersion + 1,
+                    }
+                );
+                fixture.Authority.Actor = actor with
+                {
+                    SecurityVersion = account.SecurityVersion + 1,
+                };
+                break;
+            case CarryChange.SessionVersion:
+                await ChangeAsync(
+                    account with
+                    {
+                        SessionVersion = account.SessionVersion + 1,
+                    }
+                );
+                break;
+            case CarryChange.Expiry:
+                fixture.Clock.Advance(TimeSpan.FromMinutes(5));
+                break;
+            case CarryChange.MaximumAge:
+                fixture.Clock.Advance(TimeSpan.FromMinutes(3));
+                break;
+        }
+        Task Complete() =>
+            Request(new())
+                .CompleteTotpEnrollmentAsync(
+                    enrollment.ChallengeId,
+                    fixture.Code(enrollment.SharedSecret)
+                );
+        if (change == CarryChange.None)
+        {
+            await Complete();
+            Assert.Equal(2, (await plain.ListFactorsAsync()).Length);
+        }
+        else if (change == CarryChange.WeakerProof)
+        {
+            // A fresh Primary proof cannot manage factors once one exists;
+            // the recorded proof still can.
+            var weaker = new AuthenticationActorScope();
+            weaker.SetStepUp(
+                new VerifiedAuthentication(
+                    fixture.Subject,
+                    AuthenticationAssurance.Primary,
+                    fixture.Clock.GetUtcNow(),
+                    account.SecurityVersion
+                ),
+                actor.Assurance,
+                actor.SessionBinding
+            );
+            await Request(weaker)
+                .CompleteTotpEnrollmentAsync(
+                    enrollment.ChallengeId,
+                    fixture.Code(enrollment.SharedSecret)
+                );
+            Assert.Equal(2, (await plain.ListFactorsAsync()).Length);
+        }
+        // A consumed challenge carries nothing either.
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(
+                    Complete
+                )
+            ).Code
+        );
+
+        async Task ChangeAsync(AuthenticationAccount changed) =>
+            Assert.True(
+                await fixture.Store.TryCommitAsync(
+                    new(
+                        changed,
+                        account.Version,
+                        null,
+                        fixture.Clock.GetUtcNow(),
+                        3,
+                        "Test.Changed"
+                    ),
+                    default
+                )
+            );
+    }
+
+    public enum CarryChange
+    {
+        None,
+        Binding,
+        SecurityVersion,
+        SessionVersion,
+        Expiry,
+        WeakerProof,
+        MaximumAge,
     }
 
     internal sealed class AuthenticationFixture : IAsyncDisposable

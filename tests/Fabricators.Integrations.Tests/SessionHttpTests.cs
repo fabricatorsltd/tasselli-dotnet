@@ -807,7 +807,9 @@ public sealed partial class SessionHttpTests
         public async Task<HttpResponseMessage> SendAsync(
             string path,
             object? body = null,
-            bool csrf = true
+            bool csrf = true,
+            (string Name, string Value)[]? headers = null,
+            HttpMethod? method = null
         )
         {
             HttpResponseMessage response = await host.SendAsync(
@@ -820,7 +822,9 @@ public sealed partial class SessionHttpTests
                         _cookies.Select(value => value.Key + "=" + value.Value)
                     ),
                 origin: "https://example.test",
-                csrf: csrf ? Csrf : null
+                csrf: csrf ? Csrf : null,
+                headers: headers,
+                method: method
             );
             if (
                 response.Headers.TryGetValues(
@@ -853,8 +857,13 @@ public sealed partial class SessionHttpTests
         public HttpClient Client { get; private set; } = null!;
         public int Writes { get; private set; }
 
+        /// <summary>Runs the fixture primary login through AuthenticationActorScope.RunAsAsync.</summary>
+        public bool PrimaryThroughSeam { get; set; }
+
         public async Task StartAsync(
-            Action<SessionHttpOptions>? configure = null
+            Action<SessionHttpOptions>? configure = null,
+            Action<IServiceCollection>? services = null,
+            Action<WebApplication>? map = null
         )
         {
             await State.InitializeAsync();
@@ -927,6 +936,7 @@ public sealed partial class SessionHttpTests
                     new EphemeralDataProtectionProvider()
                 )
             );
+            services?.Invoke(builder.Services);
             App = builder.Build();
             App.UseRouting();
             App.Use(
@@ -961,6 +971,7 @@ public sealed partial class SessionHttpTests
                 .RequireAuthorization();
             MapRestrictionFixtures(App);
             MapElevationFixtures(App);
+            map?.Invoke(App);
             App.MapGet("/fixture/ticket-expiry", async (HttpContext http) =>
                     (
                         await http.AuthenticateAsync(
@@ -979,7 +990,8 @@ public sealed partial class SessionHttpTests
                         HttpContext http,
                         string profile,
                         SessionHttpTransport transport,
-                        StrongAuthenticationService authentication
+                        StrongAuthenticationService authentication,
+                        AuthenticationActorScope scope
                     ) =>
                     {
                         SessionClient client = transport.ReadClient(
@@ -993,8 +1005,16 @@ public sealed partial class SessionHttpTests
                             transport.ValidateBrowserWrite(http, client);
                         }
                         SetActor(client, primary: true);
+                        // Through the seam only for hosts on the Foundation
+                        // default authority; the others keep the 0.24 path.
                         return Results.Ok(
-                            await authentication.CompletePrimaryLoginAsync()
+                            PrimaryThroughSeam
+                                ? await scope.RunAsAsync(
+                                    State.Base.Authority.Actor,
+                                    () =>
+                                        authentication.CompletePrimaryLoginAsync()
+                                )
+                                : await authentication.CompletePrimaryLoginAsync()
                         );
                     }
                 )
@@ -1115,11 +1135,13 @@ public sealed partial class SessionHttpTests
             string? cookie = null,
             string? origin = null,
             string? csrf = null,
-            bool insecure = false
+            bool insecure = false,
+            (string Name, string Value)[]? headers = null,
+            HttpMethod? method = null
         )
         {
             using var request = new HttpRequestMessage(
-                body is null ? HttpMethod.Get : HttpMethod.Post,
+                method ?? (body is null ? HttpMethod.Get : HttpMethod.Post),
                 (insecure ? "http://example.test" : "https://example.test")
                     + path
             );
@@ -1149,6 +1171,10 @@ public sealed partial class SessionHttpTests
             if (csrf is not null && csrf.Length > 0)
             {
                 request.Headers.Add(SessionHttpTransport.CsrfHeader, csrf);
+            }
+            foreach ((string name, string value) in headers ?? [])
+            {
+                request.Headers.Add(name, value);
             }
             return await Client.SendAsync(request);
         }

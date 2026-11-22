@@ -1,0 +1,1915 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Text.Json;
+using Fabricators.Application.Security;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+// The Foundation identity routes with the Foundation defaults: the session
+// authority and principal source come from AddFoundationIdentity, not from
+// the HTTP fixture.
+public sealed partial class SessionHttpTests
+{
+    private const string Identity = "/auth/identity";
+    private const string StoredPassword = "correct horse battery";
+
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task IdentityRoutesManageFactorsAndStepUpWithFoundationDefaults(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host));
+        Caller caller = await Caller.LoginAsync(host, profile);
+
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.Equal(1, state.GetProperty("version").GetInt32());
+        Assert.Equal("user-1", state.GetProperty("userId").GetString());
+        Assert.Equal(
+            "primary",
+            state.GetProperty("session").GetProperty("assurance").GetString()
+        );
+        Assert.Equal(
+            ["password", "passkey"],
+            Strings(state.GetProperty("loginMethods"))
+        );
+        Assert.Equal(
+            ["primary"],
+            Strings(state.GetProperty("stepUp").GetProperty("methods"))
+        );
+        Assert.False(
+            state.GetProperty("factors").GetProperty("totp").GetBoolean()
+        );
+        Assert.Equal(
+            0,
+            (
+                await ValueAsync(await caller.SendAsync(Identity + "/factors"))
+            ).GetArrayLength()
+        );
+
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = totp.GetProperty("sharedSecret").GetString()!;
+        Assert.StartsWith(
+            "otpauth://totp/",
+            totp.GetProperty("provisioningUri").GetString()
+        );
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        JsonElement factor = (
+            await ValueAsync(await caller.SendAsync(Identity + "/factors"))
+        )[0];
+        Assert.Equal("totp", factor.GetProperty("method").GetString());
+        Assert.Equal("Phone", factor.GetProperty("name").GetString());
+
+        // With a factor, management needs MultiFactor: a TOTP step-up proof
+        // sent in the header covers one request.
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        host.State.Base.Clock.Advance();
+        string proof = await TotpStepUpAsync(caller, host, secret);
+        JsonElement codes = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/recovery-codes",
+                new { },
+                (StepUpHeader, proof)
+            )
+        );
+        Assert.Equal(10, codes.GetProperty("codes").GetArrayLength());
+
+        host.State.Base.Clock.Advance();
+        proof = await TotpStepUpAsync(caller, host, secret);
+        using (
+            HttpResponseMessage removed = await caller.DeleteAsync(
+                Identity
+                    + "/factors/"
+                    + Uri.EscapeDataString(
+                        factor.GetProperty("id").GetString()!
+                    ),
+                (StepUpHeader, proof)
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        }
+        Assert.Equal(
+            0,
+            (
+                await ValueAsync(await caller.SendAsync(Identity + "/factors"))
+            ).GetArrayLength()
+        );
+    }
+
+    [Fact]
+    public async Task IdentityWritesNeedTheSessionCsrfAndBinding()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host));
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = "user-1",
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await EnvelopeAsync(
+                await browser.SendAsync(
+                    Identity + "/step-up/totp",
+                    new { },
+                    csrf: false
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+
+        Caller native = await Caller.LoginAsync(host, SessionProfile.Native);
+        string other = await host.NativeContextAsync("ios");
+        using HttpResponseMessage unbound = await host.SendAsync(
+            Identity + "/factors",
+            binding: other,
+            access: native.Login.GetProperty("accessToken").GetString()
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, unbound.StatusCode);
+        using HttpResponseMessage anonymous = await host.SendAsync(
+            Identity + "/state"
+        );
+        Assert.Equal("no-store", anonymous.Headers.CacheControl?.ToString());
+        Assert.Equal(
+            "Authentication.Unauthorized",
+            await EnvelopeAsync(anonymous, HttpStatusCode.Unauthorized)
+        );
+    }
+
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task SetupFlowNeedsFreshProofsAndLiftsTheRestriction(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        var passwords = new MemoryPasswords();
+        passwords.Set(host.State.Base.Subject, StoredPassword);
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            options => options.Mfa.Required = true,
+            services =>
+                services.AddSingleton<IPasswordCredentialStore>(passwords)
+        );
+        Caller caller = await Caller.LoginAsync(host, profile);
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.True(
+            state.GetProperty("mfa").GetProperty("setupRequired").GetBoolean()
+        );
+        Assert.Equal(
+            "setupRequired",
+            state
+                .GetProperty("session")
+                .GetProperty("restriction")
+                .GetProperty("kind")
+                .GetString()
+        );
+        Assert.True(
+            state
+                .GetProperty("reauthentication")
+                .GetProperty("password")
+                .GetBoolean()
+        );
+        using (
+            HttpResponseMessage blocked = await caller.SendAsync(
+                "/protected-write",
+                new { }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        }
+
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(11));
+        await caller.RefreshAsync();
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/totp/enrollment",
+                    new { name = "Phone" }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidCredentials",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/reauthentication/password",
+                    new { password = "wrong password" }
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+
+        // A completion may still send a proof of its own.
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" },
+                (StepUpHeader, await PasswordProofAsync(caller))
+            )
+        );
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(
+                        totp.GetProperty("sharedSecret").GetString()!
+                    ),
+                },
+                (StepUpHeader, await PasswordProofAsync(caller))
+            )
+        );
+        Assert.True(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+
+        using (
+            HttpResponseMessage allowed = await caller.SendAsync(
+                "/protected-write",
+                new { }
+            )
+        )
+        {
+            allowed.EnsureSuccessStatusCode();
+        }
+        state = await ValueAsync(await caller.SendAsync(Identity + "/state"));
+        Assert.False(
+            state.GetProperty("mfa").GetProperty("setupRequired").GetBoolean()
+        );
+        Assert.Equal(
+            JsonValueKind.Null,
+            state.GetProperty("session").GetProperty("restriction").ValueKind
+        );
+        Assert.Equal(
+            "multiFactor",
+            state.GetProperty("stepUp").GetProperty("assurance").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task EnrollmentDuringAProductRestrictionSucceedsWithoutLift()
+    {
+        await using var host = new HttpFixture();
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.EnrollmentOnly,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        await StartIdentityAsync(host, facts);
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(
+                        totp.GetProperty("sharedSecret").GetString()!
+                    ),
+                }
+            )
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        using (
+            HttpResponseMessage blocked = await caller.SendAsync(
+                "/protected-write",
+                new { }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        }
+        Assert.Equal(
+            "enrollmentOnly",
+            (await ValueAsync(await caller.SendAsync(Identity + "/state")))
+                .GetProperty("session")
+                .GetProperty("restriction")
+                .GetProperty("kind")
+                .GetString()
+        );
+    }
+
+    // A TOTP user restricted to EnrollmentOnly, signed in 20 minutes ago,
+    // steps up with TOTP to add a passkey: the proof works only where the
+    // restriction already admits the session, and one proof covers the
+    // passkey enrollment begin and complete.
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task RestrictedSessionStepsUpAndOneProofCoversAnEnrollment(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.EnrollmentOnly,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        var passwords = new MemoryPasswords();
+        passwords.Set(host.State.Base.Subject, StoredPassword);
+        await StartIdentityAsync(
+            host,
+            facts,
+            options => options.ElevationLifetime = TimeSpan.FromMinutes(5),
+            services =>
+                services.AddSingleton<IPasswordCredentialStore>(passwords),
+            map: app =>
+            {
+                app.MapPost("/identity-test/multi-factor", () => Results.Ok())
+                    .RequireFoundationAssurance(
+                        AuthenticationAssurance.MultiFactor,
+                        TimeSpan.FromMinutes(10)
+                    );
+                app.MapPost(
+                        "/identity-test/lift",
+                        async (
+                            HttpContext http,
+                            InteractiveSessionService sessions,
+                            SessionHttpTransport transport
+                        ) =>
+                        {
+                            SessionClient client = transport.ReadCurrent(http);
+                            return Results.Ok(
+                                await sessions.LiftRestrictionAsync(
+                                    transport.AccessToken(http, client),
+                                    client
+                                )
+                            );
+                        }
+                    )
+                    .RequireAuthorization(
+                        new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
+                        {
+                            AuthenticationSchemes =
+                                InteractiveSessionDefaults.Scheme,
+                        }
+                    )
+                    .AllowRestrictedSession();
+            }
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        Caller caller = await Caller.LoginAsync(host, profile);
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        string secret = totp.GetProperty("sharedSecret").GetString()!;
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(20));
+        await caller.RefreshAsync();
+
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.Equal(
+            "enrollmentOnly",
+            state
+                .GetProperty("session")
+                .GetProperty("restriction")
+                .GetProperty("kind")
+                .GetString()
+        );
+        Assert.Equal(
+            ["totp"],
+            Strings(state.GetProperty("stepUp").GetProperty("methods"))
+        );
+        Assert.False(
+            state
+                .GetProperty("reauthentication")
+                .GetProperty("password")
+                .GetBoolean()
+        );
+        Assert.Equal(
+            "Authentication.MethodUnavailable",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/reauthentication/password",
+                    new { password = StoredPassword }
+                ),
+                HttpStatusCode.Forbidden
+            )
+        );
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+
+        host.State.Base.Clock.Advance();
+        string proof = await TotpStepUpAsync(caller, host, secret);
+        // Routes that do not admit the restriction reject the session before
+        // the proof is read, so it stays unused.
+        foreach (
+            string path in new[]
+            {
+                "/identity-test/multi-factor",
+                "/auth/session/" + caller.Path + "/elevate",
+            }
+        )
+        {
+            using HttpResponseMessage blocked = await caller.SendAsync(
+                path,
+                new { proof },
+                (StepUpHeader, proof)
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+            Assert.Contains(
+                "Authentication.SessionRestricted",
+                await blocked.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
+        Assert.Equal(
+            10,
+            (
+                await ValueAsync(
+                    await caller.SendAsync(
+                        Identity + "/factors/recovery-codes",
+                        new { },
+                        (StepUpHeader, proof)
+                    )
+                )
+            )
+                .GetProperty("codes")
+                .GetArrayLength()
+        );
+
+        host.State.Base.Clock.Advance();
+        JsonElement registration = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/passkeys/enrollment",
+                new { },
+                (StepUpHeader, await TotpStepUpAsync(caller, host, secret))
+            )
+        );
+        string challengeId = registration
+            .GetProperty("challengeId")
+            .GetString()!;
+        // The begin's proof stands in only for the completion of its own
+        // challenge.
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/totp/enrollment/complete",
+                    new { challengeId, code = "000000" }
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        // A refresh keeps the session binding, so the begin's proof still
+        // stands in for the completion.
+        await caller.RefreshAsync();
+        using var credential = JsonDocument.Parse(
+            device.Register(registration.GetProperty("publicKey").GetRawText())
+        );
+        object completion = new
+        {
+            challengeId,
+            credential = credential.RootElement.Clone(),
+            name = "Laptop",
+        };
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/passkeys/enrollment/complete",
+                completion
+            )
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/passkeys/enrollment/complete",
+                    completion
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            2,
+            (
+                await ValueAsync(await caller.SendAsync(Identity + "/factors"))
+            ).GetArrayLength()
+        );
+
+        // A proof issued while restricted and still unexpired works once the
+        // restriction is lifted.
+        host.State.Base.Clock.Advance();
+        proof = await TotpStepUpAsync(caller, host, secret);
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        );
+        using (
+            HttpResponseMessage lifted = await caller.SendAsync(
+                "/identity-test/lift",
+                new { }
+            )
+        )
+        {
+            Assert.Equal("true", await lifted.Content.ReadAsStringAsync());
+        }
+        using HttpResponseMessage allowed = await caller.SendAsync(
+            "/identity-test/multi-factor",
+            new { },
+            (StepUpHeader, proof)
+        );
+        allowed.EnsureSuccessStatusCode();
+    }
+
+    // A passkey user signed in 20 minutes ago adds TOTP with one passkey
+    // step-up; another session of the same user cannot use that proof.
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task OneStepUpProofCoversTotpEnrollmentOnItsSessionOnly(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host));
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        Caller caller = await Caller.LoginAsync(host, profile);
+        Caller other = await Caller.LoginAsync(host, profile);
+        await EnrollPasskeyAsync(caller, device);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(20));
+        await caller.RefreshAsync();
+        await other.RefreshAsync();
+
+        JsonElement options = await ValueAsync(
+            await caller.SendAsync(Identity + "/step-up/passkey", new { })
+        );
+        using var assertion = JsonDocument.Parse(
+            device.Assert(options.GetProperty("publicKey").GetRawText())
+        );
+        string proof = (
+            await ValueAsync(
+                await caller.SendAsync(
+                    Identity + "/step-up/passkey/complete",
+                    new
+                    {
+                        challengeId = options
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        credential = assertion.RootElement.Clone(),
+                    }
+                )
+            )
+        )
+            .GetProperty("proof")
+            .GetString()!;
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" },
+                (StepUpHeader, proof)
+            )
+        );
+        object completion = new
+        {
+            challengeId = totp.GetProperty("challengeId").GetString(),
+            code = host.State.Base.Code(
+                totp.GetProperty("sharedSecret").GetString()!
+            ),
+        };
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await other.SendAsync(
+                    Identity + "/factors/totp/enrollment/complete",
+                    completion
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        // The begin consumed the proof: resent, the wrapper rejects it before
+        // the route runs, and the challenge stays usable.
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/totp/enrollment/complete",
+                    completion,
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                completion
+            )
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.Equal(
+            "totp",
+            (await ValueAsync(await caller.SendAsync(Identity + "/factors")))
+                .EnumerateArray()
+                .Last()
+                .GetProperty("method")
+                .GetString()
+        );
+    }
+
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task DiscoverablePasskeyLoginIssuesASession(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host));
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(
+            await Caller.LoginAsync(host, profile),
+            device
+        );
+
+        if (profile == SessionProfile.Browser)
+        {
+            var browser = new Browser(host);
+            await browser.BeginAsync();
+            JsonElement options = await ValueAsync(
+                await browser.SendAsync(
+                    Identity + "/passkey-login/browser/begin",
+                    new { }
+                )
+            );
+            JsonElement grant = await ValueAsync(
+                await browser.SendAsync(
+                    Identity + "/passkey-login/browser/complete",
+                    PasskeyLogin(options, device)
+                )
+            );
+            Assert.Equal(
+                (int)AuthenticationAssurance.PhishingResistant,
+                grant.GetProperty("session").GetProperty("assurance").GetInt32()
+            );
+            browser.Csrf = grant.GetProperty("csrfToken").GetString()!;
+            using HttpResponseMessage write = await browser.SendAsync(
+                "/protected-write",
+                new { }
+            );
+            write.EnsureSuccessStatusCode();
+        }
+        else
+        {
+            string binding = await host.NativeContextAsync("ios");
+            JsonElement options = await ValueAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/begin",
+                    new { },
+                    binding
+                )
+            );
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await host.SendAsync(
+                        Identity + "/passkey-login/native/complete",
+                        new
+                        {
+                            challengeId = options
+                                .GetProperty("challengeId")
+                                .GetString(),
+                            credential = "not an object",
+                            requestId = InteractiveSessionService.NewRequestId(),
+                        },
+                        binding
+                    ),
+                    HttpStatusCode.BadRequest
+                )
+            );
+            JsonElement grant = await ValueAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/complete",
+                    PasskeyLogin(options, device),
+                    binding
+                )
+            );
+            using HttpResponseMessage write = await host.SendAsync(
+                "/protected-write",
+                new { },
+                grant.GetProperty("binding").GetString(),
+                grant.GetProperty("accessToken").GetString()
+            );
+            write.EnsureSuccessStatusCode();
+        }
+    }
+
+    [Fact]
+    public async Task PasskeyLoginWithoutUserVerificationIsInsufficientForASubjectWithFactors()
+    {
+        await using var host = new HttpFixture();
+        var downgrade = new VerificationSwitch();
+        await StartIdentityAsync(host, Admitted(host), more: services =>
+        {
+            services.RemoveAll<IPasskeyVerifier>();
+            services.AddScoped<IPasskeyVerifier>(
+                provider => new DowngradingVerifier(
+                    ActivatorUtilities.CreateInstance<NativePasskeyVerifier>(
+                        provider
+                    ),
+                    downgrade
+                )
+            );
+        });
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(
+            await Caller.LoginAsync(host, SessionProfile.Native),
+            device
+        );
+        downgrade.On = true;
+        string binding = await host.NativeContextAsync("ios");
+        JsonElement options = await ValueAsync(
+            await host.SendAsync(
+                Identity + "/passkey-login/native/begin",
+                new { },
+                binding
+            )
+        );
+        Assert.Equal(
+            "Authentication.AssuranceInsufficient",
+            await EnvelopeAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/complete",
+                    PasskeyLogin(options, device),
+                    binding
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+    }
+
+    [Fact]
+    public async Task PasskeyLoginIsLimitedPerNetworkAndNeedsTheMethod()
+    {
+        await using (var host = new HttpFixture())
+        {
+            await StartIdentityAsync(host, Admitted(host), options =>
+                options.PasskeyLoginNetworkLimit = new(
+                    TimeSpan.FromMinutes(1),
+                    2
+                )
+            );
+            string binding = await host.NativeContextAsync("ios");
+            // A rejected client spends no attempt.
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Assert.Equal(
+                    "Authentication.ClientRejected",
+                    await EnvelopeAsync(
+                        await host.SendAsync(
+                            Identity + "/passkey-login/native/begin",
+                            new { },
+                            "not-a-binding"
+                        ),
+                        HttpStatusCode.Forbidden
+                    )
+                );
+            }
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                await ValueAsync(
+                    await host.SendAsync(
+                        Identity + "/passkey-login/native/begin",
+                        new { },
+                        binding
+                    )
+                );
+            }
+            using HttpResponseMessage limited = await host.SendAsync(
+                Identity + "/passkey-login/native/begin",
+                new { },
+                binding
+            );
+            Assert.NotNull(limited.Headers.RetryAfter);
+            Assert.Equal(
+                "Authentication.AttemptsExceeded",
+                await EnvelopeAsync(limited, HttpStatusCode.TooManyRequests)
+            );
+        }
+
+        await using (var host = new HttpFixture())
+        {
+            await StartIdentityAsync(host, Admitted(host), options =>
+                options.LoginMethods = LoginMethods.Password
+            );
+            Assert.Equal(
+                "Authentication.MethodUnavailable",
+                await EnvelopeAsync(
+                    await host.SendAsync(
+                        Identity + "/passkey-login/native/begin",
+                        new { },
+                        await host.NativeContextAsync("ios")
+                    ),
+                    HttpStatusCode.Forbidden
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task PasskeyStepUpIssuesAPhishingResistantProof()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host));
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Browser);
+        await EnrollPasskeyAsync(caller, device);
+        JsonElement options = await ValueAsync(
+            await caller.SendAsync(Identity + "/step-up/passkey", new { })
+        );
+        using var credential = JsonDocument.Parse(
+            device.Assert(options.GetProperty("publicKey").GetRawText())
+        );
+        JsonElement proof = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/step-up/passkey/complete",
+                new
+                {
+                    challengeId = options
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    credential = credential.RootElement.Clone(),
+                }
+            )
+        );
+        Assert.Equal(
+            "phishingResistant",
+            proof.GetProperty("assurance").GetString()
+        );
+        Assert.Equal(
+            10,
+            (
+                await ValueAsync(
+                    await caller.SendAsync(
+                        Identity + "/factors/recovery-codes",
+                        new { },
+                        (StepUpHeader, proof.GetProperty("proof").GetString()!)
+                    )
+                )
+            )
+                .GetProperty("codes")
+                .GetArrayLength()
+        );
+    }
+
+    [Fact]
+    public async Task PasskeyLoginAtTheSessionLimitIsAConflict()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host), more: services =>
+            services.Configure<InteractiveSessionOptions>(options =>
+                options.MaximumSessions = 1
+            )
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(
+            await Caller.LoginAsync(host, SessionProfile.Native),
+            device
+        );
+        string binding = await host.NativeContextAsync("ios");
+        JsonElement options = await ValueAsync(
+            await host.SendAsync(
+                Identity + "/passkey-login/native/begin",
+                new { },
+                binding
+            )
+        );
+        Assert.Equal(
+            "Authentication.SessionLimit",
+            await EnvelopeAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/complete",
+                    PasskeyLogin(options, device),
+                    binding
+                ),
+                HttpStatusCode.Conflict
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AuthenticationStateReportsTenantsProvidersAndProduct()
+    {
+        await using var host = new HttpFixture();
+        using var product = JsonDocument.Parse("""{"plan":"pro"}""");
+        AuthenticationSubject subject = host.State.Base.Subject;
+        var facts = new StateFacts(
+            new AuthenticationFacts(new(subject, []))
+            {
+                Tenants =
+                [
+                    .. Enumerable
+                        .Range(0, 101)
+                        .Select(index => new AuthenticationTenantFacts(
+                            "t" + index,
+                            []
+                        )
+                        {
+                            Mfa =
+                                index == 1
+                                    ? TenantMfaMode.RequiredForEveryone
+                                    : TenantMfaMode.Optional,
+                        }),
+                ],
+                Product = product.RootElement.Clone(),
+            }
+        );
+        await StartIdentityAsync(host, facts, more: services =>
+        {
+            services.AddSingleton<IReauthenticationProviderCatalog>(
+                new Catalog(["corp", "other"])
+            );
+            services.AddSingleton<IExternalAccountLinks>(
+                new Links(["legacy", "corp"])
+            );
+        });
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement state = await ValueAsync(
+            await caller.SendAsync(Identity + "/state")
+        );
+        Assert.Equal("version", state.EnumerateObject().First().Name);
+        Assert.Equal(100, state.GetProperty("tenants").GetArrayLength());
+        Assert.True(state.GetProperty("tenantsTruncated").GetBoolean());
+        JsonElement strict = state.GetProperty("tenants")[1];
+        Assert.Equal("t1", strict.GetProperty("tenantId").GetString());
+        Assert.True(strict.GetProperty("setupRequired").GetBoolean());
+        Assert.False(strict.GetProperty("compliant").GetBoolean());
+        Assert.Equal(
+            ["corp"],
+            Strings(
+                state.GetProperty("reauthentication").GetProperty("providers")
+            )
+        );
+        Assert.False(
+            state
+                .GetProperty("reauthentication")
+                .GetProperty("password")
+                .GetBoolean()
+        );
+        Assert.Equal(
+            "pro",
+            state.GetProperty("product").GetProperty("plan").GetString()
+        );
+        Assert.False(state.GetProperty("degradedRecovery").GetBoolean());
+
+        JsonElement one = await ValueAsync(
+            await caller.SendAsync(Identity + "/state?tenantId=t1")
+        );
+        Assert.Equal(
+            "t1",
+            Assert
+                .Single(one.GetProperty("tenants").EnumerateArray())
+                .GetProperty("tenantId")
+                .GetString()
+        );
+        Assert.False(one.GetProperty("tenantsTruncated").GetBoolean());
+        Assert.Equal(
+            100,
+            (
+                await ValueAsync(
+                    await caller.SendAsync(Identity + "/state?tenantId=")
+                )
+            )
+                .GetProperty("tenants")
+                .GetArrayLength()
+        );
+        Assert.Equal(
+            "Authentication.AccessDenied",
+            await EnvelopeAsync(
+                await caller.SendAsync(Identity + "/state?tenantId=missing"),
+                HttpStatusCode.Forbidden
+            )
+        );
+    }
+
+    [Fact]
+    public async Task IdentityRoutesDeclareTheirRequirements()
+    {
+        await using (var host = new HttpFixture())
+        {
+            await StartIdentityAsync(host, Admitted(host));
+            RouteEndpoint[] routes = IdentityRoutes(host);
+            Assert.Equal(
+                [
+                    "DELETE /auth/identity/factors/{factorId}",
+                    "GET /auth/identity/factors",
+                    "GET /auth/identity/state",
+                    "POST /auth/identity/factors/passkeys/enrollment",
+                    "POST /auth/identity/factors/passkeys/enrollment/complete",
+                    "POST /auth/identity/factors/recovery-codes",
+                    "POST /auth/identity/factors/totp/enrollment",
+                    "POST /auth/identity/factors/totp/enrollment/complete",
+                    "POST /auth/identity/passkey-login/browser/begin",
+                    "POST /auth/identity/passkey-login/browser/complete",
+                    "POST /auth/identity/passkey-login/native/begin",
+                    "POST /auth/identity/passkey-login/native/complete",
+                    "POST /auth/identity/reauthentication/password",
+                    "POST /auth/identity/step-up/passkey",
+                    "POST /auth/identity/step-up/passkey/complete",
+                    "POST /auth/identity/step-up/totp",
+                    "POST /auth/identity/step-up/totp/complete",
+                ],
+                routes.Select(Describe).Order(StringComparer.Ordinal)
+            );
+            Assert.All(routes, route =>
+                Assert.NotNull(
+                    route.Metadata.GetMetadata<FoundationDenialMetadata>()
+                )
+            );
+            Assert.Equal(
+                [
+                    "/auth/identity/factors",
+                    "/auth/identity/factors/passkeys/enrollment",
+                    "/auth/identity/factors/passkeys/enrollment/complete",
+                    "/auth/identity/factors/recovery-codes",
+                    "/auth/identity/factors/totp/enrollment",
+                    "/auth/identity/factors/totp/enrollment/complete",
+                    "/auth/identity/reauthentication/password",
+                    "/auth/identity/state",
+                    "/auth/identity/step-up/passkey",
+                    "/auth/identity/step-up/passkey/complete",
+                    "/auth/identity/step-up/totp",
+                    "/auth/identity/step-up/totp/complete",
+                ],
+                routes
+                    .Where(route =>
+                        route.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
+                            is not null
+                    )
+                    .Select(route => route.RoutePattern.RawText!)
+                    .Order(StringComparer.Ordinal)
+            );
+            // Only /state admits every kind; the rest admit the setup kinds.
+            Assert.All(
+                routes.Where(route =>
+                    route.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
+                        is not null
+                    && route.RoutePattern.RawText != Identity + "/state"
+                ),
+                route =>
+                    Assert.Equal(
+                        [
+                            SessionRestrictionKind.SetupRequired,
+                            SessionRestrictionKind.EnrollmentOnly,
+                        ],
+                        route
+                            .Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()!
+                            .Kinds
+                    )
+            );
+            Assert.Equal(
+                [
+                    "/auth/identity/factors/passkeys/enrollment",
+                    "/auth/identity/factors/passkeys/enrollment/complete",
+                    "/auth/identity/factors/recovery-codes",
+                    "/auth/identity/factors/totp/enrollment",
+                    "/auth/identity/factors/totp/enrollment/complete",
+                    "/auth/identity/factors/{factorId}",
+                ],
+                routes
+                    .Where(route =>
+                        route.Metadata.GetMetadata<FoundationAssuranceMetadata>()
+                            is not null
+                    )
+                    .Select(route => route.RoutePattern.RawText!)
+                    .Order(StringComparer.Ordinal)
+            );
+        }
+
+        await using (var host = new HttpFixture())
+        {
+            var stored = new MemoryPasswords();
+            stored.Set(host.State.Base.Subject, StoredPassword);
+            await StartIdentityAsync(
+                host,
+                Admitted(host),
+                more: services =>
+                    services.AddSingleton<IPasswordCredentialStore>(stored),
+                passwords: false
+            );
+            Assert.DoesNotContain(IdentityRoutes(host), route =>
+                route.RoutePattern.RawText
+                == Identity + "/reauthentication/password"
+            );
+            // A stored password is not offered without the password routes.
+            Caller caller = await Caller.LoginAsync(
+                host,
+                SessionProfile.Native
+            );
+            JsonElement state = await ValueAsync(
+                await caller.SendAsync(Identity + "/state")
+            );
+            Assert.False(
+                state
+                    .GetProperty("factors")
+                    .GetProperty("password")
+                    .GetBoolean()
+            );
+            Assert.False(
+                state
+                    .GetProperty("reauthentication")
+                    .GetProperty("password")
+                    .GetBoolean()
+            );
+        }
+
+        await using (var host = new HttpFixture())
+        {
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    host.StartAsync(map: app => app.MapFoundationIdentity())
+                );
+            Assert.Contains("AddFoundationIdentity", error.Message);
+        }
+    }
+
+    [Fact]
+    public async Task IdentityCorsAllowsTheStepUpHeaderPerOriginKind()
+    {
+        await using (var host = new HttpFixture())
+        {
+            await StartIdentityAsync(
+                host,
+                Admitted(host),
+                more: services =>
+                    services.AddSingleton<
+                        ICorsPolicyProvider,
+                        HostCorsProvider
+                    >(),
+                map: app =>
+                    app.MapGet("/host-cors", () => "host")
+                        .RequireCors(HostCorsProvider.Name)
+            );
+            using HttpResponseMessage browser = await PreflightAsync(
+                host,
+                "https://example.test",
+                "content-type,x-session-csrf,x-fabricators-step-up"
+            );
+            Assert.Equal(
+                "https://example.test",
+                Header(browser, "Access-Control-Allow-Origin")
+            );
+            Assert.Equal(
+                "true",
+                Header(browser, "Access-Control-Allow-Credentials")
+            );
+            Assert.Contains(
+                "x-fabricators-step-up",
+                Header(browser, "Access-Control-Allow-Headers"),
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.Contains("Origin", Header(browser, "Vary"));
+
+            using HttpResponseMessage native = await PreflightAsync(
+                host,
+                "capacitor://localhost",
+                "authorization,x-session-binding,x-fabricators-step-up"
+            );
+            Assert.Equal(
+                "capacitor://localhost",
+                Header(native, "Access-Control-Allow-Origin")
+            );
+            Assert.Null(Header(native, "Access-Control-Allow-Credentials"));
+
+            using HttpResponseMessage unknown = await PreflightAsync(
+                host,
+                "https://attacker.test",
+                "x-fabricators-step-up"
+            );
+            Assert.Null(Header(unknown, "Access-Control-Allow-Origin"));
+            Assert.Contains("Origin", Header(unknown, "Vary"));
+
+            using HttpResponseMessage legacy = await PreflightAsync(
+                host,
+                "https://example.test",
+                "x-identity-step-up"
+            );
+            Assert.DoesNotContain(
+                "x-identity-step-up",
+                Header(legacy, "Access-Control-Allow-Headers") ?? "",
+                StringComparison.OrdinalIgnoreCase
+            );
+
+            using HttpResponseMessage actual = await host.SendAsync(
+                Identity + "/state",
+                origin: "https://example.test"
+            );
+            Assert.Equal(HttpStatusCode.Unauthorized, actual.StatusCode);
+            Assert.Equal(
+                "https://example.test",
+                Header(actual, "Access-Control-Allow-Origin")
+            );
+            Assert.Contains(
+                "Retry-After",
+                Header(actual, "Access-Control-Expose-Headers"),
+                StringComparison.OrdinalIgnoreCase
+            );
+
+            // The host provider still serves its own policy and the session
+            // policies.
+            using HttpResponseMessage own = await host.SendAsync(
+                "/host-cors",
+                origin: "https://host.example"
+            );
+            Assert.Equal(
+                "https://host.example",
+                Header(own, "Access-Control-Allow-Origin")
+            );
+            using HttpResponseMessage session = await host.SendAsync(
+                "/auth/session/browser/context",
+                origin: "https://example.test"
+            );
+            Assert.Equal(
+                "https://example.test",
+                Header(session, "Access-Control-Allow-Origin")
+            );
+        }
+
+        await using (var host = new HttpFixture())
+        {
+            await StartIdentityAsync(host, Admitted(host), more: services =>
+                services.AddFoundationAssurance(options =>
+                    options.LegacyStepUpHeader = LegacyHeader
+                )
+            );
+            using HttpResponseMessage legacy = await PreflightAsync(
+                host,
+                "https://example.test",
+                "x-identity-step-up"
+            );
+            Assert.Contains(
+                "x-identity-step-up",
+                Header(legacy, "Access-Control-Allow-Headers"),
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+    }
+
+    [Fact]
+    public async Task IdentityPasswordsWithoutTheStoreOrLimiterFailAtStart()
+    {
+        foreach (bool withLimiter in new[] { false, true })
+        {
+            await using var host = new HttpFixture();
+            OptionsValidationException error =
+                await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                    host.StartAsync(services: services =>
+                    {
+                        services.RemoveAll<IStrongAuthenticationAuthority>();
+                        services.RemoveAll<ISessionPrincipalSource>();
+                        services.AddSingleton<IAuthenticationFactsSource>(
+                            Admitted(host)
+                        );
+                        services.AddSingleton<IPasswordHasher>(
+                            new PlainHasher()
+                        );
+                        if (withLimiter)
+                        {
+                            services.AddSingleton<IAuthenticationAttemptLimiter>(
+                                new MemoryLimiter()
+                            );
+                        }
+                        services.AddFoundationIdentity(_ => { });
+                    })
+                );
+            Assert.Contains(
+                "IPasswordCredentialStore and an IAuthenticationAttemptLimiter",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        // The store alone is not enough either.
+        var services = new ServiceCollection();
+        services.AddSingleton<IPasswordHasher>(new PlainHasher());
+        services.AddSingleton<IPasswordCredentialStore>(new MemoryPasswords());
+        services.AddFoundationIdentity(_ => { });
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Throws<OptionsValidationException>(() =>
+            provider
+                .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                .Value
+        );
+        services.AddSingleton<IAuthenticationAttemptLimiter>(
+            new MemoryLimiter()
+        );
+        await using ServiceProvider ready = services.BuildServiceProvider();
+        Assert.NotNull(
+            ready
+                .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                .Value
+        );
+    }
+
+    [Fact]
+    public void IdentityCorsWrapsTheProviderInEitherRegistrationOrder()
+    {
+        foreach (bool corsFirst in new[] { true, false })
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton<IAuthenticationFactsSource>(
+                new IdentityFactsSource()
+            );
+            if (corsFirst)
+            {
+                services.AddCors();
+            }
+            services.AddFoundationIdentity(_ => { }, passwords: false);
+            services.AddCors();
+            using ServiceProvider provider = services.BuildServiceProvider();
+            Assert.Equal(
+                "IdentityCorsPolicyProvider",
+                provider
+                    .GetRequiredService<ICorsPolicyProvider>()
+                    .GetType()
+                    .Name
+            );
+        }
+
+        var plain = new ServiceCollection();
+        plain.AddLogging();
+        plain.AddFoundationSessionHttp(options =>
+            options.BrowserOrigins = ["https://example.test"]
+        );
+        using ServiceProvider unchanged = plain.BuildServiceProvider();
+        Assert.IsType<DefaultCorsPolicyProvider>(
+            unchanged.GetRequiredService<ICorsPolicyProvider>()
+        );
+    }
+
+    private static Task StartIdentityAsync(
+        HttpFixture host,
+        IAuthenticationFactsSource facts,
+        Action<FoundationIdentityOptions>? configure = null,
+        Action<IServiceCollection>? more = null,
+        bool passwords = true,
+        Action<WebApplication>? map = null
+    )
+    {
+        host.PrimaryThroughSeam = true;
+        return host.StartAsync(
+            services: services =>
+            {
+                services.RemoveAll<IStrongAuthenticationAuthority>();
+                services.RemoveAll<ISessionPrincipalSource>();
+                services.AddSingleton(facts);
+                services.Configure<StrongAuthenticationOptions>(options =>
+                    options.Methods |=
+                        StrongAuthenticationMethods.Totp
+                        | StrongAuthenticationMethods.Recovery
+                );
+                services.AddSingleton<IPasswordHasher>(new PlainHasher());
+                services.AddSingleton<IAuthenticationAttemptLimiter>(
+                    new MemoryLimiter()
+                );
+                more?.Invoke(services);
+                services.TryAddSingleton<IPasswordCredentialStore>(
+                    new MemoryPasswords()
+                );
+                services.AddFoundationIdentity(
+                    configure ?? (_ => { }),
+                    passwords
+                );
+            },
+            map: app =>
+            {
+                app.MapFoundationIdentity();
+                map?.Invoke(app);
+            }
+        );
+    }
+
+    private static IdentityFactsSource Admitted(HttpFixture host)
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        );
+        return facts;
+    }
+
+    private static async Task EnrollPasskeyAsync(
+        Caller caller,
+        PasskeyTests.SoftwareAuthenticator device
+    )
+    {
+        JsonElement registration = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/passkeys/enrollment",
+                new { }
+            )
+        );
+        using var credential = JsonDocument.Parse(
+            device.Register(registration.GetProperty("publicKey").GetRawText())
+        );
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/passkeys/enrollment/complete",
+                new
+                {
+                    challengeId = registration
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    credential = credential.RootElement.Clone(),
+                    name = "Laptop",
+                }
+            )
+        );
+    }
+
+    private static object PasskeyLogin(
+        JsonElement options,
+        PasskeyTests.SoftwareAuthenticator device
+    )
+    {
+        using var credential = JsonDocument.Parse(
+            device.Assert(options.GetProperty("publicKey").GetRawText())
+        );
+        return new
+        {
+            challengeId = options.GetProperty("challengeId").GetString(),
+            credential = credential.RootElement.Clone(),
+            requestId = InteractiveSessionService.NewRequestId(),
+        };
+    }
+
+    private static async Task<string> TotpStepUpAsync(
+        Caller caller,
+        HttpFixture host,
+        string secret
+    )
+    {
+        JsonElement challenge = await ValueAsync(
+            await caller.SendAsync(Identity + "/step-up/totp", new { })
+        );
+        JsonElement proof = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/step-up/totp/complete",
+                new
+                {
+                    challengeId = challenge
+                        .GetProperty("challengeId")
+                        .GetString(),
+                    code = host.State.Base.Code(secret),
+                }
+            )
+        );
+        Assert.Equal("multiFactor", proof.GetProperty("assurance").GetString());
+        return proof.GetProperty("proof").GetString()!;
+    }
+
+    private static async Task<string> PasswordProofAsync(Caller caller)
+    {
+        JsonElement proof = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/reauthentication/password",
+                new { password = StoredPassword }
+            )
+        );
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+        return proof.GetProperty("proof").GetString()!;
+    }
+
+    private static async Task<JsonElement> ValueAsync(
+        HttpResponseMessage response
+    )
+    {
+        using (response)
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, body);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            using var json = JsonDocument.Parse(body);
+            Assert.True(json.RootElement.GetProperty("isSuccess").GetBoolean());
+            return json.RootElement.GetProperty("value").Clone();
+        }
+    }
+
+    private static string[] Strings(JsonElement array) =>
+        [.. array.EnumerateArray().Select(item => item.GetString()!)];
+
+    private static RouteEndpoint[] IdentityRoutes(HttpFixture host) =>
+        [
+            .. host
+                .App.Services.GetRequiredService<EndpointDataSource>()
+                .Endpoints.OfType<RouteEndpoint>()
+                .Where(route =>
+                    route.RoutePattern.RawText?.StartsWith(
+                        Identity,
+                        StringComparison.Ordinal
+                    ) == true
+                ),
+        ];
+
+    private static string Describe(RouteEndpoint route) =>
+        string.Join(
+            ",",
+            route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
+        )
+        + " "
+        + route.RoutePattern.RawText;
+
+    private static async Task<HttpResponseMessage> PreflightAsync(
+        HttpFixture host,
+        string origin,
+        string headers
+    )
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Options,
+            "https://example.test" + Identity + "/factors/totp/enrollment"
+        );
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", headers);
+        return await host.Client.SendAsync(request);
+    }
+
+    private static string? Header(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out IEnumerable<string>? values)
+            ? string.Join(",", values)
+            : null;
+
+    private sealed class PlainHasher : IPasswordHasher
+    {
+        public string Hash(string password) => "plain$" + password;
+
+        public PasswordVerification Verify(
+            string password,
+            string expectedHash
+        ) =>
+            expectedHash == Hash(password)
+                ? PasswordVerification.Success
+                : PasswordVerification.Failed;
+
+        public bool IsSupportedHash(string storedHash) =>
+            storedHash.StartsWith("plain$", StringComparison.Ordinal);
+    }
+
+    private sealed class MemoryPasswords : IPasswordCredentialStore
+    {
+        private readonly ConcurrentDictionary<
+            AuthenticationSubject,
+            PasswordCredential
+        > _credentials = new();
+
+        public void Set(AuthenticationSubject subject, string password) =>
+            _credentials[subject] = new(
+                subject,
+                "plain$" + password,
+                1,
+                DateTimeOffset.UnixEpoch
+            );
+
+        public Task<PasswordCredential?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(_credentials.GetValueOrDefault(subject));
+
+        public Task<PasswordWriteStatus> WriteAsync(
+            PasswordWrite write,
+            CancellationToken cancellationToken
+        )
+        {
+            _credentials[write.Subject] = new(
+                write.Subject,
+                write.Hash,
+                (_credentials.GetValueOrDefault(write.Subject)?.Version ?? 0)
+                    + 1,
+                write.Now
+            );
+            return Task.FromResult(PasswordWriteStatus.Written);
+        }
+
+        public Task RecordRejectionAsync(
+            string authority,
+            AuthenticationSubject? subject,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.CompletedTask;
+    }
+
+    private sealed class MemoryLimiter : IAuthenticationAttemptLimiter
+    {
+        private readonly Dictionary<
+            (string, string, TimeSpan),
+            List<DateTimeOffset>
+        > _attempts = [];
+
+        public Task<Result> TryAcquireAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            lock (_attempts)
+            {
+                (ActionLimitKey key, List<DateTimeOffset> list)[] windows =
+                [
+                    .. keys.Select(key =>
+                    {
+                        List<DateTimeOffset> list = _attempts.GetValueOrDefault(
+                            (key.Name, key.Partition, key.Window)
+                        ) ?? [];
+                        list.RemoveAll(at => at <= now - key.Window);
+                        _attempts[(key.Name, key.Partition, key.Window)] = list;
+                        return (key, list);
+                    }),
+                ];
+                if (windows.Any(item => item.list.Count >= item.key.Max))
+                {
+                    return Task.FromResult(
+                        Result.Failure(
+                            new RetryAfterError(
+                                "Authentication.AttemptsExceeded",
+                                "Too many attempts.",
+                                60
+                            )
+                        )
+                    );
+                }
+                foreach ((_, List<DateTimeOffset> list) in windows)
+                {
+                    list.Add(now);
+                }
+                return Task.FromResult(Result.Success());
+            }
+        }
+
+        public Task ReleaseAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset acquiredAt,
+            CancellationToken cancellationToken
+        )
+        {
+            lock (_attempts)
+            {
+                foreach (ActionLimitKey key in keys)
+                {
+                    _attempts
+                        .GetValueOrDefault(
+                            (key.Name, key.Partition, key.Window)
+                        )
+                        ?.Remove(acquiredAt);
+                }
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class StateFacts(AuthenticationFacts facts)
+        : IAuthenticationFactsSource
+    {
+        public Task<AuthenticationPrincipalFacts?> GetPrincipalAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<AuthenticationPrincipalFacts?>(
+                subject == facts.Principal.Subject ? facts.Principal : null
+            );
+
+        public Task<AuthenticationFacts?> GetAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<AuthenticationFacts?>(
+                subject == facts.Principal.Subject ? facts : null
+            );
+
+        public Task<AuthenticationTenantFacts?> GetTenantAsync(
+            AuthenticationSubject subject,
+            string applicationId,
+            string tenantId,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                facts.Tenants.FirstOrDefault(tenant =>
+                    tenant.TenantId == tenantId
+                )
+            );
+    }
+
+    private sealed class Catalog(ImmutableArray<string> ids)
+        : IReauthenticationProviderCatalog
+    {
+        public ImmutableArray<string> ProviderIds { get; } = ids;
+    }
+
+    private sealed class Links(ImmutableArray<string> linked)
+        : IExternalAccountLinks
+    {
+        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(linked);
+    }
+
+    private sealed class VerificationSwitch
+    {
+        public bool On { get; set; }
+    }
+
+    // Reports an assertion as made without user verification once switched
+    // on; the native verifier itself rejects such assertions.
+    private sealed class DowngradingVerifier(
+        IPasskeyVerifier inner,
+        VerificationSwitch downgrade
+    ) : IPasskeyVerifier
+    {
+        public Task<PasskeyOptions> CreateRegistrationAsync(
+            AuthenticationAccount account,
+            CancellationToken cancellationToken
+        ) => inner.CreateRegistrationAsync(account, cancellationToken);
+
+        public Task<PasskeyCredential> VerifyRegistrationAsync(
+            AuthenticationAccount account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        ) =>
+            inner.VerifyRegistrationAsync(
+                account,
+                state,
+                credentialJson,
+                cancellationToken
+            );
+
+        public Task<PasskeyOptions> CreateAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            CancellationToken cancellationToken
+        ) => inner.CreateAssertionAsync(authority, account, cancellationToken);
+
+        public async Task<VerifiedPasskey> VerifyAssertionAsync(
+            string authority,
+            AuthenticationAccount? account,
+            string state,
+            string credentialJson,
+            CancellationToken cancellationToken
+        )
+        {
+            VerifiedPasskey verified = await inner.VerifyAssertionAsync(
+                authority,
+                account,
+                state,
+                credentialJson,
+                cancellationToken
+            );
+            return downgrade.On
+                ? verified with
+                {
+                    Credential = verified.Credential with
+                    {
+                        IsUserVerified = false,
+                    },
+                }
+                : verified;
+        }
+    }
+
+    private sealed class HostCorsProvider(IOptions<CorsOptions> options)
+        : ICorsPolicyProvider
+    {
+        public const string Name = "host";
+
+        private readonly DefaultCorsPolicyProvider _default = new(options);
+
+        public Task<CorsPolicy?> GetPolicyAsync(
+            HttpContext context,
+            string? policyName
+        ) =>
+            policyName == Name
+                ? Task.FromResult<CorsPolicy?>(
+                    new CorsPolicyBuilder()
+                        .WithOrigins("https://host.example")
+                        .Build()
+                )
+                : _default.GetPolicyAsync(context, policyName);
+    }
+}

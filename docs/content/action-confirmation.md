@@ -82,6 +82,12 @@ per-operation proof redeemed with RedeemAsync, and call
 RequireCurrentAssuranceAsync(false), for actions such as an ownership transfer
 that must not ride an open window.
 
+From **0.25.0** an endpoint can declare the freshness and assurance it needs
+with RequireFoundationAssurance, and the client sends a step-up proof in the
+`X-Fabricators-Step-Up` header; Foundation redeems it after authorization, once
+per request. See [combine permission and assurance](doc:authorization#combine-permission-and-assurance).
+Binding the proof to the canonical operation stays with the product.
+
 ## Integration checks
 
 Test same-identity freshness, wrong identity with matching email, expired and future

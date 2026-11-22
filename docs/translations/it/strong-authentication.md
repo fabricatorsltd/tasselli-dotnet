@@ -21,8 +21,8 @@ richiedono integrazioni separate.
 Per impostazione predefinita, i metodi sono disabilitati. Quando l'MFA è
 obbligatoria, completala prima di emettere una sessione ordinaria.
 CompletePrimaryLoginAsync richiede un attore attendibile fornito dall'host
-e autenticato di recente, oltre alla policy corrente. L'host verifica
-password, OIDC e link di accesso. Un flag di esito biometrico fornito dal
+e autenticato di recente, oltre alla policy corrente. L'host verifica OIDC e
+link di accesso; dalla 0.25.0 Foundation può [verificare le password](doc:passwords). Un flag di esito biometrico fornito dal
 client e claim OIDC amr o acr arbitrari non sono prove attendibili.
 
 ## Registra e proteggi il ciclo di vita
@@ -286,9 +286,10 @@ UseAuthentication; senza endpoint una sessione con restrizioni viene sempre
 rifiutata. Ammetti gli endpoint con AllowRestrictedSession(kinds), oppure senza
 tipi per qualsiasi restrizione. Tra le route di Foundation, GET /me la ammette e
 restituisce la restrizione, mentre refresh e logout funzionano perché usano la
-credenziale di refresh. Le route di revoca non la ammettono. Foundation non ha
-route HTTP per la registrazione dei fattori, quindi l'host mappa i propri
-endpoint di registrazione e li ammette esplicitamente. Sugli endpoint ammessi il
+credenziale di refresh. Le route di revoca non la ammettono. Prima della 0.25.0
+Foundation non aveva route HTTP per la registrazione dei fattori, quindi l'host
+mappa i propri endpoint di registrazione e li ammette esplicitamente; dalla
+0.25.0 [MapFoundationIdentity](doc:identity-http) li mappa già ammessi. Sugli endpoint ammessi il
 principal contiene il claim fabricators:session_restriction e
 SessionHttpIdentityFeature espone la restrizione. RequireUnrestrictedSession()
 su un endpoint, o su un AuthorizationPolicyBuilder, nega le sessioni con
@@ -460,6 +461,69 @@ I valori numerici di `elevatedAssurance` sono 0 None, 1 Primary,
 2 Recovery, 3 MultiFactor, 4 PhishingResistant. È una stringa solo quando
 l'host registra JsonStringEnumConverter nelle opzioni JSON HTTP.
 
+## Requisiti di garanzia degli endpoint e punto di estensione dell'attore
+
+Disponibile dalla **0.25.0**. Un `AssuranceRequirement(level, maximumAge)` è la
+soglia di un endpoint in aggiunta alla policy di verifica rafforzata dell'host.
+Il livello è Primary, MultiFactor o PhishingResistant e l'età va da 10 secondi
+a 1 giorno; per qualsiasi altro valore il costruttore genera
+`ArgumentOutOfRangeException`. Due overload lo accettano:
+
+```csharp
+await authentication.RequireCurrentAssuranceAsync(
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    acceptElevation: false,
+    cancellationToken);
+
+VerifiedAuthentication verified = await authentication.RedeemAsync(
+    proof,
+    subject,
+    AuthenticationPurpose.StepUp,
+    new AssuranceRequirement(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(10)),
+    cancellationToken);
+```
+
+Si applica il più restrittivo tra endpoint e policy: entrambi i livelli devono
+essere soddisfatti e vale l'età più breve, quindi un requisito può rendere la
+policy più severa ma mai allentarla. `RedeemAsync` con un minimo risponde
+`Authentication.InvalidProof` per una prova sotto il livello o più vecchia
+dell'età e non la consuma. Gli overload esistenti mantengono il loro
+comportamento. `RequireFoundationAssurance` su un endpoint usa questi overload;
+consulta i [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance).
+
+`AuthenticationActorScope` è un servizio scoped, uno per richiesta e non per
+uso concorrente al suo interno. `RunAsAsync(actor, body)` è un punto di
+estensione attendibile dell'host: mentre `body` è in esecuzione, uno
+`StrongAuthenticationService` costruito con lo scope usa quell'attore invece di
+chiamare `IStrongAuthenticationAuthority.GetActorAsync`. Le chiamate si
+annidano e l'attore precedente torna quando `body` termina, anche in caso di
+eccezione. I flussi di Foundation (login e riautenticazione con password,
+login con passkey, route di identità e wrapper del livello di garanzia)
+agiscono sempre attraverso di esso, quindi funzionano con qualsiasi authority
+dell'host, anche una che mantiene stato per richiesta. Costruisci l'attore solo
+da stato verificato sul server, mai dall'input della richiesta; i flussi
+anonimi di Foundation usano un soggetto null.
+
+Quando il wrapper del livello di garanzia ha riscattato una prova di verifica
+rafforzata per la richiesta, `AuthenticationActorScope.StepUp` la contiene e
+ogni attore che il servizio legge per lo stesso soggetto riceve il livello di
+garanzia e l'ora di autenticazione della prova. La sovrapposizione si applica
+solo quando la versione di sicurezza dell'attore coincide con quella della
+prova e la prova non abbassa il livello di garanzia dell'attore o della
+sessione; l'elevazione dell'attore resta invariata. L'attore deve usare il
+binding di sessione della richiesta, `SessionClient.Binding`, come
+nell'esempio di elevazione sopra. Un attore con un binding diverso per lo
+stesso soggetto è un errore dell'host: il servizio genera
+`InvalidOperationException` invece di applicare o ignorare la prova.
+
+`StrongAuthenticationService` ha un costruttore che riceve lo scope prima del
+verificatore di passkey opzionale. `AddStrongAuthentication` registra il
+servizio per tipo come prima e il container sceglie quel costruttore, così lo
+scope dell'attore si applica che sia registrato o meno un verificatore di
+passkey, e uno store o un'authority mancante fa ancora fallire
+`ValidateOnBuild`. Il costruttore a 5 argomenti resta per il codice compilato
+con la 0.24.0.
+
 ## Aggiornamento dalla 0.21.x
 
 Applica le configurazioni aggiornate e genera una migrazione nel contesto del
@@ -486,3 +550,4 @@ una sessione creata con il modello 0.21.4, su SQLite e PostgreSQL.
 Parti dalla [scelta del percorso di autenticazione](doc:authentication-paths) per decidere
 client e fonte dell'identità, quindi consulta [la guida BFF](doc:bff-authentication) per
 l'accesso tramite provider.
+Per la policy MFA e le route gestite da Foundation consulta [le route di identità](doc:identity-http), e per salvare e verificare le password [le password](doc:passwords).

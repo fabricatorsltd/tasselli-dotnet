@@ -17,6 +17,9 @@ public static class InteractiveSessionDefaults
     public const string BrowserCors = "FoundationSession.Browser";
     public const string NativeCors = "FoundationSession.Native";
     public const string ReadCors = "FoundationSession.Read";
+
+    /// <summary>CORS policy of the MapFoundationIdentity routes, served by AddFoundationIdentity.</summary>
+    public const string IdentityCors = "FoundationSession.Identity";
     public const string AuthorityClaim = "fabricators:authority";
     public const string AssuranceClaim = "fabricators:assurance";
     public const string AuthenticationTimeClaim =
@@ -75,6 +78,13 @@ public sealed class InteractiveSessionHandler(
             )
             {
                 Context.Items[RestrictedKey] = true;
+                Context.Features.Set<IFoundationAuthenticationFailureFeature>(
+                    new SessionFailure(
+                        Scheme.Name,
+                        "Authentication.SessionRestricted",
+                        StatusCodes.Status403Forbidden
+                    )
+                );
                 return AuthenticateResult.Fail("Restricted session.");
             }
             Context.Features.Set(
@@ -160,6 +170,13 @@ public sealed class InteractiveSessionHandler(
         }
         catch (StrongAuthenticationException)
         {
+            Context.Features.Set<IFoundationAuthenticationFailureFeature>(
+                new SessionFailure(
+                    Scheme.Name,
+                    "Authentication.InvalidSession",
+                    StatusCodes.Status401Unauthorized
+                )
+            );
             return AuthenticateResult.Fail("Invalid session.");
         }
     }
@@ -201,3 +218,8 @@ public sealed class InteractiveSessionHandler(
         );
     }
 }
+
+// Read by the Foundation denial handler on opted-in endpoints; the flat body
+// written by this scheme is unchanged.
+internal sealed record SessionFailure(string Scheme, string Code, int Status)
+    : IFoundationAuthenticationFailureFeature;

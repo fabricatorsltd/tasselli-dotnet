@@ -149,7 +149,11 @@ public static class ObservabilityRegistration
             .WithMetrics(metrics =>
             {
                 metrics
-                    .AddMeter(SourceName, "Fabricators.Mcp")
+                    .AddMeter(
+                        SourceName,
+                        "Fabricators.Mcp",
+                        "Fabricators.Authentication"
+                    )
                     .AddHttpClientInstrumentation();
                 if (options.OtlpEndpoint is not null)
                 {

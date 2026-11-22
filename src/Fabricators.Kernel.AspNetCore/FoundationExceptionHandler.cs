@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Fabricators.Kernel.Common;
@@ -169,6 +170,19 @@ public static partial class FoundationExceptionHandler
         };
         context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
+        // Only an exception that opts in; a RetryAfterError alone sends no
+        // header here. The value is the body's, so both agree.
+        if (
+            exception is IRetryAfterException { RetryAfterSeconds: not null }
+            && error is RetryAfterError retry
+            && status
+                is StatusCodes.Status429TooManyRequests
+                    or StatusCodes.Status503ServiceUnavailable
+        )
+        {
+            context.Response.Headers.RetryAfter =
+                retry.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
         var envelope = new ResultEnvelope<object>(false, null, error)
         {
             TraceId = FoundationTraceId.Get(context),

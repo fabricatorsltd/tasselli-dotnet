@@ -19,17 +19,19 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.24.0**. It adds
-[session elevation](doc:strong-authentication#session-elevation), which lets one
-fresh step-up cover sensitive calls for a few minutes, a durable
+This bundle describes **0.25.0**. It adds opt-in
+[password credentials](doc:passwords) with protected Argon2id storage,
+enumeration-safe login verification, attempt limits, reauthentication, import
+and a reset service, a Foundation MFA policy over product facts with
+[identity routes](doc:identity-http) for factors, step-up, password
+reauthentication, discoverable passkey login and the authentication state, and
+[endpoint assurance](doc:authorization#combine-permission-and-assurance) with
+the `X-Fabricators-Step-Up` header and opt-in `ResultEnvelope` denials. A host
+that adopts none of it keeps its schema and wire output; adopting passwords adds
+the `authentication_passwords` table.
+Version 0.24.0 added session elevation, a durable
 [mail outbox](doc:background-work#persist-before-delivery) with a delivery log
-and opt-in redacted previews, [mail template](doc:mail-templates) layouts with
-text derived from HTML, and combined template packages for modular hosts. Mail
-needs a schema migration: `mail_templates.TextSource` becomes nullable and gains
-`LayoutKey`, and the outbox adds four tables. The `/elevate` route is mapped on
-every host and answers 403 until elevation is configured, session responses
-gain `elevatedUntil` and `elevatedAssurance`, and a missing template throws
-`MailTemplateNotFoundException`.
+and redacted previews, and [mail template](doc:mail-templates) layouts.
 Version 0.23.0 added `List-Unsubscribe` headers on
 [transactional mail](doc:transactional-mail), templates shipped with the
 application, configurable translation catalog bounds and a zoned calendar-day

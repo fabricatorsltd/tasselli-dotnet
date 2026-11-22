@@ -248,6 +248,86 @@ public static class SessionEndpoints
         return endpoints;
     }
 
+    internal static SessionClient ClientForWrite(
+        HttpContext http,
+        SessionHttpTransport transport,
+        SessionProfile profile
+    )
+    {
+        SessionClient client = transport.ReadClient(http, profile);
+        if (profile == SessionProfile.Browser)
+        {
+            transport.ValidateBrowserWrite(http, client);
+        }
+        return client;
+    }
+
+    // Writes the grant to the transport and returns the login response value.
+    internal static object Grant(
+        HttpContext http,
+        SessionHttpTransport transport,
+        SessionGrant grant
+    )
+    {
+        string binding = transport.WriteGrant(http, grant);
+        return grant.Session.Profile == SessionProfile.Browser
+            ? (
+                new
+                {
+                    session = Info(grant.Session),
+                    csrfToken = transport.CreateCsrf(
+                        new(
+                            grant.Session.Profile,
+                            grant.Session.ClientId,
+                            grant.Binding
+                        )
+                    ),
+                }
+            )
+            : new
+            {
+                session = Info(grant.Session),
+                accessToken = grant.AccessToken,
+                refreshToken = grant.RefreshToken,
+                binding,
+                grant.AccessExpiresAt,
+                grant.RefreshExpiresAt,
+            };
+    }
+
+    // Reads at most maximumBytes of JSON with the session reader rules.
+    internal static async Task<T> ReadAsync<T>(
+        HttpContext http,
+        int maximumBytes = 8192
+    )
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            throw new BadHttpRequestException("JSON required.");
+        }
+        byte[] buffer = new byte[maximumBytes + 1];
+        int length = 0,
+            read;
+        while (
+            length < buffer.Length
+            && (
+                read = await http.Request.Body.ReadAsync(
+                    buffer.AsMemory(length),
+                    http.RequestAborted
+                )
+            ) > 0
+        )
+        {
+            length += read;
+        }
+        if (length > maximumBytes)
+        {
+            throw new BadHttpRequestException("Input too large.");
+        }
+        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), Json)
+            ?? throw new BadHttpRequestException("JSON required.");
+    }
+
     private static void MapProfile(
         RouteGroupBuilder group,
         string path,
@@ -497,53 +577,11 @@ public static class SessionEndpoints
             );
     }
 
-    private static SessionClient ClientForWrite(
-        HttpContext http,
-        SessionHttpTransport transport,
-        SessionProfile profile
-    )
-    {
-        SessionClient client = transport.ReadClient(http, profile);
-        if (profile == SessionProfile.Browser)
-        {
-            transport.ValidateBrowserWrite(http, client);
-        }
-        return client;
-    }
-
     private static IResult Reply(
         HttpContext http,
         SessionHttpTransport transport,
         SessionGrant grant
-    )
-    {
-        string binding = transport.WriteGrant(http, grant);
-        return grant.Session.Profile == SessionProfile.Browser
-            ? Results.Ok(
-                new
-                {
-                    session = Info(grant.Session),
-                    csrfToken = transport.CreateCsrf(
-                        new(
-                            grant.Session.Profile,
-                            grant.Session.ClientId,
-                            grant.Binding
-                        )
-                    ),
-                }
-            )
-            : Results.Ok(
-                new
-                {
-                    session = Info(grant.Session),
-                    accessToken = grant.AccessToken,
-                    refreshToken = grant.RefreshToken,
-                    binding,
-                    grant.AccessExpiresAt,
-                    grant.RefreshExpiresAt,
-                }
-            );
-    }
+    ) => Results.Ok(Grant(http, transport, grant));
 
     private static object Info(SessionState state) =>
         new
@@ -610,35 +648,6 @@ public static class SessionEndpoints
                 statusCode: 400
             );
         }
-    }
-
-    private static async Task<T> ReadAsync<T>(HttpContext http)
-    {
-        if (!http.Request.HasJsonContentType())
-        {
-            throw new BadHttpRequestException("JSON required.");
-        }
-        byte[] buffer = new byte[8193];
-        int length = 0,
-            read;
-        while (
-            length < buffer.Length
-            && (
-                read = await http.Request.Body.ReadAsync(
-                    buffer.AsMemory(length),
-                    http.RequestAborted
-                )
-            ) > 0
-        )
-        {
-            length += read;
-        }
-        if (length > 8192)
-        {
-            throw new BadHttpRequestException("Input too large.");
-        }
-        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), Json)
-            ?? throw new BadHttpRequestException("JSON required.");
     }
 
     private static void RequireAssociationHost(

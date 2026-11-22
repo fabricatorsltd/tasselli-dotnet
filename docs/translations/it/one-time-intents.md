@@ -115,6 +115,14 @@ Pianifica `IOneTimeIntentStore.PurgeAsync(cutoff)` da un job in background.
 Elimina gli intenti scaduti prima del limite indicato. Scegli un limite
 abbastanza lontano nel passato per le tue esigenze di audit.
 
+## Link di reimpostazione della password
+
+Dalla 0.25.0 `PasswordResetService` emette e riscatta i link di reimpostazione
+tramite questo servizio con lo scopo `foundation.password-reset`, la versione
+delle credenziali dell'autenticazione forte e `ResetLifetime`; consulta
+[reimpostare una password](doc:passwords#reset-a-password). Non emettere
+intenti con questo scopo dal codice del prodotto.
+
 ## Cosa resta al prodotto
 
 - Limitazione delle richieste per indirizzo, attore e destinatario; usa un

@@ -33,6 +33,8 @@ public sealed class Argon2idPasswordHasher : IPasswordHasher
     private const int MemoryCost = 19456;
     private const int TimeCost = 2;
     private const int Parallelism = 1;
+    private const int MinimumMemoryCost = 4096;
+    private const int MaximumStoredLength = 512;
 
     public string Hash(string password)
     {
@@ -92,6 +94,49 @@ public sealed class Argon2idPasswordHasher : IPasswordHasher
         return NeedsRehash(stored)
             ? PasswordVerification.SuccessRehashNeeded
             : PasswordVerification.Success;
+    }
+
+    /// <summary>
+    /// Accepts argon2id and argon2i at version 19 within cost ceilings of four
+    /// times the current memory, t up to 4 and p up to 4, so an imported value
+    /// cannot make one verification arbitrarily expensive. Values weaker than
+    /// the current parameters are supported and report a rehash on success.
+    /// </summary>
+    public bool IsSupportedHash(string storedHash)
+    {
+        ArgumentNullException.ThrowIfNull(storedHash);
+        if (storedHash.Length > MaximumStoredLength)
+        {
+            return false;
+        }
+
+        Argon2Config stored = new();
+        SecureArray<byte>? decoded = null;
+        try
+        {
+            return stored.DecodeString(storedHash, out decoded)
+                && decoded is not null
+                && stored.Type
+                    is Argon2Type.HybridAddressing
+                        or Argon2Type.DataIndependentAddressing
+                && stored.Version == Argon2Version.Nineteen
+                && stored.MemoryCost is >= MinimumMemoryCost and <= MemoryCost * 4
+                && stored.TimeCost is >= 1 and <= 4
+                && stored.Lanes is >= 1 and <= 4
+                && stored.HashLength is >= 16 and <= 64
+                && stored.Salt is { Length: >= 8 };
+        }
+        catch (Exception exception) when (exception is FormatException
+            or ArgumentException
+            or IndexOutOfRangeException
+            or ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+        finally
+        {
+            decoded?.Dispose();
+        }
     }
 
     /// <summary>

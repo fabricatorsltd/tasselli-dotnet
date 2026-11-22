@@ -1,0 +1,979 @@
+using System.Globalization;
+using System.Text.Json;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication.AspNetCore;
+
+/// <summary>
+/// IStrongAuthenticationAuthority for hosts without their own: the actor is
+/// the request's FoundationSession, the policy is FoundationAuthenticationPolicy.
+/// A request without a session is denied; Foundation's anonymous flows set
+/// their actor through AuthenticationActorScope.RunAsAsync.
+/// </summary>
+public sealed class FoundationHttpAuthenticationAuthority(
+    IHttpContextAccessor http,
+    FoundationAuthenticationPolicy policy
+) : IStrongAuthenticationAuthority
+{
+    public Task<AuthenticationActor> GetActorAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        SessionHttpIdentityFeature feature =
+            http.HttpContext?.Features.Get<SessionHttpIdentityFeature>()
+            ?? throw AuthenticationPolicyEvaluator.Denied();
+        SessionState session = feature.Identity.Session;
+        SessionAuthentication login = session.Authentication;
+        return Task.FromResult(
+            new AuthenticationActor(
+                login.Subject,
+                feature.Client.Binding,
+                login.AuthenticatedAt,
+                login.Assurance,
+                login.SecurityVersion
+            )
+            {
+                Elevation = session.Elevation,
+            }
+        );
+    }
+
+    public Task<AuthenticationPolicy> AuthorizeAsync(
+        AuthenticationActor actor,
+        AuthenticationSubject? subject,
+        AuthenticationOperation operation,
+        CancellationToken cancellationToken
+    ) => policy.AuthorizeAsync(actor, subject, operation, cancellationToken);
+}
+
+public static partial class IdentityEndpoints
+{
+    private const int PasskeyBodyBytes = 72 * 1024;
+
+    private static readonly JsonSerializerOptions Json = new(
+        JsonSerializerDefaults.Web
+    );
+
+    private static readonly AuthorizeAttribute SessionScheme = new()
+    {
+        AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
+    };
+
+    private static readonly SessionRestrictionKind[] SetupKinds =
+    [
+        SessionRestrictionKind.SetupRequired,
+        SessionRestrictionKind.EnrollmentOnly,
+    ];
+
+    /// <summary>
+    /// Registers the Foundation identity: AddFoundationAssurance,
+    /// AddFoundationIdentityPolicy, AddFoundationAuthorizationResults,
+    /// AuthenticationStateService, the InteractiveSessionDefaults.IdentityCors
+    /// policy, FoundationHttpAuthenticationAuthority unless the host
+    /// registered its own authority and, with passwords, AddFoundationPasswords
+    /// configured from FoundationIdentityOptions.Password. Requires an
+    /// IAuthenticationFactsSource, AddStrongAuthentication,
+    /// AddInteractiveSessions and AddFoundationSessionHttp; passwords also
+    /// need the AddFoundationPasswords services, and start fails without an
+    /// IPasswordCredentialStore or IAuthenticationAttemptLimiter. Passkey
+    /// login needs an IAuthenticationAttemptLimiter.
+    /// </summary>
+    public static IServiceCollection AddFoundationIdentity(
+        this IServiceCollection services,
+        Action<FoundationIdentityOptions> configure,
+        bool passwords = true
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services.AddFoundationAssurance();
+        services.AddFoundationIdentityPolicy(configure);
+        if (passwords)
+        {
+            services.AddFoundationPasswords();
+            services
+                .AddOptions<PasswordCredentialOptions>()
+                .Configure<IOptions<FoundationIdentityOptions>>(
+                    (target, identity) => identity.Value.Password.CopyTo(target)
+                )
+                .Validate<IServiceProviderIsService>(
+                    (_, registered) =>
+                        registered.IsService(typeof(IPasswordCredentialStore))
+                        && registered.IsService(
+                            typeof(IAuthenticationAttemptLimiter)
+                        ),
+                    "Foundation identity passwords need an IPasswordCredentialStore and an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore, or AddFoundationIdentity with passwords: false."
+                );
+        }
+        services.TryAddSingleton(new IdentityRegistration(passwords));
+        services.AddHttpContextAccessor();
+        services.TryAddScoped<
+            IStrongAuthenticationAuthority,
+            FoundationHttpAuthenticationAuthority
+        >();
+        services.TryAddScoped<AuthenticationStateService>();
+        IdentityCors.Add(services);
+        services.AddFoundationAuthorizationResults();
+        return services;
+    }
+
+    /// <summary>
+    /// Maps the Foundation identity routes under prefix: the authentication
+    /// state, password reauthentication (only with AddFoundationIdentity
+    /// passwords), factor management, step-up and discoverable passkey login.
+    /// Responses are a ResultEnvelope with Cache-Control: no-store and
+    /// Vary: Origin; the group uses the InteractiveSessionDefaults.IdentityCors
+    /// policy and WithFoundationDenials. Requires AddFoundationIdentity.
+    /// </summary>
+    public static RouteGroupBuilder MapFoundationIdentity(
+        this IEndpointRouteBuilder endpoints,
+        string prefix = "/auth/identity"
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        IdentityRegistration registration =
+            endpoints.ServiceProvider.GetService<IdentityRegistration>()
+            ?? throw new InvalidOperationException(
+                "Call AddFoundationIdentity before MapFoundationIdentity."
+            );
+        if (
+            PasskeyLoginEnabled(endpoints.ServiceProvider)
+            && !endpoints
+                .ServiceProvider.GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(IAuthenticationAttemptLimiter))
+        )
+        {
+            throw new InvalidOperationException(
+                "Foundation passkey login needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+            );
+        }
+        RouteGroupBuilder group = endpoints
+            .MapGroup(prefix)
+            .RequireCors(InteractiveSessionDefaults.IdentityCors)
+            .WithFoundationDenials();
+
+        group
+            .MapGet(
+                "/state",
+                (
+                    HttpContext http,
+                    string? tenantId,
+                    AuthenticationStateService state
+                ) =>
+                    HandleAsync(http, async () =>
+                        Ok(
+                            await state.ReadAsync(
+                                Feature(http).Identity,
+                                string.IsNullOrEmpty(tenantId)
+                                    ? null
+                                    : tenantId,
+                                http.RequestAborted
+                            )
+                        )
+                    )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession();
+        if (registration.Passwords)
+        {
+            group
+                .MapPost(
+                    "/reauthentication/password",
+                    (HttpContext http, PasswordCredentialService passwords) =>
+                        HandleAsync(http, async () =>
+                        {
+                            PasswordInput input =
+                                await SessionEndpoints.ReadAsync<PasswordInput>(
+                                    http
+                                );
+                            AuthenticationTicket proof = await Scope(http)
+                                .RunAsAsync(
+                                    FoundationAssurance.SessionActor(
+                                        Feature(http)
+                                    ),
+                                    () =>
+                                        passwords.ReauthenticateAsync(
+                                            input.Password,
+                                            http.GetClientIpPartition(),
+                                            http.RequestAborted
+                                        )
+                                );
+                            return Ok(Proof(proof));
+                        })
+                )
+                .RequireAuthorization(SessionScheme)
+                .AllowRestrictedSession(SetupKinds);
+        }
+        MapFactors(group);
+        MapStepUp(group);
+        MapPasskeyLogin(group, "browser", SessionProfile.Browser);
+        MapPasskeyLogin(group, "native", SessionProfile.Native);
+        return group;
+    }
+
+    private static void MapFactors(RouteGroupBuilder group)
+    {
+        group
+            .MapGet(
+                "/factors",
+                Session(
+                    async (http, service, _) =>
+                        Ok(
+                            (
+                                await service.ListFactorsAsync(
+                                    http.RequestAborted
+                                )
+                            ).Select(factor => new
+                            {
+                                factor.Id,
+                                factor.Name,
+                                method = Name(factor.Method),
+                                factor.CreatedAt,
+                            })
+                        )
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds);
+        group
+            .MapPost(
+                "/factors/totp/enrollment",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        NameInput input =
+                            await SessionEndpoints.ReadAsync<NameInput>(http);
+                        TotpEnrollment enrollment =
+                            await service.BeginTotpEnrollmentAsync(
+                                input.Name,
+                                http.RequestAborted
+                            );
+                        return Ok(
+                            new
+                            {
+                                enrollment.ChallengeId,
+                                enrollment.SharedSecret,
+                                provisioningUri = enrollment
+                                    .ProvisioningUri
+                                    .AbsoluteUri,
+                                enrollment.ExpiresAt,
+                            }
+                        );
+                    }
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds)
+            .AcceptFoundationStepUp();
+        group
+            .MapPost(
+                "/factors/totp/enrollment/complete",
+                Session(
+                    async (http, service, feature) =>
+                    {
+                        CodeInput input =
+                            await SessionEndpoints.ReadAsync<CodeInput>(http);
+                        await service.CompleteTotpEnrollmentAsync(
+                            input.ChallengeId,
+                            input.Code,
+                            http.RequestAborted
+                        );
+                        return Ok(
+                            new
+                            {
+                                signInAgainForMfa = await EnrolledAsync(
+                                    http,
+                                    feature
+                                ),
+                            }
+                        );
+                    }
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds)
+            .AcceptFoundationStepUp();
+        group
+            .MapPost(
+                "/factors/passkeys/enrollment",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        return Ok(
+                            Options(
+                                await service.BeginPasskeyEnrollmentAsync(
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    },
+                    passkeys: true
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds)
+            .AcceptFoundationStepUp();
+        group
+            .MapPost(
+                "/factors/passkeys/enrollment/complete",
+                Session(
+                    async (http, service, feature) =>
+                    {
+                        PasskeyEnrollmentInput input =
+                            await SessionEndpoints.ReadAsync<PasskeyEnrollmentInput>(
+                                http,
+                                PasskeyBodyBytes
+                            );
+                        await service.CompletePasskeyEnrollmentAsync(
+                            input.ChallengeId,
+                            Credential(input.Credential),
+                            input.Name,
+                            http.RequestAborted
+                        );
+                        return Ok(
+                            new
+                            {
+                                signInAgainForMfa = await EnrolledAsync(
+                                    http,
+                                    feature
+                                ),
+                            }
+                        );
+                    },
+                    passkeys: true
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds)
+            .AcceptFoundationStepUp();
+        group
+            .MapDelete(
+                "/factors/{factorId}",
+                (HttpContext http, string factorId) =>
+                    SessionAsync(http, async (service, _) =>
+                    {
+                        await service.RemoveFactorAsync(
+                            factorId,
+                            http.RequestAborted
+                        );
+                        return Results.NoContent();
+                    })
+            )
+            .RequireAuthorization(SessionScheme)
+            .AcceptFoundationStepUp();
+        group
+            .MapPost(
+                "/factors/recovery-codes",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        return Ok(
+                            new
+                            {
+                                codes = await service.RegenerateRecoveryCodesAsync(
+                                    http.RequestAborted
+                                ),
+                            }
+                        );
+                    }
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds)
+            .AcceptFoundationStepUp();
+    }
+
+    private static void MapStepUp(RouteGroupBuilder group)
+    {
+        group
+            .MapPost(
+                "/step-up/totp",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        AuthenticationOptions challenge =
+                            await service.BeginVerificationAsync(
+                                StrongAuthenticationMethods.Totp,
+                                AuthenticationPurpose.StepUp,
+                                http.RequestAborted
+                            );
+                        return Ok(
+                            new { challenge.ChallengeId, challenge.ExpiresAt }
+                        );
+                    }
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds);
+        group
+            .MapPost(
+                "/step-up/totp/complete",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        CodeInput input =
+                            await SessionEndpoints.ReadAsync<CodeInput>(http);
+                        return Ok(
+                            Proof(
+                                await service.CompleteVerificationAsync(
+                                    input.ChallengeId,
+                                    input.Code,
+                                    AuthenticationPurpose.StepUp,
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    }
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds);
+        group
+            .MapPost(
+                "/step-up/passkey",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        return Ok(
+                            Options(
+                                await service.BeginVerificationAsync(
+                                    StrongAuthenticationMethods.Passkey,
+                                    AuthenticationPurpose.StepUp,
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    },
+                    passkeys: true
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds);
+        group
+            .MapPost(
+                "/step-up/passkey/complete",
+                Session(
+                    async (http, service, _) =>
+                    {
+                        PasskeyInput input =
+                            await SessionEndpoints.ReadAsync<PasskeyInput>(
+                                http,
+                                PasskeyBodyBytes
+                            );
+                        return Ok(
+                            Proof(
+                                await service.CompletePasskeyStepUpAsync(
+                                    input.ChallengeId,
+                                    Credential(input.Credential),
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    },
+                    passkeys: true
+                )
+            )
+            .RequireAuthorization(SessionScheme)
+            .AllowRestrictedSession(SetupKinds);
+    }
+
+    private static void MapPasskeyLogin(
+        RouteGroupBuilder group,
+        string path,
+        SessionProfile profile
+    )
+    {
+        RouteGroupBuilder login = group
+            .MapGroup("/passkey-login/" + path)
+            .RequireCors(
+                profile == SessionProfile.Browser
+                    ? InteractiveSessionDefaults.BrowserCors
+                    : InteractiveSessionDefaults.NativeCors
+            );
+        login
+            .MapPost(
+                "/begin",
+                (HttpContext http, SessionHttpTransport transport) =>
+                    HandleAsync(http, async () =>
+                    {
+                        SessionClient client = await PasskeyLoginClientAsync(
+                            http,
+                            transport,
+                            profile
+                        );
+                        await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        AuthenticationOptions options = await Scope(http)
+                            .RunAsAsync(Anonymous(client), () =>
+                                Passkeys(http)
+                                    .BeginPasskeyLoginAsync(
+                                        null,
+                                        http.RequestAborted
+                                    )
+                            );
+                        return Ok(Options(options));
+                    })
+            )
+            .AllowAnonymous();
+        login
+            .MapPost(
+                "/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    InteractiveSessionService sessions
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = await PasskeyLoginClientAsync(
+                            http,
+                            transport,
+                            profile
+                        );
+                        PasskeyLoginInput input =
+                            await SessionEndpoints.ReadAsync<PasskeyLoginInput>(
+                                http,
+                                PasskeyBodyBytes
+                            );
+                        string credential = Credential(input.Credential);
+                        AuthenticationTicket proof = await Scope(http)
+                            .RunAsAsync(Anonymous(client), () =>
+                                Passkeys(http)
+                                    .CompletePasskeyLoginAsync(
+                                        input.ChallengeId,
+                                        credential,
+                                        http.RequestAborted
+                                    )
+                            );
+                        SessionGrant grant =
+                            await sessions.LoginWithInformationAsync(
+                                proof.Subject,
+                                proof.Token,
+                                input.RequestId,
+                                client,
+                                transport.ReadLoginInformation(
+                                    http,
+                                    input.LoginInformation
+                                ),
+                                http.RequestAborted
+                            );
+                        return Ok(
+                            SessionEndpoints.Grant(http, transport, grant)
+                        );
+                    })
+            )
+            .AllowAnonymous();
+    }
+
+    // Client, then the method, then the attempt limit, so a rejected client
+    // or a disabled method spends no attempt.
+    private static async Task<SessionClient> PasskeyLoginClientAsync(
+        HttpContext http,
+        SessionHttpTransport transport,
+        SessionProfile profile
+    )
+    {
+        SessionClient client = SessionEndpoints.ClientForWrite(
+            http,
+            transport,
+            profile
+        );
+        IServiceProvider services = http.RequestServices;
+        if (!PasskeyLoginEnabled(services))
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
+        FoundationIdentityOptions options = services
+            .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+            .Value;
+        string network = http.GetClientIpPartition();
+        ActionLimitKey key =
+            network == "anonymous"
+                ? new(
+                    "passkey.login.global",
+                    "global",
+                    options.PasskeyLoginGlobalLimit.Window,
+                    options.PasskeyLoginGlobalLimit.Max
+                )
+                : new(
+                    "passkey.login.network",
+                    AuthenticationRules.Hash(network),
+                    options.PasskeyLoginNetworkLimit.Window,
+                    options.PasskeyLoginNetworkLimit.Max
+                );
+        Result admitted = await services
+            .GetRequiredService<IAuthenticationAttemptLimiter>()
+            .TryAcquireAsync(
+                [key],
+                services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                http.RequestAborted
+            );
+        if (admitted.IsFailure)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = admitted.Error is RetryAfterError retry
+                    ? retry.RetryAfterSeconds
+                    : 1,
+            };
+        }
+        return client;
+    }
+
+    private static bool PasskeyLoginEnabled(IServiceProvider services) =>
+        (
+            services
+                .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                .Value.LoginMethods & LoginMethods.Passkey
+        ) != 0
+        && (
+            services
+                .GetRequiredService<IOptions<StrongAuthenticationOptions>>()
+                .Value.Methods & StrongAuthenticationMethods.Passkey
+        ) != 0;
+
+    // After a factor enrollment: lifts a stored SetupRequired restriction
+    // once the rules are met and the product has no restriction of its own.
+    // Best effort: the enrollment is already committed. The factor state is
+    // read fresh, past the evaluator's cache for this request. Returns
+    // whether the client should offer a new login to reach MultiFactor.
+    private static async Task<bool> EnrolledAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        IServiceProvider services = http.RequestServices;
+        AuthenticationPolicyEvaluator evaluator =
+            services.GetRequiredService<AuthenticationPolicyEvaluator>();
+        SessionState session = feature.Identity.Session;
+        SessionAuthentication login = session.Authentication;
+        AuthenticationPrincipalFacts? facts = await evaluator.PrincipalAsync(
+            login.Subject,
+            http.RequestAborted
+        );
+        if (facts is null)
+        {
+            return false;
+        }
+        AuthenticationRequirements requirements = evaluator.Evaluate(
+            facts,
+            await evaluator.FactorsAsync(
+                login.Subject,
+                http.RequestAborted,
+                fresh: true
+            ),
+            false,
+            login.Assurance,
+            evaluator.Now
+        );
+        if (
+            session.Restriction?.Kind == SessionRestrictionKind.SetupRequired
+            && facts.Restriction is null
+            && !requirements.SetupRequired
+        )
+        {
+            ILogger logger = services
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(IdentityEndpoints));
+            try
+            {
+                if (
+                    !await services
+                        .GetRequiredService<InteractiveSessionService>()
+                        .LiftRestrictionAsync(
+                            services
+                                .GetRequiredService<SessionHttpTransport>()
+                                .AccessToken(http, feature.Client),
+                            feature.Client,
+                            null,
+                            http.RequestAborted
+                        )
+                )
+                {
+                    LogLiftRefused(logger, session.Id);
+                }
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException)
+            {
+                LogLiftFailed(logger, session.Id, error);
+            }
+        }
+        return requirements.MfaRequired
+            && !AuthenticationRules.Meets(
+                login.Assurance,
+                AuthenticationAssurance.MultiFactor
+            );
+    }
+
+    private static Delegate Session(
+        Func<
+            HttpContext,
+            StrongAuthenticationService,
+            SessionHttpIdentityFeature,
+            Task<IResult>
+        > action,
+        bool passkeys = false
+    ) =>
+        (Func<HttpContext, Task<IResult>>)(
+            http =>
+                SessionAsync(
+                    http,
+                    (service, feature) => action(http, service, feature),
+                    passkeys
+                )
+        );
+
+    private static Task<IResult> SessionAsync(
+        HttpContext http,
+        Func<
+            StrongAuthenticationService,
+            SessionHttpIdentityFeature,
+            Task<IResult>
+        > action,
+        bool passkeys = false
+    ) => HandleAsync(http, () =>
+        {
+            SessionHttpIdentityFeature feature = Feature(http);
+            StrongAuthenticationService service = FoundationAssurance.Service(
+                http.RequestServices,
+                passkeys
+                    ? http.RequestServices.GetService<IPasskeyVerifier>()
+                    : null
+            );
+            return Scope(http)
+                .RunAsAsync(FoundationAssurance.SessionActor(feature), () =>
+                    action(service, feature)
+                );
+        });
+
+    private static async Task<IResult> HandleAsync(
+        HttpContext http,
+        Func<Task<IResult>> action
+    )
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        IdentityCors.VaryByOrigin(http.Response);
+        try
+        {
+            return await action();
+        }
+        // Unmapped codes (a host configuration error such as InvalidPolicy)
+        // propagate to the host exception handler.
+        catch (StrongAuthenticationException error)
+            when (Describe(error) is { } mapped)
+        {
+            return Failure(http, mapped);
+        }
+        catch (Exception error)
+            when (error is JsonException or BadHttpRequestException)
+        {
+            return Failure(
+                http,
+                Error.Failure(
+                    "Authentication.InvalidInput",
+                    "The request is malformed."
+                )
+            );
+        }
+    }
+
+    private static Error? Describe(StrongAuthenticationException error) =>
+        error.Code switch
+        {
+            "Authentication.InvalidInput"
+            or "Authentication.InvalidLoginInformation" => Error.Failure(
+                error.Code,
+                "The request is malformed."
+            ),
+            "Authentication.InvalidProof" => Error.Failure(
+                error.Code,
+                "The proof is invalid or expired."
+            ),
+            "Authentication.AssuranceInsufficient" => Error.Failure(
+                error.Code,
+                "The proof is not strong enough."
+            ),
+            "Authentication.StepUpRequired"
+            or "Authentication.ReauthenticationRequired"
+            or "Authentication.PrimaryRequired" => Error.Unauthorized(
+                error.Code,
+                "A stronger or more recent authentication is required."
+            ),
+            "Authentication.InvalidSession" => Error.Unauthorized(
+                error.Code,
+                "The session is missing, expired or revoked."
+            ),
+            "Authentication.AccessDenied"
+            or "Authentication.MethodUnavailable"
+            or "Authentication.ClientRejected"
+            or "Authentication.CsrfRejected"
+            or "Authentication.ElevationUnavailable"
+            or "Authentication.RevocationDenied" => Error.Forbidden(
+                error.Code,
+                "The request is not allowed."
+            ),
+            // From the session store when passkey login starts the session.
+            "Authentication.SessionLimit"
+            or "Authentication.RefreshConflict"
+            or "Authentication.RefreshSuperseded" => Error.Conflict(
+                error.Code,
+                "The session could not be started; sign in again."
+            ),
+            "Authentication.FactorAlreadyExists"
+            or "Authentication.FactorLimit"
+            or "Authentication.FactorRequired"
+            or "Authentication.FactorUnavailable"
+            or "Authentication.Conflict"
+            or "Authentication.CompletionLimit" => Error.Conflict(
+                error.Code,
+                "The request conflicts with the current factors."
+            ),
+            // SessionRestricted, InvalidCredentials, PasswordPolicy,
+            // AttemptsExceeded, MfaLoginRequired and MfaSetupRequired.
+            _ => error.ClientError,
+        };
+
+    private static IResult Ok(object value) =>
+        Results.Json(new ResultEnvelope<object>(true, value, null), Json);
+
+    private static IResult Failure(HttpContext http, Error error)
+    {
+        int status = ErrorHttpStatus.Resolve(error);
+        if (
+            error is RetryAfterError retry
+            && status == StatusCodes.Status429TooManyRequests
+        )
+        {
+            http.Response.Headers.RetryAfter = retry.RetryAfterSeconds.ToString(
+                CultureInfo.InvariantCulture
+            );
+        }
+        return Results.Json(
+            new ResultEnvelope<object>(false, null, error)
+            {
+                TraceId = FoundationTraceId.Get(http),
+            },
+            Json,
+            statusCode: status
+        );
+    }
+
+    private static object Proof(AuthenticationTicket ticket) =>
+        new
+        {
+            proof = ticket.Token,
+            assurance = Name(ticket.Assurance),
+            ticket.ExpiresAt,
+        };
+
+    private static object Options(AuthenticationOptions options)
+    {
+        using var publicKey = JsonDocument.Parse(options.PublicKeyJson);
+        return new
+        {
+            options.ChallengeId,
+            publicKey = publicKey.RootElement.Clone(),
+            options.ExpiresAt,
+        };
+    }
+
+    // The WebAuthn credential is sent as a JSON object.
+    private static string Credential(JsonElement credential) =>
+        credential.ValueKind == JsonValueKind.Object
+            ? credential.GetRawText()
+            : throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+
+    private static string Name<TEnum>(TEnum value)
+        where TEnum : struct, Enum =>
+        JsonNamingPolicy.CamelCase.ConvertName(value.ToString());
+
+    private static SessionHttpIdentityFeature Feature(HttpContext http) =>
+        http.Features.Get<SessionHttpIdentityFeature>()
+        ?? throw new InvalidOperationException(
+            "The identity route requires the FoundationSession scheme."
+        );
+
+    private static AuthenticationActorScope Scope(HttpContext http) =>
+        http.RequestServices.GetRequiredService<AuthenticationActorScope>();
+
+    private static StrongAuthenticationService Passkeys(HttpContext http) =>
+        FoundationAssurance.Service(
+            http.RequestServices,
+            http.RequestServices.GetService<IPasskeyVerifier>()
+        );
+
+    // Passkey login has no subject until the assertion names one.
+    private static AuthenticationActor Anonymous(SessionClient client) =>
+        new(null, client.Binding, null, AuthenticationAssurance.None, null);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The setup restriction of session {SessionId} was not lifted after an enrollment."
+    )]
+    private static partial void LogLiftRefused(ILogger logger, Guid sessionId);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Lifting the setup restriction of session {SessionId} failed after an enrollment."
+    )]
+    private static partial void LogLiftFailed(
+        ILogger logger,
+        Guid sessionId,
+        Exception error
+    );
+
+    private sealed record IdentityRegistration(bool Passwords);
+
+    private sealed record EmptyInput;
+
+    private sealed record PasswordInput(string Password)
+    {
+        public override string ToString() => "[password input]";
+    }
+
+    private sealed record NameInput(string Name);
+
+    private sealed record CodeInput(string ChallengeId, string Code)
+    {
+        public override string ToString() => "[verification code input]";
+    }
+
+    private sealed record PasskeyInput(
+        string ChallengeId,
+        JsonElement Credential
+    );
+
+    private sealed record PasskeyEnrollmentInput(
+        string ChallengeId,
+        JsonElement Credential,
+        string Name
+    );
+
+    private sealed record PasskeyLoginInput(
+        string ChallengeId,
+        JsonElement Credential,
+        string RequestId,
+        SessionClientInformation? LoginInformation = null
+    );
+}

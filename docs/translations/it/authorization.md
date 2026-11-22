@@ -87,8 +87,9 @@ app.MapGet("/tickets/{id}", ReadTicket)
 Il permesso è distinto dal livello di garanzia MFA, dalla recenza
 dell'autenticazione e dalla titolarità della risorsa. La policy aggiuntiva e
 i controlli di prodotto devono comunque riuscire. L'applicazione può imporre
-il livello di garanzia nei suoi adattatori o tramite requisiti ASP.NET
-indipendenti. I limiti di ambito dei client macchina si aggiungono ai vincoli.
+il livello di garanzia nei suoi adattatori, tramite requisiti ASP.NET
+indipendenti o, dalla 0.25.0, con
+[`RequireFoundationAssurance`](doc:authorization#combine-permission-and-assurance). I limiti di ambito dei client macchina si aggiungono ai vincoli.
 Le assegnazioni agli utenti si verificano separatamente. L'host seleziona
 esplicitamente lo schema.
 
@@ -143,6 +144,70 @@ Modella lettura e modifica come ID distinti, come `acme.sales.order.read` e
 `acme.sales.order.edit`, e lascia che l'authorizer stabilisca che un permesso
 di modifica soddisfa anche la lettura. Una sezione nascosta è semplicemente
 l'assenza di qualsiasi permesso.
+
+## Combina permesso e livello di garanzia
+
+Disponibile dalla **0.25.0**. Un permesso non stabilisce l'MFA né
+un'autenticazione recente. Dichiara entrambi sull'endpoint, in una sola catena:
+
+```csharp
+app.MapPost("/payouts/{id}/approve", ApprovePayout)
+    .RequireFoundationPermission("acme.billing.payout.approve")
+    .RequireFoundationAssurance(
+        AuthenticationAssurance.MultiFactor,
+        TimeSpan.FromMinutes(10),
+        allowElevation: true)
+    .WithFoundationDenials();
+
+app.MapPost("/account/factors/setup", BeginSetup)
+    .AllowRestrictedSession(SessionRestrictionKind.SetupRequired)
+    .AcceptFoundationStepUp();
+```
+
+- `RequireFoundationAssurance(level, maximumAge, allowElevation)` richiede una
+  FoundationSession la cui autenticazione, o una prova di verifica rafforzata
+  inviata nell'header `X-Fabricators-Step-Up`, soddisfi `level` entro
+  `maximumAge` e la policy di verifica rafforzata dell'host. L'endpoint può solo
+  rendere la policy più severa: entrambi i livelli devono essere soddisfatti e
+  vale l'età più breve. `allowElevation: true` accetta anche la
+  [finestra di elevazione](doc:strong-authentication#session-elevation) della
+  sessione. Il livello è Primary, MultiFactor o PhishingResistant e l'età va da
+  10 secondi a 1 giorno; un altro valore genera `ArgumentOutOfRangeException`
+  quando la route viene mappata.
+- `AcceptFoundationStepUp()` riscatta una prova inviata nell'header senza
+  richiederla, così le chiamate successive a `StrongAuthenticationService`, come
+  la registrazione di un fattore, vedono il suo livello di garanzia.
+- `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni come prima.
+- Più voci di garanzia sullo stesso endpoint, per esempio su un gruppo e
+  sull'endpoint, si combinano in un solo requisito: il livello più restrittivo,
+  l'età più breve e l'elevazione solo se ogni voce la consente. La prova viene
+  comunque riscattata una sola volta.
+
+La prova viene riscattata dopo che il middleware di autorizzazione ha ammesso
+la richiesta, quindi un permesso negato o una sessione con restrizioni non la
+consumano mai. Entrambe le convenzioni richiedono `AddFoundationAssurance`, che
+`AddFoundationIdentity` chiama; senza di essa la richiesta genera
+`InvalidOperationException`. Il lato client, l'header e i codici di risposta
+sono nella [guida alle route di identità](doc:identity-http#send-a-step-up-proof-with-a-request).
+
+I rifiuti mantengono la forma attuale finché l'endpoint non aderisce.
+`WithFoundationDenials()` insieme ad `AddFoundationAuthorizationResults()`
+risponde ai challenge e ai forbid di quell'endpoint con un `ResultEnvelope`:
+`Authentication.InvalidSession` (401) o `Authentication.SessionRestricted`
+(403) quando lo schema di sessione ha rifiutato la richiesta,
+`Authentication.Unauthorized` (401) negli altri casi, l'errore di una
+`FoundationAuthorizationFailureReason`, oppure `Authorization.Forbidden` (403).
+Su quegli endpoint non viene inviato l'header `WWW-Authenticate`. Ogni altro
+endpoint, comprese le route `/auth/session/*`, mantiene il proprio corpo: le
+route di sessione rispondono ancora con la forma piatta `{ "code": ..., "traceId": ... }`
+e gli endpoint con chiave API e MCP mantengono i loro challenge. Il wrapper del
+livello di garanzia scrive i propri rifiuti come `ResultEnvelope` su ogni
+endpoint, oppure con `FoundationAssuranceOptions.WriteDenial` quando l'host lo
+imposta.
+
+L'MFA del tenant non è un requisito dell'endpoint: Foundation la applica solo
+dove il prodotto chiama `RequireFoundationTenantMfaAsync`, di solito
+nell'ammissione al tenant. Consulta l'[MFA del tenant](doc:identity-http#enforce-tenant-mfa).
 
 ## Controlla l'esposizione delle misurazioni diagnostiche
 

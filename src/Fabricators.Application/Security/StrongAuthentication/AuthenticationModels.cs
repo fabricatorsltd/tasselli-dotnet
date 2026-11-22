@@ -178,8 +178,19 @@ public sealed record AuthenticationChallenge(
 {
     public long? CredentialVersion { get; init; }
 
+    /// <summary>Set by the service on a factor enrollment begun under a redeemed step-up proof; its completion accepts it instead of a new proof. Stores keep it as they keep the rest of the challenge.</summary>
+    public ChallengeStepUp? StepUp { get; init; }
+
     public override string ToString() => "[authentication challenge]";
 }
+
+/// <summary>The step-up proof an enrollment challenge was begun under, with the account's security and session versions at that time.</summary>
+public sealed record ChallengeStepUp(
+    AuthenticationAssurance Assurance,
+    DateTimeOffset AuthenticatedAt,
+    long SecurityVersion,
+    long SessionVersion
+);
 
 public sealed record AuthenticationCommit(
     AuthenticationAccount Account,
@@ -227,6 +238,45 @@ public sealed record VerifiedAuthentication(
     long SecurityVersion
 );
 
+/// <summary>
+/// An endpoint's assurance floor, applied on top of the host policy: both
+/// levels must be met and the shorter age wins, so it can only tighten the
+/// policy. Level is Primary, MultiFactor or PhishingResistant; MaximumAge is
+/// 10 seconds to 1 day.
+/// </summary>
+public sealed record AssuranceRequirement
+{
+    public AuthenticationAssurance Level { get; }
+    public TimeSpan MaximumAge { get; }
+
+    public AssuranceRequirement(
+        AuthenticationAssurance level,
+        TimeSpan maximumAge
+    )
+    {
+        if (
+            level
+            is not (
+                AuthenticationAssurance.Primary
+                or AuthenticationAssurance.MultiFactor
+                or AuthenticationAssurance.PhishingResistant
+            )
+        )
+        {
+            throw new ArgumentOutOfRangeException(nameof(level));
+        }
+        if (
+            maximumAge < TimeSpan.FromSeconds(10)
+            || maximumAge > TimeSpan.FromDays(1)
+        )
+        {
+            throw new ArgumentOutOfRangeException(nameof(maximumAge));
+        }
+        Level = level;
+        MaximumAge = maximumAge;
+    }
+}
+
 public sealed record AuthenticationFactor(
     string Id,
     string Name,
@@ -255,13 +305,31 @@ public sealed record VerifiedPasskey(
 
 public sealed class StrongAuthenticationException(string code)
     : Exception(code),
-        IClientErrorException
+        IRetryAfterException
 {
     public string Code { get; } = code;
 
-    /// <summary>403 for Authentication.SessionRestricted and 401 for Authentication.StepUpRequired wherever thrown, as on the session endpoints; null for every other code.</summary>
+    /// <summary>Set with Authentication.AttemptsExceeded; UseFoundationExceptionHandler sends it as Retry-After.</summary>
+    public int? RetryAfterSeconds { get; init; }
+
+    // Set by a Foundation check that answers an existing code with a status
+    // (the tenant check's AccessDenied), so that code keeps its 0.24
+    // mapping wherever else it is thrown.
+    internal Error? MappedError { get; init; }
+
+    /// <summary>
+    /// 403 for Authentication.SessionRestricted and 401 for
+    /// Authentication.StepUpRequired wherever thrown, as on the session
+    /// endpoints; 400 for Authentication.InvalidCredentials, 422 for
+    /// Authentication.PasswordPolicy, 429 for
+    /// Authentication.AttemptsExceeded, 401 for
+    /// Authentication.MfaLoginRequired and 403 for
+    /// Authentication.MfaSetupRequired; 403 for Authentication.AccessDenied
+    /// from the tenant MFA check only; null for every other code.
+    /// </summary>
     public Error? ClientError =>
-        Code switch
+        MappedError
+        ?? Code switch
         {
             "Authentication.SessionRestricted" => Error.Forbidden(
                 Code,
@@ -270,6 +338,27 @@ public sealed class StrongAuthenticationException(string code)
             "Authentication.StepUpRequired" => Error.Unauthorized(
                 Code,
                 "A stronger authentication is required."
+            ),
+            "Authentication.InvalidCredentials" => Error.Failure(
+                Code,
+                "The credentials are invalid."
+            ),
+            "Authentication.PasswordPolicy" => Error.Validation(
+                Code,
+                "The password does not meet the password policy."
+            ),
+            "Authentication.AttemptsExceeded" => new RetryAfterError(
+                Code,
+                "Too many attempts.",
+                RetryAfterSeconds ?? 1
+            ),
+            "Authentication.MfaLoginRequired" => Error.Unauthorized(
+                Code,
+                "Sign in again with a second factor."
+            ),
+            "Authentication.MfaSetupRequired" => Error.Forbidden(
+                Code,
+                "A second factor must be set up."
             ),
             _ => null,
         };

@@ -76,9 +76,11 @@ app.MapGet("/tickets/{id}", ReadTicket)
 
 A permission does not establish MFA assurance, recent authentication or resource
 ownership. The additional policy and product checks still have to succeed.
-Consumers may enforce assurance in their adapters or independent ASP.NET
-requirements. Machine scope ceilings are additional restrictions, not aliases
-for user grants. Explicit scheme selection remains the host's responsibility.
+Consumers may enforce assurance in their adapters, in independent ASP.NET
+requirements or, since 0.25.0, with
+[`RequireFoundationAssurance`](doc:authorization#combine-permission-and-assurance).
+Machine scope ceilings are additional restrictions, not aliases for user
+grants. Explicit scheme selection remains the host's responsibility.
 
 Workers can construct `PermissionCatalog` and `PermissionChecker` directly and
 pass a server-verified `PermissionActor`, exact ID and `PermissionResource`.
@@ -127,6 +129,67 @@ directly.
 edit as distinct IDs, such as `acme.sales.order.read` and
 `acme.sales.order.edit`, and let the authorizer decide that an edit grant also
 satisfies read. A hidden section is simply the absence of any grant.
+
+## Combine permission and assurance
+
+Available since **0.25.0**. A permission does not establish MFA or a recent
+authentication. Declare both on the endpoint, in one chain:
+
+```csharp
+app.MapPost("/payouts/{id}/approve", ApprovePayout)
+    .RequireFoundationPermission("acme.billing.payout.approve")
+    .RequireFoundationAssurance(
+        AuthenticationAssurance.MultiFactor,
+        TimeSpan.FromMinutes(10),
+        allowElevation: true)
+    .WithFoundationDenials();
+
+app.MapPost("/account/factors/setup", BeginSetup)
+    .AllowRestrictedSession(SessionRestrictionKind.SetupRequired)
+    .AcceptFoundationStepUp();
+```
+
+- `RequireFoundationAssurance(level, maximumAge, allowElevation)` requires a
+  FoundationSession whose own authentication, or a step-up proof sent in the
+  `X-Fabricators-Step-Up` header, meets `level` within `maximumAge` and the
+  host's step-up policy. The endpoint can only tighten the policy: both levels
+  must be met and the shorter age wins. `allowElevation: true` also accepts the
+  session's [elevation window](doc:strong-authentication#session-elevation).
+  Level is Primary, MultiFactor or PhishingResistant and the age 10 seconds to
+  1 day; another value throws `ArgumentOutOfRangeException` when the route is
+  mapped.
+- `AcceptFoundationStepUp()` redeems a proof sent in the header without
+  requiring one, so downstream `StrongAuthenticationService` calls, such as
+  factor enrollment, see its assurance.
+- `AllowRestrictedSession(kinds)` admits restricted sessions as before.
+- Several assurance entries on one endpoint, for example on a group and on the
+  endpoint, fold into one requirement: the strictest level, the shortest age,
+  and elevation only when every entry allows it. The proof is still redeemed
+  once.
+
+The proof is redeemed after the authorization middleware admitted the request,
+so a permission denial or a restricted session never spends it. Both
+conventions need `AddFoundationAssurance`, which `AddFoundationIdentity`
+calls; without it the request throws `InvalidOperationException`. The client
+side, the header and the response codes are in
+[the identity routes guide](doc:identity-http#send-a-step-up-proof-with-a-request).
+
+Denials keep their current shape unless the endpoint opts in.
+`WithFoundationDenials()` together with `AddFoundationAuthorizationResults()`
+answers that endpoint's challenges and forbids with a `ResultEnvelope`:
+`Authentication.InvalidSession` (401) or `Authentication.SessionRestricted`
+(403) when the session scheme rejected the request, `Authentication.Unauthorized`
+(401) otherwise, the error of a `FoundationAuthorizationFailureReason`, or
+`Authorization.Forbidden` (403). No `WWW-Authenticate` header is sent on those
+endpoints. Every other endpoint, the `/auth/session/*` routes included, keeps
+its body: the session routes still answer the flat `{ "code": ..., "traceId": ... }`
+shape, and API-key and MCP endpoints keep their challenges. The assurance
+wrapper writes its own denials as a `ResultEnvelope` on every endpoint, or with
+`FoundationAssuranceOptions.WriteDenial` when the host sets it.
+
+Tenant MFA is not an endpoint requirement: Foundation enforces it only where
+the product calls `RequireFoundationTenantMfaAsync`, usually in tenant
+admission. See [tenant MFA](doc:identity-http#enforce-tenant-mfa).
 
 ## Gate diagnostic timing
 

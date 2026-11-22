@@ -135,6 +135,12 @@ for issuer capability opt-in, expected linked identity, live session/operation
 admission, signed auth_time and one-use primary StepUp integration. Ordinary
 Login and Link retain their existing semantics. No provider is opted in by
 default and controlled issuer tests do not certify any live provider profile.
+Since 0.25.0 `AddFoundationOidc` also registers an
+`IReauthenticationProviderCatalog` with the IDs of the providers whose
+`SupportsReauthentication` is true. Only the
+[authentication state](doc:identity-http#read-the-authentication-state) reads
+it, together with the product's `IExternalAccountLinks`, to list the providers
+a user can reauthenticate with.
 
 Controlled HTTPS issuer fixtures exercise real discovery/JWKS retrieval, signed
 token exchange, PKCE, Apple's form POST, invalid signatures/issuer/audience/nonce,

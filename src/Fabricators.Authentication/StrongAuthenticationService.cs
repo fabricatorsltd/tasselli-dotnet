@@ -23,6 +23,23 @@ public sealed partial class StrongAuthenticationService(
                 ["Invalid strong authentication configuration."]
             );
 
+    private readonly AuthenticationActorScope? _actorScope;
+
+    /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
+    public StrongAuthenticationService(
+        IStrongAuthenticationStore store,
+        IStrongAuthenticationAuthority authority,
+        IOptions<StrongAuthenticationOptions> options,
+        TimeProvider clock,
+        AuthenticationActorScope actorScope,
+        IPasskeyVerifier? passkeys = null
+    )
+        : this(store, authority, options, clock, passkeys)
+    {
+        ArgumentNullException.ThrowIfNull(actorScope);
+        _actorScope = actorScope;
+    }
+
     /// <summary>Creates a login proof from a primary identity verified by the trusted host.</summary>
     public async Task<AuthenticationTicket> CompletePrimaryLoginAsync(
         CancellationToken cancellationToken = default
@@ -143,7 +160,10 @@ public sealed partial class StrongAuthenticationService(
             state,
             _options.EnrollmentLifetime,
             context.Account.CredentialVersion
-        );
+        ) with
+        {
+            StepUp = Record(context),
+        };
         await store.CreateChallengeAsync(challenge, cancellationToken);
         string label = Uri.EscapeDataString(
             _options.Issuer + ":" + context.Account.Subject.UserId
@@ -163,7 +183,12 @@ public sealed partial class StrongAuthenticationService(
     {
         ManagementContext context = await ManagementAsync(
             AuthenticationOperation.EnrollFactor,
-            cancellationToken
+            cancellationToken,
+            (
+                challengeId,
+                AuthenticationPurpose.TotpEnrollment,
+                StrongAuthenticationMethods.Totp
+            )
         );
         AuthenticationChallenge challenge = await BoundChallengeAsync(
             challengeId,
@@ -174,6 +199,7 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         CheckEpoch(challenge, context.Account);
+        CheckCarried(challenge, context);
         if (context.Account.Totp is not null)
         {
             throw Error("Authentication.FactorAlreadyExists");
@@ -233,7 +259,10 @@ public sealed partial class StrongAuthenticationService(
             generated.State,
             _options.EnrollmentLifetime,
             context.Account.CredentialVersion
-        );
+        ) with
+        {
+            StepUp = Record(context),
+        };
         await store.CreateChallengeAsync(challenge, cancellationToken);
         return new(challenge.Id, generated.PublicKeyJson, challenge.ExpiresAt);
     }
@@ -247,7 +276,12 @@ public sealed partial class StrongAuthenticationService(
     {
         ManagementContext context = await ManagementAsync(
             AuthenticationOperation.EnrollFactor,
-            cancellationToken
+            cancellationToken,
+            (
+                challengeId,
+                AuthenticationPurpose.PasskeyEnrollment,
+                StrongAuthenticationMethods.Passkey
+            )
         );
         AuthenticationChallenge challenge = await BoundChallengeAsync(
             challengeId,
@@ -258,6 +292,7 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         CheckEpoch(challenge, context.Account);
+        CheckCarried(challenge, context);
         AuthenticationRules.Text(name, 80);
         CheckJson(credentialJson);
         if (context.Account.Passkeys.Length >= _options.MaximumPasskeys)
@@ -647,11 +682,102 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
-    public async Task<VerifiedAuthentication> RedeemAsync(
+    public Task<VerifiedAuthentication> RedeemAsync(
         string token,
         AuthenticationSubject subject,
         AuthenticationPurpose purpose,
         CancellationToken cancellationToken = default
+    ) =>
+        RedeemCoreAsync(
+            token,
+            subject,
+            purpose,
+            null,
+            AuthenticationAssurance.None,
+            false,
+            cancellationToken
+        );
+
+    /// <summary>Same as RedeemAsync, with the proof also held to minimum: a proof below its level or older than its age is InvalidProof and stays unconsumed.</summary>
+    public Task<VerifiedAuthentication> RedeemAsync(
+        string token,
+        AuthenticationSubject subject,
+        AuthenticationPurpose purpose,
+        AssuranceRequirement minimum,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(minimum);
+        return RedeemCoreAsync(
+            token,
+            subject,
+            purpose,
+            minimum,
+            AuthenticationAssurance.None,
+            false,
+            cancellationToken
+        );
+    }
+
+    /// <summary>Same as RequireCurrentAssuranceAsync(true): accepts the actor's elevation window when the host copied it into the actor.</summary>
+    public Task RequireCurrentAssuranceAsync(
+        CancellationToken cancellationToken = default
+    ) => RequireCurrentAssuranceAsync(true, cancellationToken);
+
+    /// <summary>Checks the actor's session authentication against the step-up policy; when that fails and acceptElevation is true, a current elevation window that meets the same policy passes instead. Otherwise the session check's error is thrown.</summary>
+    public Task RequireCurrentAssuranceAsync(
+        bool acceptElevation,
+        CancellationToken cancellationToken = default
+    ) =>
+        RequireCurrentAssuranceCoreAsync(
+            null,
+            acceptElevation,
+            cancellationToken
+        );
+
+    /// <summary>Same as RequireCurrentAssuranceAsync(acceptElevation), held to the stricter of the step-up policy and requirement: both levels must be met and the shorter age applies.</summary>
+    public Task RequireCurrentAssuranceAsync(
+        AssuranceRequirement requirement,
+        bool acceptElevation,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(requirement);
+        return RequireCurrentAssuranceCoreAsync(
+            requirement,
+            acceptElevation,
+            cancellationToken
+        );
+    }
+
+    // For the assurance wrapper: the proof must also meet the session's own
+    // assurance and the session must be at the account's security version,
+    // so a proof the step-up overlay would not apply stays unused.
+    internal Task<VerifiedAuthentication> RedeemStepUpAsync(
+        string token,
+        AuthenticationSubject subject,
+        AssuranceRequirement? minimum,
+        AuthenticationAssurance sessionAssurance,
+        CancellationToken cancellationToken
+    ) =>
+        RedeemCoreAsync(
+            token,
+            subject,
+            AuthenticationPurpose.StepUp,
+            minimum,
+            sessionAssurance,
+            true,
+            cancellationToken
+        );
+
+    private async Task<VerifiedAuthentication> RedeemCoreAsync(
+        string token,
+        AuthenticationSubject subject,
+        AuthenticationPurpose purpose,
+        AssuranceRequirement? minimum,
+        AuthenticationAssurance floor,
+        bool currentActor,
+        CancellationToken cancellationToken
     )
     {
         CheckVerificationPurpose(purpose);
@@ -669,6 +795,7 @@ public sealed partial class StrongAuthenticationService(
         );
         DateTimeOffset now = clock.GetUtcNow();
         string hash = AuthenticationRules.Hash(token);
+        TimeSpan age = MaximumAge(policy, minimum);
         AuthenticationCompletion? completion =
             account.Completions.FirstOrDefault(item =>
                 item.TokenHash == hash
@@ -676,17 +803,18 @@ public sealed partial class StrongAuthenticationService(
                 && item.SessionBinding == actor.SessionBinding
                 && item.Purpose == purpose
                 && item.AuthenticatedAt <= now
-                && now - item.AuthenticatedAt <= policy.MaximumAuthenticationAge
+                && now - item.AuthenticatedAt <= age
                 && item.ExpiresAt > now
                 && item.SecurityVersion == account.SecurityVersion
                 && item.SessionVersion == account.SessionVersion
             );
         if (
             completion is null
-            || !AuthenticationRules.Meets(
-                completion.Assurance,
-                policy.RequiredAssurance
-            )
+            || !Meets(completion.Assurance, policy, minimum)
+            || !AuthenticationRules.Meets(completion.Assurance, floor)
+            // The session was authenticated before a security change the
+            // proof already carries; redeeming would ride the old session.
+            || currentActor && actor.SecurityVersion != account.SecurityVersion
         )
         {
             throw Error("Authentication.InvalidProof");
@@ -711,15 +839,10 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
-    /// <summary>Same as RequireCurrentAssuranceAsync(true): accepts the actor's elevation window when the host copied it into the actor.</summary>
-    public Task RequireCurrentAssuranceAsync(
-        CancellationToken cancellationToken = default
-    ) => RequireCurrentAssuranceAsync(true, cancellationToken);
-
-    /// <summary>Checks the actor's session authentication against the step-up policy; when that fails and acceptElevation is true, a current elevation window that meets the same policy passes instead. Otherwise the session check's error is thrown.</summary>
-    public async Task RequireCurrentAssuranceAsync(
+    private async Task RequireCurrentAssuranceCoreAsync(
+        AssuranceRequirement? requirement,
         bool acceptElevation,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken
     )
     {
         AuthenticationActor actor = await ActorAsync(cancellationToken);
@@ -735,21 +858,20 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         DateTimeOffset now = clock.GetUtcNow();
+        TimeSpan age = MaximumAge(policy, requirement);
         string? failure =
-            actor.AuthenticatedAt is not { } at
-            || at > now
-            || now - at > policy.MaximumAuthenticationAge
+            actor.AuthenticatedAt is not { } at || at > now || now - at > age
                 ? "Authentication.ReauthenticationRequired"
             : actor.SecurityVersion != account.SecurityVersion
-            || !AuthenticationRules.Meets(
-                actor.Assurance,
-                policy.RequiredAssurance
-            )
+            || !Meets(actor.Assurance, policy, requirement)
                 ? "Authentication.StepUpRequired"
             : null;
         if (
             failure is not null
-            && !(acceptElevation && Elevated(actor, policy, account, now))
+            && !(
+                acceptElevation
+                && Elevated(actor, policy, requirement, account, now)
+            )
         )
         {
             throw Error(failure);
@@ -905,9 +1027,17 @@ public sealed partial class StrongAuthenticationService(
         return new(token, account.Subject, assurance, expiry);
     }
 
+    // completing names the enrollment challenge a completion is for: when the
+    // actor, with any proof redeemed for this request, falls short, the proof
+    // that challenge was begun under stands in for one.
     private async Task<ManagementContext> ManagementAsync(
         AuthenticationOperation operation,
-        CancellationToken token
+        CancellationToken token,
+        (
+            string Id,
+            AuthenticationPurpose Purpose,
+            StrongAuthenticationMethods Method
+        )? completing = null
     )
     {
         AuthenticationActor actor = await ActorAsync(token);
@@ -918,7 +1048,6 @@ public sealed partial class StrongAuthenticationService(
             operation,
             token
         );
-        RequireFresh(actor, policy);
         AuthenticationAccount account = await AccountAsync(subject, token);
         bool bootstrap =
             account.Totp is null
@@ -931,20 +1060,149 @@ public sealed partial class StrongAuthenticationService(
                     or AuthenticationAssurance.PhishingResistant
                 ? policy.RequiredAssurance
             : AuthenticationAssurance.MultiFactor;
-        if (
-            !AuthenticationRules.Meets(actor.Assurance, required)
-            || !bootstrap && actor.SecurityVersion != account.SecurityVersion
-        )
+        ChallengeStepUp? carried =
+            completing is { } begun
+            && !Manages(actor, policy, account, required, bootstrap)
+                ? await CarriedAsync(
+                    begun.Id,
+                    begun.Purpose,
+                    begun.Method,
+                    actor,
+                    policy,
+                    account,
+                    token
+                )
+                : null;
+        if (carried is not null)
+        {
+            actor = actor with
+            {
+                Assurance = carried.Assurance,
+                AuthenticatedAt = carried.AuthenticatedAt,
+            };
+        }
+        RequireFresh(actor, policy);
+        if (!Manages(actor, policy, account, required, bootstrap))
         {
             throw Error("Authentication.StepUpRequired");
         }
 
-        return new(actor, policy, account);
+        // A begin records the proof the step-up overlay applied, so its
+        // completion can accept it.
+        ChallengeStepUp? stepUp =
+            completing is not null ? carried
+            : _actorScope?.StepUp is { } proof
+            && proof.Subject == subject
+            && proof.Assurance == actor.Assurance
+            && proof.AuthenticatedAt == actor.AuthenticatedAt
+            && proof.SecurityVersion == account.SecurityVersion
+            && actor.SecurityVersion == account.SecurityVersion
+                ? new(
+                    proof.Assurance,
+                    proof.AuthenticatedAt,
+                    account.SecurityVersion,
+                    account.SessionVersion
+                )
+            : null;
+        return new(actor, policy, account, stepUp);
+    }
+
+    // Whether actor passes the freshness, assurance and security version
+    // checks of factor management, without throwing.
+    private bool Manages(
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationAccount account,
+        AuthenticationAssurance required,
+        bool bootstrap
+    )
+    {
+        DateTimeOffset now = clock.GetUtcNow();
+        return actor.AuthenticatedAt is { } at
+            && at <= now
+            && now - at <= policy.MaximumAuthenticationAge
+            && AuthenticationRules.Meets(actor.Assurance, required)
+            && (bootstrap || actor.SecurityVersion == account.SecurityVersion);
+    }
+
+    // At most one enrollment challenge per request records the redeemed
+    // proof, so one proof never carries to two completions.
+    private ChallengeStepUp? Record(ManagementContext context)
+    {
+        if (
+            context.StepUp is null
+            || _actorScope is not { StepUpRecorded: false } scope
+        )
+        {
+            return null;
+        }
+        scope.StepUpRecorded = true;
+        return context.StepUp;
+    }
+
+    // The proof an enrollment challenge was begun under, while that challenge
+    // is current and the session, subject and versions it was recorded for
+    // still hold; otherwise null and the usual checks decide.
+    private async Task<ChallengeStepUp?> CarriedAsync(
+        string challengeId,
+        AuthenticationPurpose purpose,
+        StrongAuthenticationMethods method,
+        AuthenticationActor actor,
+        AuthenticationPolicy policy,
+        AuthenticationAccount account,
+        CancellationToken token
+    )
+    {
+        if (
+            string.IsNullOrWhiteSpace(challengeId)
+            || challengeId.Length > 128
+            || challengeId.Any(char.IsControl)
+        )
+        {
+            return null;
+        }
+        AuthenticationChallenge? challenge = await store.ReadChallengeAsync(
+            challengeId,
+            token
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        return
+            challenge?.StepUp is { } carried
+            && challenge.Authority == _options.Authority
+            && challenge.ApplicationId == policy.ApplicationId
+            && challenge.SessionBinding == actor.SessionBinding
+            && challenge.Subject is not null
+            && challenge.Subject == actor.Subject
+            && challenge.Purpose == purpose
+            && challenge.Method == method
+            && challenge.CreatedAt <= now
+            && now < challenge.ExpiresAt
+            && challenge.SecurityVersion == account.SecurityVersion
+            && carried.SecurityVersion == account.SecurityVersion
+            && actor.SecurityVersion == account.SecurityVersion
+            && carried.SessionVersion == account.SessionVersion
+            ? carried
+            : null;
+    }
+
+    // The challenge reserved for the completion must be the one whose proof
+    // ManagementAsync accepted.
+    private static void CheckCarried(
+        AuthenticationChallenge challenge,
+        ManagementContext context
+    )
+    {
+        if (context.StepUp is { } carried && challenge.StepUp != carried)
+        {
+            throw Error("Authentication.InvalidProof");
+        }
     }
 
     private async Task<AuthenticationActor> ActorAsync(CancellationToken token)
     {
-        AuthenticationActor actor = await authority.GetActorAsync(token);
+        AuthenticationActor actor = _actorScope?.Actor
+            ?? await authority.GetActorAsync(token);
+        actor = _actorScope?.Apply(actor) ?? actor;
         AuthenticationRules.Text(actor.SessionBinding, 256);
         CheckSubject(actor.Subject);
         return actor;
@@ -1130,9 +1388,30 @@ public sealed partial class StrongAuthenticationService(
         }
     }
 
+    private static TimeSpan MaximumAge(
+        AuthenticationPolicy policy,
+        AssuranceRequirement? requirement
+    ) =>
+        requirement is null
+        || requirement.MaximumAge >= policy.MaximumAuthenticationAge
+            ? policy.MaximumAuthenticationAge
+            : requirement.MaximumAge;
+
+    private static bool Meets(
+        AuthenticationAssurance actual,
+        AuthenticationPolicy policy,
+        AssuranceRequirement? requirement
+    ) =>
+        AuthenticationRules.Meets(actual, policy.RequiredAssurance)
+        && (
+            requirement is null
+            || AuthenticationRules.Meets(actual, requirement.Level)
+        );
+
     private bool Elevated(
         AuthenticationActor actor,
         AuthenticationPolicy policy,
+        AssuranceRequirement? requirement,
         AuthenticationAccount account,
         DateTimeOffset now
     ) =>
@@ -1148,13 +1427,10 @@ public sealed partial class StrongAuthenticationService(
                 AuthenticationAssurance.None
                 or AuthenticationAssurance.Recovery
             )
-        && AuthenticationRules.Meets(
-            elevation.Assurance,
-            policy.RequiredAssurance
-        )
+        && Meets(elevation.Assurance, policy, requirement)
         && elevation.AuthenticatedAt <= now
         && now < elevation.ExpiresAt
-        && now - elevation.AuthenticatedAt <= policy.MaximumAuthenticationAge
+        && now - elevation.AuthenticatedAt <= MaximumAge(policy, requirement)
         && elevation.SecurityVersion == account.SecurityVersion
         && actor.SecurityVersion == account.SecurityVersion
         && elevation.SessionVersion == account.SessionVersion
@@ -1309,10 +1585,13 @@ public sealed partial class StrongAuthenticationService(
     private static StrongAuthenticationException Error(string code) =>
         new(code);
 
+    // StepUp: on a begin, the redeemed proof to record on the challenge; on
+    // a completion, the recorded proof used in place of a new one.
     private sealed record ManagementContext(
         AuthenticationActor Actor,
         AuthenticationPolicy Policy,
-        AuthenticationAccount Account
+        AuthenticationAccount Account,
+        ChallengeStepUp? StepUp
     );
 
     private sealed record TotpSetup(string Name, string Secret);

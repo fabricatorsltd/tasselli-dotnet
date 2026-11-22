@@ -172,6 +172,78 @@ public sealed class EfActionLimiter<TContext>(
             .ExecuteDeleteAsync(cancellationToken);
     }
 
+    // Removes one acquisition recorded at acquiredAt from each key, in the
+    // caller's transaction. A key without that acquisition is left as is.
+    internal async Task ReleaseAsync(
+        IReadOnlyList<ActionLimitKey> keys,
+        DateTimeOffset acquiredAt,
+        CancellationToken cancellationToken
+    )
+    {
+        ActionLimits.Validate(keys);
+        _ = context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException(
+                "Release action limits inside the caller's transaction."
+            );
+        long ticks = acquiredAt.UtcTicks;
+        foreach (
+            (ActionLimitKey key, string hash) in keys.Select(key =>
+                    (key, KeyHash(key))
+                )
+                .OrderBy(item => item.Item2, StringComparer.Ordinal)
+        )
+        {
+            int claimed = await context
+                .Set<ActionLimitRecord>()
+                .Where(row => row.KeyHash == hash)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            row => row.WindowTicks,
+                            row => row.WindowTicks
+                        ),
+                    cancellationToken
+                );
+            if (claimed == 0)
+            {
+                continue;
+            }
+            List<long> events =
+            [
+                .. Parse(
+                    await context
+                        .Set<ActionLimitRecord>()
+                        .AsNoTracking()
+                        .Where(row => row.KeyHash == hash)
+                        .Select(row => row.Events)
+                        .SingleAsync(cancellationToken)
+                ),
+            ];
+            if (!events.Remove(ticks))
+            {
+                continue;
+            }
+            string value = string.Join(
+                ',',
+                events.Select(item =>
+                    item.ToString(CultureInfo.InvariantCulture)
+                )
+            );
+            long expires =
+                events.Count == 0 ? ticks : events.Max() + key.Window.Ticks;
+            await context
+                .Set<ActionLimitRecord>()
+                .Where(row => row.KeyHash == hash)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(row => row.Events, value)
+                            .SetProperty(row => row.ExpiresUtcTicks, expires),
+                    cancellationToken
+                );
+        }
+    }
+
     private async Task<string> LockAsync(
         IDbContextTransaction transaction,
         ActionLimitKey key,

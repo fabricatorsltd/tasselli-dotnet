@@ -15,4 +15,14 @@ public interface IPasswordHasher
     string Hash(string password);
 
     PasswordVerification Verify(string password, string expectedHash);
+
+    /// <summary>
+    /// True when <see cref="Verify"/> can check this stored value within the
+    /// hasher's cost ceilings. Weaker supported values verify and report a
+    /// rehash. Password services require an implementation and probe it at start.
+    /// </summary>
+    bool IsSupportedHash(string storedHash) =>
+        throw new NotSupportedException(
+            "The hasher must implement stored-hash validation."
+        );
 }
