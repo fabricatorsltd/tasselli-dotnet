@@ -2,7 +2,7 @@
 
 foundation provides reusable .NET building blocks for product backends. Choose
 the capabilities your host needs, retain ownership of your domain and deployment,
-and upgrade through explicit NuGet versions. It does not install an example product or own
+and upgrade through explicit NuGet versions. It does not install a business application or own
 your customer directory, tenant membership, database migrations or frontend.
 
 ## Choose your path

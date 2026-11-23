@@ -12,7 +12,7 @@ separata.
 
 ## Contratto HTTP/BFF
 
-Le intestazioni configurabili predefinite coincidono con quelle di sfeedo,
+Le intestazioni configurabili predefinite sono
 `x-locale` e `x-timezone`. Un locale esplicito supportato ha precedenza su
 `Accept-Language`. Se nessuno dei due offre un locale utilizzabile, si
 applica quello configurato. Accept-Language rispetta i pesi positivi di
@@ -36,7 +36,7 @@ accetti tutti i fusi orari risolti dal TimeZoneInfo dell'host e puoi evitare
 di elencarli uno per uno. Gli ID di sistema noti vengono risolti nel
 corrispondente ID canonico ignorando maiuscole e minuscole. L'host deve
 disporre di dati aggiornati sui fusi orari. Un ID non risolvibile segue la
-policy di rifiuto o fallback. Per sfeedo imposta it-IT, i locale supportati
+policy di rifiuto o fallback. Per esempio imposta it-IT, i locale supportati
 [it-IT, en-US], il fuso Europe/Rome, `RejectUnsupportedOverrides = false` e
 `AcceptAnyResolvableTimeZone = true`. Cultura corrente e timestamp UTC
 canonici restano intatti.
@@ -114,7 +114,7 @@ services.AddFoundationPresentation(options =>
 });
 ```
 
-the consumer può mantenere il convertitore dei timestamp nelle risposte e
+Un host può mantenere il convertitore dei timestamp nelle risposte e
 l'adattatore di compatibilità HTTP esistenti. Questo incremento lascia
 invariati la gestione degli offset dei timestamp JSON, il binding dei
 numeri indipendente dalla cultura, i valori predefiniti della paginazione
@@ -162,7 +162,7 @@ rimane fuori dall'ambito autorizzato.
 L'incremento iniziale verifica isolamento tra richieste, indipendenza dei
 valori tecnici dalla cultura, negoziazione deterministica, visualizzazione
 nel fuso orario e isolamento per namespace e revisione. Al consumer
-spettano la persistenza e la modifica effettive dei cataloghi delle app example product,
+spettano la persistenza e la modifica effettive dei cataloghi delle app,
 la verifica degli editori, l'invalidazione tra processi, l'adozione nel BFF
 e l'integrazione dei testi nel proprio frontend.
 
@@ -186,7 +186,7 @@ fissi a 64 e 128 caratteri. Gli altri limiti provengono da
 compositore rifiuta con una ArgumentException le opzioni fuori da questi
 intervalli. L'overload esistente `Compose(scope, app, tenant)` mantiene i valori
 predefiniti, che ammettono 1.048.576 caratteri di chiavi e valori per catalogo.
-Per accettare ogni catalogo ammesso dalla validazione dell'example product (5000 chiavi,
+Per accettare ogni catalogo ammesso dalla validazione dell'host (5000 chiavi,
 16384 caratteri per valore) quando il livello del tenant aggiunge chiavi che
 l'app non definisce, alza i limiti aggregato e del risultato composto e passa le
 opzioni al compositore:
@@ -259,7 +259,7 @@ convertitori di date e `NumberHandling` (Strict per impostazione predefinita).
 Nelle API di configurazione esistenti entrambe le opzioni valgono true
 per impostazione predefinita. Imposta `ConfigureNumbers = false` per
 adottare solo la configurazione delle date e mantenere l'analisi numerica
-corrente. the consumer può anche ripristinare le proprie opzioni numeriche. La
+corrente. Un host può anche ripristinare le proprie opzioni numeriche. La
 nuova registrazione basata sul fuso della richiesta mantiene il
 comportamento numerico per impostazione predefinita. L'analisi dei
 decimali resta indipendente dalla lingua.
@@ -269,7 +269,7 @@ che omette la registrazione della presentazione, perché Foundation non
 aggiunge automaticamente quel servizio. Un job in un host API che la
 registra ha un caso diverso. Senza una richiesta HTTP, storicamente la
 risoluzione con scope usava i valori predefiniti configurati, per esempio
-UTC/it per the consumer anziché necessariamente UTC/en. `HasHttpRequest` ora
+UTC/it anziché necessariamente UTC/en. `HasHttpRequest` ora
 segnala l'assenza della richiesta e `RequireHttpRequest()` la rifiuta
 esplicitamente. Con `RequireHttpContext = true` la rifiuta anche la
 risoluzione DI. Per compatibilità il valore predefinito rimane false.

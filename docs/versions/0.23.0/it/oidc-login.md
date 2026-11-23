@@ -110,7 +110,7 @@ firmato auth_time, se fornito. La sua assenza non dimostra una
 riautenticazione recente. Un claim amr/acr del provider non soddisfa l'MFA
 locale. Quando il prodotto mappa questi valori alle prove di accesso primario
 di Foundation, deve mantenere le distinzioni e applicare la policy scelta.
-L'adattatore non gestisce le transazioni example product di credenziali e sessioni tra
+L'adattatore non gestisce le transazioni di credenziali e sessioni tra
 archivi distinti.
 
 I client browser e PWA possono usare direttamente il flusso di completamento

@@ -50,7 +50,7 @@ per app e locale:
 ```json
 {
   "format": 1,
-  "appId": "lab",
+  "appId": "app",
   "locale": "it",
   "templates": [
     {
@@ -85,7 +85,7 @@ sbagliato non avvia un host senza template:
 // <EmbeddedResource Include="MailTemplates/*.json" /> in the project file.
 PackagedMailTemplates packaged = PackagedMailTemplates.FromAssembly(
     typeof(Program).Assembly,
-    "Lab.MailTemplates."
+    "MyApp.MailTemplates."
 );
 // Or: PackagedMailTemplates.FromFileProvider(
 //     builder.Environment.ContentRootFileProvider, "MailTemplates");
@@ -97,7 +97,7 @@ locale viene dal contenuto del file, non dal nome, e deve usare la forma
 dell'allowlist: le righe sono confrontate sul locale esatto, quindi un file con
 `IT` non viene mai servito per un `it` in allowlist. Chiama i file incorporati
 `{locale}.json`, per esempio `it.json`: MSBuild sposta una risorsa con un nome
-come `lab.it.json` in un assembly satellite, dove `FromAssembly` non cerca, a
+come `app.it.json` in un assembly satellite, dove `FromAssembly` non cerca, a
 meno che l'elemento non imposti `WithCulture="false"`.
 
 ### Servirli in sola lettura
@@ -243,6 +243,35 @@ risolta (app, chiave, locale risolto e revisione), mai il locale richiesto.
 | File distribuiti | Da 1 a 64 in totale, ciascuno al massimo 4 MiB con da 1 a 256 template |
 
 La generazione mantiene i limiti di sorgente, modello e output del renderer.
+
+## Migrare una tabella di template esistente
+
+Un host esistente può salvare righe `LegacyMailTemplate` con chiave `Key` e
+`Locale`, un solo corpo, un flag `IsHtml` e una `Version` aggiornata a mano. Per
+passare a questa API:
+
+1. Configura l'allowlist con i locale serviti dall'host e un locale predefinito,
+   così resta il fallback canonico attuale. Continua a leggere l'header `x-locale` in
+   `RequestLocale`, ma passa il primo segmento senza modificarlo: ora la catena
+   gestisce il fallback della regione e il controllo dell'allowlist.
+2. Applica `MailTemplateConfiguration("mail")` e aggiungi una migrazione che crea
+   `mail_templates` accanto a `LegacyMailTemplates`.
+3. Popola le nuove righe dai dati di seed legacy con app ID `app`, le stesse
+   chiavi e gli stessi locale, la colonna legacy dell'oggetto come `SubjectSource` e
+   la colonna legacy del corpo come `HtmlSource` con `HtmlKind = HtmlExplicitEscaping`,
+   perché i corpi salvati chiamano già `html.escape`. Calcola ogni revisione con
+   `ComputeRevision()` quando generi il seed. `Id`, `Version` e `CreatedAt`
+   vengono eliminati.
+4. `OutgoingMail` richiede una parte di testo. Scrivi un `TextSource` in testo
+   semplice per ogni template; nel frattempo un `TextSource` vuoto invia una
+   parte di testo vuota.
+5. Nel renderer dei template dell'host sostituisci il `FindAsync` legacy con
+   `LocalizedMailTemplates.ResolveAsync("app", key, locale)` e genera con
+   `RenderAsync`. `RenderPartsAsync` continua a usare `TemplateBatchComposer` su
+   `Content.HtmlSource` e `Content.HtmlKind` risolti.
+6. Elimina la cache dei template compilati basata su `Version`; la cache di
+   parsing segue già il contenuto. Rimuovi `LegacyMailTemplates` in una release
+   successiva, quando nessuno la legge più.
 
 ## Provider supportati
 

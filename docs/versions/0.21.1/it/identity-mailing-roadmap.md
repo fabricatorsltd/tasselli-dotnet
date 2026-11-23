@@ -44,7 +44,7 @@ L'accesso tramite Microsoft autentica l'utente del prodotto. Non concede
 Mail.Send o Mail.Read per Graph, non seleziona una casella e non autorizza
 un worker in background. Per accedere alla casella, usa intenti e
 autorizzazioni OAuth distinti e vincolati allo scopo. Il token di sessione
-example product o del prodotto deve rimanere fuori dalle richieste di accesso Graph.
+del prodotto deve rimanere fuori dalle richieste di accesso Graph.
 Il logout o lo scollegamento di un'identità e la disconnessione di una
 casella producono effetti diversi.
 

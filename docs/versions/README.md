@@ -13,28 +13,28 @@ reauthentication and sending are documented as released. Generic typed-action
 enforcement remains a proposal in `../engineering/action-confirmation-proposal.md`;
 incoming Graph/IMAP adapters remain explicitly outside the supplied reading ports.
 
-| Original GitHub release archive | SHA-256 |
+| GitHub release archive (reissued 2026-11-23) | SHA-256 |
 | --- | --- |
-| foundation-documentation-0.17.0.zip | 34cb2699244f359808f357c721ab03cf0559a67cfe1c03f8150e642e90f326fa |
-| foundation-documentation-0.18.0.zip | 2c39c807073248c8831b27849e3544bbe8bccbe49b26a493ce94fe5e486f644a |
-| foundation-documentation-0.19.0.zip | 4c0a7ff428de56a217a715a774dd2782901ac6e776397f0a532ac895f79f1dad |
-| foundation-documentation-0.20.0.zip | 48e036b1031a018e08ba0b91e6ed1e5b461d708acde445af68a3a0a92d6ed3a7 |
-| foundation-documentation-0.21.0.zip | 9c11e3d5c0252dba22b1796b35724de9b86434381587d31976c9ca2394c93333 |
-| foundation-documentation-0.21.1.zip | 82a2a6a0eb7aa946b5e5b2be4e1b82fb2a27611be0053b60a36a095ba57623c2 |
-| foundation-documentation-0.21.2.zip | ac883187d2be4b87b5701cfec8cba272f6e8a8d4c3e889bf087f1728dbe97ed1 |
-| foundation-documentation-0.21.3.zip | a875bcc99ae13d2f10e18b69f85d4fd37144ee6e57bacffd54a72eeec9055db0 |
-| foundation-documentation-0.21.4.zip | ab4110cfe1fc90432204ff73d7b060c922019659750cacf26f2774803c7fac32 |
-| foundation-documentation-0.22.0.zip | ce952e5739fb2debb42b4a914e5e0145586740f3e34c1a4396bbe311b8069540 |
-| foundation-documentation-0.22.1.zip | 2c1a60b477536702aa8a811a8aa359a5d0bb15bf6351ff12f28f30325311d61b |
-| foundation-documentation-0.23.0.zip | 1d0e86090bb2f83ee1518bfc0456b32877e9968c84fa51646200319e82d8cff8 |
-| foundation-documentation-0.24.0.zip | e5e22442612ce202b9f75dc05d7fe23b54a44b75c187a375096d1f1f924cbdb4 |
-| foundation-documentation-0.25.0.zip | 0d284f61fed2c05a5630f40e6e24f5f5f2ac9bb20dffedaa05069792e7a2f2e1 |
+| foundation-documentation-0.17.0.zip | fb3ce324fae2b92fbd5c1764bddbcfcf2331d37776c86071be3db939c57107a7 |
+| foundation-documentation-0.18.0.zip | d79019d3a7ac9de305494f7ca19f80c817213677349cd737b2f11976d2000f93 |
+| foundation-documentation-0.19.0.zip | a3429efd90e52e89f8c9f66fd916767173e21055e341c59c9a1a99da6305d448 |
+| foundation-documentation-0.20.0.zip | f867ed3a9dbb1a793196aa4056df7b04a90e5b2e69cf544ebad706a1ccd0f244 |
+| foundation-documentation-0.21.0.zip | 1599cbdcfbef4482b2ffe7d1020cdc3009feb888218e70de26cee3b2dfcbf915 |
+| foundation-documentation-0.21.1.zip | 4f8da576a35df2ad7d6e804e3a7c8e8ec36a012606de60393080a10d7507cff4 |
+| foundation-documentation-0.21.2.zip | 40e745665cb1531a7356b10fad5fb8a2e12f2af864f0c0ba7f858330a5a5689a |
+| foundation-documentation-0.21.3.zip | 9b779b65cd1fdd2cf40aefdccef9e12dc8bcdf447b32a4e9ab72129c617d867f |
+| foundation-documentation-0.21.4.zip | f8bc35fbd53b41b501e8b62e5f38430ab86475a822cc615184ea39a41c30bff8 |
+| foundation-documentation-0.22.0.zip | ee509321a8ea7f47c0c5c68520d819ce67b8560ae5b394a3b10c641f64cd5a37 |
+| foundation-documentation-0.22.1.zip | f73a8e6c9e488e126f4d2a3a044f540aa579ba0b57c39c90f20d31d89b1349d9 |
+| foundation-documentation-0.23.0.zip | 2b2675e329a568a8691fd794760f62324707530a2ec87528c47d9d23f9f4dbd3 |
+| foundation-documentation-0.24.0.zip | 6c5c52c6c4db03b3ad5cae19e09810a087584251c2aa0d43c05333bd812cdddf |
+| foundation-documentation-0.25.0.zip | 843c69155f843b2a61b97934929e72606d61532ac12e20728336293be11f5085 |
 
-Download originals from their matching `v<version>` GitHub release. Preserve their
-bytes and hashes. The private `the documentation portal` publisher prepares editorial
-bundles using `scripts/prepare-foundation.mjs`, then imports the English and
-Italian outputs. It reads public API metadata from the verified release bundle,
-never from unrelated development assemblies. Configurable OIDC scopes and optional
+Download archives from their matching `v<version>` GitHub release. On 2026-11-23
+the archives were editorially reissued to remove product-specific references; API
+signatures and assembly hashes are unchanged. Preserve the reissued bytes and
+hashes. Use the verified release bundle as the source of public API metadata.
+Configurable OIDC scopes and optional
 profile APIs first ship in 0.20.0 and must not appear as available in 0.19.0.
 Generic runtime OIDC/OAuth drivers first ship in 0.21.0 and must not appear as
 available in 0.20.0. The release archive is built from the verified export;
@@ -49,7 +49,7 @@ and signatures intact. API prose translations live in `../translations/it`.
 
 When updating documentation, edit the current canonical guide and its appropriate
 released snapshots explicitly. Do not copy newer API explanations into historical
-versions. Keep the original release archive separate from editorial bundles and
+versions. Keep the release archive separate from editorial bundles and
 retain previous public downloads under their catalog digest when replacing them.
 Run the publisher's tests, complete portal check/build and local-link verification
 before manual publication at `https://docs.fabricators.dev`.

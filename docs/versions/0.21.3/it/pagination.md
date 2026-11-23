@@ -126,6 +126,10 @@ salti, i totali facoltativi di grandi dimensioni, l'immutabilità dei risultati
 e la compatibilità con il JSON preesistente. Un consumer dei pacchetti
 indipendenti esercita queste API senza riferimenti a EF o ASP.NET.
 
+L'API workspace esistente di un host conserva il contratto `after=<UUID>`/`nextAfter`
+fino a una release e un'adozione coordinate con il BFF e l'SDK. Questo incremento
+richiede un'adozione esplicita per modificare una route già distribuita di un host.
+
 Nella verifica locale hanno avuto esito positivo i controlli completi su
 sorgenti, stile, struttura e import inutilizzati, la build Release, l'esportazione
 deterministica della documentazione e i test di 30 consumer indipendenti di

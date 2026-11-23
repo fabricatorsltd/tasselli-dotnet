@@ -10,7 +10,7 @@ Fabricators.DeveloperMcp è uno strumento .NET di sola lettura che comunica via
 stdio. Espone un catalogo di documentazione incorporato e sottoposto a
 revisione. L'accesso è limitato a quel catalogo e preclude l'ispezione di file
 locali arbitrari, il recupero dei segreti a runtime e le operazioni sui dati
-dei clienti example product. Il catalogo incorporato esistente rimane in uso in attesa
+dei clienti. Il catalogo incorporato esistente rimane in uso in attesa
 dell'integrazione del nuovo bundle completo.
 
 ## Server applicativo

@@ -279,7 +279,7 @@ fresh 43-character `requestId`.
 {
   "version": 1,
   "userId": "u1",
-  "authority": "lab",
+  "authority": "app",
   "session": {
     "id": "8f0c1e2a-0000-4000-8000-000000000001",
     "assurance": "primary",

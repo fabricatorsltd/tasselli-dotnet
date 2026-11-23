@@ -46,7 +46,7 @@ person edits. Write one file per app and locale:
 ```json
 {
   "format": 1,
-  "appId": "lab",
+  "appId": "app",
   "locale": "it",
   "templates": [
     {
@@ -80,7 +80,7 @@ match also throws, so a mistyped prefix cannot start a host with no templates:
 // <EmbeddedResource Include="MailTemplates/*.json" /> in the project file.
 PackagedMailTemplates packaged = PackagedMailTemplates.FromAssembly(
     typeof(Program).Assembly,
-    "Lab.MailTemplates."
+    "MyApp.MailTemplates."
 );
 // Or: PackagedMailTemplates.FromFileProvider(
 //     builder.Environment.ContentRootFileProvider, "MailTemplates");
@@ -92,7 +92,7 @@ directory. The locale comes from the file content, not from the file name, and
 must use the allowlist spelling: rows are matched by exact locale, so a file
 with `IT` is never served for an allowlisted `it`. Name embedded files
 `{locale}.json`, such as `it.json`: MSBuild moves a resource named like
-`lab.it.json` into a satellite assembly, where `FromAssembly` does not look,
+`app.it.json` into a satellite assembly, where `FromAssembly` does not look,
 unless the item sets `WithCulture="false"`.
 
 A modular host can keep each module's templates in its own assembly and combine
@@ -102,8 +102,8 @@ locales without case:
 
 ```csharp
 PackagedMailTemplates packaged = PackagedMailTemplates.Combine(
-    PackagedMailTemplates.FromAssembly(typeof(IdentityModule).Assembly, "Lab.Identity.MailTemplates."),
-    PackagedMailTemplates.FromAssembly(typeof(ControlPlaneModule).Assembly, "Lab.ControlPlane.MailTemplates.")
+    PackagedMailTemplates.FromAssembly(typeof(IdentityModule).Assembly, "MyApp.Identity.MailTemplates."),
+    PackagedMailTemplates.FromAssembly(typeof(BillingModule).Assembly, "MyApp.Billing.MailTemplates.")
 );
 ```
 
@@ -337,6 +337,33 @@ never by the requested locale.
 | Combined packages | At most 16384 templates in total |
 
 Rendering keeps the renderer's own source, model and output budgets.
+
+## Move an existing template table
+
+An existing host may store `LegacyMailTemplate` rows keyed by `Key` and
+`Locale`, with one body, an `IsHtml` flag and a hand-bumped `Version`. To move
+onto this API:
+
+1. Configure the allowlist with the locales the host serves and a default
+   locale, which keeps the current canonical fallback. Keep reading the `x-locale` header in
+   `RequestLocale`, but pass its first segment unchanged: the chain now does
+   the region fallback and the allowlist check.
+2. Apply `MailTemplateConfiguration("mail")` and add a migration that creates
+   `mail_templates` next to `LegacyMailTemplates`.
+3. Seed the new rows from the legacy seed data with app ID `app`, the same keys
+   and locales, the legacy subject column as `SubjectSource` and the legacy body column as
+   `HtmlSource` with `HtmlKind = HtmlExplicitEscaping`, because the stored bodies
+   already call `html.escape`. Compute each revision with `ComputeRevision()`
+   when generating the seed. `Id`, `Version` and `CreatedAt` are dropped.
+4. `OutgoingMail` needs a text part. Write a plain-text `TextSource` for each
+   template; until then an empty `TextSource` sends an empty text part.
+5. In the host's template renderer, replace the legacy `FindAsync` with
+   `LocalizedMailTemplates.ResolveAsync("app", key, locale)` and render with
+   `RenderAsync`. `RenderPartsAsync` keeps `TemplateBatchComposer` over the
+   resolved `Content.HtmlSource` and `Content.HtmlKind`.
+6. Drop the compiled-template cache keyed by `Version`; the parse cache already
+   follows content. Remove `LegacyMailTemplates` in a later release, once nothing
+   reads it.
 
 ## Supported providers
 

@@ -305,6 +305,11 @@
         "level": 2
       },
       {
+        "id": "existing-permission-binding",
+        "title": "Existing permission binding",
+        "level": 2
+      },
+      {
         "id": "acceptance",
         "title": "Acceptance",
         "level": 2

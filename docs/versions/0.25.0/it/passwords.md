@@ -304,6 +304,9 @@ password.
 Gli hash importati mantengono i propri parametri fino al successivo login
 riuscito, quindi durante la finestra di importazione imposta `DummyHash` su un
 hash con i parametri importati, come descritto sopra in "Verifica un login".
+Un host la cui tabella utenti contiene hash con parametri precedenti lo imposta
+su un hash con quei parametri finché la maggior parte degli account non ha
+effettuato di nuovo l'accesso.
 
 ## Reimposta una password
 

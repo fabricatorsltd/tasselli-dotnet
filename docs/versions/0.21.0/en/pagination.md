@@ -112,6 +112,10 @@ look-ahead continuation without skipping, optional large totals, result
 immutability and legacy JSON compatibility. The independently packed pure
 consumer exercises these APIs without EF/ASP.NET references.
 
+A host's existing `after=<UUID>`/`nextAfter` workspace API remains a local
+wire contract until a coordinated release/adoption with its BFF and SDK. This
+increment does not silently change a deployed host route.
+
 Local acceptance: the complete source/style/layout/semantic-unused-using gate,
 Release build, documentation export/determinism and 30 independently packed
 package/tool consumers passed. There are 23 new pagination tests (seven kernel

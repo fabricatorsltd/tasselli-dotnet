@@ -4,7 +4,7 @@ Foundation offre componenti .NET riutilizzabili per il backend dei prodotti. Sce
 le funzionalità che servono al tuo host, mantieni il controllo del dominio e del
 deployment e aggiorna i pacchetti NuGet indicando la versione. La directory dei
 clienti, le appartenenze ai tenant, le migrazioni del database e il frontend
-restano a carico del prodotto. Foundation non installa un example product.
+restano a carico del prodotto. Foundation non installa un'applicazione di business.
 
 ## Scegli il tuo percorso
 

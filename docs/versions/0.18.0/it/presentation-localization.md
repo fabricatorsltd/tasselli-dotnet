@@ -12,7 +12,7 @@ separata.
 
 ## Contratto HTTP/BFF
 
-Le intestazioni configurabili predefinite coincidono con quelle di sfeedo,
+Le intestazioni configurabili predefinite sono
 `x-locale` e `x-timezone`. Un locale esplicito supportato ha precedenza su
 `Accept-Language`. Se nessuno dei due offre un locale utilizzabile, si
 applica quello configurato. Accept-Language rispetta i pesi positivi di
@@ -36,7 +36,7 @@ accetti tutti i fusi orari risolti dal TimeZoneInfo dell'host e puoi evitare
 di elencarli uno per uno. Gli ID di sistema noti vengono risolti nel
 corrispondente ID canonico ignorando maiuscole e minuscole. L'host deve
 disporre di dati aggiornati sui fusi orari. Un ID non risolvibile segue la
-policy di rifiuto o fallback. Per sfeedo imposta it-IT, i locale supportati
+policy di rifiuto o fallback. Per esempio imposta it-IT, i locale supportati
 [it-IT, en-US], il fuso Europe/Rome, `RejectUnsupportedOverrides = false` e
 `AcceptAnyResolvableTimeZone = true`. Cultura corrente e timestamp UTC
 canonici restano intatti.
@@ -48,7 +48,7 @@ contenuti localizzati per evitare variazioni superflue sulle route tecniche.
 La presenza di Vary è insufficiente per rendere memorizzabili in cache
 pubblica le risposte autenticate o specifiche di un tenant.
 
-Il browser di example product comunica solo con il suo BFF. Il BFF
+In un prodotto con BFF, il browser comunica solo con il proprio BFF. Il BFF
 inoltra le preferenze di presentazione convalidate e conserva le protezioni
 CSRF e di sessione e il trasporto privato verso il backend. Restituisce o
 consuma in modo coerente i metadati delle preferenze risolte. Le intestazioni
@@ -114,7 +114,7 @@ services.AddFoundationPresentation(options =>
 });
 ```
 
-the consumer può mantenere il convertitore dei timestamp nelle risposte e
+Un host può mantenere il convertitore dei timestamp nelle risposte e
 l'adattatore di compatibilità HTTP esistenti. Questo incremento lascia
 invariati la gestione degli offset dei timestamp JSON, il binding dei
 numeri indipendente dalla cultura, i valori predefiniti della paginazione
@@ -163,6 +163,6 @@ rimane fuori dall'ambito autorizzato.
 L'incremento iniziale verifica isolamento tra richieste, indipendenza dei
 valori tecnici dalla cultura, negoziazione deterministica, visualizzazione
 nel fuso orario e isolamento per namespace e revisione. Al consumer
-spettano la persistenza e la modifica effettive dei cataloghi delle app example product,
+spettano la persistenza e la modifica effettive dei cataloghi delle app,
 la verifica degli editori, l'invalidazione tra processi, l'adozione nel BFF
 e l'integrazione dei testi nel proprio frontend.

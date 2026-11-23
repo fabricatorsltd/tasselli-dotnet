@@ -35,7 +35,7 @@ and .NET HTTP primitives; it introduces no Graph SDK or new OAuth library.
 
 Signing in through Microsoft authenticates the product user. It does not grant
 Graph Mail.Send or Mail.Read, select a mailbox, or authorize a background worker.
-Use separate purpose-bound OAuth intents/grants for mailbox access. An example product/product
+Use separate purpose-bound OAuth intents/grants for mailbox access. A product
 session token must never be sent to Graph as a Graph access token. Logging out or
 unlinking an identity and disconnecting a mailbox have different effects.
 

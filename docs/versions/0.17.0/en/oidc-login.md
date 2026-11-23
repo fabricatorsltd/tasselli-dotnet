@@ -80,7 +80,7 @@ VerifiedAt is the local validation time. ProviderAuthenticatedAt is the signed
 auth_time when supplied; its absence does not prove recent reauthentication.
 An upstream amr/acr claim does not satisfy local MFA. Product mapping to Foundation
 primary-login proofs must preserve these distinctions and enforce the chosen policy.
-The adapter does not solve cross-store example product credential/session transactions.
+The adapter does not solve cross-store credential/session transactions.
 
 Browser/PWA clients can use the local completion flow directly. Capacitor clients
 need a system-browser launch and a product-owned, single-use native handoff bound

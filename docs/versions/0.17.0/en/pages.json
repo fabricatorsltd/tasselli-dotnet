@@ -216,6 +216,11 @@
         "level": 2
       },
       {
+        "id": "existing-permission-binding",
+        "title": "Existing permission binding",
+        "level": 2
+      },
+      {
         "id": "acceptance",
         "title": "Acceptance",
         "level": 2
@@ -358,6 +363,11 @@
       {
         "id": "oidc-only-users-dedicated-reauthentication",
         "title": "OIDC-only users: dedicated reauthentication",
+        "level": 3
+      },
+      {
+        "id": "assessment-of-an-existing-protocol",
+        "title": "Assessment of an existing protocol",
         "level": 3
       },
       {

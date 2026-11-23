@@ -83,7 +83,7 @@ for user grants. Explicit scheme selection remains the host's responsibility.
 Workers can construct `PermissionCatalog` and `PermissionChecker` directly and
 pass a server-verified `PermissionActor`, exact ID and `PermissionResource`.
 The checker validates bounded keys but cannot establish their provenance.
-Resource `Kind`, `Id` and optional `Scope` are opaque product keys, not an example product
+Resource `Kind`, `Id` and optional `Scope` are opaque product keys, not a
 tenant model. A product must not silently ignore resource scope or actor kind.
 
 ## Several modules, one host
@@ -189,6 +189,16 @@ This change hides default Development timings until a host opts in.
 Hiding diagnostic headers does not remove observable network response times or
 prove password verification constant-time. Credential verification, enumeration
 controls and rate limits remain independent authentication requirements.
+
+## Existing permission binding
+
+A host that already persists a diagnostics grant, such as
+`example.diagnostics.read`, does not rename it in place or invalidate
+sessions. Its adapter can explicitly map Foundation's operation
+`foundation.diagnostics.read` to that existing product grant while preserving
+the current environment, session assurance and identity checks. This is a
+consumer binding, not a Foundation legacy fallback. The host's deployment CLI,
+catalog and audit remain product-owned; adoption is a separate increment.
 
 ## Acceptance
 

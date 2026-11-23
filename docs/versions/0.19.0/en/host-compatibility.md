@@ -128,8 +128,8 @@ start, not at the end of a streaming response or at browser page completion.
 
 An optional `RequestDiagnosticsOptions.JsonHeaderName` emits a JSON report behind
 the same disclosure check. A consumer may set `JsonPayloadFactory` to adapt the
-report to an existing frontend's field names, such as an existing `x-qa-timing`
-contract. Foundation has no the consumer-specific header or payload. Header names must be
+report to an existing frontend's field names, such as an existing timing header
+contract. Foundation has no product-specific header or payload. Header names must be
 X-prefixed ASCII tokens; a JSON payload larger than 8192 characters is omitted.
 The callback runs only after disclosure is authorized. Do not include secrets,
 identifiers or raw request paths in that callback.
@@ -158,8 +158,8 @@ both require a configured policy, including in Development when supplied.
 Without a policy, production mapping remains disabled. Defaults remain
 `/openapi/{documentName}.json` and `/scalar` for existing consumers.
 Pass filter registration through the SwaggerGen callback; the product owns its
-endpoint security metadata and filter implementations. the consumer must adapt its filters
-to the selected Swashbuckle 11 API in the consumer. Foundation does not import them.
+endpoint security metadata and filter implementations. A host must adapt its filters
+to the selected Swashbuckle 11 API. Foundation does not import them.
 
 ## Logging in APIs and classic workers
 
@@ -191,5 +191,5 @@ The verification suite exercises hostname-based SMTP against a real local relay,
 raw SMTP failure redaction, explicit/default template encoding, protected custom
 OpenAPI endpoints, consumer operation filters, named timing and JSON disclosure,
 classic/modern worker hosts and an independently packaged host with exactly one
-console emission. Private relay DNS/network routing and the consumer's record/template
+console emission. Private relay DNS/network routing and a host's record/template
 migrations are consumer rollout work, not claimed as deployed by these tests.

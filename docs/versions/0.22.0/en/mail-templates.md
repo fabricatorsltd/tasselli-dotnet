@@ -124,6 +124,33 @@ never by the requested locale.
 
 Rendering keeps the renderer's own source, model and output budgets.
 
+## Move an existing template table
+
+An existing host may store `LegacyMailTemplate` rows keyed by `Key` and
+`Locale`, with one body, an `IsHtml` flag and a hand-bumped `Version`. To move
+onto this API:
+
+1. Configure the allowlist with the locales the host serves and a default
+   locale, which keeps the current canonical fallback. Keep reading the `x-locale` header in
+   `RequestLocale`, but pass its first segment unchanged: the chain now does
+   the region fallback and the allowlist check.
+2. Apply `MailTemplateConfiguration("mail")` and add a migration that creates
+   `mail_templates` next to `LegacyMailTemplates`.
+3. Seed the new rows from the legacy seed data with app ID `app`, the same keys
+   and locales, the legacy subject column as `SubjectSource` and the legacy body column as
+   `HtmlSource` with `HtmlKind = HtmlExplicitEscaping`, because the stored bodies
+   already call `html.escape`. Compute each revision with `ComputeRevision()`
+   when generating the seed. `Id`, `Version` and `CreatedAt` are dropped.
+4. `OutgoingMail` needs a text part. Write a plain-text `TextSource` for each
+   template; until then an empty `TextSource` sends an empty text part.
+5. In the host's template renderer, replace the legacy `FindAsync` with
+   `LocalizedMailTemplates.ResolveAsync("app", key, locale)` and render with
+   `RenderAsync`. `RenderPartsAsync` keeps `TemplateBatchComposer` over the
+   resolved `Content.HtmlSource` and `Content.HtmlKind`.
+6. Drop the compiled-template cache keyed by `Version`; the parse cache already
+   follows content. Remove `LegacyMailTemplates` in a later release, once nothing
+   reads it.
+
 ## Supported providers
 
 The store uses only provider-neutral EF operations: the locale filter is a

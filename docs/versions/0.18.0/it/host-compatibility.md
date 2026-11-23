@@ -1,7 +1,8 @@
 # Adattare gli host esistenti e pianificare le migrazioni
 
 Funzionalità **rilasciata in Foundation 0.13.0**. L'installazione di
-questi pacchetti non modifica il codice o il database dell'applicazione the consumer.
+questi pacchetti non modifica il codice o il database dell'applicazione
+che li usa.
 
 ## Il prodotto gestisce i record cifrati esistenti
 
@@ -13,8 +14,8 @@ nuovi tentativi e il piano di rollback. Deve conservare le voci del
 key ring e i certificati con cui sono cifrate finché tutti i record
 dipendenti sono stati migrati.
 
-Durante la transizione, the consumer conserva il proprio protector OAuth esistente,
-con un singolo scopo. the consumer decifra esplicitamente il vecchio payload e
+Durante la transizione, l'host conserva il proprio protector OAuth esistente,
+con un singolo scopo. L'host decifra esplicitamente il vecchio payload e
 lo protegge con il nuovo ambito di Foundation. Sostituisci il lettore solo quando i record
 sono leggibili nel nuovo formato. Evita di classificare i record con
 un fallback di decifratura generico.
@@ -158,7 +159,7 @@ Il campo facoltativo `RequestDiagnosticsOptions.JsonHeaderName` emette
 un report JSON soggetto allo stesso controllo di visibilità. Chi usa il
 pacchetto può impostare `JsonPayloadFactory` per adattare il report ai
 nomi dei campi di un frontend esistente, per esempio il contratto
-`x-qa-timing`. Foundation non fornisce header o payload specifici per the consumer.
+di un header di timing esistente. Foundation non fornisce header o payload specifici di un prodotto.
 I nomi degli header devono essere token ASCII con prefisso X. I payload
 JSON oltre 8192 caratteri vengono omessi. La callback viene eseguita solo
 dopo l'autorizzazione alla visibilità. Tieni segreti, identificatori e
@@ -192,8 +193,8 @@ In assenza di una policy, il mapping in produzione resta disabilitato.
 I valori predefiniti per chi usa già i pacchetti rimangono
 `/openapi/{documentName}.json` e `/scalar`. Registra i filtri tramite
 la callback SwaggerGen. Il prodotto gestisce i metadati di sicurezza
-degli endpoint e l'implementazione dei filtri. the consumer deve adattare i propri
-filtri all'API Swashbuckle 11 selezionata in the consumer. Foundation non li importa.
+degli endpoint e l'implementazione dei filtri. L'host deve adattare i propri
+filtri all'API Swashbuckle 11 selezionata. Foundation non li importa.
 
 ## Logging nelle API e nei worker classici
 
@@ -231,5 +232,5 @@ protetti, i filtri delle operazioni del prodotto, le fasi temporali con
 nome e la visibilità JSON, gli host worker classici e moderni e un host
 indipendente che usa i pacchetti ed emette una sola riga su console.
 La configurazione DNS e di rete del relay privato e le migrazioni dei
-record e dei template di the consumer fanno parte della distribuzione del prodotto.
+record e dei template dell'host fanno parte della distribuzione del prodotto.
 Questi test non dimostrano che siano già state distribuite.

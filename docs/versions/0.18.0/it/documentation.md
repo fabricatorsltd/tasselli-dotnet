@@ -1,8 +1,8 @@
 # Consultare la documentazione e contribuire
 
 La pipeline di contenuti indipendente dal frontend è disponibile dalla
-**0.7.0**. Il primo consumer è dotnet-foundation stesso. Il futuro SDK delle
-app example product riutilizzerà il contratto una volta definite le regole di
+**0.7.0**. Il primo consumer è dotnet-foundation stesso. Un futuro SDK delle
+app potrà riutilizzare il contratto una volta definite le regole di
 contribuzione e visibilità.
 
 ## Sorgenti dei contenuti
@@ -65,7 +65,7 @@ contenuti.
 
 I contenuti attuali sono documentazione per sviluppatori sottoposta a
 revisione. L'eventuale accesso per tenant richiede un sistema distinto dal
-bundle statico pubblico. Un futuro endpoint example product a visibilità limitata
+bundle statico pubblico. Un futuro endpoint di documentazione a visibilità limitata
 dovrà filtrare lato server pagine, navigazione, ricerca, metadati API e
 indici per gli agenti, e partizionare le cache per autorità. Nascondere una
 voce di navigazione è insufficiente.
@@ -85,6 +85,6 @@ esterni.
 
 L'integrazione Swashbuckle dell'host fornisce già OpenAPI. L'importazione di
 OpenAPI, la generazione di varianti per i linguaggi degli SDK, la composizione
-della documentazione example product a visibilità limitata e la sostituzione del catalogo
+della documentazione delle app a visibilità limitata e la sostituzione del catalogo
 incorporato nel MCP per sviluppatori sono attività previste per una fase
 successiva.

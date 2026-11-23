@@ -310,6 +310,11 @@
         "level": 2
       },
       {
+        "id": "existing-permission-binding",
+        "title": "Existing permission binding",
+        "level": 2
+      },
+      {
         "id": "acceptance",
         "title": "Acceptance",
         "level": 2
@@ -901,6 +906,11 @@
       {
         "id": "bounds",
         "title": "Bounds",
+        "level": 2
+      },
+      {
+        "id": "move-an-existing-template-table",
+        "title": "Move an existing template table",
         "level": 2
       },
       {

@@ -1,7 +1,7 @@
 # Consume and contribute documentation
 
 Status: headless content pipeline supplied in **0.7.0**. The first
-consumer is dotnet-foundation itself. The future example product app SDK will reuse this
+consumer is dotnet-foundation itself. A future app SDK can reuse this
 contract after its contribution/visibility policy is defined.
 
 ## Content sources
@@ -56,7 +56,7 @@ raw HTML/active Markdown and sanitize rendered output and URLs; Markdown is data
 not executable MDX. Do not infer safe rendering from content validation alone.
 
 All current content is reviewed developer documentation. This static public bundle
-is not a tenant authorization system. A future restricted example product documentation endpoint
+is not a tenant authorization system. A future restricted documentation endpoint
 must filter pages, navigation, search, API metadata and agent indexes server-side,
 and partition caches by authority. Hiding a sidebar entry is insufficient.
 
@@ -72,5 +72,5 @@ embedded by third-party authors.
 ## Extension boundaries
 
 OpenAPI already comes from the host's Swashbuckle integration. Importing OpenAPI,
-generating SDK-language variants, restricted example product app composition and replacing the
+generating SDK-language variants, restricted app composition and replacing the
 developer MCP's embedded catalog are tracked next steps, not implemented exports.

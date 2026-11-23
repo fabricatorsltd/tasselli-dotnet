@@ -7,7 +7,7 @@ have different identities, trust boundaries and data-access policies.
 
 Fabricators.DeveloperMcp is a readonly stdio .NET tool. It exposes a reviewed,
 embedded documentation catalog. It cannot inspect arbitrary local files, resolve
-runtime secrets or act on example product customer data. The existing embedded catalog has not
+runtime secrets or act on customer data. The existing embedded catalog has not
 yet been replaced by the new full documentation bundle.
 
 ## Application server

@@ -192,8 +192,8 @@ Redirects are disabled. Errors never include provider bodies, bearer values or r
 SMTP replies. Standard TLS certificate validation is the default.
 
 SMTP retains required STARTTLS/implicit TLS and numeric-loopback-only plaintext
-options. The product host must reject test-only plaintext overrides in real deployments,
-as an example host already does. No certificate bypass or opportunistic downgrade is added.
+options. The product host must reject test-only plaintext overrides in real deployments.
+No certificate bypass or opportunistic downgrade is added.
 
 Both adapters return MailSubmission only after SMTP acceptance or Graph HTTP 202.
 The logical MessageId is not a delivery receipt, provider object ID or deduplication

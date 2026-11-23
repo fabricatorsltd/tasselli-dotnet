@@ -283,7 +283,9 @@ reports no `Skipped` and no `UnsupportedHash` has moved every password.
 
 Imported hashes keep their own parameters until the next successful login, so
 during the import window set `DummyHash` to a hash at the imported parameters,
-as described under "Verify a login" above.
+as described under "Verify a login" above. A host whose user table holds hashes at
+older parameters sets it to a hash at those parameters until most accounts
+have signed in again.
 
 ## Reset a password
 

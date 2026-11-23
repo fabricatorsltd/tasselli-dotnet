@@ -96,8 +96,8 @@ I worker possono creare direttamente `PermissionCatalog` e
 `PermissionChecker` e passare un `PermissionActor` verificato dal server, un ID
 esatto e un `PermissionResource`. Il verificatore controlla i limiti delle
 chiavi. La loro provenienza resta da verificare a monte. `Kind`, `Id` e
-`Scope` facoltativo della risorsa sono chiavi opache del prodotto. Il modello
-dei tenant example product resta separato. Il prodotto deve tenere conto dell'ambito della
+`Scope` facoltativo della risorsa sono chiavi opache del prodotto. Un modello
+di tenant resta separato. Il prodotto deve tenere conto dell'ambito della
 risorsa e del tipo di attore.
 
 ## Controlla l'esposizione delle misurazioni diagnostiche
@@ -173,6 +173,17 @@ diagnostiche. La verifica delle password va valutata separatamente per il
 comportamento a tempo costante. La verifica delle credenziali, i controlli
 contro l'enumerazione e i limiti di frequenza restano requisiti di
 autenticazione indipendenti.
+
+## Collegamento ai permessi esistenti
+
+Un host che conserva già un'assegnazione di diagnostica, come
+`example.diagnostics.read`, mantiene l'identificativo e le sessioni
+esistenti. Il suo adattatore può mappare esplicitamente l'operazione
+`foundation.diagnostics.read` a questa assegnazione del prodotto, preservando
+i controlli correnti di ambiente, livello di garanzia della sessione e
+identità. Il mapping spetta all'applicazione che usa Foundation, che non ha
+fallback legacy per il permesso. CLI di deployment, catalogo e audit dell'host
+restano a carico del prodotto. L'adozione è un intervento a sé.
 
 ## Verifiche di accettazione
 

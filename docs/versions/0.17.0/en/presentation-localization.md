@@ -10,7 +10,7 @@ it-IT and Europe/Rome, for example. Neither preference establishes tenant access
 
 ## HTTP/BFF contract
 
-The default configurable request headers match sfeedo: `x-locale` and
+The default configurable request headers are `x-locale` and
 `x-timezone`. An explicit supported locale wins over `Accept-Language`, then
 the configured default applies. Accept-Language honors positive quality weights
 and deterministic language fallback; unsupported languages use the default.
@@ -28,7 +28,7 @@ Malformed, duplicate, comma-joined, empty or overlong values remain 400.
 host's TimeZoneInfo resolves, rather than requiring an exhaustive allowlist.
 Known system IDs resolve case-insensitively to their canonical ID. Hosts still
 need current timezone data; an unresolved ID follows the strict/fallback policy.
-For sfeedo, configure it-IT with supported [it-IT, en-US], Europe/Rome,
+For example, configure it-IT with supported [it-IT, en-US], Europe/Rome,
 `RejectUnsupportedOverrides = false` and `AcceptAnyResolvableTimeZone = true`.
 This does not mutate ambient culture or pre-shift canonical UTC timestamps.
 
@@ -38,7 +38,7 @@ Accept-Language. Use this opt-in middleware on localized response paths; do not
 unnecessarily vary every technical endpoint. Do not publicly cache authenticated
 or tenant-specific responses merely because Vary is present.
 
-The example product browser talks only to its BFF. That BFF forwards validated presentation
+In a BFF product, the browser talks only to its BFF. That BFF forwards validated presentation
 preferences, preserving its CSRF/session and private backend transport. It
 returns or consumes the resolved preference metadata consistently. No browser
 header becomes an authority, tenant/company grant or credential binding.
@@ -80,6 +80,6 @@ integration boundary, not permission to fetch another tenant's catalog.
 
 The initial increment proves request isolation, culture-independent technical
 values, deterministic negotiation, timezone display and namespace/revision
-isolation. Actual example product app catalog storage/editing, publisher verification,
+isolation. Actual app catalog storage/editing, publisher verification,
 cross-process invalidation, BFF adoption and frontend text integration remain
 consumer work; no frontend is supplied here.

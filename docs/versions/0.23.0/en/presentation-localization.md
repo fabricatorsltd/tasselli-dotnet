@@ -10,7 +10,7 @@ it-IT and Europe/Rome, for example. Neither preference establishes tenant access
 
 ## HTTP/BFF contract
 
-The default configurable request headers match sfeedo: `x-locale` and
+The default configurable request headers are `x-locale` and
 `x-timezone`. An explicit supported locale wins over `Accept-Language`, then
 the configured default applies. Accept-Language honors positive quality weights
 and deterministic language fallback; unsupported languages use the default.
@@ -28,7 +28,7 @@ Malformed, duplicate, comma-joined, empty or overlong values remain 400.
 host's TimeZoneInfo resolves, rather than requiring an exhaustive allowlist.
 Known system IDs resolve case-insensitively to their canonical ID. Hosts still
 need current timezone data; an unresolved ID follows the strict/fallback policy.
-For sfeedo, configure it-IT with supported [it-IT, en-US], Europe/Rome,
+For example, configure it-IT with supported [it-IT, en-US], Europe/Rome,
 `RejectUnsupportedOverrides = false` and `AcceptAnyResolvableTimeZone = true`.
 This does not mutate ambient culture or pre-shift canonical UTC timestamps.
 
@@ -96,7 +96,7 @@ services.AddFoundationPresentation(options =>
 });
 ```
 
-the consumer can retain its existing timestamp response converter and HTTP compatibility
+A host can retain its existing timestamp response converter and HTTP compatibility
 adapter. This increment adds no automatic JSON timestamp re-offsetting, culture-
 dependent number binding or changed pagination defaults/status codes. Its full
 IUserContext/ITenantContext and staff/team semantics remain product-owned.
@@ -132,7 +132,7 @@ integration boundary, not permission to fetch another tenant's catalog.
 
 The initial increment proves request isolation, culture-independent technical
 values, deterministic negotiation, timezone display and namespace/revision
-isolation. Actual example product app catalog storage/editing, publisher verification,
+isolation. Actual app catalog storage/editing, publisher verification,
 cross-process invalidation, BFF adoption and frontend text integration remain
 consumer work; no frontend is supplied here.
 
@@ -154,7 +154,7 @@ these are fixed. The other bounds come from `TranslationCatalogOptions`:
 `MaximumComposedMessages` must be at least `MaximumMessages`. The composer
 rejects options outside these ranges with an ArgumentException. The existing
 `Compose(scope, app, tenant)` overload keeps the defaults, which allow 1,048,576
-key plus value characters per catalog. To accept every catalog that example product
+key plus value characters per catalog. To accept every catalog that a host's
 validation admits (5000 keys, 16384 characters per value) when the tenant layer
 adds keys the app does not define, raise the aggregate and merged bounds and
 pass the options to the composer:
@@ -219,14 +219,14 @@ G-04 (nonblocking improvement): `JsonTimeOptions.ConfigureTimestamps` and
 `ConfigureNumbers` independently control installation of date converters and
 `NumberHandling` (Strict by default). Both switches default to true on existing
 runtime configuration APIs. Set `ConfigureNumbers = false` for date-only adoption
-without changing current numeric parsing; the consumer can also restore its own numeric
+without changing current numeric parsing; a host can also restore its own numeric
 options. The new request-zone registration preserves number handling by default.
 No locale-dependent decimal parsing is introduced.
 
 G-05: a standalone worker that does not register presentation fails DI resolution;
 there is no automatic Foundation service in that host. The subtle case is a job
 running in an API host which registered presentation: without an HTTP request,
-its scoped resolution historically used the configured defaults (for the consumer: UTC/it,
+its scoped resolution historically used the configured defaults (for example UTC/it,
 not necessarily UTC/en). `HasHttpRequest` now exposes that absence and
 `RequireHttpRequest()` rejects it explicitly. `RequireHttpContext = true` makes
 DI resolution reject it too; the default remains false for compatibility. A job
