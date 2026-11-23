@@ -19,6 +19,9 @@ public enum PasswordResetStatus
     AlreadyUsed,
     CredentialChanged,
     PolicyRejected,
+
+    /// <summary>IAuthenticationAccountResolver.ResolveSubjectAsync reports the link's account as blocked. The link is spent, so a later unblock does not revive it.</summary>
+    Blocked,
 }
 
 /// <summary>
@@ -104,7 +107,7 @@ public sealed class PasswordResetService
         _verifier = verifier;
         _passwords = passwords;
         _limiter = limiter;
-        _resolver = resolver;
+        _resolver = AccountResolverCheck.Require(resolver);
         _accounts = accounts;
         _intents = intents;
         _mailer = mailer;
@@ -357,7 +360,10 @@ public sealed class PasswordResetService
     /// Reset write bound to the link's credential version, with
     /// ResetSessionEffect. The password policy of the link's subject is
     /// checked after the token matched and before the link is spent;
-    /// eligibility is checked again after. A staff-issued link is audited
+    /// eligibility is checked again after. An account that
+    /// IAuthenticationAccountResolver.ResolveSubjectAsync reports as blocked
+    /// answers Blocked with the link spent and an
+    /// Authentication.LoginBlocked audit row. A staff-issued link is audited
     /// with the actor key of the staff member who issued it.
     /// </summary>
     public async Task<PasswordResetStatus> CompleteAsync(
@@ -428,14 +434,36 @@ public sealed class PasswordResetService
         {
             return Status(redemption.Status);
         }
+        if (intent.Subject.Authority != _authority)
+        {
+            return PasswordResetStatus.Invalid;
+        }
+        // After the link is spent, so an unblock never revives a link issued
+        // before the block. Reset intents keep no login: the subject decides.
+        AccountResolution? resolution = await _resolver.ResolveSubjectAsync(
+            intent.Subject,
+            cancellationToken
+        );
         if (
-            intent.Subject.Authority != _authority
-            || await _principals.ResolveAsync(
+            resolution is not null
+            && PasswordCredentialService.Blocked(resolution, intent.Subject)
+        )
+        {
+            await _accounts.RecordLoginBlockedAsync(
+                _authority,
+                intent.Subject,
+                _clock.GetUtcNow(),
+                cancellationToken
+            );
+            return PasswordResetStatus.Blocked;
+        }
+        if (
+            await _principals.ResolveAsync(
                 intent.Subject,
                 _applicationId,
                 cancellationToken
             )
-                is null
+            is null
         )
         {
             return PasswordResetStatus.Invalid;

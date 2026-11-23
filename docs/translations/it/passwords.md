@@ -283,14 +283,28 @@ soggetto attivo, anche quando la tua `IAuthenticationFactsSource` nega i soggett
 Questo rende un account bloccato un oracolo per chiunque conosca la sua password
 corretta, cioè il titolare dell'account o chi ha già la password. L'oracolo è
 raggiungibile solo con la password giusta e i limiti di tentativi continuano ad
-applicarsi. Il reset della password usa `FindByLoginAsync`, quindi un account bloccato lì
-viene risolto a null e la richiesta termina in silenzio. Le richieste di link
+applicarsi. Una richiesta di reset della password usa `FindByLoginAsync`, quindi
+un account bloccato lì viene risolto a null e la richiesta termina in silenzio. Le richieste di link
 via email, gli accessi con passkey e il riscatto dei link usano
 `ResolveLoginAsync` o `ResolveSubjectAsync`: un account bloccato riceve il
 link come uno attivo e scopre di essere bloccato solo dopo che il link o la
-passkey e l'eventuale secondo fattore sono riusciti.
+passkey e l'eventuale secondo fattore sono riusciti. Dalla 0.27.0 questo vale
+anche per un link emesso quando l'account era attivo e riscattato dopo il
+blocco: il riscatto consuma il link, quindi uno sblocco successivo non lo
+riattiva.
 
-Gli accessi con passkey e link via email scrivono la loro riga
+Dalla 0.27.0 il completamento di un reset interroga `ResolveSubjectAsync` per
+l'account del link dopo averlo consumato, quindi un link emesso prima del
+blocco, dall'utente o dallo staff, non imposta più una password. Una risposta
+bloccata restituisce `PasswordResetStatus.Blocked` e scrive la riga
+`Authentication.LoginBlocked`; la route di reset la risponde con lo stesso 400
+`Authentication.InvalidProof` di ogni altro fallimento del link, perché il link
+prova la casella di posta ma nessun secondo fattore. Il link resta consumato:
+dopo uno sblocco l'utente ne chiede uno nuovo. Prima della 0.27.0 solo
+`FindByLoginAsync` che restituiva null teneva un account bloccato lontano da un
+reset, e solo alla richiesta.
+
+Gli accessi con passkey e link via email e i completamenti di reset scrivono la loro riga
 `Authentication.LoginBlocked` tramite `IStrongAuthenticationStore.RecordLoginBlockedAsync`.
 Lo store EF la scrive su SQLite, PostgreSQL e SQL Server, e non serve alcun
 `IPasswordCredentialStore`. Uno `IStrongAuthenticationStore` di terze parti non
@@ -710,7 +724,10 @@ binari già compilati continuano a funzionare.
 `PolicyRejected` prima che il link venga consumato quando la policy delle
 password del soggetto fallisce, `Invalid`, `Expired` o `AlreadyUsed` per il
 link, `CredentialChanged` quando la password o un fattore sono cambiati dopo
-l'emissione del link, e `Completed`. La policy viene risolta solo dopo che il
+l'emissione del link, `Blocked` (dalla 0.27.0) quando il resolver segnala
+l'account come bloccato (vedi
+[segnala un account bloccato](doc:passwords#report-a-blocked-account)), e
+`Completed`. La policy viene risolta solo dopo che il
 token ha corrisposto, per il soggetto a cui appartiene il link, quindi un link
 che non corrisponde risponde `Invalid` dove la 0.25.0 rispondeva
 `PolicyRejected` per un token errato con una password corta; questo impedisce di

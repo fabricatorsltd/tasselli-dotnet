@@ -539,6 +539,32 @@ public sealed class PasswordRoutesHttpTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ABlockedAccountAnswersLikeAnyLinkFailureAndTheLinkStaysSpent(
+        SessionProfile profile
+    )
+    {
+        await using LoginHost host = await LoginHost.StartAsync(reset: true);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await host.LinkAsync(client);
+
+        host.Resolver.Add(LoginHostDefaults.Login, host.F.Subject, "suspended");
+        await AssertInvalidProofAsync(client, token, NewPassword);
+        host.Resolver.Add(LoginHostDefaults.Login, host.F.Subject);
+        await AssertInvalidProofAsync(client, token, NewPassword);
+
+        Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.LoginBlocked")
+        );
+        Assert.Equal(
+            0,
+            await host.F.AuditCountAsync("Authentication.PasswordReset")
+        );
+    }
+
     private static async Task AssertInvalidProofAsync(
         LoginClient client,
         string token,

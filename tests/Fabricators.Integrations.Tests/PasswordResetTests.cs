@@ -436,6 +436,62 @@ public sealed class PasswordResetTests
     }
 
     [Fact]
+    public async Task ABlockedAccountSpendsAnOutstandingLinkAndAnUnblockDoesNotReviveIt()
+    {
+        var resolver = new LoginResolver();
+        await using var r = new ResetFixture(more: services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        resolver.Add("alice@example.com", r.F.Subject);
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        await r.Reset.IssueForSubjectAsync(r.F.Subject, "staff:42");
+        string[] tokens = [.. r.Mailer.Links.Select(link => link.Token)];
+        Assert.Equal(2, tokens.Length);
+        AuthenticationAccount before = await r.F.AccountAsync();
+
+        // Both links were issued while the account was active.
+        resolver.Add("alice@example.com", r.F.Subject, "suspended");
+        foreach (string token in tokens)
+        {
+            Assert.Equal(
+                PasswordResetStatus.Blocked,
+                await r.Reset.CompleteAsync(token, NewPassword)
+            );
+        }
+        Assert.Equal(
+            2,
+            await r.F.AuditCountAsync("Authentication.LoginBlocked")
+        );
+
+        // The links stay spent after the account is unblocked.
+        resolver.Add("alice@example.com", r.F.Subject);
+        foreach (string token in tokens)
+        {
+            Assert.Equal(
+                PasswordResetStatus.AlreadyUsed,
+                await r.Reset.CompleteAsync(token, NewPassword)
+            );
+        }
+        Assert.Equal(
+            before.CredentialVersion,
+            (await r.F.AccountAsync()).CredentialVersion
+        );
+        Assert.Equal(
+            0,
+            await r.F.AuditCountAsync("Authentication.PasswordReset")
+        );
+        Assert.Equal(
+            PasswordLoginStatus.Failed,
+            (await r.F.LoginAsync(password: NewPassword)).Status
+        );
+    }
+
+    [Fact]
     public async Task ConcurrentCompletionsOfOneLinkWriteOnce()
     {
         await using var r = new ResetFixture();

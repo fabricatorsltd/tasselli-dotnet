@@ -152,7 +152,7 @@ public interface IPasswordCredentialStore
         CancellationToken cancellationToken
     );
 
-    /// <summary>One Authentication.LoginBlocked audit row: a correct password for a blocked account. The default writes nothing. Passkey and email link sign-ins write theirs through IStrongAuthenticationStore.</summary>
+    /// <summary>One Authentication.LoginBlocked audit row: a correct password for a blocked account. The default writes nothing. Passkey and email link sign-ins and reset completions write theirs through IStrongAuthenticationStore.</summary>
     Task RecordLoginBlockedAsync(
         string authority,
         AuthenticationSubject subject,
@@ -251,9 +251,9 @@ public interface IAuthenticationAccountResolver
     /// accounts, which then answer Blocked only after every factor the login
     /// needs. A blocked account is mailed its link as an active one is. A
     /// blocked, an active and an unknown login must cost the same (one
-    /// indexed read each), or the timing tells them apart. Password reset
-    /// keeps using FindByLoginAsync, so return null there for blocked
-    /// accounts. Override ResolveSubjectAsync with it: a resolver that
+    /// indexed read each), or the timing tells them apart. A password reset
+    /// request keeps using FindByLoginAsync, so return null there for
+    /// blocked accounts; its completion asks ResolveSubjectAsync. Override ResolveSubjectAsync with it: a resolver that
     /// overrides only one of the two fails when Foundation first resolves it.
     /// </summary>
     async Task<AccountResolution?> ResolveLoginAsync(
@@ -266,8 +266,9 @@ public interface IAuthenticationAccountResolver
 
     /// <summary>
     /// Resolution of a subject a sign-in learned without a login name: a
-    /// discoverable passkey, or an email link whose intent store keeps no
-    /// login. The default answers Active; override it with ResolveLoginAsync
+    /// discoverable passkey, an email link whose intent store keeps no
+    /// login, or the account of a password reset link at completion, which
+    /// a Blocked answer refuses. The default answers Active; override it with ResolveLoginAsync
     /// to report the same blocked accounts (a resolver that overrides only
     /// one of the two fails when Foundation first resolves it). The answer
     /// must name the subject asked about. Null leaves the sign-in to the

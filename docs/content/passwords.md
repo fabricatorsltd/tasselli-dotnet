@@ -264,13 +264,26 @@ subject, even when your facts source denies blocked subjects.
 This makes a blocked account an oracle for whoever knows its correct password,
 that is the account holder or someone who already has the password. The oracle
 is reachable only with the right password and the attempt limits still apply.
-Password reset uses `FindByLoginAsync`, so a blocked account resolves to null
-there and the request ends silently. Email-link requests, passkey sign-ins and
+A password reset request uses `FindByLoginAsync`, so a blocked account resolves
+to null there and the request ends silently. Email-link requests, passkey sign-ins and
 email-link redemptions use `ResolveLoginAsync` or `ResolveSubjectAsync`: a
 blocked account is mailed its link as an active one is, and is told it is
-blocked only after the link or passkey and any second factor succeeded.
+blocked only after the link or passkey and any second factor succeeded. Since
+0.27.0 this also holds for a link issued while the account was active and
+redeemed after the block: the redemption spends the link, so a later unblock
+does not revive it.
 
-Passkey and email-link sign-ins write their `Authentication.LoginBlocked` row
+Since 0.27.0 a reset completion asks `ResolveSubjectAsync` for the link's
+account after the link is spent, so a link issued before the block, by the
+user or by staff, no longer sets a password. A blocked answer returns
+`PasswordResetStatus.Blocked` and writes the `Authentication.LoginBlocked` row;
+the reset route answers it with the same 400 `Authentication.InvalidProof` as
+every other link failure, because the link proves the mailbox but no second
+factor. The link stays spent: after an unblock the user asks for a new one.
+Before 0.27.0 only `FindByLoginAsync` returning null kept a blocked account
+from a reset, and only at the request.
+
+Passkey and email-link sign-ins and reset completions write their `Authentication.LoginBlocked` row
 through `IStrongAuthenticationStore.RecordLoginBlockedAsync`. The EF store
 writes it on SQLite, PostgreSQL and SQL Server, and no `IPasswordCredentialStore`
 is needed. A third-party `IStrongAuthenticationStore` writes no row until it
@@ -655,7 +668,9 @@ stay, so existing callers and compiled binaries keep working.
 `CompleteAsync(token, newPassword)` returns a `PasswordResetStatus`:
 `PolicyRejected` before the link is spent when the subject's password policy
 fails, `Invalid`, `Expired` or `AlreadyUsed` for the link, `CredentialChanged`
-when the password or a factor changed after the link was issued, and
+when the password or a factor changed after the link was issued, `Blocked`
+(since 0.27.0) when the resolver reports the account as blocked (see
+[report a blocked account](doc:passwords#report-a-blocked-account)), and
 `Completed`. The policy is resolved only after the token matched, for the
 subject the link belongs to, so a link that does not match answers `Invalid`
 where 0.25.0 answered `PolicyRejected` for a bad token with a short password;

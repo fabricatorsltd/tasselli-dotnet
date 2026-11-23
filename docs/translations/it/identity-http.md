@@ -589,7 +589,7 @@ di rete risponde 429. Il corpo del completamento è `{token, newPassword}`:
 | --- | --- | --- |
 | `Completed` | 200 | |
 | `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); il link resta utilizzabile |
-| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged` | 400 | `Authentication.InvalidProof` |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` (0.27.0) | 400 | `Authentication.InvalidProof` |
 | Gate di verifica pieno | 429 con `Retry-After: 1` | `Authentication.AttemptsExceeded` |
 
 Il completamento non fa accedere e non tocca i cookie del chiamante; il client

@@ -544,7 +544,7 @@ The completion body is `{token, newPassword}`:
 | --- | --- | --- |
 | `Completed` | 200 | |
 | `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); the link stays usable |
-| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged` | 400 | `Authentication.InvalidProof` |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` (0.27.0) | 400 | `Authentication.InvalidProof` |
 | Verification gate full | 429 with `Retry-After: 1` | `Authentication.AttemptsExceeded` |
 
 The completion does not sign in and does not touch the caller's cookies; the

@@ -68,7 +68,7 @@ public interface IStrongAuthenticationStore
             "The store must implement factor summaries."
         );
 
-    /// <summary>One Authentication.LoginBlocked audit row for a passkey or email link sign-in of a blocked account. The default writes nothing.</summary>
+    /// <summary>One Authentication.LoginBlocked audit row for a passkey or email link sign-in, or a password reset completion, of a blocked account. The default writes nothing.</summary>
     Task RecordLoginBlockedAsync(
         string authority,
         AuthenticationSubject subject,
