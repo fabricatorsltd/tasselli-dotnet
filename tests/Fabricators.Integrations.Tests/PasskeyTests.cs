@@ -245,6 +245,7 @@ public sealed class PasskeyTests
             32
         );
         private string _userHandle = "";
+        private byte _assertions;
         private static readonly string[] valueArray = ["internal"];
 
         public string Register(string optionsJson, string? failure = null)
@@ -320,7 +321,12 @@ public sealed class PasskeyTests
                 failure,
                 origin
             );
-            byte[] authenticatorData = AuthenticatorData(failure, false);
+            // Each assertion counts up, so one device can sign in again.
+            byte[] authenticatorData = AuthenticatorData(
+                failure,
+                false,
+                ++_assertions
+            );
             byte[] signed =
             [
                 .. authenticatorData,
@@ -380,7 +386,8 @@ public sealed class PasskeyTests
 
         private static byte[] AuthenticatorData(
             string? failure,
-            bool registration
+            bool registration,
+            byte count = 1
         )
         {
             byte[] rp = SHA256.HashData(
@@ -393,7 +400,7 @@ public sealed class PasskeyTests
                 | (failure == "verification" ? 0 : 4)
                 | (registration ? 64 : 0)
             );
-            return [.. rp, flags, 0, 0, 0, registration ? (byte)0 : (byte)1];
+            return [.. rp, flags, 0, 0, 0, registration ? (byte)0 : count];
         }
 
         private static byte[] Bytes(byte[] value) =>

@@ -9,6 +9,15 @@ changes for a host that does not call them.
 The product still owns users, roles, tenants, account linking and the login
 screens. Foundation evaluates the MFA rules and runs the flows.
 
+Version **0.26.0** adds, each behind its own call, a runtime policy provider
+for the password and MFA rules, routes for password login, the second factor,
+email-link login, OIDC login, password change and reset, unlinking a login
+provider, session assertions for a stateless BFF, staff impersonation, a
+post-login hook and a security event observer. `MapFoundationIdentity` still
+maps exactly the 0.25.0 routes, so a host that upgrades and changes no
+registration gets no new route. Read [upgrade from 0.25.0](doc:identity-http#upgrade-from-0250)
+first: the 0.26.0 migration must be applied before the packages are deployed.
+
 ## Register the identity
 
 ```csharp
@@ -83,6 +92,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
 | `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
 | `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled (0.26.0) |
 | `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
 | `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods` |
 | `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
@@ -95,6 +105,11 @@ denies with 403 `Authentication.AccessDenied`:
 | `Password` | see [passwords](doc:passwords) | Applied to `PasswordCredentialOptions` |
 | `PasskeyLoginNetworkLimit` | 30 per minute | Per client network |
 | `PasskeyLoginGlobalLimit` | 600 per minute | Requests without a client IP, counted together |
+| `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` (0.26.0) |
+| `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair` |
+| `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; 1 to 4 windows |
+| `EmailLink` | see [email link](doc:identity-http#sign-in-by-email-link) | Email login links |
+| `Impersonation` | disabled | See [impersonation](doc:strong-authentication#impersonate-a-user-as-staff) |
 
 A subject has a factor when it has TOTP or at least one passkey; recovery codes
 alone are not a factor. The evaluator applies these rules:
@@ -127,6 +142,34 @@ no more than Primary and runs no tenant MFA check. An endpoint that needs MFA mu
 which a step-up proof or the new login then satisfies.
 
 Enable the MFA rules and `ElevationLifetime` only once every node runs 0.25.0.
+
+### Resolve the policy from the product
+
+Since 0.26.0 the MFA policy and the password policy come from an
+`IIdentityPolicyProvider`, resolved per check and cached for the request scope
+only. The default provider reads these options through `IOptionsMonitor`, so
+options bound to configuration apply after a reload. A provider you register
+replaces the options entirely, with no merge: `Mfa.Required`,
+`Mfa.RequiredRoles` and the other rules above are then ignored. The provider
+returns an `MfaPolicy` per subject (`Required`, `EnforceFrom`, `AllowedFactors`,
+`AllowRecoverySessions`, `TenantRoles`, `RestrictSetupRequiredSessions`,
+`SetupSessionLifetime`); the password half and a NIST sample are in
+[set the password policy](doc:passwords#set-the-password-policy). `/state`
+calls `GetMfaPolicyAsync` once per tenant entry, up to 100, besides the
+subject, so keep the provider cheap or cache inside it.
+
+`AllowedFactors` decides which enrolled factors count: setup is required when
+MFA is required and the subject has no allowed factor, and the enrollment routes
+answer 403 `Authentication.MethodUnavailable` for a kind that is not allowed,
+before the challenge is created. Login and step-up still accept any enrolled
+factor. Tightening never locks anyone out:
+
+| Tightening | Existing session | Next login |
+| --- | --- | --- |
+| `Required` becomes true and the subject has no allowed factor | SetupRequired on the next request | Primary login; the session is restricted SetupRequired and can enroll |
+| `AllowedFactors` drops TOTP and the subject has only TOTP | SetupRequired | TOTP still signs in and steps up (grandfathered); the session stays SetupRequired until an allowed factor exists |
+| `AllowRecoverySessions` becomes false | Recovery sessions run to their expiry | Recovery codes no longer sign in; a user who lost every factor needs the staff path |
+| `EnforceFrom` moves earlier | As `Required` | As `Required` |
 
 ## Enforce tenant MFA
 
@@ -197,9 +240,13 @@ none, and any other origin gets no CORS headers. The policy allows the step-up
 header and exposes `Retry-After`. The passkey-login routes use the browser and
 native session CORS policies.
 
-Foundation 0.25.0 maps no password login, MFA login, magic link, reset or
-OIDC route. Password login and reset are [services](doc:passwords) the host
-calls from its own routes.
+`MapFoundationIdentity` maps no password login, second factor, email link,
+reset or OIDC route. Since 0.26.0 each of those is a separate call, listed under
+[map the login routes](doc:identity-http#map-the-login-routes); a host that
+keeps its own routes calls the [password services](doc:passwords) as before.
+Every call returns a `RouteGroupBuilder` with the same group conventions,
+requires `AddFoundationIdentity`, checks its own dependencies when it maps and
+throws `InvalidOperationException` naming the missing call or interface.
 
 ### Step up and enroll a factor
 
@@ -244,7 +291,9 @@ services behind `AcceptFoundationStepUp()` behaves the same way.
 ### Conventions on the returned group
 
 `MapFoundationIdentity` returns the route group, and a convention added to it
-applies to every identity route, the anonymous passkey-login routes included.
+applies to every identity route, the anonymous passkey-login routes included;
+the 0.26.0 groups behave the same, and their login and reset routes are
+anonymous.
 `RequireFoundationAssurance` or `AcceptFoundationStepUp` on the group makes
 passkey login answer 401 `Authentication.Unauthorized`, because those requests
 have no session. A rate limiter or endpoint filter on the group runs on
@@ -271,6 +320,255 @@ complete request after a lost response answers 400
 `Authentication.InvalidProof`. Restart from begin with a new challenge and a
 fresh 43-character `requestId`.
 
+## Map the login routes
+
+Available since **0.26.0**. `MapFoundationLogin()` is an explicit opt-in that
+maps password login, the second factor and, when their registrations exist, the
+email-link and OIDC routes:
+
+```csharp
+services.AddFoundationPasswordStore<AppDbContext>();   // also the continuation store
+services.AddScoped<IAuthenticationAccountResolver, ProductAccountResolver>();
+services.AddFoundationIdentity(options => options.LoginMethods = LoginMethods.Password);
+
+app.MapFoundationIdentity();
+app.MapFoundationLogin();
+app.MapFoundationPasswordRoutes();
+```
+
+It needs `AddFoundationIdentity`, an `ILoginContinuationStore` (for example from
+`AddFoundationLoginContinuationStore<TContext>`, which `AddFoundationPasswordStore`
+calls), an `IAuthenticationAttemptLimiter` and, for password login, an
+`IAuthenticationAccountResolver`. Every anonymous route exists per profile,
+`browser` and `native`:
+
+| Method and path | Body | Value |
+| --- | --- | --- |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+| POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?}` | signed in |
+| POST `/login/{profile}/second-factor/recovery` | as TOTP | signed in with a degraded Recovery session; only when recovery sessions are allowed |
+| POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
+| POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?}` | signed in |
+| POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
+| POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+| POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+
+The email-link routes exist when an `IEmailLinkLoginMailer` is registered, and
+the OIDC route after `AddFoundationIdentityOidcLogin`. `LoginMethods.EmailLink`
+without a mailer fails when the routes map, and a route whose method is not in
+`LoginMethods` (or without `Primary` in `StrongAuthenticationOptions.Methods`)
+answers 403 `Authentication.MethodUnavailable` before it reads the body.
+
+Each route starts with the session client check, as the passkey-login routes do:
+browsers send the binding cookie and `X-Session-CSRF` from
+`/auth/session/browser/context`, native clients `X-Session-Binding`. A rejected
+client or a disabled method spends no attempt. Bodies are JSON, limited to 8 KB
+and to 72 KB for the passkey completion, and unknown members are rejected.
+`requestId` is required on every route that can end in a session, with the same
+rules as `/auth/session/{profile}/login`. `persistent` defaults to true; false
+starts a [transient session](doc:strong-authentication#start-a-transient-session).
+`context` is an opaque JSON object of at most 4 KB (400 `Authentication.InvalidInput`
+above that) that reaches the [post-login hook](doc:strong-authentication#react-to-logins-and-security-events)
+as untrusted client input. `loginInformation` is as on the session login.
+
+A signed-in answer is the session grant with a leading `status`:
+
+```json
+{ "status": "signedIn", "session": { }, "csrfToken": "..." }
+```
+
+Native clients get `accessToken`, `refreshToken`, `binding`, `accessExpiresAt`
+and `refreshExpiresAt` instead of `csrfToken`, plus a `context` member when
+[session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff) are registered. A session that
+is restricted is a successful login whose `session.restriction` is set. When a
+second factor is needed, the answer is a prompt, and the client continues with
+`continuation` on the second-factor routes:
+
+```json
+{ "status": "secondFactorRequired", "continuation": "...", "methods": ["totp", "passkey", "recovery"], "expiresAt": "2026-11-22T08:05:00+00:00" }
+```
+
+`/auth/session/*` keeps its grant shape without `status`.
+
+### How the continuation works
+
+After a correct primary (password, email link or OIDC), Foundation stores a
+server-side continuation bound to the client's binding and returns its token. A
+client-held blob would not do: it cannot count attempts across challenges, so it
+would allow unlimited code guesses per password.
+
+- **Epoch.** Foundation reads the account's `SecurityVersion`, `SessionVersion`
+  and `CredentialVersion` before it verifies the primary and compares them at
+  every later step. A reset with `RevokeAll`, a password set, a factor removal or
+  a security-version bump in between ends the login with 400
+  `Authentication.InvalidProof` and no proof is minted.
+- **Lifetime and attempts.** The continuation lives `ContinuationLifetime` (5
+  minutes by default, at most `StepUpMaximumAge`), allows 5 attempts and one
+  consumption.
+- **Limits.** Before each code check the route takes one attempt from
+  `mfa.login.pair` (`SecondFactorPairLimit`), `mfa.login.subject`
+  (`SecondFactorSubjectLimits`) and, when a network exists, `password.network`;
+  full answers 429 `Authentication.AttemptsExceeded` with `Retry-After`. A
+  correct factor gives the subject and pair attempts back. Someone who knows the
+  password can still use up the real user's second-factor attempts for a day,
+  which is the price of a bound on code guessing; the pair key stops one network
+  from doing it cheaply.
+- **Lost response.** A retry with the same continuation and the same `requestId`
+  gets the same session, for the replay window of the session login, and the
+  post-login hook does not run again. A different `requestId` answers 400
+  `Authentication.InvalidProof`. After a wrong code, the same `requestId` can be
+  sent again with the right one. A second submit of a `requestId` that is still
+  in progress answers 409 `Authentication.Conflict`: send it again with the same
+  `requestId`.
+- **Blocked accounts.** For a blocked subject with a second factor the 403
+  `Authentication.AccountBlocked` waits until the factor succeeded; see
+  [report a blocked account](doc:passwords#report-a-blocked-account).
+- **Purge.** Expired continuations are not deleted for you. Call
+  `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)` from
+  the pruning job you already run for [one-time intents](doc:one-time-intents).
+
+### Read the login answers
+
+Every login route answers with a `ResultEnvelope` and the same codes:
+
+| Code | Status | Routes | Client action |
+| --- | --- | --- | --- |
+| `Authentication.InvalidCredentials` | 400 | password | Show "wrong login or password"; the same answer for an unknown login, no password, a wrong password, an unsupported hash and a blocked account with a wrong password |
+| `Authentication.AttemptsExceeded` | 429 with `Retry-After` | all | Wait |
+| `Authentication.AccountBlocked` (`reason`) | 403 | password, second factor, email link, passkey login, OIDC | Show the product message for `reason` |
+| `Authentication.MethodUnavailable` | 403 | all | Hide the method |
+| `Authentication.InvalidProof` | 400 | second factor, email link, OIDC | Restart the login; after a wrong code retry while attempts remain |
+| `Authentication.AssuranceInsufficient` | 400 | passkey complete | Use another factor |
+| `Authentication.Conflict` | 409 | all | Send again with the same `requestId` |
+| `Authentication.ReauthenticationRequired` | 401 | second factor, email link, OIDC | The primary is older than the login policy allows; restart the login |
+| `Authentication.InvalidSession` | 401 | all | Restart the login |
+| `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | all | Sign out elsewhere or restart |
+| `Authentication.ClientRejected`, `CsrfRejected` | 403 | all | Reload the context |
+| `Authentication.InvalidInput` | 400 | all | Fix the request |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up |
+
+A provider that returns an invalid policy is a host error and answers 500.
+
+## Sign in by email link
+
+Available since **0.26.0**. Register an `IEmailLinkLoginMailer`, add
+`LoginMethods.EmailLink`, and Foundation maps the request and completion routes
+with `MapFoundationLogin`. It needs the account resolver,
+`AddFoundationOneTimeIntents` with a store and an `ISessionPrincipalSource`.
+The mailer runs inside the padded window, so it only enqueues:
+
+```csharp
+public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
+    : IEmailLinkLoginMailer
+{
+    public async Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
+    {
+        // Resolve the address, build https://app.example.test/login/link#token=...
+        // and enqueue; never send inline and never log the token.
+    }
+}
+
+services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
+```
+
+| Option (`FoundationIdentityOptions.EmailLink`) | Default | Rule |
+| --- | --- | --- |
+| `Lifetime` | 15 minutes | 5 minutes to 1 hour |
+| `SameClient` | true | Only the client context that requested a link can redeem it |
+| `PairLimit` | 5 per hour | Login plus network, key `email-link.pair`; a full key ends silently |
+| `LoginLimits` | 10 per hour and 30 per day | Login from any network, key `email-link.login`; ends silently |
+| `NetworkLimit` | 20 per hour | Network, key `email-link.network`; the only one reported |
+| `MinimumDuration` | 400 ms | 0 to 2 seconds |
+
+The request answers 202 `{}` for every login, padded to `MinimumDuration`, and
+429 only for the network limit; delivery errors end silently, as the password
+reset request does. Put the token in the URL fragment, for example
+`https://app.example.test/login/link#token=...`: the SPA reads the fragment and
+posts it to `/email-link/complete`, so the token never reaches server logs or
+`Referer`.
+
+With `SameClient`, a link redeems only from the browser or device that requested
+it, which stops login CSRF through mailed links (an attacker requests a link for
+their own account and makes the victim open it). The cost: a mail client that
+opens the link in another browser, as many mobile mail apps do, gets 400
+`Authentication.InvalidProof`, and the user requests a new link from the browser
+they will use. Set `SameClient = false` only when you accept that trade.
+
+The completion is a Primary method like a password, so a subject with a factor
+gets the second-factor prompt, and `continuation` is the link token itself. A
+password or factor change invalidates outstanding links, every link failure
+answers 400 `Authentication.InvalidProof`, and a retry with the same link and
+`requestId` after a lost response gets the same session. A link consumed by a
+concurrent request that has not finished answers 409 `Authentication.Conflict`.
+Foundation marks no address verified: the
+[post-login hook](doc:strong-authentication#react-to-logins-and-security-events)
+receives `Method = EmailLink` and `EmailLinkLogin`, the login the link was
+mailed to, so the product can mark it.
+
+## Sign in through an external provider
+
+Available since **0.26.0**. `AddFoundationIdentityOidcLogin()` registers the
+Foundation completion for the OIDC login bridge, and `MapFoundationLogin` then
+maps `POST /login/browser/oidc/complete`. The begin call must be an XHR, the
+callback sets a continuation cookie and the SPA finishes with that route. The
+whole flow, `ILoginProviderLinks` and Apple's cross-site form POST are in
+[external login](doc:oidc-login#sign-in-through-foundation).
+
+## Map the password routes
+
+Available since **0.26.0**. `MapFoundationPasswordRoutes()` needs
+`AddFoundationIdentity` with passwords:
+
+| Method and path | Who | Value |
+| --- | --- | --- |
+| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses}` |
+| POST `/password` | session; admits SetupRequired, EnrollmentOnly and PasswordChangeRequired | `{restrictionLifted, otherSessionsRevoked}` |
+| POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
+| POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |
+
+The policy and change routes are described in
+[set the password policy](doc:passwords#set-the-password-policy) and
+[tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out).
+The reset request body is `{login}` and answers 202 `{}` for every login-dependent
+outcome, padded to `ResetMinimumDuration`; only the network limit answers 429.
+The completion body is `{token, newPassword}`:
+
+| Result | Status | Code |
+| --- | --- | --- |
+| `Completed` | 200 | |
+| `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); the link stays usable |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged` | 400 | `Authentication.InvalidProof` |
+| Verification gate full | 429 with `Retry-After: 1` | `Authentication.AttemptsExceeded` |
+
+The completion does not sign in and does not touch the caller's cookies; the
+client goes to login. When `RevokeAll` ended a session that this browser holds,
+its next request answers 401 `Authentication.InvalidSession` and the session
+client clears it. With `ResetEnabled` false the reset routes do not exist (404).
+
+## Unlink a login provider
+
+Available since **0.26.0**. `MapFoundationLoginProviders()` maps `DELETE
+/login-providers/{providerId}`: a session route with `AcceptFoundationStepUp()`
+that needs a current step-up (browsers send `X-Session-CSRF`) and answers 204. It
+needs a host-registered `ILoginProviderLinks` that implements `UnlinkAsync`.
+
+Foundation passes `keepAtLeastOne`, true when the subject has no password and no
+passkey. The port must then refuse atomically, in its own transaction, to remove
+the last link and return false, which answers 409
+`Authentication.LastLoginMethod`. An impersonation session answers 409
+`Impersonation.ActorRefused`. One race stays open: a passkey removal or a host
+password deletion between the check and the call can leave an account with no
+sign-in method, because closing it would need one transaction across Foundation
+and product stores. Password reset or the staff path recovers it.
+
+## Share a session with a BFF and start impersonation
+
+Two more calls map routes. `MapFoundationSessionContext()` maps `POST
+/session-context`, `GET /jwks` and `GET /session` for
+[session assertions](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
+`MapFoundationImpersonation()` maps `POST /impersonation/{profile}` for
+[staff impersonation](doc:strong-authentication#impersonate-a-user-as-staff).
+
 ## Read the authentication state
 
 `GET /state` returns version 1 of the authentication state:
@@ -279,7 +577,7 @@ fresh 43-character `requestId`.
 {
   "version": 1,
   "userId": "u1",
-  "authority": "lab",
+  "authority": "app",
   "session": {
     "id": "8f0c1e2a-0000-4000-8000-000000000001",
     "assurance": "primary",
@@ -290,7 +588,8 @@ fresh 43-character `requestId`.
   },
   "degradedRecovery": false,
   "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false },
-  "mfa": { "required": false, "setupRequired": false, "enforceFrom": null },
+  "mfa": { "required": false, "setupRequired": false, "enforceFrom": null, "allowedFactors": ["totp", "passkey"] },
+  "password": { "changeRequired": false, "policy": { "minimumLength": 12, "maximumLength": 128, "minimumCharacterClasses": 0 } },
   "loginMethods": ["password", "passkey"],
   "stepUp": { "assurance": "primary", "methods": ["primary"] },
   "reauthentication": { "password": true, "providers": [] },
@@ -308,9 +607,19 @@ enabled, the subject has a password, step-up needs only Primary and the session
 is not a recovery session. `providers` lists the configured reauthentication
 providers the subject has linked, from `IReauthenticationProviderCatalog`
 (registered by `AddFoundationOidc`) and the product's `IExternalAccountLinks`;
-it is empty without both. With `?tenantId=`, `tenants` holds that tenant only,
+it is empty without both; since 0.26.0 the linked providers come from
+`ILoginProviderLinks` when it is registered and from the obsolete
+`IExternalAccountLinks` otherwise. With `?tenantId=`, `tenants` holds that tenant only,
 read through `GetTenantAsync`. New members may be added to version 1; a
 breaking change becomes version 2.
+
+Version 0.26.0 adds three members. `password` appears only when the password
+services are registered: `changeRequired` is true while the
+`RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
+`mfa.allowedFactors` lists the factor kinds that count. `actor`, `{ "userId":
+"..." }`, appears only in an [impersonation session](doc:strong-authentication#impersonate-a-user-as-staff),
+the same member that `/auth/session/me` and the grants gain there; no other body
+carries `"actor": null`.
 
 ## Send a step-up proof with a request
 
@@ -325,10 +634,8 @@ enrollment begun with a proof needs none (see
 [step up and enroll a factor](doc:identity-http#step-up-and-enroll-a-factor)).
 
 Register `AddFoundationAssurance(options => ...)`, which `AddFoundationIdentity`
-already calls, to change the header or accept a second name for older clients:
-`LegacyStepUpHeader = "X-Identity-Step-Up"` accepts that header too, for one
-release; it is null by default and goes away in 0.26.0. More than one step-up
-header value in total answers 400 `Authentication.InvalidInput`.
+already calls, to change the header. More than one step-up header value answers 400
+`Authentication.InvalidInput`.
 `WriteDenial` replaces the `ResultEnvelope` body of the wrapper's denials, for a
 host that keeps its own error shape.
 
@@ -346,7 +653,74 @@ own CORS policy; the identity policy covers only the identity routes.
 | 403 `Authentication.SessionRestricted` | No | Go to setup or enrollment |
 | 403 `Authentication.MfaSetupRequired` | Yes, when one was sent, as for `MfaLoginRequired` | Go to setup or enrollment |
 | 409 `Authentication.Conflict` | No | The account changed during the request; retry |
+| 409 `Impersonation.ActorRefused` | No | Show "not available while impersonating"; the staff member ends the impersonation |
 | Any 4xx from the endpoint after admission | Yes | Fix the request, then step up again |
+
+## Upgrade from 0.25.0
+
+A host that upgrades the packages and registers or maps nothing new keeps its
+wire output, its configuration and its binaries, except for the changes listed
+below. Do these in order.
+
+1. **Apply the migration first.** Generate and apply the 0.26.0 migration before
+   the first 0.26.0 node starts. The changes are additive and nullable, and 0.25
+   nodes ignore them, so the migration runs while 0.25 nodes still serve.
+   Without it 0.26.0 fails at the first query that materializes an account or a
+   session; 0.22.0 had the same rule. The model gains:
+   `authentication_accounts.PasswordChangeRequiredUtcTicks`;
+   `one_time_intents.Login`, used only by email login links;
+   `interactive_sessions.ContextKey`, `Persistent`, `ActorAccountKey`,
+   `ActorSessionId`, `ActorSecurityVersion` and `ActorSessionVersion` with the
+   index `(ActorAccountKey, RevokedUtcTicks)`; and the table
+   `authentication_login_continuations`, mapped by `LoginContinuationConfiguration`
+   (apply it to your context beside the other authentication configurations).
+2. **Read the behavior changes.** These apply without opting in:
+   - `FoundationAssuranceOptions.LegacyStepUpHeader` is removed. A request that
+     carries only `X-Identity-Step-Up` counts as carrying no proof, hosts that
+     set the property stop compiling, and an assembly compiled against 0.25 that
+     sets it throws `MissingMethodException`. Move clients to `X-Fabricators-Step-Up`
+     before you take 0.26.0.
+   - `StrongAuthenticationException.ClientError` maps
+     `Authentication.ReauthenticationRequired` (401), `Authentication.InvalidProof`
+     (400) and `Authentication.Conflict` (409), and the new
+     `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
+     and `Authentication.LastLoginMethod` (409). Where one of the first three
+     escaped to `UseFoundationExceptionHandler`, a 500 becomes a 4xx
+     `ResultEnvelope`. The `/auth/session/*` and `/auth/identity/*` routes keep
+     their own mapping.
+   - A subject with an allowed second factor may set or reset a password from 8
+     characters (`MinimumLengthWithSecondFactor`); password-only subjects keep 12.
+     Set `MinimumLengthWithSecondFactor = MinimumLength` to keep the 0.25 rule. A
+     subject who sets 8 characters and later removes their last factor keeps a
+     password below the minimum; only `RequireChangeAtLogin` notices it, at the
+     next login.
+   - Password length counts Unicode scalar values. A password that reaches the
+     minimum only through astral-plane characters, such as emoji, can be rejected
+     at set or reset. Login is unaffected.
+   - A proof or factor enrollment commit that loses the account version race only
+     to another completion, session start or factor-usage write is retried (each
+     retry follows another committed write, at most 32 attempts within 5
+     seconds, then 409 `Authentication.Conflict`), so two simultaneous correct
+     logins of one subject both succeed. A race with a security write is never
+     retried and mints no proof; a challenge spent concurrently answers
+     `Authentication.InvalidProof`.
+   - `GET /auth/identity/state` gains `password` and `mfa.allowedFactors`.
+   - `PasswordResetService.CompleteAsync` resolves the policy only after the
+     token matched, so a link that does not match answers `Invalid`.
+3. **Roll out opt-ins in order.** Enable the following only once every node runs
+   0.26.0:
+
+   | Opt-in | Why it waits |
+   | --- | --- |
+   | `RequireChangeAtLogin` | A 0.25 node rejects the new restriction kind as an invalid session, and a password write on a 0.25 node does not clear the marker |
+   | `Impersonation.Enabled` | A 0.25 node ignores the actor columns and would treat an impersonation session as the target's own |
+   | Transient logins (`persistent: false`) | A 0.25 node refreshes a transient session with persistent cookies, which defeats "do not remember me" on a shared computer |
+   | Post-login hook at most once | Relies on the session store setting `SessionGrant.Replayed`; the EF store does, a third-party store written for 0.25 does not, and hooks then rerun on a replayed login, so make them idempotent by `Session.Id` |
+
+   Session assertions and context selection are safe in a mixed fleet.
+4. **Map routes group by group.** `MapFoundationLogin`, `MapFoundationPasswordRoutes`,
+   `MapFoundationLoginProviders`, `MapFoundationSessionContext` and
+   `MapFoundationImpersonation` are separate opt-ins.
 
 Next: [authorize endpoints](doc:authorization) and
 [verify and store passwords](doc:passwords).

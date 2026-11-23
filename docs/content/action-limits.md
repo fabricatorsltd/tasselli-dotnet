@@ -124,6 +124,10 @@ password that verified. The keys are `password.login.pair`, `password.login.name
 `password.reset.login`, `password.reset.network`, `passkey.login.network` and
 `passkey.login.global`, in the same `action_limits` table and under the same
 `PartitionKey` as your own limits. Do not reuse these names for product limits.
+Version 0.26.0 adds `mfa.login.pair` and `mfa.login.subject` for the second
+factor of a login (a correct factor gives its subject and pair attempts back
+through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
+`email-link.network` for email login links.
 
 ## Supported providers
 

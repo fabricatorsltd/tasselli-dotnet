@@ -374,6 +374,8 @@ public sealed class IdentityPolicyTests
                 )
             ).Code
         );
+        // The default policy needs no principal facts here, as in 0.25.
+        Assert.Equal(0, facts.PrincipalCalls);
 
         // A new request sees the factor; the session's own Primary login
         // stays non-compliant whatever the elevation says.
@@ -760,7 +762,7 @@ public sealed class IdentityPolicyTests
         Assert.Equal(
             "Authentication.PasswordPolicy",
             (
-                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                await Assert.ThrowsAnyAsync<StrongAuthenticationException>(() =>
                     f.SeedAsync()
                 )
             ).Code
@@ -999,6 +1001,373 @@ public sealed class IdentityPolicyTests
         );
     }
 
+    [Fact]
+    public void MfaPolicyTruthTable()
+    {
+        AuthenticationPolicyEvaluator evaluator = Evaluator();
+        AuthenticationFactorState passkey = new(false, 1, false);
+        AuthenticationRequirements Run(
+            MfaPolicy policy,
+            AuthenticationFactorState factors,
+            DateTimeOffset? now = null
+        ) =>
+            evaluator.Evaluate(
+                Facts(),
+                factors,
+                true,
+                AuthenticationAssurance.Primary,
+                now ?? Now,
+                policy
+            );
+
+        Assert.False(Run(new(), NoFactor).MfaRequired);
+        Assert.True(Run(new() { Required = true }, NoFactor).SetupRequired);
+        Assert.False(Run(new() { Required = true }, Totp).SetupRequired);
+        AuthenticationRequirements scheduled = Run(
+            new() { Required = true, EnforceFrom = Now.AddDays(1) },
+            NoFactor
+        );
+        Assert.False(scheduled.MfaRequired);
+        Assert.False(scheduled.SetupRequired);
+        Assert.Equal(Now.AddDays(1), scheduled.MfaEnforceFrom);
+        Assert.Null(
+            Run(new() { EnforceFrom = Now.AddDays(1) }, NoFactor).MfaEnforceFrom
+        );
+
+        // Only an allowed kind counts for compliance; step-up still uses any
+        // enrolled factor.
+        MfaPolicy passkeysOnly = new()
+        {
+            Required = true,
+            AllowedFactors = StrongAuthenticationMethods.Passkey,
+        };
+        AuthenticationRequirements totpOnly = Run(passkeysOnly, Totp);
+        Assert.True(totpOnly.MfaRequired);
+        Assert.True(totpOnly.SetupRequired);
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
+            totpOnly.StepUpAssurance
+        );
+        Assert.False(Run(passkeysOnly, passkey).SetupRequired);
+        Assert.False(
+            Run(
+                passkeysOnly with
+                {
+                    AllowedFactors = StrongAuthenticationMethods.Totp,
+                },
+                Totp
+            ).SetupRequired
+        );
+
+        AuthenticationTenantFacts strict = Tenant(
+            "strict",
+            TenantMfaMode.RequiredForRoles,
+            "owner"
+        );
+        Assert.False(
+            evaluator
+                .EvaluateTenant(
+                    strict,
+                    Totp,
+                    AuthenticationAssurance.MultiFactor,
+                    Now,
+                    new()
+                )
+                .MfaRequired
+        );
+        AuthenticationTenantRequirements owner = evaluator.EvaluateTenant(
+            strict,
+            Totp,
+            AuthenticationAssurance.MultiFactor,
+            Now,
+            passkeysOnly with
+            {
+                TenantRoles = ["owner"],
+            }
+        );
+        Assert.True(owner.MfaRequired);
+        Assert.True(owner.SetupRequired);
+        Assert.False(owner.Compliant);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TheFiveArgumentOverloadsEvaluateTheDefaultProviderPolicy(
+        bool required,
+        bool admin
+    )
+    {
+        AuthenticationPolicyEvaluator evaluator = Evaluator(options =>
+        {
+            options.Mfa.Required = required;
+            options.Mfa.RequiredRoles = ["admin"];
+            options.Mfa.TenantRoles = ["owner"];
+            options.Mfa.EnforceFrom = Now.AddDays(-1);
+        });
+        AuthenticationPrincipalFacts facts = admin ? Facts("admin") : Facts();
+        var options = new FoundationIdentityOptions();
+        options.Mfa.Required = required;
+        options.Mfa.RequiredRoles = ["admin"];
+        options.Mfa.TenantRoles = ["owner"];
+        options.Mfa.EnforceFrom = Now.AddDays(-1);
+        MfaPolicy policy = OptionsIdentityPolicyProvider.Mfa(
+            options,
+            facts.Roles
+        );
+        foreach (AuthenticationFactorState factors in new[] { NoFactor, Totp })
+        {
+            Assert.Equal(
+                evaluator.Evaluate(
+                    facts,
+                    factors,
+                    true,
+                    AuthenticationAssurance.Primary,
+                    Now,
+                    policy
+                ),
+                evaluator.Evaluate(
+                    facts,
+                    factors,
+                    true,
+                    AuthenticationAssurance.Primary,
+                    Now
+                )
+            );
+            AuthenticationTenantFacts tenant = Tenant(
+                "t",
+                TenantMfaMode.RequiredForRoles,
+                "owner"
+            );
+            Assert.Equal(
+                evaluator.EvaluateTenant(
+                    tenant,
+                    factors,
+                    AuthenticationAssurance.Primary,
+                    Now,
+                    policy
+                ),
+                evaluator.EvaluateTenant(
+                    tenant,
+                    factors,
+                    AuthenticationAssurance.Primary,
+                    Now
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AHostProviderReplacesTheOptionsAndIsAskedOncePerSubjectPerScope()
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts("admin");
+        facts.Tenants["strict"] = Tenant(
+            "strict",
+            TenantMfaMode.RequiredForRoles,
+            "owner"
+        );
+        var store = new AccountStore
+        {
+            Account = AuthenticationRules.Empty(Subject) with
+            {
+                Totp = new("totp", "Authenticator", "secret", 0, Now),
+            },
+        };
+        var provider = new CountingProvider(new MfaPolicy());
+        static void configure(FoundationIdentityOptions options) =>
+            options.Mfa.RequiredRoles = ["admin"];
+        AuthenticationPolicyEvaluator evaluator = Evaluator(
+            configure,
+            facts: facts,
+            store: store,
+            policies: provider
+        );
+
+        Assert.False(
+            (
+                await evaluator.RequirementsAsync(
+                    Subject,
+                    false,
+                    AuthenticationAssurance.Primary,
+                    default
+                )
+            )!.MfaRequired
+        );
+        await evaluator.RequirementsAsync(
+            Subject,
+            false,
+            AuthenticationAssurance.Primary,
+            default
+        );
+        Assert.Same(
+            await evaluator.MfaPolicyAsync(Subject),
+            await evaluator.MfaPolicyAsync(Subject)
+        );
+        IdentityPolicyContext context = Assert.Single(provider.Contexts);
+        Assert.Equal(Subject, context.Subject);
+        Assert.Equal("test-product", context.ApplicationId);
+        Assert.Equal("admin", Assert.Single(context.Roles));
+        Assert.Equal(StrongAuthenticationMethods.Totp, context.EnrolledFactors);
+        Assert.Null(context.TenantId);
+
+        // The tenant rule resolves its own policy, with the tenant id.
+        provider.Policy = new() { TenantRoles = ["owner"] };
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            evaluator.RequireTenantMfaAsync(
+                Session(AuthenticationAssurance.Primary),
+                "strict"
+            )
+        );
+        Assert.Equal("strict", provider.Contexts[^1].TenantId);
+
+        // A new request scope asks again.
+        await Evaluator(
+                configure,
+                facts: facts,
+                store: store,
+                policies: provider
+            )
+            .MfaPolicyAsync(Subject);
+        Assert.Equal(3, provider.Contexts.Count);
+
+        // Without a provider the options decide.
+        Assert.True(
+            (
+                await Evaluator(configure, facts: facts, store: store)
+                    .RequirementsAsync(
+                        Subject,
+                        false,
+                        AuthenticationAssurance.Primary,
+                        default
+                    )
+            )!.MfaRequired
+        );
+    }
+
+    [Fact]
+    public async Task AnInvalidMfaPolicyFailsClosed()
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts();
+        foreach (
+            MfaPolicy invalid in new MfaPolicy[]
+            {
+                new() { AllowedFactors = StrongAuthenticationMethods.None },
+                new() { AllowedFactors = StrongAuthenticationMethods.Recovery },
+                new() { SetupSessionLifetime = TimeSpan.FromSeconds(59) },
+                new() { TenantRoles = [.. Enumerable.Repeat("role", 51)] },
+            }
+        )
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Evaluator(facts: facts, policies: new CountingProvider(invalid))
+                    .MfaPolicyAsync(Subject)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task SessionAdmissionAndTheLoginPolicyUseTheResolvedPolicy()
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts();
+        var provider = new CountingProvider(
+            new MfaPolicy
+            {
+                Required = true,
+                AllowRecoverySessions = false,
+                SetupSessionLifetime = TimeSpan.FromMinutes(7),
+            }
+        );
+        AuthenticationPolicyEvaluator evaluator = Evaluator(
+            facts: facts,
+            policies: provider
+        );
+        var source = new FoundationSessionPrincipalSource(
+            evaluator,
+            Strong(StrongAuthenticationMethods.Primary)
+        );
+
+        SessionPrincipal principal = (
+            await source.ResolveAsync(Subject, "test-product", default)
+        )!;
+
+        Assert.Equal(
+            new SessionRestrictionPolicy(
+                SessionRestrictionKind.SetupRequired,
+                TimeSpan.FromMinutes(7)
+            ),
+            principal.Restriction
+        );
+        Assert.False(principal.Policy.AllowRecoverySessions);
+        AuthenticationPolicy login = await new FoundationAuthenticationPolicy(
+            evaluator
+        ).AuthorizeAsync(
+            Actor(AuthenticationAssurance.Primary),
+            Subject,
+            AuthenticationOperation.Login
+        );
+        Assert.Equal(
+            StrongAuthenticationMethods.None,
+            login.Methods & StrongAuthenticationMethods.Recovery
+        );
+        Assert.Single(provider.Contexts);
+    }
+
+    [Fact]
+    public async Task DependencyInjectionPassesTheProviderToTheEvaluator()
+    {
+        var host = new CountingProvider(new MfaPolicy { Required = true });
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts();
+        ServiceProvider Build(bool custom)
+        {
+            var services = new ServiceCollection();
+            if (custom)
+            {
+                services.AddScoped<IIdentityPolicyProvider>(_ => host);
+            }
+            services.AddSingleton<IAuthenticationFactsSource>(facts);
+            services.AddSingleton<IStrongAuthenticationStore>(
+                new AccountStore()
+            );
+            services.AddFoundationIdentityPolicy(_ => { });
+            return services.BuildServiceProvider(
+                new ServiceProviderOptions
+                {
+                    ValidateOnBuild = true,
+                    ValidateScopes = true,
+                }
+            );
+        }
+
+        await using ServiceProvider custom = Build(true);
+        using (IServiceScope scope = custom.CreateScope())
+        {
+            Assert.True(
+                (
+                    await scope
+                        .ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>()
+                        .MfaPolicyAsync(Subject)
+                ).Required
+            );
+        }
+        await using ServiceProvider standard = Build(false);
+        using IServiceScope next = standard.CreateScope();
+        Assert.IsType<OptionsIdentityPolicyProvider>(
+            next.ServiceProvider.GetRequiredService<IIdentityPolicyProvider>()
+        );
+        Assert.False(
+            (
+                await next
+                    .ServiceProvider.GetRequiredService<AuthenticationPolicyEvaluator>()
+                    .MfaPolicyAsync(Subject)
+            ).Required
+        );
+    }
+
     private static AuthenticationPolicyEvaluator Evaluator(
         Action<FoundationIdentityOptions>? configure = null,
         StrongAuthenticationMethods methods =
@@ -1007,7 +1376,8 @@ public sealed class IdentityPolicyTests
             | StrongAuthenticationMethods.Recovery
             | StrongAuthenticationMethods.Primary,
         IdentityFactsSource? facts = null,
-        AccountStore? store = null
+        AccountStore? store = null,
+        IIdentityPolicyProvider? policies = null
     )
     {
         var options = new FoundationIdentityOptions();
@@ -1024,7 +1394,8 @@ public sealed class IdentityPolicyTests
                     ApplicationId = "test-product",
                 }
             ),
-            new FixedClock()
+            new FixedClock(),
+            policies
         );
     }
 
@@ -1079,6 +1450,27 @@ public sealed class IdentityPolicyTests
 
     private static PasskeyCredential Passkey() =>
         new("key", "Key", "public", Now, 0, [], true, false, false, "", "");
+
+    private sealed class CountingProvider(MfaPolicy policy)
+        : IIdentityPolicyProvider
+    {
+        public MfaPolicy Policy { get; set; } = policy;
+        public List<IdentityPolicyContext> Contexts { get; } = [];
+
+        public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(new PasswordPolicy(12, 128));
+
+        public ValueTask<MfaPolicy> GetMfaPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Contexts.Add(context);
+            return ValueTask.FromResult(Policy);
+        }
+    }
 
     private sealed class FixedClock : TimeProvider
     {

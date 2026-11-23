@@ -1,0 +1,88 @@
+using System.Collections.Immutable;
+
+namespace Fabricators.Application.Security.StrongAuthentication;
+
+/// <summary>Who a policy is resolved for. Subject null: anonymous forms (reset, policy route) and logins that did not resolve.</summary>
+public sealed record IdentityPolicyContext(string ApplicationId)
+{
+    public AuthenticationSubject? Subject { get; init; }
+
+    /// <summary>Product roles from IAuthenticationFactsSource.GetPrincipalAsync; empty without a facts source or a subject.</summary>
+    public ImmutableArray<string> Roles { get; init; } = [];
+
+    /// <summary>Enrolled second factors (Totp, Passkey); None when unknown or anonymous.</summary>
+    public StrongAuthenticationMethods EnrolledFactors { get; init; }
+
+    /// <summary>Set inside an impersonation session: the staff subject.</summary>
+    public AuthenticationSubject? Actor { get; init; }
+
+    /// <summary>Set only for the tenant MFA check and tenant entries of the authentication state; null elsewhere.</summary>
+    public string? TenantId { get; init; }
+
+    public override string ToString() => "[identity policy context]";
+}
+
+public enum PasswordPolicyEnforcement
+{
+    /// <summary>0.25 behaviour: the policy applies to new passwords only.</summary>
+    OnChange = 0,
+
+    /// <summary>Also re-checks the password at each successful password login.</summary>
+    RequireChangeAtLogin = 1,
+}
+
+/// <summary>MinimumLength 8 to 64; MaximumLength MinimumLength to 256; MinimumCharacterClasses 0 to 4. Lengths count Unicode scalar values.</summary>
+public sealed record PasswordPolicy(int MinimumLength, int MaximumLength)
+{
+    /// <summary>Distinct classes among lower-case letter, upper-case letter, decimal digit, other. 0 (default) imposes none (NIST SP 800-63B-4).</summary>
+    public int MinimumCharacterClasses { get; init; }
+
+    public PasswordPolicyEnforcement Enforcement { get; init; }
+
+    /// <summary>Lifetime cap of a PasswordChangeRequired session, 1 minute to 1 day.</summary>
+    public TimeSpan ChangeSessionLifetime { get; init; } =
+        TimeSpan.FromHours(1);
+}
+
+/// <summary>The MFA rule for one subject. "For whom" is decided by the provider from the context.</summary>
+public sealed record MfaPolicy
+{
+    public bool Required { get; init; }
+
+    /// <summary>The rule is in force when null or once now reaches it.</summary>
+    public DateTimeOffset? EnforceFrom { get; init; }
+
+    /// <summary>Factor kinds that count for compliance and may be newly enrolled: Totp, Passkey or both.</summary>
+    public StrongAuthenticationMethods AllowedFactors { get; init; } =
+        StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Passkey;
+
+    /// <summary>Whether recovery codes may sign in (degraded Recovery sessions).</summary>
+    public bool AllowRecoverySessions { get; init; } = true;
+
+    /// <summary>Tenant roles covered by TenantMfaMode.RequiredForRoles; at most 50.</summary>
+    public ImmutableArray<string> TenantRoles { get; init; } = [];
+
+    public bool RestrictSetupRequiredSessions { get; init; } = true;
+
+    /// <summary>1 minute to 1 day.</summary>
+    public TimeSpan SetupSessionLifetime { get; init; } = TimeSpan.FromHours(1);
+}
+
+/// <summary>
+/// Product policy, resolved on each check and cached only for the request
+/// scope. Keep it cheap (an in-memory or cached read). An invalid result is a
+/// host bug and throws InvalidOperationException; nothing falls back silently.
+/// A registered provider replaces the Foundation options entirely.
+/// </summary>
+public interface IIdentityPolicyProvider
+{
+    ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    );
+
+    ValueTask<MfaPolicy> GetMfaPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    );
+}

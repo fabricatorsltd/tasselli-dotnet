@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -28,7 +29,17 @@ public sealed record AuthenticationStateV1(
 {
     [JsonPropertyOrder(-1)]
     public int Version => 1;
+
+    /// <summary>Omitted without the password services.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationPasswordStateV1? Password { get; init; }
+
+    /// <summary>The staff actor; present only in an impersonation session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AuthenticationActorStateV1? Actor { get; init; }
 }
+
+public sealed record AuthenticationActorStateV1(string UserId);
 
 public sealed record AuthenticationSessionStateV1(
     Guid Id,
@@ -61,6 +72,21 @@ public sealed record AuthenticationMfaStateV1(
     bool Required,
     bool SetupRequired,
     DateTimeOffset? EnforceFrom
+)
+{
+    /// <summary>The factor kinds that count for compliance and may be newly enrolled.</summary>
+    public ImmutableArray<string> AllowedFactors { get; init; } = [];
+}
+
+public sealed record AuthenticationPasswordStateV1(
+    bool ChangeRequired,
+    AuthenticationPasswordPolicyStateV1 Policy
+);
+
+public sealed record AuthenticationPasswordPolicyStateV1(
+    int MinimumLength,
+    int MaximumLength,
+    int MinimumCharacterClasses
 );
 
 public sealed record AuthenticationStepUpStateV1(
@@ -92,11 +118,28 @@ public sealed class AuthenticationStateService(
     AuthenticationPolicyEvaluator evaluator,
     PasswordCredentialService? passwords = null,
     IReauthenticationProviderCatalog? providers = null,
-    IExternalAccountLinks? links = null
+#pragma warning disable CS0618 // IExternalAccountLinks stays as the fallback until 0.28.
+    IExternalAccountLinks? links = null,
+#pragma warning restore CS0618
+    ILoginProviderLinks? loginProviderLinks = null,
+    PasswordPolicyChecker? passwordPolicy = null
 )
 {
     private const int MaximumTenants = 100;
     private const int MaximumProductBytes = 16 * 1024;
+
+    /// <summary>The 0.25 constructor, kept for binary compatibility; the container uses the one with ILoginProviderLinks.</summary>
+    [OverloadResolutionPriority(-1)]
+    public AuthenticationStateService(
+        IAuthenticationFactsSource facts,
+        AuthenticationPolicyEvaluator evaluator,
+        PasswordCredentialService? passwords = null,
+        IReauthenticationProviderCatalog? providers = null,
+#pragma warning disable CS0618 // IExternalAccountLinks stays as the fallback until 0.28.
+        IExternalAccountLinks? links = null
+#pragma warning restore CS0618
+    )
+        : this(facts, evaluator, passwords, providers, links, null, null) { }
 
     public async Task<AuthenticationStateV1> ReadAsync(
         SessionIdentity session,
@@ -139,13 +182,31 @@ public sealed class AuthenticationStateService(
             passwords is not null
             && await passwords.HasPasswordAsync(subject, cancellationToken);
         DateTimeOffset now = evaluator.Now;
+        MfaPolicy mfa = await evaluator.MfaPolicyAsync(
+            subject,
+            null,
+            state.Actor?.Subject,
+            cancellationToken
+        );
         AuthenticationRequirements requirements = evaluator.Evaluate(
             principal,
             factors,
             hasPassword,
             login.Assurance,
-            now
+            now,
+            mfa
         );
+        // Inside impersonation the target's MFA setup is never asked for,
+        // and tenant rules judge the staff's factors.
+        AuthenticationFactorState tenantFactors = factors;
+        if (state.Actor is { } actor)
+        {
+            requirements = requirements with { SetupRequired = false };
+            tenantFactors = await evaluator.FactorsAsync(
+                actor.Subject,
+                cancellationToken
+            );
+        }
 
         ImmutableArray<AuthenticationTenantFacts> tenants;
         bool truncated;
@@ -200,7 +261,16 @@ public sealed class AuthenticationStateService(
                 requirements.MfaRequired,
                 requirements.SetupRequired,
                 requirements.MfaEnforceFrom
-            ),
+            )
+            {
+                AllowedFactors = Names(
+                    mfa.AllowedFactors,
+                    [
+                        StrongAuthenticationMethods.Totp,
+                        StrongAuthenticationMethods.Passkey,
+                    ]
+                ),
+            },
             Names(
                 requirements.LoginMethods,
                 [
@@ -231,28 +301,98 @@ public sealed class AuthenticationStateService(
                     cancellationToken
                 )
             ),
-            [
-                .. tenants.Select(tenant =>
-                {
-                    AuthenticationTenantRequirements result =
-                        evaluator.EvaluateTenant(
-                            tenant,
-                            factors,
-                            login.Assurance,
-                            now
-                        );
-                    return new AuthenticationTenantStateV1(
-                        result.TenantId,
-                        result.MfaRequired,
-                        result.SetupRequired,
-                        result.Compliant,
-                        result.MfaEnforceFrom
-                    );
-                }),
-            ],
+            await TenantStatesAsync(
+                subject,
+                state.Actor?.Subject,
+                tenants,
+                tenantFactors,
+                login.Assurance,
+                now,
+                cancellationToken
+            ),
             truncated,
             read.Product
+        )
+        {
+            Actor = state.Actor is { } staff ? new(staff.Subject.UserId) : null,
+            Password = await PasswordStateAsync(
+                subject,
+                factors,
+                cancellationToken
+            ),
+        };
+    }
+
+    // Present only with the password services; the marker counts while the
+    // policy still asks for a change at login, as the session restriction.
+    private async Task<AuthenticationPasswordStateV1?> PasswordStateAsync(
+        AuthenticationSubject subject,
+        AuthenticationFactorState factors,
+        CancellationToken cancellationToken
+    )
+    {
+        if (passwords is null || passwordPolicy is null)
+        {
+            return null;
+        }
+        PasswordPolicy policy = await passwordPolicy.PolicyAsync(
+            subject,
+            cancellationToken
         );
+        return new(
+            factors.PasswordChangeRequired
+                && policy.Enforcement
+                    == PasswordPolicyEnforcement.RequireChangeAtLogin,
+            new(
+                policy.MinimumLength,
+                policy.MaximumLength,
+                policy.MinimumCharacterClasses
+            )
+        );
+    }
+
+    // Each tenant entry evaluates the policy resolved for that tenant.
+    private async Task<
+        ImmutableArray<AuthenticationTenantStateV1>
+    > TenantStatesAsync(
+        AuthenticationSubject subject,
+        AuthenticationSubject? actor,
+        ImmutableArray<AuthenticationTenantFacts> tenants,
+        AuthenticationFactorState factors,
+        AuthenticationAssurance assurance,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ImmutableArray<AuthenticationTenantStateV1>.Builder states =
+            ImmutableArray.CreateBuilder<AuthenticationTenantStateV1>(
+                tenants.Length
+            );
+        foreach (AuthenticationTenantFacts tenant in tenants)
+        {
+            AuthenticationTenantRequirements result = evaluator.EvaluateTenant(
+                tenant,
+                factors,
+                assurance,
+                now,
+                await evaluator.MfaPolicyAsync(
+                    subject,
+                    tenant.TenantId,
+                    actor,
+                    cancellationToken
+                )
+            );
+            states.Add(
+                new(
+                    result.TenantId,
+                    result.MfaRequired,
+                    result.SetupRequired,
+                    result.Compliant,
+                    result.MfaEnforceFrom
+                )
+            );
+        }
+        return states.MoveToImmutable();
     }
 
     // Provider reauthentication applies as password reauthentication does:
@@ -267,7 +407,7 @@ public sealed class AuthenticationStateService(
     {
         if (
             providers is null
-            || links is null
+            || links is null && loginProviderLinks is null
             || providers.ProviderIds.IsDefaultOrEmpty
             || (
                 evaluator.Options.ReauthenticationMethods
@@ -282,10 +422,12 @@ public sealed class AuthenticationStateService(
         {
             return [];
         }
-        ImmutableArray<string> linked = await links.ListLinkedProvidersAsync(
-            subject,
-            cancellationToken
-        );
+        ImmutableArray<string> linked = loginProviderLinks is not null
+            ? await loginProviderLinks.ListLinkedProvidersAsync(
+                subject,
+                cancellationToken
+            )
+            : await links!.ListLinkedProvidersAsync(subject, cancellationToken);
         return linked.IsDefaultOrEmpty
             ? []
             :

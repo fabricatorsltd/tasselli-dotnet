@@ -15,23 +15,10 @@ public sealed class FoundationAssuranceOptions
     /// <summary>Request header that carries a step-up proof for one request.</summary>
     public string StepUpHeader { get; set; } = "X-Fabricators-Step-Up";
 
-    /// <summary>A second accepted header name for older clients, for example "X-Identity-Step-Up"; null (the default) ignores it.</summary>
-    public string? LegacyStepUpHeader { get; set; }
-
     /// <summary>Writes a denial (error, status); null writes the Foundation ResultEnvelope.</summary>
     public Func<HttpContext, Error, int, Task>? WriteDenial { get; set; }
 
-    public bool IsValid() =>
-        ValidHeader(StepUpHeader)
-        && (
-            LegacyStepUpHeader is null
-            || ValidHeader(LegacyStepUpHeader)
-                && !string.Equals(
-                    LegacyStepUpHeader,
-                    StepUpHeader,
-                    StringComparison.OrdinalIgnoreCase
-                )
-        );
+    public bool IsValid() => ValidHeader(StepUpHeader);
 
     private static bool ValidHeader(string value) =>
         !string.IsNullOrEmpty(value)
@@ -125,6 +112,24 @@ public static class FoundationAssurance
     }
 
     /// <summary>
+    /// Lets an impersonation session through this endpoint's assurance
+    /// checks (RequireFoundationAssurance and the service-level
+    /// RequireCurrentAssuranceAsync): they then compare the staff's copied
+    /// authentication normally. Without it every assurance check answers 409
+    /// Impersonation.ActorRefused inside impersonation. A step-up proof is
+    /// never accepted there.
+    /// </summary>
+    public static TBuilder AllowImpersonation<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Add(endpoint =>
+            endpoint.Metadata.Add(AllowImpersonationMetadata.Instance)
+        );
+        return builder;
+    }
+
+    /// <summary>
     /// Enforces the tenant MFA rule for the request's FoundationSession with
     /// AuthenticationPolicyEvaluator.RequireTenantMfaAsync; requires
     /// AddFoundationIdentity. Throws StrongAuthenticationException:
@@ -159,9 +164,10 @@ public static class FoundationAssurance
             );
     }
 
-    /// <summary>The actor of the request's FoundationSession: its login, the request's session binding and its elevation.</summary>
+    /// <summary>The actor of the request's FoundationSession: its login, the request's session binding, its elevation and, in an impersonation session, the staff actor with the endpoint's AllowImpersonation().</summary>
     internal static AuthenticationActor SessionActor(
-        SessionHttpIdentityFeature feature
+        SessionHttpIdentityFeature feature,
+        HttpContext? http = null
     )
     {
         SessionState session = feature.Identity.Session;
@@ -175,8 +181,14 @@ public static class FoundationAssurance
         )
         {
             Elevation = session.Elevation,
+            Impersonator = session.Actor,
+            ImpersonationAllowed = ImpersonationAllowed(http),
         };
     }
+
+    internal static bool ImpersonationAllowed(HttpContext? http) =>
+        http?.GetEndpoint()?.Metadata.GetMetadata<AllowImpersonationMetadata>()
+            is not null;
 
     // Built here rather than resolved, so the seam applies even when the host
     // registered its own StrongAuthenticationService.
@@ -192,6 +204,7 @@ public static class FoundationAssurance
             >(),
             services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<AuthenticationActorScope>(),
+            services.GetServices<ISecurityEventObserver>(),
             passkeys
         );
 
@@ -263,10 +276,7 @@ public static class FoundationAssurance
             return;
         }
         StringValues current = context.Request.Headers[options.StepUpHeader];
-        StringValues legacy = options.LegacyStepUpHeader is { } name
-            ? context.Request.Headers[name]
-            : StringValues.Empty;
-        if (current.Count + legacy.Count > 1)
+        if (current.Count > 1)
         {
             await DenyAsync(
                 context,
@@ -279,13 +289,31 @@ public static class FoundationAssurance
             );
             return;
         }
-        string? token =
-            current.Count == 1 ? current[0]
-            : legacy.Count == 1 ? legacy[0]
-            : null;
+        string? token = current.Count == 1 ? current[0] : null;
+        // Inside impersonation, before any proof is redeemed: no step-up, and
+        // no assurance gate unless the endpoint opted in.
+        if (
+            feature.Identity.Session.Actor is not null
+            && (
+                token is not null
+                || requirement is not null && !ImpersonationAllowed(context)
+            )
+        )
+        {
+            await DenyAsync(
+                context,
+                options,
+                new ImpersonationRefusedError(
+                    ImpersonationActions.StepUp,
+                    null
+                ),
+                StatusCodes.Status409Conflict
+            );
+            return;
+        }
 
         SessionAuthentication login = feature.Identity.Session.Authentication;
-        AuthenticationActor actor = SessionActor(feature);
+        AuthenticationActor actor = SessionActor(feature, context);
         AuthenticationActorScope scope =
             services.GetRequiredService<AuthenticationActorScope>();
         StrongAuthenticationService authentication = Service(services, null);
@@ -362,6 +390,17 @@ public static class FoundationAssurance
                 when (error.Code == "Authentication.AccessDenied")
             {
                 await AccessDeniedAsync(context, options);
+                return;
+            }
+            catch (StrongAuthenticationException error)
+                when (error.Code == ImpersonationRefusedError.DefaultCode)
+            {
+                await DenyAsync(
+                    context,
+                    options,
+                    error.ClientError!,
+                    StatusCodes.Status409Conflict
+                );
                 return;
             }
             catch (StrongAuthenticationException error)
@@ -442,6 +481,11 @@ public static class FoundationAssurance
         );
 
     private sealed class AssuranceRegistration;
+
+    private sealed class AllowImpersonationMetadata
+    {
+        public static AllowImpersonationMetadata Instance { get; } = new();
+    }
 
     private sealed class WrapperMarker
     {

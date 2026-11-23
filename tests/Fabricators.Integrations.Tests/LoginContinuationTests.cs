@@ -1,0 +1,1417 @@
+using System.Text;
+using System.Text.Json;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+// Section 5.7: the login continuation store and LoginFlowService.
+public sealed class LoginContinuationTests
+{
+    private const string RecoveryCode = "0123456789ABCDEF0123456789ABCDEF";
+
+    private const StrongAuthenticationMethods TotpAndRecovery =
+        StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Recovery;
+
+    [Fact]
+    public Task StoreContractHoldsOnSqlite() => StoreContractAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task StoreContractHoldsOnPostgres() => StoreContractAsync(true);
+
+    [Fact]
+    public async Task PrimaryOnlyPasswordLoginSignsInWithOneProof()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+
+        PasswordLoginResult result = await VerifyAsync(f, client);
+        LoginStep step = await h.Flow.StartAsync(result, Start(client));
+
+        Assert.Equal(PasswordLoginStatus.Succeeded, result.Status);
+        Assert.Null(result.Proof);
+        Assert.NotNull(result.Epoch);
+        Assert.Equal(LoginStepStatus.SignedIn, step.Status);
+        Assert.Equal(
+            AuthenticationAssurance.Primary,
+            step.Grant!.Session.Authentication.Assurance
+        );
+        // The flow minted the only proof and the session spent it.
+        Assert.Empty((await f.AccountAsync()).Completions);
+        PostLoginContext hook = Assert.Single(h.Hook.Calls);
+        Assert.Equal(LoginMethods.Password, hook.Method);
+        Assert.False(hook.SecondFactor);
+    }
+
+    [Fact]
+    public async Task SecondFactorSignsInAndALostResponseReplaysTheSameSession()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep first = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        Assert.Equal(LoginStepStatus.SecondFactorRequired, first.Status);
+        Assert.Equal(TotpAndRecovery, first.Methods);
+        LoginStart start = Start(client);
+
+        LoginStep signedIn = await h.Flow.CompleteSecondFactorAsync(
+            first.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+        LoginStep retried = await h.Flow.CompleteSecondFactorAsync(
+            first.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
+            signedIn.Grant!.Session.Authentication.Assurance
+        );
+        Assert.Equal(signedIn.Grant.Session.Id, retried.Grant!.Session.Id);
+        Assert.True(retried.Grant.Replayed);
+        PostLoginContext hook = Assert.Single(h.Hook.Calls);
+        Assert.True(hook.SecondFactor);
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                first.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ADeferredFinishReplaysTheSameSessionAfterALostResponse()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(AuthenticationRules.Empty(f.Subject)),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        LoginStart start = Start(client) with { Persistent = false };
+
+        LoginStep first = await h.Flow.FinishAsync(token, start);
+        LoginStep retried = await h.Flow.FinishAsync(token, start);
+
+        Assert.Equal(LoginStepStatus.SignedIn, first.Status);
+        Assert.Equal(token, first.Continuation);
+        Assert.False(first.Grant!.Session.Persistent);
+        Assert.Equal(first.Grant.Session.Id, retried.Grant!.Session.Id);
+        Assert.Equal(
+            LoginMethods.ExternalProvider,
+            Assert.Single(h.Hook.Calls).Method
+        );
+        await AssertInvalidProofAsync(() =>
+            h.Flow.FinishAsync(token, Start(client))
+        );
+    }
+
+    [Fact]
+    public async Task AProductContextIsMeasuredInTheFormItIsStored()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        // 2 UTF-8 bytes each raw, 6 characters each once escaped.
+        using var near = JsonDocument.Parse(
+            "{\"nota\":\"" + new string('à', 600) + "\"}"
+        );
+        using var over = JsonDocument.Parse(
+            "{\"nota\":\"" + new string('à', 700) + "\"}"
+        );
+        Assert.True(
+            Encoding.UTF8.GetByteCount(over.RootElement.GetRawText()) < 4096
+        );
+
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            Assert
+                .Throws<StrongAuthenticationException>(() =>
+                    LoginFlowService.CheckStart(
+                        Start(client) with
+                        {
+                            ProductContext = over.RootElement.Clone(),
+                        }
+                    )
+                )
+                .Code
+        );
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client) with
+            {
+                ProductContext = near.RootElement.Clone(),
+            }
+        );
+        Assert.Equal(LoginStepStatus.SignedIn, step.Status);
+        Assert.Equal(
+            600,
+            Assert
+                .Single(h.Hook.Calls)
+                .ProductContext!.Value.GetProperty("nota")
+                .GetString()!
+                .Length
+        );
+    }
+
+    [Fact]
+    public async Task BlockedAndActiveSubjectsGetTheSameOfferFromAHostProvider()
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await FixtureAsync(services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        resolver.Set(
+            "alice@example.com",
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        await SeedFactorsAsync(f);
+        var facts = new IdentityFactsSource();
+        facts.Principals[f.Subject] = new(f.Subject, ["member"]);
+        // The options allow recovery sessions; the product does not.
+        var provider = new NoRecoveryPolicy();
+        AuthenticationPolicyEvaluator? evaluator = null;
+        Harness h = new(
+            f,
+            authority: new FoundationAuthority(() => evaluator!),
+            evaluator: identity =>
+                evaluator = new(
+                    facts,
+                    f.Store,
+                    Options.Create(identity),
+                    f.Services.GetRequiredService<
+                        IOptions<StrongAuthenticationOptions>
+                    >(),
+                    Options.Create(
+                        new InteractiveSessionOptions
+                        {
+                            Authority = "cloud",
+                            ApplicationId = "test-product",
+                        }
+                    ),
+                    f.Clock,
+                    provider
+                )
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep active = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        resolver.Set(
+            "alice@example.com",
+            new(f.Subject, AccountResolutionStatus.Blocked)
+        );
+        // The product has no facts for the blocked subject.
+        facts.Principals.Remove(f.Subject);
+        LoginStep blocked = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+
+        Assert.Equal(StrongAuthenticationMethods.Totp, active.Methods);
+        Assert.Equal(active.Methods, blocked.Methods);
+    }
+
+    [Fact]
+    public async Task AWrongCodeFreesTheRequestIdForTheCorrectOne()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        LoginStart start = Start(client);
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Wrong(f, secret),
+                start
+            )
+        );
+        LoginStep signedIn = await h.Flow.CompleteSecondFactorAsync(
+            step.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+
+        Assert.Equal(LoginStepStatus.SignedIn, signedIn.Status);
+        Assert.Equal(2, (await h.FindAsync(step.Continuation!)).Attempts);
+    }
+
+    [Fact]
+    public async Task ALostReserveGivesItsLimiterAttemptsBack()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store, configure: options =>
+            options.SecondFactorSubjectLimits = [
+                new(TimeSpan.FromMinutes(15), 1),
+            ]
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        store.LoseNext = true;
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+
+        Assert.Equal(
+            LoginStepStatus.SignedIn,
+            (
+                await h.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Code(f, secret),
+                    Start(client)
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task APublicVerifyProofIsSpentInsteadOfLeftBehind()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        PasswordLoginResult result = await f.LoginAsync(client: client);
+        Assert.NotNull(result.Proof);
+
+        LoginStep step = await h.Flow.StartAsync(result, Start(client));
+
+        Assert.Equal(LoginStepStatus.SignedIn, step.Status);
+        Assert.Empty((await f.AccountAsync()).Completions);
+    }
+
+    [Fact]
+    public async Task ConcurrentDeferredFinishesNeedingAFactorLeaveOneContinuation()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await SeedFactorsAsync(f);
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        string token = await h.Flow.StartDeferredAsync(
+            f.Subject,
+            LoginMethods.ExternalProvider,
+            f.Clock.GetUtcNow(),
+            Epoch(await f.AccountAsync()),
+            AuthenticationRules.Hash(client.Binding),
+            null,
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        store.AfterReserve = () =>
+            AssertInvalidProofAsync(() =>
+                h.Flow.FinishAsync(token, Start(client))
+            );
+
+        LoginStep step = await h.Flow.FinishAsync(token, Start(client));
+
+        Assert.Equal(LoginStepStatus.SecondFactorRequired, step.Status);
+        Assert.NotEqual(token, step.Continuation);
+        Assert.Null(store.AfterReserve);
+    }
+
+    [Theory]
+    [InlineData("reset", LoginMethods.Password)]
+    [InlineData("set", LoginMethods.Password)]
+    [InlineData("factor", LoginMethods.Password)]
+    [InlineData("invalidate", LoginMethods.Password)]
+    [InlineData("reset", LoginMethods.ExternalProvider)]
+    [InlineData("factor", LoginMethods.ExternalProvider)]
+    [InlineData("set", LoginMethods.EmailLink)]
+    [InlineData("invalidate", LoginMethods.EmailLink)]
+    public async Task ASecurityWriteAfterThePrimaryEndsTheLogin(
+        string write,
+        LoginMethods primary
+    )
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step =
+            primary == LoginMethods.Password
+                ? await h.Flow.StartAsync(
+                    await VerifyAsync(f, client),
+                    Start(client)
+                )
+                : await h.Flow.StartAsync(
+                    f.Subject,
+                    primary,
+                    f.Clock.GetUtcNow(),
+                    Epoch(await f.AccountAsync()),
+                    Start(client)
+                );
+        Assert.Equal(LoginStepStatus.SecondFactorRequired, step.Status);
+
+        await WriteAsync(f, write);
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+        Assert.Empty((await f.AccountAsync()).Completions);
+        Assert.NotNull((await h.FindAsync(step.Continuation!)).ConsumedAt);
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task AWriteBetweenTheEpochCheckAndTheChallengeStampIsCaught()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        var spy = new ReadSpy(f.Store);
+        Harness h = new(f, accounts: spy);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        // The first read is the flow's epoch check; the second is the one
+        // that stamps the challenge.
+        spy.Arm(2, () => WriteAsync(f, "set"));
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+        Assert.True(spy.Ran);
+        Assert.Empty((await f.AccountAsync()).Completions);
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task AForeignClientSpendsNoAttemptAndFiveWrongCodesEndTheContinuation()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(PasswordFixture.NewClient())
+            )
+        );
+        Assert.Equal(0, (await h.FindAsync(step.Continuation!)).Attempts);
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            await AssertInvalidProofAsync(() =>
+                h.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Wrong(f, secret),
+                    Start(client, network: null)
+                )
+            );
+        }
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client, network: null)
+            )
+        );
+        Assert.Equal(5, (await h.FindAsync(step.Continuation!)).Attempts);
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task PairAndSubjectLimitsStopGuessingAndASuccessGivesItsAttemptBack()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness pair = new(f, configure: options =>
+            options.SecondFactorPairLimit = new(TimeSpan.FromMinutes(15), 2)
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await pair.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await AssertInvalidProofAsync(() =>
+                pair.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Wrong(f, secret),
+                    Start(client)
+                )
+            );
+        }
+        StrongAuthenticationException throttled =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                pair.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Code(f, secret),
+                    Start(client)
+                )
+            );
+        Assert.Equal("Authentication.AttemptsExceeded", throttled.Code);
+        Assert.NotNull(throttled.RetryAfterSeconds);
+
+        // One subject attempt per window: two logins in a row still pass,
+        // because each success gives its attempt back. The guesses above
+        // leave the window first.
+        f.Clock.Advance(TimeSpan.FromMinutes(16));
+        Harness subject = new(f, configure: options =>
+            options.SecondFactorSubjectLimits = [
+                new(TimeSpan.FromMinutes(15), 1),
+            ]
+        );
+        for (int login = 0; login < 2; login++)
+        {
+            f.Clock.Advance();
+            SessionClient next = PasswordFixture.NewClient();
+            LoginStep started = await subject.Flow.StartAsync(
+                await VerifyAsync(f, next),
+                Start(next, network: null)
+            );
+            Assert.Equal(
+                LoginStepStatus.SignedIn,
+                (
+                    await subject.Flow.CompleteSecondFactorAsync(
+                        started.Continuation!,
+                        StrongAuthenticationMethods.Totp,
+                        Code(f, secret),
+                        Start(next, network: null)
+                    )
+                ).Status
+            );
+        }
+        f.Clock.Advance();
+        SessionClient last = PasswordFixture.NewClient();
+        LoginStep guessed = await subject.Flow.StartAsync(
+            await VerifyAsync(f, last),
+            Start(last, network: null)
+        );
+        await AssertInvalidProofAsync(() =>
+            subject.Flow.CompleteSecondFactorAsync(
+                guessed.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Wrong(f, secret),
+                Start(last, network: null)
+            )
+        );
+        Assert.Equal(
+            "Authentication.AttemptsExceeded",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    subject.Flow.CompleteSecondFactorAsync(
+                        guessed.Continuation!,
+                        StrongAuthenticationMethods.Totp,
+                        Code(f, secret),
+                        Start(last, network: null)
+                    )
+                )
+            ).Code
+        );
+    }
+
+    [Fact]
+    public async Task BlockedSubjectWithTotpGets403OnlyAfterTheTotp()
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await FixtureAsync(services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        resolver.Set(
+            "alice@example.com",
+            new(f.Subject, AccountResolutionStatus.Active)
+        );
+        string secret = await SeedFactorsAsync(f);
+        resolver.Set(
+            "alice@example.com",
+            new(f.Subject, AccountResolutionStatus.Blocked)
+            {
+                Reason = "account.suspended",
+            }
+        );
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        PasswordLoginResult result = await VerifyAsync(f, client);
+        Assert.Equal(PasswordLoginStatus.Blocked, result.Status);
+        Assert.True(result.HasSecondFactor);
+
+        LoginStep step = await h.Flow.StartAsync(result, Start(client));
+
+        // Indistinguishable from an active subject until the factor.
+        Assert.Equal(LoginStepStatus.SecondFactorRequired, step.Status);
+        Assert.Equal(TotpAndRecovery, step.Methods);
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Wrong(f, secret),
+                Start(client)
+            )
+        );
+        StrongAuthenticationException blocked =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                h.Flow.CompleteSecondFactorAsync(
+                    step.Continuation!,
+                    StrongAuthenticationMethods.Totp,
+                    Code(f, secret),
+                    Start(client)
+                )
+            );
+        Assert.Equal("Authentication.AccountBlocked", blocked.Code);
+        Assert.Equal(
+            "account.suspended",
+            Assert.IsType<AccountBlockedError>(blocked.ClientError).Reason
+        );
+        AuthenticationAccount account = await f.AccountAsync();
+        Assert.Empty(account.Completions);
+        Assert.Equal(Step(f), account.Totp!.LastAcceptedStep);
+        Assert.NotNull((await h.FindAsync(step.Continuation!)).ConsumedAt);
+        Assert.Empty(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task BlockedSubjectWithoutAFactorIsAnsweredAfterThePassword()
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await FixtureAsync(services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        resolver.Set(
+            "alice@example.com",
+            new(f.Subject, AccountResolutionStatus.Blocked)
+        );
+        await f.SeedAsync();
+        Harness h = new(f);
+        SessionClient client = PasswordFixture.NewClient();
+        PasswordLoginResult result = await VerifyAsync(f, client);
+
+        StrongAuthenticationException blocked =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                h.Flow.StartAsync(result, Start(client))
+            );
+
+        Assert.Equal("Authentication.AccountBlocked", blocked.Code);
+        Assert.Null(
+            Assert.IsType<AccountBlockedError>(blocked.ClientError).Reason
+        );
+    }
+
+    [Fact]
+    public async Task ADoubleSubmitWithOneRequestIdAnswersConflictThenReplays()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        LoginStart start = Start(client);
+        StrongAuthenticationException? second = null;
+        store.AfterReserve = async () =>
+            second = await Assert.ThrowsAsync<StrongAuthenticationException>(
+                () =>
+                    h.Flow.CompleteSecondFactorAsync(
+                        step.Continuation!,
+                        StrongAuthenticationMethods.Totp,
+                        Code(f, secret),
+                        start
+                    )
+            );
+
+        LoginStep first = await h.Flow.CompleteSecondFactorAsync(
+            step.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+
+        Assert.Equal("Authentication.Conflict", second!.Code);
+        LoginStep retried = await h.Flow.CompleteSecondFactorAsync(
+            step.Continuation!,
+            StrongAuthenticationMethods.Totp,
+            Code(f, secret),
+            start
+        );
+        Assert.Equal(first.Grant!.Session.Id, retried.Grant!.Session.Id);
+        Assert.Single(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task ConcurrentCallsWithDifferentRequestIdsLeaveOneWinner()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        var store = new ReserveSpy(
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+        );
+        Harness h = new(f, store);
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        LoginStep? later = null;
+        store.AfterReserve = async () =>
+            later = await h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            );
+
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+
+        Assert.Equal(LoginStepStatus.SignedIn, later!.Status);
+        Assert.Single(h.Hook.Calls);
+    }
+
+    [Fact]
+    public async Task ContinuationLifetimeIsClampedToStepUpMaximumAge()
+    {
+        Assert.True(
+            new FoundationIdentityOptions
+            {
+                StepUpMaximumAge = TimeSpan.FromSeconds(30),
+            }.IsValid()
+        );
+        Assert.False(
+            new FoundationIdentityOptions
+            {
+                ContinuationLifetime = TimeSpan.FromSeconds(29),
+            }.IsValid()
+        );
+        Assert.False(
+            new FoundationIdentityOptions
+            {
+                ContinuationLifetime = TimeSpan.FromMinutes(16),
+            }.IsValid()
+        );
+        Assert.True(
+            new FoundationIdentityOptions
+            {
+                ContinuationLifetime = TimeSpan.FromMinutes(15),
+            }.IsValid()
+        );
+        await using PasswordFixture f = await FixtureAsync();
+        string secret = await SeedFactorsAsync(f);
+        Harness h = new(f, configure: options =>
+            options.StepUpMaximumAge = TimeSpan.FromSeconds(30)
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        LoginStep step = await h.Flow.StartAsync(
+            await VerifyAsync(f, client),
+            Start(client)
+        );
+        LoginContinuation stored = await h.FindAsync(step.Continuation!);
+
+        Assert.Equal(
+            TimeSpan.FromSeconds(30),
+            stored.ExpiresAt - stored.CreatedAt
+        );
+        f.Clock.Advance(TimeSpan.FromSeconds(31));
+        await AssertInvalidProofAsync(() =>
+            h.Flow.CompleteSecondFactorAsync(
+                step.Continuation!,
+                StrongAuthenticationMethods.Totp,
+                Code(f, secret),
+                Start(client)
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TheFlowNamesAMissingContinuationStore()
+    {
+        await using PasswordFixture f = await FixtureAsync();
+        await f.SeedAsync();
+        Harness h = new(f, missing: true);
+        SessionClient client = PasswordFixture.NewClient();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await h.Flow.StartAsync(
+                    await VerifyAsync(f, client),
+                    Start(client)
+                )
+            );
+
+        Assert.Contains("ILoginContinuationStore", error.Message);
+    }
+
+    private static async Task StoreContractAsync(bool postgres)
+    {
+        await using var f = new PasswordFixture(postgres);
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        );
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        LoginContinuation created = Continuation(f.Subject, now);
+        // No account row yet: the store inserts one for the foreign key.
+        await store.CreateAsync(created, default);
+        LoginContinuation found = (await store.FindAsync(created.Id, default))!;
+        Assert.Equal(created.Subject, found.Subject);
+        Assert.Equal(created.Epoch, found.Epoch);
+        Assert.Equal(0, found.Version);
+
+        LoginContinuation reserved = (
+            await store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-1",
+                new string('a', 64),
+                now,
+                5,
+                default
+            )
+        )!;
+        Assert.Equal(1, reserved.Attempts);
+        Assert.Equal(new string('a', 64), reserved.ReserveRequestHash);
+        Assert.Null(
+            await store.TryReserveAttemptAsync(
+                created.Id,
+                0,
+                "challenge-2",
+                null,
+                now,
+                5,
+                default
+            )
+        );
+
+        bool[] consumed = await Task.WhenAll(
+            Enumerable
+                .Range(0, 20)
+                .Select(_ =>
+                    Task.Run(() =>
+                        store.TryConsumeAsync(
+                            created.Id,
+                            "challenge-1",
+                            new string('b', 64),
+                            "proof-value",
+                            now.AddSeconds(30),
+                            now,
+                            default
+                        )
+                    )
+                )
+        );
+        Assert.Single(consumed, value => value);
+        LoginContinuation spent = (await store.FindAsync(created.Id, default))!;
+        Assert.Equal("proof-value", spent.ReceiptProof);
+        Assert.Equal(new string('b', 64), spent.ReceiptRequestHash);
+
+        LoginContinuation other = Continuation(f.Subject, now);
+        await store.CreateAsync(other, default);
+        await store.DiscardAsync(other.Id, now, default);
+        await store.DiscardAsync(other.Id, now, default);
+        Assert.NotNull((await store.FindAsync(other.Id, default))!.ConsumedAt);
+        Assert.False(
+            await store.TryConsumeAsync(
+                other.Id,
+                "primary",
+                new string('b', 64),
+                "proof-value",
+                now.AddSeconds(30),
+                now,
+                default
+            )
+        );
+
+        LoginContinuation expired = Continuation(f.Subject, now);
+        await store.CreateAsync(expired, default);
+        Assert.Null(
+            await store.TryReserveAttemptAsync(
+                expired.Id,
+                0,
+                "challenge-1",
+                null,
+                expired.ExpiresAt,
+                5,
+                default
+            )
+        );
+        Assert.Equal(3, await store.PurgeAsync(now.AddMinutes(10), default));
+        Assert.Null(await store.FindAsync(expired.Id, default));
+
+        LoginContinuation cascaded = Continuation(f.Subject, now);
+        await store.CreateAsync(cascaded, default);
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        await context.Set<AuthenticationAccountRecord>().ExecuteDeleteAsync();
+        Assert.Equal(
+            0,
+            await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+    }
+
+    private static LoginContinuation Continuation(
+        AuthenticationSubject subject,
+        DateTimeOffset now
+    ) =>
+        new(
+            Guid.NewGuid(),
+            AuthenticationRules.Hash(AuthenticationRules.Token()),
+            subject,
+            "test-product",
+            AuthenticationRules.Hash(AuthenticationRules.Token()),
+            LoginMethods.Password,
+            now,
+            new(1, 2, 3),
+            StrongAuthenticationMethods.Totp,
+            now,
+            now.AddMinutes(5)
+        );
+
+    private static async Task<PasswordFixture> FixtureAsync(
+        Action<IServiceCollection>? more = null
+    )
+    {
+        var f = new PasswordFixture(more: more);
+        await f.InitializeAsync();
+        return f;
+    }
+
+    private static Task<PasswordLoginResult> VerifyAsync(
+        PasswordFixture f,
+        SessionClient client
+    ) =>
+        f.Passwords.VerifyLoginAsync(
+            new("alice@example.com", PasswordFixture.Password, client)
+            {
+                NetworkPartition = PasswordFixture.Network,
+            },
+            false,
+            default
+        );
+
+    private static LoginStart Start(
+        SessionClient client,
+        string? network = PasswordFixture.Network
+    ) =>
+        new(client, InteractiveSessionService.NewRequestId())
+        {
+            NetworkPartition = network,
+        };
+
+    private static LoginEpoch Epoch(AuthenticationAccount account) =>
+        new(
+            account.SecurityVersion,
+            account.SessionVersion,
+            account.CredentialVersion
+        );
+
+    private static async Task WriteAsync(PasswordFixture f, string write)
+    {
+        switch (write)
+        {
+            case "reset":
+                await f.Passwords.SetPasswordAsync(
+                    f.Subject,
+                    "another correct passphrase",
+                    "test:reset",
+                    FactorChangeSessionEffect.RevokeAll
+                );
+                break;
+            case "set":
+                await f.Passwords.SetPasswordAsync(
+                    f.Subject,
+                    "another correct passphrase",
+                    "test:set",
+                    FactorChangeSessionEffect.Preserve
+                );
+                break;
+            case "factor":
+                AuthenticationAccount account = await f.AccountAsync();
+                Assert.True(
+                    await f.Store.TryCommitAsync(
+                        new(
+                            account with
+                            {
+                                RecoveryHashes = [],
+                                CredentialVersion =
+                                    account.CredentialVersion + 1,
+                            },
+                            account.Version,
+                            null,
+                            f.Clock.GetUtcNow(),
+                            1,
+                            "Test.FactorRemoved"
+                        ),
+                        default
+                    )
+                );
+                break;
+            default:
+                await f.Store.InvalidateSubjectAsync(
+                    f.Subject,
+                    Guid.NewGuid(),
+                    f.Clock.GetUtcNow(),
+                    default
+                );
+                break;
+        }
+    }
+
+    private static async Task<string> SeedFactorsAsync(PasswordFixture f)
+    {
+        await f.SeedAsync();
+        f.Authority.LoginAssurance = AuthenticationAssurance.Recovery;
+        AuthenticationAccount account = await f.AccountAsync();
+        string secret = Fabricators.Authentication.Totp.CreateSecret();
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Authenticator",
+                            secret,
+                            0,
+                            f.Clock.GetUtcNow()
+                        ),
+                        RecoveryHashes =
+                        [
+                            AuthenticationRules.Hash(RecoveryCode),
+                        ],
+                    },
+                    account.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        return secret;
+    }
+
+    private static long Step(PasswordFixture f) =>
+        f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30;
+
+    private static string Code(PasswordFixture f, string secret) =>
+        Fabricators.Authentication.Totp.Compute(secret, Step(f));
+
+    private static string Wrong(PasswordFixture f, string secret) =>
+        Fabricators.Authentication.Totp.Compute(secret, Step(f) - 20);
+
+    private static async Task AssertInvalidProofAsync(Func<Task> action) =>
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            (
+                await Assert.ThrowsAsync<StrongAuthenticationException>(action)
+            ).Code
+        );
+
+    // LoginFlowService over the fixture, with a recording hook and a 6-argument
+    // session service sharing its LoginFlowScope.
+    private sealed class Harness
+    {
+        public PostLoginHookTests.RecordingHook Hook { get; } = new();
+
+        public EfLoginContinuationStore<PasswordContext> Store { get; }
+
+        public LoginFlowService Flow { get; }
+
+        public Harness(
+            PasswordFixture f,
+            ILoginContinuationStore? store = null,
+            IStrongAuthenticationStore? accounts = null,
+            Action<FoundationIdentityOptions>? configure = null,
+            bool missing = false,
+            IStrongAuthenticationAuthority? authority = null,
+            Func<
+                FoundationIdentityOptions,
+                AuthenticationPolicyEvaluator
+            >? evaluator = null
+        )
+        {
+            var identity = new FoundationIdentityOptions();
+            configure?.Invoke(identity);
+            var flow = new LoginFlowScope();
+            IOptions<InteractiveSessionOptions> session = Options.Create(
+                new InteractiveSessionOptions
+                {
+                    Authority = "cloud",
+                    ApplicationId = "test-product",
+                }
+            );
+            Store = new(f.Factory, f.StateProtector);
+            Flow = new(
+                missing ? null : store ?? Store,
+                f.Services.GetRequiredService<IAuthenticationAttemptLimiter>(),
+                accounts ?? f.Store,
+                authority ?? f.Authority,
+                new InteractiveSessionService(
+                    f.Store,
+                    new SessionPrincipalSource(f.Subject),
+                    session,
+                    f.Clock,
+                    [Hook],
+                    flow
+                ),
+                flow,
+                f.Services.GetRequiredService<AuthenticationActorScope>(),
+                Options.Create(identity),
+                f.Services.GetRequiredService<
+                    IOptions<StrongAuthenticationOptions>
+                >(),
+                session,
+                new(TimeSpan.FromMinutes(15), 300),
+                f.Clock,
+                null,
+                evaluator?.Invoke(identity)
+            );
+        }
+
+        public async Task<LoginContinuation> FindAsync(string token)
+        {
+            Assert.True(
+                OneTimeIntentService.TryParse(token, out Guid id, out _)
+            );
+            return (await Store.FindAsync(id, default))!;
+        }
+    }
+
+    // Runs AfterReserve once, right after the first successful reserve.
+    private sealed class ReserveSpy(ILoginContinuationStore inner)
+        : ILoginContinuationStore
+    {
+        public Func<Task>? AfterReserve { get; set; }
+
+        /// <summary>Makes the next reserve lose, as to a concurrent caller.</summary>
+        public bool LoseNext { get; set; }
+
+        public Task CreateAsync(
+            LoginContinuation continuation,
+            CancellationToken cancellationToken
+        ) => inner.CreateAsync(continuation, cancellationToken);
+
+        public Task<LoginContinuation?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => inner.FindAsync(id, cancellationToken);
+
+        public async Task<LoginContinuation?> TryReserveAttemptAsync(
+            Guid id,
+            long version,
+            string challengeId,
+            string? requestHash,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        )
+        {
+            if (LoseNext)
+            {
+                LoseNext = false;
+                return null;
+            }
+            LoginContinuation? reserved = await inner.TryReserveAttemptAsync(
+                id,
+                version,
+                challengeId,
+                requestHash,
+                now,
+                maximumAttempts,
+                cancellationToken
+            );
+            if (reserved is not null && AfterReserve is { } hook)
+            {
+                AfterReserve = null;
+                await hook();
+            }
+            return reserved;
+        }
+
+        public Task<bool> TryReleaseRequestAsync(
+            Guid id,
+            long version,
+            CancellationToken cancellationToken
+        ) => inner.TryReleaseRequestAsync(id, version, cancellationToken);
+
+        public Task<bool> TryConsumeAsync(
+            Guid id,
+            string challengeId,
+            string receiptRequestHash,
+            string receiptProof,
+            DateTimeOffset receiptUntil,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) =>
+            inner.TryConsumeAsync(
+                id,
+                challengeId,
+                receiptRequestHash,
+                receiptProof,
+                receiptUntil,
+                now,
+                cancellationToken
+            );
+
+        public Task DiscardAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => inner.DiscardAsync(id, now, cancellationToken);
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => inner.PurgeAsync(expiredBefore, cancellationToken);
+    }
+
+    // Runs a write right before the given account read, counted from Arm.
+    private sealed class ReadSpy(IStrongAuthenticationStore inner)
+        : IStrongAuthenticationStore
+    {
+        private int _remaining;
+        private Func<Task>? _write;
+
+        public bool Ran { get; private set; }
+
+        public void Arm(int read, Func<Task> write)
+        {
+            _remaining = read;
+            _write = write;
+        }
+
+        public async Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        )
+        {
+            if (_write is { } write && --_remaining == 0)
+            {
+                _write = null;
+                await write();
+                Ran = true;
+            }
+            return await inner.ReadAsync(subject, cancellationToken);
+        }
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        ) =>
+            inner.FindByPasskeyAsync(
+                authority,
+                credentialId,
+                cancellationToken
+            );
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => inner.CreateChallengeAsync(challenge, cancellationToken);
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => inner.ReadChallengeAsync(challengeId, cancellationToken);
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) =>
+            inner.TryReserveAttemptAsync(
+                challenge,
+                now,
+                maximumAttempts,
+                cancellationToken
+            );
+
+        public Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        ) => inner.TryCommitAsync(commit, cancellationToken);
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) =>
+            inner.RegisterFailureAsync(
+                challenge,
+                now,
+                maximumAttempts,
+                cancellationToken
+            );
+    }
+
+    private sealed class NoRecoveryPolicy : IIdentityPolicyProvider
+    {
+        public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(new PasswordPolicy(12, 128));
+
+        public ValueTask<MfaPolicy> GetMfaPolicyAsync(
+            IdentityPolicyContext context,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult(
+                new MfaPolicy { AllowRecoverySessions = false }
+            );
+    }
+
+    // A host authority that delegates to the Foundation policy.
+    private sealed class FoundationAuthority(
+        Func<AuthenticationPolicyEvaluator> evaluator
+    ) : IStrongAuthenticationAuthority
+    {
+        public Task<AuthenticationActor> GetActorAsync(
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationActor actor,
+            AuthenticationSubject? subject,
+            AuthenticationOperation operation,
+            CancellationToken cancellationToken
+        ) =>
+            new FoundationAuthenticationPolicy(evaluator()).AuthorizeAsync(
+                actor,
+                subject,
+                operation,
+                cancellationToken
+            );
+    }
+
+    private sealed class BlockingResolver : IAuthenticationAccountResolver
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<
+            string,
+            AccountResolution
+        > _logins = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Set(string login, AccountResolution resolution) =>
+            _logins[login] = resolution;
+
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                _logins.TryGetValue(login, out AccountResolution? found)
+                && found.Status == AccountResolutionStatus.Active
+                    ? found.Subject
+                    : null
+            );
+
+        public Task<AccountResolution?> ResolveLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                _logins.TryGetValue(login, out AccountResolution? found)
+                    ? found
+                    : null
+            );
+
+        public Task<AccountResolution?> ResolveSubjectAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<AccountResolution?>(
+                _logins.Values.FirstOrDefault(found => found.Subject == subject)
+                    ?? new AccountResolution(
+                        subject,
+                        AccountResolutionStatus.Active
+                    )
+            );
+    }
+}

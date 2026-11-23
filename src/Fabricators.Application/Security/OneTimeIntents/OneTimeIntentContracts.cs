@@ -19,6 +19,9 @@ public sealed record OneTimeIntent(
     public DateTimeOffset? ConsumedAt { get; init; }
     public DateTimeOffset? FinishedAt { get; init; }
 
+    /// <summary>Email login links only: the login the link was mailed to. Personal data: the store clears it at consumption, and stores that predate it may keep null.</summary>
+    public string? Login { get; init; }
+
     public override string ToString() => "[one-time intent]";
 }
 
@@ -34,6 +37,7 @@ public interface IOneTimeIntentStore
     /// <summary>
     /// One conditional write: true for exactly one caller while the intent is
     /// unconsumed, unexpired and bound to this purpose and credential version.
+    /// The same write clears Login.
     /// </summary>
     Task<bool> TryConsumeAsync(
         Guid id,

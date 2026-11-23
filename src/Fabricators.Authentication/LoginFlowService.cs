@@ -1,0 +1,1282 @@
+using System.Buffers.Text;
+using System.Diagnostics.Metrics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.Common;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+/// <summary>The request half of a login step: the client, the retry key and the per-login options.</summary>
+public sealed record LoginStart(SessionClient Client, string RequestId)
+{
+    /// <summary>The client network, for example from GetClientIpPartition; null or "anonymous" skips network-scoped limits.</summary>
+    public string? NetworkPartition { get; init; }
+
+    /// <summary>Fixed at the first step; later steps take it from the continuation.</summary>
+    public bool Persistent { get; init; } = true;
+
+    /// <summary>Opaque client input for IPostLoginHook, a JSON object of 4 KB or less; fixed at the first step.</summary>
+    public JsonElement? ProductContext { get; init; }
+
+    public SessionLoginInformation? LoginInformation { get; init; }
+
+    public override string ToString() => "[login start]";
+}
+
+public enum LoginStepStatus
+{
+    SignedIn,
+    SecondFactorRequired,
+}
+
+public sealed record LoginStep(
+    LoginStepStatus Status,
+    AuthenticationSubject Subject
+)
+{
+    /// <summary>SignedIn.</summary>
+    public SessionGrant? Grant { get; init; }
+
+    /// <summary>SecondFactorRequired: the continuation token.</summary>
+    public string? Continuation { get; init; }
+
+    /// <summary>SecondFactorRequired.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>SecondFactorRequired: Totp, Passkey and Recovery as offered.</summary>
+    public StrongAuthenticationMethods Methods { get; init; }
+
+    public override string ToString() => "[login step]";
+}
+
+/// <summary>
+/// Scoped. The server-side login continuation between a verified primary
+/// authentication and the session: the account versions read before the
+/// primary are re-checked at every step, each continuation allows 5 attempts
+/// and one consumption, and a retry with the same requestId after a lost
+/// response gets the same session. A blocked subject with a second factor
+/// learns it is blocked only after the factor succeeded.
+/// </summary>
+public sealed class LoginFlowService
+{
+    private const int MaximumAttempts = 5;
+
+    // The Authentication package has no logging dependency; operators read
+    // these through the "Fabricators.Authentication" meter.
+    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+
+    private static readonly Counter<long> ReleaseFailures =
+        Telemetry.CreateCounter<long>(
+            "fabricators.login_flow.release_failures",
+            description: "Correct second factors whose subject and pair attempts could not be given back."
+        );
+    private const int MaximumProductContextBytes = 4096;
+    private const string PrimaryChallenge = "primary";
+
+    private const StrongAuthenticationMethods SecondFactors =
+        StrongAuthenticationMethods.Totp
+        | StrongAuthenticationMethods.Passkey
+        | StrongAuthenticationMethods.Recovery;
+
+    private readonly ILoginContinuationStore? _continuations;
+    private readonly IAuthenticationAttemptLimiter? _limiter;
+    private readonly IStrongAuthenticationStore _accounts;
+    private readonly IStrongAuthenticationAuthority _authority;
+    private readonly InteractiveSessionService _sessions;
+    private readonly LoginFlowScope _flow;
+    private readonly AuthenticationActorScope _actorScope;
+    private readonly StrongAuthenticationService _proofs;
+    private readonly FoundationIdentityOptions _identity;
+    private readonly StrongAuthenticationOptions _strong;
+    private readonly InteractiveSessionOptions _session;
+    private readonly AttemptLimit _networkLimit;
+    private readonly TimeProvider _clock;
+    private readonly bool _passkeys;
+    private readonly AuthenticationPolicyEvaluator? _evaluator;
+    private readonly IAuthenticationAccountResolver? _resolver;
+
+    internal LoginFlowService(
+        ILoginContinuationStore? continuations,
+        IAuthenticationAttemptLimiter? limiter,
+        IStrongAuthenticationStore accounts,
+        IStrongAuthenticationAuthority authority,
+        InteractiveSessionService sessions,
+        LoginFlowScope flow,
+        AuthenticationActorScope actorScope,
+        IOptions<FoundationIdentityOptions> identity,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<InteractiveSessionOptions> session,
+        AttemptLimit networkLimit,
+        TimeProvider clock,
+        IPasskeyVerifier? passkeys = null,
+        AuthenticationPolicyEvaluator? evaluator = null,
+        IAuthenticationAccountResolver? resolver = null
+    )
+    {
+        _continuations = continuations;
+        _limiter = limiter;
+        _accounts = accounts;
+        _authority = authority;
+        _sessions = sessions;
+        _flow = flow;
+        _actorScope = actorScope;
+        _identity = identity.Value.IsValid()
+            ? identity.Value
+            : throw new OptionsValidationException(
+                nameof(FoundationIdentityOptions),
+                typeof(FoundationIdentityOptions),
+                ["Invalid Foundation identity configuration."]
+            );
+        _strong = strong.Value;
+        _session = session.Value;
+        _networkLimit = networkLimit;
+        _clock = clock;
+        _passkeys = passkeys is not null;
+        _evaluator = evaluator;
+        _resolver = resolver is null
+            ? null
+            : AccountResolverCheck.Require(resolver);
+        _proofs = new(accounts, authority, strong, clock, actorScope, passkeys);
+    }
+
+    /// <summary>
+    /// After a primary verified by Foundation or trusted host code. Always
+    /// stores a continuation, then either finishes it in the same call (no
+    /// second factor needed) or answers SecondFactorRequired. epoch is the
+    /// LoginEpoch read before the primary was verified.
+    /// </summary>
+    public Task<LoginStep> StartAsync(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        LoginStart start,
+        CancellationToken ct = default
+    ) =>
+        StartAsync(
+            subject,
+            method,
+            verifiedAt,
+            epoch,
+            start,
+            null,
+            null,
+            null,
+            null,
+            ct
+        );
+
+    /// <summary>
+    /// A password login result from PasswordCredentialService: Succeeded and
+    /// SecondFactorRequired start the continuation; Blocked answers
+    /// Authentication.AccountBlocked at once without a factor and only after
+    /// the factor with one; Failed answers Authentication.InvalidCredentials
+    /// and Throttled Authentication.AttemptsExceeded.
+    /// </summary>
+    public Task<LoginStep> StartAsync(
+        PasswordLoginResult result,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        switch (result.Status)
+        {
+            case PasswordLoginStatus.Failed:
+                throw new StrongAuthenticationException(
+                    "Authentication.InvalidCredentials"
+                );
+            case PasswordLoginStatus.Throttled:
+                throw new StrongAuthenticationException(
+                    "Authentication.AttemptsExceeded"
+                )
+                {
+                    RetryAfterSeconds = result.RetryAfterSeconds ?? 1,
+                };
+            case PasswordLoginStatus.Blocked when !result.HasSecondFactor:
+                throw Blocked(result.BlockedReason);
+        }
+        if (
+            result
+            is not {
+                Subject: { } subject,
+                VerifiedAt: { } verifiedAt,
+                Epoch: { } epoch,
+            }
+        )
+        {
+            throw new ArgumentException(
+                "The password login result carries no verified subject.",
+                nameof(result)
+            );
+        }
+        return StartAsync(
+            subject,
+            LoginMethods.Password,
+            verifiedAt,
+            epoch,
+            start,
+            result.Status == PasswordLoginStatus.Blocked
+                ? new AccountResolution(
+                    subject,
+                    AccountResolutionStatus.Blocked
+                )
+                {
+                    Reason = result.BlockedReason,
+                }
+                : null,
+            null,
+            null,
+            result.Proof,
+            ct
+        );
+    }
+
+    /// <summary>OIDC callback: stores a continuation and returns its token without finishing; FinishAsync replaces it with the finish request's options.</summary>
+    public async Task<string> StartDeferredAsync(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        string bindingHash,
+        OidcExternalIdentity? external,
+        AccountResolution resolution,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(resolution);
+        CheckPrimary(subject, method, epoch);
+        if (bindingHash is not { Length: 64 } || resolution.Subject != subject)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        (LoginContinuation continuation, string token) = New(
+            subject,
+            method,
+            verifiedAt,
+            epoch,
+            bindingHash,
+            StrongAuthenticationMethods.None,
+            now
+        );
+        await Continuations()
+            .CreateAsync(
+                continuation with
+                {
+                    ExternalIdentity = external,
+                    Resolution = resolution,
+                    Deferred = true,
+                },
+                ct
+            );
+        return token;
+    }
+
+    /// <summary>Finishes a continuation that needs no second factor, or answers SecondFactorRequired.</summary>
+    public async Task<LoginStep> FinishAsync(
+        string continuation,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        CheckStart(start);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        if (
+            current.Deferred
+            && await MethodsAsync(
+                current.Subject,
+                current.VerifiedAt,
+                current.Epoch,
+                start.Client,
+                current.Resolution,
+                ct
+            ) != StrongAuthenticationMethods.None
+        )
+        {
+            // A second factor is needed: a new continuation carries the
+            // finish request's options (the payload is written once). Only
+            // the caller that wins the reserve replaces it.
+            DateTimeOffset now = _clock.GetUtcNow();
+            string requestHash = RequestHash(start.RequestId);
+            RequireNotInFlight(current, requestHash, now);
+            if (current.ChallengeId is not null)
+            {
+                // Another finish already took the handoff.
+                throw Error("Authentication.InvalidProof");
+            }
+            await ReserveAsync(current, "deferred", requestHash, now, null, ct);
+            await Continuations().DiscardAsync(current.Id, now, ct);
+            return await StartAsync(
+                current.Subject,
+                current.PrimaryMethod,
+                current.VerifiedAt,
+                current.Epoch,
+                start,
+                current.Resolution,
+                current.ExternalIdentity,
+                current.EmailLinkLogin,
+                null,
+                ct
+            );
+        }
+        if (
+            !current.Deferred
+            && current.Methods != StrongAuthenticationMethods.None
+        )
+        {
+            return new(LoginStepStatus.SecondFactorRequired, current.Subject)
+            {
+                Continuation = continuation,
+                ExpiresAt = current.ExpiresAt,
+                Methods = current.Methods,
+            };
+        }
+        // A deferred continuation finishes on its own row, so a retry of a
+        // lost response finds the receipt under the token it holds.
+        return await FinishPrimaryAsync(current, start, null, ct) with
+        {
+            Continuation = continuation,
+        };
+    }
+
+    /// <summary>Totp or Recovery as the second factor; reserves an attempt right before the code is verified.</summary>
+    public async Task<LoginStep> CompleteSecondFactorAsync(
+        string continuation,
+        StrongAuthenticationMethods method,
+        string code,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        CheckStart(start);
+        if (
+            method
+            is not (
+                StrongAuthenticationMethods.Totp
+                or StrongAuthenticationMethods.Recovery
+            )
+        )
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        AuthenticationRules.Text(code, 64);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        RequireOffered(current, method);
+        string requestHash = RequestHash(start.RequestId);
+        DateTimeOffset now = _clock.GetUtcNow();
+        RequireNotInFlight(current, requestHash, now);
+        Acquired acquired = await AcquireAsync(
+            current.Subject,
+            start.NetworkPartition,
+            now,
+            ct
+        );
+        AuthenticationActor actor = Actor(current, start.Client);
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        AuthenticationOptions challenge = await _actorScope.RunAsAsync(
+            actor,
+            () =>
+                _proofs.BeginVerificationAsync(
+                    method,
+                    AuthenticationPurpose.Login,
+                    current.Epoch,
+                    policy,
+                    ct
+                )
+        );
+        LoginContinuation reserved = await ReserveAsync(
+            current,
+            challenge.ChallengeId,
+            requestHash,
+            now,
+            acquired,
+            ct
+        );
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await _actorScope.RunAsAsync(actor, () =>
+                _proofs.CompleteVerificationAsync(
+                    challenge.ChallengeId,
+                    code,
+                    AuthenticationPurpose.Login,
+                    current.Epoch,
+                    policy,
+                    policy is null,
+                    ct
+                )
+            );
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.InvalidProof")
+        {
+            // The attempt is spent; the requestId is free again, so the
+            // client can resubmit it with the correct code.
+            await Continuations()
+                .TryReleaseRequestAsync(
+                    current.Id,
+                    reserved.Version,
+                    CancellationToken.None
+                );
+            throw;
+        }
+        await ReleaseAsync(acquired.Released, now);
+        // The local challenge, not the re-read row, which a concurrent
+        // caller may have reserved since.
+        return await CompleteAsync(
+            reserved,
+            challenge.ChallengeId,
+            proof,
+            start,
+            ct
+        );
+    }
+
+    /// <summary>Begins the passkey second factor; the attempt is reserved here and the completion must name this challenge.</summary>
+    public Task<AuthenticationOptions> BeginPasskeySecondFactorAsync(
+        string continuation,
+        SessionClient client,
+        CancellationToken ct = default
+    ) => BeginPasskeySecondFactorAsync(continuation, client, null, ct);
+
+    /// <summary>As above, with the client network for the pair and network limits; the completion should pass the same network in LoginStart.</summary>
+    public async Task<AuthenticationOptions> BeginPasskeySecondFactorAsync(
+        string continuation,
+        SessionClient client,
+        string? networkPartition,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        (LoginContinuation current, _) = await OpenAsync(
+            continuation,
+            client,
+            null,
+            ct
+        );
+        RequireOffered(current, StrongAuthenticationMethods.Passkey);
+        DateTimeOffset now = _clock.GetUtcNow();
+        AuthenticationPolicy? blockedPolicy = await OverrideAsync(current, ct);
+        Acquired acquired = await AcquireAsync(
+            current.Subject,
+            networkPartition,
+            now,
+            ct
+        );
+        AuthenticationOptions options = await _actorScope.RunAsAsync(
+            Actor(current, client),
+            () =>
+                _proofs.BeginVerificationAsync(
+                    StrongAuthenticationMethods.Passkey,
+                    AuthenticationPurpose.Login,
+                    current.Epoch,
+                    blockedPolicy,
+                    ct
+                )
+        );
+        await ReserveAsync(
+            current,
+            options.ChallengeId,
+            null,
+            now,
+            acquired,
+            ct
+        );
+        return options;
+    }
+
+    public async Task<LoginStep> CompletePasskeySecondFactorAsync(
+        string continuation,
+        string challengeId,
+        string credentialJson,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        CheckStart(start);
+        AuthenticationRules.Text(challengeId, 128);
+        (LoginContinuation current, LoginStep? replayed) = await OpenAsync(
+            continuation,
+            start.Client,
+            start,
+            ct
+        );
+        if (replayed is not null)
+        {
+            return replayed;
+        }
+        RequireOffered(current, StrongAuthenticationMethods.Passkey);
+        if (
+            current.ChallengeId != challengeId
+            || current.ReservedAt is not { } reservedAt
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        AuthenticationPolicy? policy = await OverrideAsync(current, ct);
+        AuthenticationTicket? proof = await _actorScope.RunAsAsync(
+            Actor(current, start.Client),
+            () =>
+                _proofs.CompletePasskeyLoginAsync(
+                    challengeId,
+                    credentialJson,
+                    current.Epoch,
+                    policy,
+                    policy is null,
+                    ct
+                )
+        );
+        // The begin acquired the attempt at the time it reserved. Only the
+        // subject keys are given back: the begin's network is not stored, so
+        // the pair key it took stays counted.
+        await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
+        return await CompleteAsync(current, challengeId, proof, start, ct);
+    }
+
+    internal async Task<LoginStep> StartAsync(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        LoginStart start,
+        AccountResolution? resolution,
+        OidcExternalIdentity? external,
+        string? emailLinkLogin,
+        AuthenticationTicket? minted,
+        CancellationToken ct,
+        (Guid Id, string Secret)? token = null
+    )
+    {
+        CheckStart(start);
+        CheckPrimary(subject, method, epoch);
+        StrongAuthenticationMethods methods = await MethodsAsync(
+            subject,
+            verifiedAt,
+            epoch,
+            start.Client,
+            resolution,
+            ct
+        );
+        DateTimeOffset now = _clock.GetUtcNow();
+        (LoginContinuation created, string issued) = New(
+            subject,
+            method,
+            verifiedAt,
+            epoch,
+            AuthenticationRules.Hash(start.Client.Binding),
+            methods,
+            now,
+            token
+        );
+        created = created with
+        {
+            Persistent = start.Persistent,
+            ProductContext = start.ProductContext,
+            ExternalIdentity = external,
+            EmailLinkLogin = emailLinkLogin,
+            Resolution = resolution,
+        };
+        await Continuations().CreateAsync(created, ct);
+        if (methods != StrongAuthenticationMethods.None)
+        {
+            return new(LoginStepStatus.SecondFactorRequired, subject)
+            {
+                Continuation = issued,
+                ExpiresAt = created.ExpiresAt,
+                Methods = methods,
+            };
+        }
+        // The token lets a caller resend after a lost response.
+        return await FinishPrimaryAsync(created, start, minted, ct) with
+        {
+            Continuation = issued,
+        };
+    }
+
+    /// <summary>
+    /// Discoverable passkey login through proofs, run as the anonymous
+    /// actor. A subject IAuthenticationAccountResolver.ResolveSubjectAsync
+    /// reports as blocked is checked as an active one is (the same factor
+    /// offer and assurance), so an assertion that would not sign in answers
+    /// as for an active subject; one that would answers
+    /// Authentication.AccountBlocked, with no proof and no session.
+    /// </summary>
+    internal async Task<AuthenticationTicket> CompletePasskeyLoginAsync(
+        StrongAuthenticationService proofs,
+        string challengeId,
+        string credentialJson,
+        CancellationToken ct
+    )
+    {
+        AccountResolution? resolution = null;
+        AuthenticationTicket? proof = await proofs.CompletePasskeyLoginAsync(
+            challengeId,
+            credentialJson,
+            async (subject, token) =>
+            {
+                AccountResolution? resolved = _resolver is null
+                    ? null
+                    : await _resolver.ResolveSubjectAsync(subject, token);
+                if (
+                    resolved is null
+                    || !PasswordCredentialService.Blocked(resolved, subject)
+                )
+                {
+                    return null;
+                }
+                resolution = resolved;
+                return await BlockedPolicyAsync(subject, token);
+            },
+            ct
+        );
+        if (proof is not null)
+        {
+            return proof;
+        }
+        await _accounts.RecordLoginBlockedAsync(
+            _strong.Authority,
+            resolution!.Subject,
+            _clock.GetUtcNow(),
+            ct
+        );
+        throw Blocked(resolution!.Reason);
+    }
+
+    internal static void CheckStart(LoginStart start)
+    {
+        ArgumentNullException.ThrowIfNull(start);
+        ArgumentNullException.ThrowIfNull(start.Client);
+        AuthenticationRules.Text(start.Client.Binding, 256);
+        // The session's own rule for request ids, checked before anything
+        // is hashed or stored.
+        if (
+            start.RequestId is not { Length: 43 } id
+            || id.Any(value =>
+                !char.IsAsciiLetterOrDigit(value) && value is not ('-' or '_')
+            )
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        if (
+            start.ProductContext is { } context
+            && (
+                context.ValueKind != JsonValueKind.Object
+                // The form the store protects: the default encoder escapes
+                // non-ASCII and HTML characters, which can grow raw text 6x.
+                || Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(context))
+                    > MaximumProductContextBytes
+            )
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+    }
+
+    // The second factors to ask for; None when the primary is enough. A
+    // blocked subject gets the offer an active one with these factors gets,
+    // or the block at once when it has no usable factor.
+    private async Task<StrongAuthenticationMethods> MethodsAsync(
+        AuthenticationSubject subject,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        SessionClient client,
+        AccountResolution? resolution,
+        CancellationToken ct
+    )
+    {
+        bool blocked = resolution?.Status == AccountResolutionStatus.Blocked;
+        AuthenticationAccount account = await _accounts.ReadAsync(subject, ct)
+            ?? AuthenticationRules.Empty(subject);
+        StrongAuthenticationMethods enrolled =
+            (account.Totp is null ? default : StrongAuthenticationMethods.Totp)
+            | (
+                account.Passkeys.IsDefaultOrEmpty || !_passkeys
+                    ? default
+                    : StrongAuthenticationMethods.Passkey
+            )
+            | (
+                account.RecoveryHashes.IsDefaultOrEmpty
+                    ? default
+                    : StrongAuthenticationMethods.Recovery
+            );
+        StrongAuthenticationMethods methods;
+        if (blocked)
+        {
+            // The same offer an active subject with these factors gets, so
+            // nothing before the factor tells the two apart.
+            methods =
+                enrolled
+                & (await BlockedPolicyAsync(subject, ct)).Methods
+                & _strong.Methods;
+            if (
+                account.Totp is null && account.Passkeys.IsDefaultOrEmpty
+                || (methods & SecondFactors) == 0
+            )
+            {
+                throw Blocked(resolution!.Reason);
+            }
+        }
+        else
+        {
+            AuthenticationPolicy policy = await _authority.AuthorizeAsync(
+                new(
+                    subject,
+                    client.Binding,
+                    verifiedAt,
+                    AuthenticationAssurance.Primary,
+                    epoch.SecurityVersion
+                ),
+                subject,
+                AuthenticationOperation.Login,
+                ct
+            );
+            methods = AuthenticationRules.Meets(
+                AuthenticationAssurance.Primary,
+                policy.RequiredAssurance
+            )
+                ? StrongAuthenticationMethods.None
+                : enrolled & policy.Methods & _strong.Methods & SecondFactors;
+            if (
+                methods == StrongAuthenticationMethods.None
+                && !AuthenticationRules.Meets(
+                    AuthenticationAssurance.Primary,
+                    policy.RequiredAssurance
+                )
+            )
+            {
+                throw Error("Authentication.MethodUnavailable");
+            }
+        }
+        return methods;
+    }
+
+    // minted: a Login proof the caller already holds for this subject
+    // (the public VerifyLoginAsync mints one); it is spent instead of a new one.
+    private async Task<LoginStep> FinishPrimaryAsync(
+        LoginContinuation current,
+        LoginStart start,
+        AuthenticationTicket? minted,
+        CancellationToken ct
+    )
+    {
+        string requestHash = RequestHash(start.RequestId);
+        DateTimeOffset now = _clock.GetUtcNow();
+        RequireNotInFlight(current, requestHash, now);
+        if (current.ChallengeId is not null)
+        {
+            // Another finish already reserved the primary attempt.
+            throw Error("Authentication.InvalidProof");
+        }
+        // Reserved before minting, so concurrent finishes mint one proof.
+        LoginContinuation reserved = await ReserveAsync(
+            current,
+            PrimaryChallenge,
+            requestHash,
+            now,
+            null,
+            ct
+        );
+        AuthenticationTicket proof =
+            minted is { } held && held.Subject == current.Subject
+                ? held
+                : await _actorScope.RunAsAsync(
+                    Actor(current, start.Client),
+                    () => _proofs.CompletePrimaryLoginAsync(current.Epoch, ct)
+                );
+        return await CompleteAsync(
+            reserved,
+            PrimaryChallenge,
+            proof,
+            start,
+            ct
+        );
+    }
+
+    // After the factor (or the primary) verified: a blocked subject is told
+    // now; otherwise the continuation is consumed with its receipt and the
+    // session starts.
+    private async Task<LoginStep> CompleteAsync(
+        LoginContinuation current,
+        string challengeId,
+        AuthenticationTicket? proof,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        if (current.Resolution?.Status == AccountResolutionStatus.Blocked)
+        {
+            await Continuations()
+                .DiscardAsync(
+                    current.Id,
+                    _clock.GetUtcNow(),
+                    CancellationToken.None
+                );
+            throw Blocked(current.Resolution.Reason);
+        }
+        if (proof is null)
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (
+            !await Continuations()
+                .TryConsumeAsync(
+                    current.Id,
+                    challengeId,
+                    RequestHash(start.RequestId),
+                    proof.Token,
+                    now + _session.RetryWindow,
+                    now,
+                    ct
+                )
+        )
+        {
+            // A concurrent call on the same continuation won.
+            throw Error("Authentication.InvalidProof");
+        }
+        return await SignInAsync(
+            current,
+            challengeId != PrimaryChallenge,
+            proof.Token,
+            start,
+            ct
+        );
+    }
+
+    private async Task<LoginStep> SignInAsync(
+        LoginContinuation current,
+        bool secondFactor,
+        string proof,
+        LoginStart start,
+        CancellationToken ct
+    )
+    {
+        // A deferred continuation stored no options; the finish request
+        // (or its retry) carries them.
+        _flow.Set(
+            current.PrimaryMethod,
+            secondFactor,
+            current.ExternalIdentity,
+            current.EmailLinkLogin,
+            current.Deferred ? start.ProductContext : current.ProductContext
+        );
+        SessionGrant grant = await _sessions.LoginWithInformationAsync(
+            current.Subject,
+            proof,
+            start.RequestId,
+            start.Client,
+            start.LoginInformation,
+            new SessionLoginOptions
+            {
+                Persistent = current.Deferred
+                    ? start.Persistent
+                    : current.Persistent,
+            },
+            ct
+        );
+        return new(LoginStepStatus.SignedIn, current.Subject) { Grant = grant };
+    }
+
+    // The 5.2 check order: token, binding, application, consumed (receipt),
+    // expiry, epoch. A caller without the token or the client binding spends
+    // nothing.
+    private async Task<(LoginContinuation, LoginStep?)> OpenAsync(
+        string token,
+        SessionClient client,
+        LoginStart? retry,
+        CancellationToken ct
+    )
+    {
+        if (
+            !OneTimeIntentService.TryParse(
+                token,
+                out Guid id,
+                out string secret
+            )
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        LoginContinuation? current = await Continuations().FindAsync(id, ct);
+        if (
+            current is null
+            || !Same(current.TokenHash, TokenHash(secret))
+            || !Same(
+                current.BindingHash,
+                AuthenticationRules.Hash(client.Binding)
+            )
+            || current.ApplicationId != _session.ApplicationId
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (current.ConsumedAt is not null)
+        {
+            if (
+                retry is not null
+                && current.ReceiptRequestHash is { } receipt
+                && current.ReceiptProof is { } proof
+                && current.ReceiptUntil > now
+                && Same(receipt, RequestHash(retry.RequestId))
+            )
+            {
+                // A lost response: the session store replays the grant of
+                // this proof and requestId, or starts the session if the
+                // first call died before it.
+                return (
+                    current,
+                    await SignInAsync(
+                        current,
+                        current.ChallengeId != PrimaryChallenge,
+                        proof,
+                        retry,
+                        ct
+                    )
+                );
+            }
+            throw Error("Authentication.InvalidProof");
+        }
+        if (current.ExpiresAt <= now)
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        AuthenticationAccount account = await _accounts.ReadAsync(
+            current.Subject,
+            ct
+        ) ?? AuthenticationRules.Empty(current.Subject);
+        if (
+            account.SecurityVersion != current.Epoch.SecurityVersion
+            || account.SessionVersion != current.Epoch.SessionVersion
+            || account.CredentialVersion != current.Epoch.CredentialVersion
+        )
+        {
+            await Continuations()
+                .DiscardAsync(current.Id, now, CancellationToken.None);
+            throw Error("Authentication.InvalidProof");
+        }
+        return (current, null);
+    }
+
+    // A loser re-reads: the same requestId still in flight is a double
+    // submit (409, retry later with the same requestId); anything else is a
+    // spent, raced or exhausted continuation.
+    private async Task<LoginContinuation> ReserveAsync(
+        LoginContinuation current,
+        string challengeId,
+        string? requestHash,
+        DateTimeOffset now,
+        Acquired? acquired,
+        CancellationToken ct
+    )
+    {
+        LoginContinuation? reserved = await Continuations()
+            .TryReserveAttemptAsync(
+                current.Id,
+                current.Version,
+                challengeId,
+                requestHash,
+                now,
+                MaximumAttempts,
+                ct
+            );
+        if (reserved is not null)
+        {
+            return reserved;
+        }
+        // No code was checked, so every attempt taken for it goes back.
+        if (acquired is not null)
+        {
+            await ReleaseAsync(acquired.All, now);
+        }
+        LoginContinuation? fresh = await Continuations()
+            .FindAsync(current.Id, ct);
+        if (
+            requestHash is not null
+            && fresh is { ConsumedAt: null, ReserveRequestHash: { } winner }
+            && Same(winner, requestHash)
+        )
+        {
+            throw Error("Authentication.Conflict");
+        }
+        throw Error("Authentication.InvalidProof");
+    }
+
+    private void RequireNotInFlight(
+        LoginContinuation current,
+        string requestHash,
+        DateTimeOffset now
+    )
+    {
+        if (
+            current.ReserveRequestHash is { } inFlight
+            && current.ReservedAt is { } at
+            && now - at < _strong.VerificationLifetime
+            && Same(inFlight, requestHash)
+        )
+        {
+            throw Error("Authentication.Conflict");
+        }
+    }
+
+    private static void RequireOffered(
+        LoginContinuation current,
+        StrongAuthenticationMethods method
+    )
+    {
+        if ((current.Methods & method) == 0)
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+    }
+
+    private async Task<Acquired> AcquireAsync(
+        AuthenticationSubject subject,
+        string? networkPartition,
+        DateTimeOffset now,
+        CancellationToken ct
+    )
+    {
+        string? network = PasswordCredentialService.Network(networkPartition);
+        ActionLimitKey[] all = Keys(subject, network, true);
+        Result admitted = await Limiter().TryAcquireAsync(all, now, ct);
+        if (admitted.IsFailure)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = PasswordCredentialService.RetryAfter(
+                    admitted.Error
+                ),
+            };
+        }
+        return new(all, Keys(subject, network, false));
+    }
+
+    // Subject and pair keys are given back on success; the network key
+    // stays counted.
+    private ActionLimitKey[] Keys(
+        AuthenticationSubject subject,
+        string? network,
+        bool withNetwork
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        List<ActionLimitKey> keys =
+        [
+            .. _identity.SecondFactorSubjectLimits.Select(limit =>
+                PasswordCredentialService.Key("mfa.login.subject", key, limit)
+            ),
+        ];
+        if (network is not null)
+        {
+            keys.Add(
+                PasswordCredentialService.Key(
+                    "mfa.login.pair",
+                    AuthenticationRules.Hash(key + "\0" + network),
+                    _identity.SecondFactorPairLimit
+                )
+            );
+            if (withNetwork)
+            {
+                keys.Add(
+                    PasswordCredentialService.Key(
+                        "password.network",
+                        AuthenticationRules.Hash(network),
+                        _networkLimit
+                    )
+                );
+            }
+        }
+        return [.. keys];
+    }
+
+    // Best effort and not cancellable, as the password name release.
+    private async Task ReleaseAsync(
+        ActionLimitKey[] keys,
+        DateTimeOffset acquiredAt
+    )
+    {
+        try
+        {
+            await Limiter()
+                .ReleaseAsync(keys, acquiredAt, CancellationToken.None);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            ReleaseFailures.Add(1);
+        }
+    }
+
+    private (LoginContinuation Continuation, string Token) New(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        DateTimeOffset verifiedAt,
+        LoginEpoch epoch,
+        string bindingHash,
+        StrongAuthenticationMethods methods,
+        DateTimeOffset now,
+        (Guid Id, string Secret)? token = null
+    )
+    {
+        // An email link continuation reuses the link's id and secret, so a
+        // retry with the same link finds it (6.5).
+        Guid id = token?.Id ?? Guid.NewGuid();
+        string secret = token?.Secret ?? AuthenticationRules.Token();
+        return (
+            new(
+                id,
+                TokenHash(secret),
+                subject,
+                _session.ApplicationId,
+                bindingHash,
+                method,
+                verifiedAt,
+                epoch,
+                methods,
+                now,
+                now + _identity.EffectiveContinuationLifetime
+            ),
+            Base64Url.EncodeToString(id.ToByteArray()) + "." + secret
+        );
+    }
+
+    // A blocked subject's factor is verified without asking the authority,
+    // which may deny a blocked subject before the code is even checked.
+    private async Task<AuthenticationPolicy?> OverrideAsync(
+        LoginContinuation current,
+        CancellationToken ct
+    ) =>
+        current.Resolution?.Status == AccountResolutionStatus.Blocked
+            ? await BlockedPolicyAsync(current.Subject, ct)
+            : null;
+
+    // The Login row of FoundationAuthenticationPolicy, from the same
+    // per-subject MfaPolicy the active path resolves, so blocked and active
+    // subjects are offered the same factors. A host authority whose Login
+    // policy differs (Primary for a subject with factors, say) is not asked
+    // here, so there the two offers can differ before the second factor.
+    private async Task<AuthenticationPolicy> BlockedPolicyAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    )
+    {
+        bool recovery = _evaluator is { } evaluator
+            ? (
+                await evaluator.MfaPolicyAsync(subject, ct)
+            ).AllowRecoverySessions
+            : _identity.AllowRecoverySessions;
+        return new(
+            (
+                _identity.StepUpMethods
+                | (recovery ? StrongAuthenticationMethods.Recovery : default)
+            ) & SecondFactors,
+            AuthenticationAssurance.Recovery,
+            false,
+            false,
+            _identity.StepUpMaximumAge,
+            _session.ApplicationId
+        );
+    }
+
+    private static AuthenticationActor Actor(
+        LoginContinuation current,
+        SessionClient client
+    ) =>
+        new(
+            current.Subject,
+            client.Binding,
+            current.VerifiedAt,
+            AuthenticationAssurance.Primary,
+            current.Epoch.SecurityVersion
+        );
+
+    private void CheckPrimary(
+        AuthenticationSubject subject,
+        LoginMethods method,
+        LoginEpoch epoch
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        ArgumentNullException.ThrowIfNull(epoch);
+        if (
+            method
+                is not (
+                    LoginMethods.Password
+                    or LoginMethods.ExternalProvider
+                    or LoginMethods.EmailLink
+                )
+            || subject.Authority != _strong.Authority
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        AuthenticationRules.SubjectKey(subject);
+    }
+
+    private ILoginContinuationStore Continuations() =>
+        _continuations
+        ?? throw new InvalidOperationException(
+            "The Foundation login flow needs an ILoginContinuationStore, for example AddFoundationLoginContinuationStore or AddFoundationPasswordStore."
+        );
+
+    private IAuthenticationAttemptLimiter Limiter() =>
+        _limiter
+        ?? throw new InvalidOperationException(
+            "The Foundation login flow needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+        );
+
+    private static string TokenHash(string secret) =>
+        AuthenticationRules.Hash("login-continuation:" + secret);
+
+    private static string RequestHash(string requestId) =>
+        AuthenticationRules.Hash("login-request:" + requestId);
+
+    private static bool Same(string left, string right) =>
+        CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(left),
+            Encoding.ASCII.GetBytes(right)
+        );
+
+    private static StrongAuthenticationException Blocked(string? reason) =>
+        new(AccountBlockedError.DefaultCode)
+        {
+            MappedError = new AccountBlockedError(reason),
+        };
+
+    private static StrongAuthenticationException Error(string code) =>
+        new(code);
+
+    // The keys taken for one attempt (All) and those a success gives back.
+    private sealed record Acquired(
+        ActionLimitKey[] All,
+        ActionLimitKey[] Released
+    );
+}

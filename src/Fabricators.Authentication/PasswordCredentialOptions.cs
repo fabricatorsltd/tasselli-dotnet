@@ -5,6 +5,7 @@ using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -18,11 +19,22 @@ public sealed class PasswordCredentialOptions
 
     private const int MaximumDummyLength = 2048;
 
-    /// <summary>Applied on set and reset only.</summary>
+    /// <summary>Applied on set and reset only, in Unicode scalar values; the default policy for subjects without an allowed second factor.</summary>
     public int MinimumLength { get; set; } = 12;
 
-    /// <summary>Applied on set and reset only.</summary>
+    /// <summary>Applied on set and reset only, in Unicode scalar values.</summary>
     public int MaximumLength { get; set; } = 128;
+
+    /// <summary>Minimum length for subjects with an allowed second factor, 8 to 64; the effective value is at most MinimumLength.</summary>
+    public int MinimumLengthWithSecondFactor { get; set; } = 8;
+
+    /// <summary>Distinct character classes a new password needs, 0 to 4; 0 (the default) imposes none, as NIST SP 800-63B-4 asks.</summary>
+    public int MinimumCharacterClasses { get; set; }
+
+    public PasswordPolicyEnforcement Enforcement { get; set; }
+
+    /// <summary>Lifetime cap of a PasswordChangeRequired session, 1 minute to 1 day.</summary>
+    public TimeSpan ChangeSessionLifetime { get; set; } = TimeSpan.FromHours(1);
 
     /// <summary>Key: the session subject.</summary>
     public ImmutableArray<AttemptLimit> ReauthSubjectLimits { get; set; } =
@@ -83,6 +95,11 @@ public sealed class PasswordCredentialOptions
         MinimumLength is >= 8 and <= 64
         && MaximumLength >= MinimumLength
         && MaximumLength <= 256
+        && MinimumLengthWithSecondFactor is >= 8 and <= 64
+        && MinimumCharacterClasses is >= 0 and <= 4
+        && Enum.IsDefined(Enforcement)
+        && ChangeSessionLifetime >= TimeSpan.FromMinutes(1)
+        && ChangeSessionLifetime <= TimeSpan.FromDays(1)
         && ValidLimits(ReauthSubjectLimits)
         && ValidLimit(LoginPairLimit)
         && ValidLimits(LoginNameLimits)
@@ -96,12 +113,17 @@ public sealed class PasswordCredentialOptions
         && ValidLimit(ResetNetworkLimit)
         && ResetMinimumDuration >= TimeSpan.Zero
         && ResetMinimumDuration <= TimeSpan.FromSeconds(2)
-        && Enum.IsDefined(ResetSessionEffect);
+        && Enum.IsDefined(ResetSessionEffect)
+        && ResetSessionEffect != FactorChangeSessionEffect.RevokeOthers;
 
     internal void CopyTo(PasswordCredentialOptions target)
     {
         target.MinimumLength = MinimumLength;
         target.MaximumLength = MaximumLength;
+        target.MinimumLengthWithSecondFactor = MinimumLengthWithSecondFactor;
+        target.MinimumCharacterClasses = MinimumCharacterClasses;
+        target.Enforcement = Enforcement;
+        target.ChangeSessionLifetime = ChangeSessionLifetime;
         target.ReauthSubjectLimits = ReauthSubjectLimits;
         target.LoginPairLimit = LoginPairLimit;
         target.LoginNameLimits = LoginNameLimits;
@@ -123,7 +145,7 @@ public sealed class PasswordCredentialOptions
         && limit.Window <= ActionLimits.MaximumWindow
         && limit.Max is >= 1 and <= ActionLimits.MaximumPerWindow;
 
-    private static bool ValidLimits(ImmutableArray<AttemptLimit> limits) =>
+    internal static bool ValidLimits(ImmutableArray<AttemptLimit> limits) =>
         !limits.IsDefault
         && limits.Length is >= 1 and <= 4
         && limits.All(ValidLimit)
@@ -134,8 +156,10 @@ public sealed class PasswordCredentialOptions
 public static class PasswordCredentialRegistration
 {
     /// <summary>
-    /// Registers PasswordCredentialService, the importer and
-    /// PasswordResetService, which resolves only with ResetEnabled. Requires
+    /// Registers PasswordCredentialService, the importer,
+    /// PasswordPolicyChecker, IIdentityPolicyProvider over these options unless
+    /// the host registered its own, and PasswordResetService, which resolves
+    /// only with ResetEnabled. Requires
     /// AddStrongAuthentication with Primary in its methods, an
     /// IPasswordHasher that implements IsSupportedHash (probed at start), an
     /// IPasswordCredentialStore, an IAuthenticationAttemptLimiter and, for
@@ -152,6 +176,7 @@ public static class PasswordCredentialRegistration
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        ErrorPolymorphism.Register(typeof(AccountBlockedError));
         services
             .AddOptions<PasswordCredentialOptions>()
             .Configure(configure ?? (_ => { }))
@@ -194,6 +219,18 @@ public static class PasswordCredentialRegistration
             provider.GetRequiredService<IOptions<PasswordCredentialOptions>>(),
             provider.GetRequiredService<AuthenticationActorScope>(),
             provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<PasswordPolicyChecker>(),
+            provider.GetService<AuthenticationPolicyEvaluator>(),
+            provider.GetServices<ISecurityEventObserver>()
+        ));
+        IdentityPolicyRegistration.Add(services);
+        services.TryAddScoped(provider => new PasswordPolicyChecker(
+            provider.GetRequiredService<IIdentityPolicyProvider>(),
+            provider.GetRequiredService<IStrongAuthenticationStore>(),
+            provider.GetServices<IPasswordCandidateCheck>(),
+            provider
+                .GetRequiredService<IOptions<InteractiveSessionOptions>>()
+                .Value.ApplicationId,
             provider.GetService<AuthenticationPolicyEvaluator>()
         ));
         services.TryAddScoped<IPasswordCredentialImporter>(provider =>
@@ -226,7 +263,10 @@ public static class PasswordCredentialRegistration
                     IOptions<StrongAuthenticationOptions>
                 >(),
                 options,
-                provider.GetRequiredService<TimeProvider>()
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<PasswordPolicyChecker>(),
+                provider.GetService<IInteractiveSessionStore>(),
+                provider.GetServices<ISecurityEventObserver>()
             );
         });
         return services;

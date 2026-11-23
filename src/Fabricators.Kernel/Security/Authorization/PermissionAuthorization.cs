@@ -20,8 +20,8 @@ public sealed record PermissionActor(
 );
 
 /// <summary>
-/// Opaque product-owned resource and scope keys; no example product tenancy model is
-/// imposed.
+/// Opaque product-owned resource and scope keys; Foundation imposes no tenancy
+/// model.
 /// </summary>
 public sealed record PermissionResource(
     string Kind,

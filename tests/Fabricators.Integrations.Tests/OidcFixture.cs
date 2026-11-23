@@ -76,7 +76,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         IOidcLoginIntentStore? intentStore,
         ImmutableArray<string>? scopes,
         ImmutableArray<Uri>? additionalOrigins,
-        string? microsoftTenantId
+        string? microsoftTenantId,
+        Action<OidcFixture, IServiceCollection>? services,
+        Action<OidcFixture, WebApplication>? map
     )
     {
         Provider = new(
@@ -166,7 +168,12 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             intentStore ?? (IOidcLoginIntentStore)Store
         );
         productBuilder.Services.AddSingleton<TimeProvider>(Clock);
-        productBuilder.Services.AddSingleton<IOidcLoginCompletion>(Completion);
+        if (services is null)
+        {
+            productBuilder.Services.AddSingleton<IOidcLoginCompletion>(
+                Completion
+            );
+        }
         if (registerAuthority)
         {
             productBuilder.Services.AddSingleton<IOidcReauthenticationAuthority>(
@@ -177,6 +184,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             new OidcSecrets()
         );
         productBuilder.Services.AddFoundationOidc(Provider);
+        // A product app with more services, for example the Foundation
+        // session and identity stack; it registers its own completion.
+        services?.Invoke(this, productBuilder.Services);
         productBuilder.Services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
             Provider.Scheme,
             options =>
@@ -228,6 +238,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             );
         }
         _product.UseAuthentication();
+        map?.Invoke(this, _product);
         MapNativeEndpoints();
         _product.MapPost(
             "/start",
@@ -255,7 +266,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         IOidcLoginIntentStore? intentStore = null,
         ImmutableArray<string>? scopes = null,
         ImmutableArray<Uri>? additionalOrigins = null,
-        string? microsoftTenantId = null
+        string? microsoftTenantId = null,
+        Action<OidcFixture, IServiceCollection>? services = null,
+        Action<OidcFixture, WebApplication>? map = null
     )
     {
         var fixture = new OidcFixture(
@@ -267,7 +280,9 @@ internal sealed partial class OidcFixture : IAsyncDisposable
             intentStore,
             scopes,
             additionalOrigins,
-            microsoftTenantId
+            microsoftTenantId,
+            services,
+            map
         );
         try
         {

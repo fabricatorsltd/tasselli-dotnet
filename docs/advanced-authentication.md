@@ -99,7 +99,7 @@ recovery path without relying on a single biometric device or security key.
 
 The product chooses its identity authority and RP/origin deployment contract.
 Managed cloud and managed dedicated products may share central identity through
-explicit federation. example product business apps declare assurance requirements; they do
+explicit federation. Business apps declare assurance requirements; they do
 not create separate credential stores or substitute their own login authority.
 
 Central cloud login should perform the ceremony at the configured identity origin;

@@ -1,0 +1,924 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Fabricators.Application.Security.OneTimeIntents;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication.AspNetCore;
+
+public static partial class IdentityEndpoints
+{
+    /// <summary>
+    /// Maps the Foundation login routes under prefix: password login
+    /// (with AddFoundationIdentity passwords) and the second factor, per
+    /// profile (browser and native), through LoginFlowService; the email link
+    /// request and completion per profile when an IEmailLinkLoginMailer is
+    /// registered; POST /login/browser/oidc/complete after
+    /// AddFoundationIdentityOidcLogin. MapFoundationIdentity does not map
+    /// them. Same group conventions as MapFoundationIdentity. Requires
+    /// AddFoundationIdentity, an ILoginContinuationStore and an
+    /// IAuthenticationAttemptLimiter (for example AddFoundationPasswordStore);
+    /// password login also needs an IAuthenticationAccountResolver, email
+    /// links (also required by LoginMethods.EmailLink) the resolver,
+    /// AddFoundationOneTimeIntents with an IOneTimeIntentStore and an
+    /// ISessionPrincipalSource, and OIDC login an ILoginProviderLinks. A
+    /// missing dependency throws InvalidOperationException here.
+    /// </summary>
+    public static RouteGroupBuilder MapFoundationLogin(
+        this IEndpointRouteBuilder endpoints,
+        string prefix = "/auth/identity"
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        IdentityRegistration registration = Registered(
+            endpoints,
+            nameof(MapFoundationLogin)
+        );
+        IServiceProviderIsService services =
+            endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
+        if (!services.IsService(typeof(ILoginContinuationStore)))
+        {
+            throw new InvalidOperationException(
+                "Foundation login needs an ILoginContinuationStore, for example AddFoundationLoginContinuationStore or AddFoundationPasswordStore."
+            );
+        }
+        if (!services.IsService(typeof(IAuthenticationAttemptLimiter)))
+        {
+            throw new InvalidOperationException(
+                "Foundation login needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+            );
+        }
+        if (
+            registration.Passwords
+            && !services.IsService(typeof(IAuthenticationAccountResolver))
+        )
+        {
+            throw new InvalidOperationException(
+                "Foundation password login needs an IAuthenticationAccountResolver."
+            );
+        }
+        // Before the identity options are read: their start check names the
+        // same port, but here as InvalidOperationException.
+        bool oidc = services.IsService(typeof(OidcLoginRegistration));
+        if (oidc && !services.IsService(typeof(ILoginProviderLinks)))
+        {
+            throw new InvalidOperationException(
+                "Foundation OIDC login needs an ILoginProviderLinks."
+            );
+        }
+        bool emailLink = services.IsService(typeof(IEmailLinkLoginMailer));
+        if (
+            !emailLink
+            && (
+                endpoints
+                    .ServiceProvider.GetRequiredService<
+                        IOptions<FoundationIdentityOptions>
+                    >()
+                    .Value.LoginMethods & LoginMethods.EmailLink
+            ) != 0
+        )
+        {
+            throw new InvalidOperationException(
+                "LoginMethods.EmailLink needs an IEmailLinkLoginMailer."
+            );
+        }
+        if (
+            emailLink
+            && !(
+                services.IsService(typeof(IAuthenticationAccountResolver))
+                && services.IsService(typeof(OneTimeIntentService))
+                && services.IsService(typeof(IOneTimeIntentStore))
+                && services.IsService(typeof(ISessionPrincipalSource))
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "Foundation email link login needs an IAuthenticationAccountResolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore and an ISessionPrincipalSource."
+            );
+        }
+        RouteGroupBuilder group = Group(endpoints, prefix);
+        MapLogin(group, "browser", SessionProfile.Browser, registration);
+        MapLogin(group, "native", SessionProfile.Native, registration);
+        if (emailLink)
+        {
+            MapEmailLink(group, "browser", SessionProfile.Browser);
+            MapEmailLink(group, "native", SessionProfile.Native);
+        }
+        if (oidc)
+        {
+            MapOidcFinish(group);
+        }
+        return group;
+    }
+
+    /// <summary>
+    /// Maps DELETE /login-providers/{providerId} under prefix: unlinks an
+    /// external login provider from the session subject after a current
+    /// step-up (browsers send X-Session-CSRF; AcceptFoundationStepUp). When
+    /// the subject has no password and no passkey the port refuses to remove
+    /// the last link: 409 Authentication.LastLoginMethod. Same group
+    /// conventions as MapFoundationIdentity. Requires AddFoundationIdentity
+    /// and an ILoginProviderLinks with UnlinkAsync; a missing dependency
+    /// throws InvalidOperationException here.
+    /// </summary>
+    public static RouteGroupBuilder MapFoundationLoginProviders(
+        this IEndpointRouteBuilder endpoints,
+        string prefix = "/auth/identity"
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        Registered(endpoints, nameof(MapFoundationLoginProviders));
+        if (
+            !endpoints
+                .ServiceProvider.GetRequiredService<IServiceProviderIsService>()
+                .IsService(typeof(ILoginProviderLinks))
+        )
+        {
+            throw new InvalidOperationException(
+                "MapFoundationLoginProviders needs an ILoginProviderLinks."
+            );
+        }
+        RouteGroupBuilder group = Group(endpoints, prefix);
+        group
+            .MapDelete(
+                "/login-providers/{providerId}",
+                (HttpContext http, string providerId) =>
+                    SessionAsync(http, async (service, feature) =>
+                    {
+                        AuthenticationRules.Text(providerId, 128);
+                        await service.RequireCurrentAssuranceAsync(
+                            true,
+                            http.RequestAborted
+                        );
+                        AuthenticationSubject subject = feature
+                            .Identity
+                            .Session
+                            .Authentication
+                            .Subject;
+                        // Read under the request; a concurrent passkey or
+                        // password removal can still race the unlink (6.7).
+                        bool keepAtLeastOne =
+                            !await HasPasswordAsync(http, subject)
+                            && (
+                                await http
+                                    .RequestServices.GetRequiredService<IStrongAuthenticationStore>()
+                                    .ReadAsync(subject, http.RequestAborted)
+                            )
+                                ?.Passkeys
+                                .IsDefaultOrEmpty != false;
+                        if (
+                            !await http
+                                .RequestServices.GetRequiredService<ILoginProviderLinks>()
+                                .UnlinkAsync(
+                                    subject,
+                                    providerId,
+                                    keepAtLeastOne,
+                                    AuthenticationRules.SubjectKey(subject),
+                                    http.RequestAborted
+                                )
+                        )
+                        {
+                            throw new StrongAuthenticationException(
+                                "Authentication.LastLoginMethod"
+                            );
+                        }
+                        await SecurityEventEmitter.EmitAsync(
+                            [
+                                .. http.RequestServices.GetServices<ISecurityEventObserver>(),
+                            ],
+                            new(
+                                SecurityEventKind.LoginProviderUnlinked,
+                                subject,
+                                http.RequestServices.GetRequiredService<TimeProvider>()
+                                    .GetUtcNow()
+                            )
+                            {
+                                ActorKey = AuthenticationRules.SubjectKey(
+                                    subject
+                                ),
+                            },
+                            http.RequestAborted
+                        );
+                        return Results.NoContent();
+                    })
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.LoginProviderUnlink)
+            .AcceptFoundationStepUp();
+        return group;
+    }
+
+    /// <summary>
+    /// Maps the password routes under prefix: GET /password-policy, POST
+    /// /password (change, session routes that admit the repair restrictions)
+    /// and, with PasswordCredentialOptions.ResetEnabled, the reset request and
+    /// completion per profile. Same group conventions as MapFoundationIdentity.
+    /// Requires AddFoundationIdentity with passwords.
+    /// </summary>
+    public static RouteGroupBuilder MapFoundationPasswordRoutes(
+        this IEndpointRouteBuilder endpoints,
+        string prefix = "/auth/identity"
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        if (
+            !Registered(
+                endpoints,
+                nameof(MapFoundationPasswordRoutes)
+            ).Passwords
+        )
+        {
+            throw new InvalidOperationException(
+                "Call AddFoundationIdentity with passwords before MapFoundationPasswordRoutes."
+            );
+        }
+        RouteGroupBuilder group = Group(endpoints, prefix);
+        group.MapGet("/password-policy", PasswordPolicyAsync).AllowAnonymous();
+        group
+            .MapPost("/password", ChangePasswordAsync)
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.Password)
+            .AllowRestrictedSession(RepairKinds);
+        if (
+            endpoints
+                .ServiceProvider.GetRequiredService<
+                    IOptions<PasswordCredentialOptions>
+                >()
+                .Value.ResetEnabled
+        )
+        {
+            MapReset(group, "browser", SessionProfile.Browser);
+            MapReset(group, "native", SessionProfile.Native);
+        }
+        return group;
+    }
+
+    private static IdentityRegistration Registered(
+        IEndpointRouteBuilder endpoints,
+        string method
+    ) =>
+        endpoints.ServiceProvider.GetService<IdentityRegistration>()
+        ?? throw new InvalidOperationException(
+            $"Call AddFoundationIdentity before {method}."
+        );
+
+    private static RouteGroupBuilder Group(
+        IEndpointRouteBuilder endpoints,
+        string prefix
+    ) =>
+        endpoints
+            .MapGroup(prefix)
+            .RequireCors(InteractiveSessionDefaults.IdentityCors)
+            .WithFoundationDenials();
+
+    private static RouteGroupBuilder ProfileGroup(
+        RouteGroupBuilder group,
+        string path,
+        SessionProfile profile
+    ) =>
+        group
+            .MapGroup(path)
+            .RequireCors(
+                profile == SessionProfile.Browser
+                    ? InteractiveSessionDefaults.BrowserCors
+                    : InteractiveSessionDefaults.NativeCors
+            );
+
+    private static void MapLogin(
+        RouteGroupBuilder group,
+        string path,
+        SessionProfile profile,
+        IdentityRegistration registration
+    )
+    {
+        RouteGroupBuilder login = ProfileGroup(
+            group,
+            "/login/" + path,
+            profile
+        );
+        if (registration.Passwords)
+        {
+            login
+                .MapPost(
+                    "/password",
+                    (
+                        HttpContext http,
+                        SessionHttpTransport transport,
+                        PasswordCredentialService passwords,
+                        LoginFlowService flow
+                    ) => HandleAsync(http, async () =>
+                        {
+                            // Client, then the method, then the body, so a
+                            // rejected client or a disabled method spends no
+                            // attempt.
+                            SessionClient client =
+                                SessionEndpoints.ClientForWrite(
+                                    http,
+                                    transport,
+                                    profile
+                                );
+                            RequirePasswordLogin(http.RequestServices);
+                            PasswordLoginInput input =
+                                await SessionEndpoints.ReadAsync<PasswordLoginInput>(
+                                    http
+                                );
+                            LoginStart start = new(client, input.RequestId)
+                            {
+                                NetworkPartition = http.GetClientIpPartition(),
+                                Persistent = input.Persistent,
+                                ProductContext = input.Context,
+                                LoginInformation =
+                                    transport.ReadLoginInformation(
+                                        http,
+                                        input.LoginInformation
+                                    ),
+                            };
+                            // The size of the product context, before any
+                            // password is verified.
+                            LoginFlowService.CheckStart(start);
+                            PasswordLoginResult result =
+                                await passwords.VerifyLoginAsync(
+                                    new(input.Login, input.Password, client)
+                                    {
+                                        NetworkPartition =
+                                            start.NetworkPartition,
+                                    },
+                                    false,
+                                    http.RequestAborted
+                                );
+                            return Ok(
+                                await LoginValueAsync(
+                                    http,
+                                    transport,
+                                    await flow.StartAsync(
+                                        result,
+                                        start,
+                                        http.RequestAborted
+                                    )
+                                )
+                            );
+                        })
+                )
+                .AllowAnonymous();
+        }
+        RouteGroupBuilder factor = login.MapGroup("/second-factor");
+        MapSecondFactorCode(
+            factor,
+            "/totp",
+            profile,
+            StrongAuthenticationMethods.Totp
+        );
+        MapSecondFactorCode(
+            factor,
+            "/recovery",
+            profile,
+            StrongAuthenticationMethods.Recovery
+        );
+        factor
+            .MapPost(
+                "/passkey",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        PasskeyBeginInput input =
+                            await SessionEndpoints.ReadAsync<PasskeyBeginInput>(
+                                http
+                            );
+                        return Ok(
+                            Options(
+                                await flow.BeginPasskeySecondFactorAsync(
+                                    input.Continuation,
+                                    client,
+                                    http.GetClientIpPartition(),
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    })
+            )
+            .AllowAnonymous();
+        factor
+            .MapPost(
+                "/passkey/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        PasskeyCompleteInput input =
+                            await SessionEndpoints.ReadAsync<PasskeyCompleteInput>(
+                                http,
+                                PasskeyBodyBytes
+                            );
+                        string credential = Credential(input.Credential);
+                        return Ok(
+                            await LoginValueAsync(
+                                http,
+                                transport,
+                                await flow.CompletePasskeySecondFactorAsync(
+                                    input.Continuation,
+                                    input.ChallengeId,
+                                    credential,
+                                    SecondFactorStart(
+                                        http,
+                                        transport,
+                                        client,
+                                        input.RequestId,
+                                        input.LoginInformation
+                                    ),
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    })
+            )
+            .AllowAnonymous();
+    }
+
+    private static void MapEmailLink(
+        RouteGroupBuilder group,
+        string path,
+        SessionProfile profile
+    )
+    {
+        RouteGroupBuilder link = ProfileGroup(
+            group,
+            "/login/" + path + "/email-link",
+            profile
+        );
+        link.MapPost(
+                "",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    EmailLinkLoginService links
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        RequireEmailLink(http.RequestServices);
+                        EmailLinkInput input =
+                            await SessionEndpoints.ReadAsync<EmailLinkInput>(
+                                http
+                            );
+                        await links.RequestAsync(
+                            input.Login,
+                            client,
+                            http.GetClientIpPartition(),
+                            http.RequestAborted
+                        );
+                        return Results.Json(
+                            new ResultEnvelope<object>(true, new { }, null),
+                            Json,
+                            statusCode: StatusCodes.Status202Accepted
+                        );
+                    })
+            )
+            .AllowAnonymous();
+        link.MapPost(
+                "/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    EmailLinkLoginService links
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        RequireEmailLink(http.RequestServices);
+                        EmailLinkCompleteInput input =
+                            await SessionEndpoints.ReadAsync<EmailLinkCompleteInput>(
+                                http
+                            );
+                        return Ok(
+                            await LoginValueAsync(
+                                http,
+                                transport,
+                                await links.CompleteAsync(
+                                    input.Token,
+                                    new LoginStart(client, input.RequestId)
+                                    {
+                                        NetworkPartition =
+                                            http.GetClientIpPartition(),
+                                        Persistent = input.Persistent,
+                                        ProductContext = input.Context,
+                                        LoginInformation =
+                                            transport.ReadLoginInformation(
+                                                http,
+                                                input.LoginInformation
+                                            ),
+                                    },
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    })
+            )
+            .AllowAnonymous();
+    }
+
+    // Browser only: the callback set the continuation cookie for the client
+    // context bound at begin.
+    private static void MapOidcFinish(RouteGroupBuilder group) =>
+        ProfileGroup(group, "/login/browser/oidc", SessionProfile.Browser)
+            .MapPost(
+                "/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            SessionProfile.Browser
+                        );
+                        FoundationOidcLogin.RequireEnabled(
+                            http.RequestServices
+                        );
+                        OidcFinishInput input =
+                            await SessionEndpoints.ReadAsync<OidcFinishInput>(
+                                http
+                            );
+                        LoginStart start = new(client, input.RequestId)
+                        {
+                            NetworkPartition = http.GetClientIpPartition(),
+                            Persistent = input.Persistent,
+                            ProductContext = input.Context,
+                            LoginInformation = transport.ReadLoginInformation(
+                                http,
+                                input.LoginInformation
+                            ),
+                        };
+                        LoginFlowService.CheckStart(start);
+                        SessionHttpTransport.OidcOutcome outcome =
+                            transport.ReadOidcOutcome(http) is { } read
+                            && read.BindingHash
+                                == AuthenticationRules.Hash(client.Binding)
+                                ? read
+                                : throw new StrongAuthenticationException(
+                                    "Authentication.InvalidProof"
+                                );
+                        LoginStep step;
+                        try
+                        {
+                            step = outcome switch
+                            {
+                                {
+                                    Status: FoundationOidcLogin.Continuation,
+                                    Continuation: { } token,
+                                } => await flow.FinishAsync(
+                                    token,
+                                    start,
+                                    http.RequestAborted
+                                ),
+                                { Status: FoundationOidcLogin.NotLinked } =>
+                                    throw new StrongAuthenticationException(
+                                        "Authentication.AccountNotLinked"
+                                    ),
+                                _ => throw new StrongAuthenticationException(
+                                    "Authentication.InvalidProof"
+                                ),
+                            };
+                        }
+                        // A request still in progress keeps the cookie, so
+                        // the client can submit again with the same requestId.
+                        catch (StrongAuthenticationException error)
+                            when (error.Code != "Authentication.Conflict")
+                        {
+                            transport.ClearOidcOutcome(http);
+                            throw;
+                        }
+                        transport.ClearOidcOutcome(http);
+                        return Ok(await LoginValueAsync(http, transport, step));
+                    })
+            )
+            .AllowAnonymous();
+
+    private static void RequireEmailLink(IServiceProvider services)
+    {
+        if (
+            (
+                services
+                    .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                    .Value.LoginMethods & LoginMethods.EmailLink
+            ) == 0
+            || (
+                services
+                    .GetRequiredService<IOptions<StrongAuthenticationOptions>>()
+                    .Value.Methods & StrongAuthenticationMethods.Primary
+            ) == 0
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
+    }
+
+    // A third-party host may run without the password services.
+    private static async Task<bool> HasPasswordAsync(
+        HttpContext http,
+        AuthenticationSubject subject
+    ) =>
+        http.RequestServices.GetService<IPasswordCredentialStore>()
+            is { } passwords
+        && await passwords.ReadAsync(subject, http.RequestAborted) is not null;
+
+    private static void MapSecondFactorCode(
+        RouteGroupBuilder factor,
+        string path,
+        SessionProfile profile,
+        StrongAuthenticationMethods method
+    ) =>
+        factor
+            .MapPost(
+                path,
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    LoginFlowService flow
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        SecondFactorInput input =
+                            await SessionEndpoints.ReadAsync<SecondFactorInput>(
+                                http
+                            );
+                        return Ok(
+                            await LoginValueAsync(
+                                http,
+                                transport,
+                                await flow.CompleteSecondFactorAsync(
+                                    input.Continuation,
+                                    method,
+                                    input.Code,
+                                    SecondFactorStart(
+                                        http,
+                                        transport,
+                                        client,
+                                        input.RequestId,
+                                        input.LoginInformation
+                                    ),
+                                    http.RequestAborted
+                                )
+                            )
+                        );
+                    })
+            )
+            .AllowAnonymous();
+
+    private static void MapReset(
+        RouteGroupBuilder group,
+        string path,
+        SessionProfile profile
+    )
+    {
+        RouteGroupBuilder reset = ProfileGroup(
+            group,
+            "/password-reset/" + path,
+            profile
+        );
+        reset
+            .MapPost(
+                "/request",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    PasswordResetService passwords
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        ResetRequestInput input =
+                            await SessionEndpoints.ReadAsync<ResetRequestInput>(
+                                http
+                            );
+                        await passwords.RequestAsync(
+                            input.Login,
+                            http.GetClientIpPartition(),
+                            http.RequestAborted
+                        );
+                        return Results.Json(
+                            new ResultEnvelope<object>(true, new { }, null),
+                            Json,
+                            statusCode: StatusCodes.Status202Accepted
+                        );
+                    })
+            )
+            .AllowAnonymous();
+        reset
+            .MapPost(
+                "/complete",
+                (
+                    HttpContext http,
+                    SessionHttpTransport transport,
+                    PasswordResetService passwords
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionEndpoints.ClientForWrite(
+                            http,
+                            transport,
+                            profile
+                        );
+                        ResetCompleteInput input =
+                            await SessionEndpoints.ReadAsync<ResetCompleteInput>(
+                                http
+                            );
+                        PasswordResetStatus status =
+                            await passwords.CompleteOrThrowAsync(
+                                input.Token,
+                                input.NewPassword,
+                                http.RequestAborted
+                            );
+                        // One code for every link failure: the client asks for
+                        // a new link.
+                        return status switch
+                        {
+                            PasswordResetStatus.Completed => Ok(new { }),
+                            _ => throw new StrongAuthenticationException(
+                                "Authentication.InvalidProof"
+                            ),
+                        };
+                    })
+            )
+            .AllowAnonymous();
+    }
+
+    private static void RequirePasswordLogin(IServiceProvider services)
+    {
+        if (
+            (
+                services
+                    .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                    .Value.LoginMethods & LoginMethods.Password
+            ) == 0
+            || (
+                services
+                    .GetRequiredService<IOptions<StrongAuthenticationOptions>>()
+                    .Value.Methods & StrongAuthenticationMethods.Primary
+            ) == 0
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
+    }
+
+    // persistent and context were fixed at the first step and come from the
+    // continuation.
+    private static LoginStart SecondFactorStart(
+        HttpContext http,
+        SessionHttpTransport transport,
+        SessionClient client,
+        string requestId,
+        SessionClientInformation? information
+    ) =>
+        new(client, requestId)
+        {
+            NetworkPartition = http.GetClientIpPartition(),
+            LoginInformation = transport.ReadLoginInformation(
+                http,
+                information
+            ),
+        };
+
+    // The session grant with a leading status, or the second-factor prompt.
+    private static async Task<JsonObject> LoginValueAsync(
+        HttpContext http,
+        SessionHttpTransport transport,
+        LoginStep step
+    )
+    {
+        if (step.Status == LoginStepStatus.SecondFactorRequired)
+        {
+            return (JsonObject)
+                JsonSerializer.SerializeToNode(
+                    new
+                    {
+                        status = "secondFactorRequired",
+                        continuation = step.Continuation,
+                        methods = new[]
+                        {
+                            StrongAuthenticationMethods.Totp,
+                            StrongAuthenticationMethods.Passkey,
+                            StrongAuthenticationMethods.Recovery,
+                        }
+                            .Where(method => step.Methods.HasFlag(method))
+                            .Select(method => Name(method)),
+                        expiresAt = step.ExpiresAt,
+                    },
+                    Json
+                )!;
+        }
+        var value = (JsonObject)
+            JsonSerializer.SerializeToNode(
+                await SessionEndpoints.GrantAsync(http, transport, step.Grant!),
+                Json
+            )!;
+        value.Insert(0, "status", "signedIn");
+        return value;
+    }
+
+    private sealed record PasswordLoginInput(
+        string Login,
+        string Password,
+        string RequestId,
+        bool Persistent = true,
+        JsonElement? Context = null,
+        SessionClientInformation? LoginInformation = null
+    )
+    {
+        public override string ToString() => "[password login input]";
+    }
+
+    private sealed record SecondFactorInput(
+        string Continuation,
+        string Code,
+        string RequestId,
+        SessionClientInformation? LoginInformation = null
+    )
+    {
+        public override string ToString() => "[second factor input]";
+    }
+
+    private sealed record PasskeyBeginInput(string Continuation);
+
+    private sealed record PasskeyCompleteInput(
+        string Continuation,
+        string ChallengeId,
+        JsonElement Credential,
+        string RequestId,
+        SessionClientInformation? LoginInformation = null
+    );
+
+    private sealed record EmailLinkInput(string Login)
+    {
+        public override string ToString() => "[email link request]";
+    }
+
+    private sealed record EmailLinkCompleteInput(
+        string Token,
+        string RequestId,
+        bool Persistent = true,
+        JsonElement? Context = null,
+        SessionClientInformation? LoginInformation = null
+    )
+    {
+        public override string ToString() => "[email link input]";
+    }
+
+    private sealed record OidcFinishInput(
+        string RequestId,
+        bool Persistent = true,
+        JsonElement? Context = null,
+        SessionClientInformation? LoginInformation = null
+    );
+
+    private sealed record ResetRequestInput(string Login)
+    {
+        public override string ToString() => "[password reset request]";
+    }
+
+    private sealed record ResetCompleteInput(string Token, string NewPassword)
+    {
+        public override string ToString() => "[password reset input]";
+    }
+}

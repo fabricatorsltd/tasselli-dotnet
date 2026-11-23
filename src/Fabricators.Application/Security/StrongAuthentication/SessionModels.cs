@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Fabricators.Application.Security.StrongAuthentication;
 
@@ -54,6 +55,9 @@ public enum SessionRestrictionKind
 {
     SetupRequired = 1,
     EnrollmentOnly = 2,
+
+    /// <summary>The password no longer meets the policy under PasswordPolicyEnforcement.RequireChangeAtLogin; 0.25 nodes reject sessions with this kind.</summary>
+    PasswordChangeRequired = 3,
 }
 
 /// <summary>Product request to issue a restricted session whose absolute lifetime is capped at MaximumLifetime (1 minute to 1 day).</summary>
@@ -76,6 +80,9 @@ public sealed record SessionPrincipal(
 {
     /// <summary>Restricts new sessions; on existing sessions it can add a restriction but never removes a persisted one.</summary>
     public SessionRestrictionPolicy? Restriction { get; init; }
+
+    /// <summary>True only when FoundationSessionPrincipalSource derived Restriction itself (SetupRequired or PasswordChangeRequired); an impersonation session ignores such a restriction, never a product one.</summary>
+    public bool RestrictionIsCredentialSetup { get; init; }
 }
 
 /// <summary>Product-owned current user/role/policy lookup. Null denies admission.</summary>
@@ -130,6 +137,17 @@ public sealed record SessionState(
 
     /// <summary>Current elevation window; null when none is open, the session is restricted or the policy disables elevation.</summary>
     public SessionElevation? Elevation { get; init; }
+
+    /// <summary>False for a "do not remember me" login: browser cookies are written without Expires. Sessions stored by 0.25 read as true.</summary>
+    public bool Persistent { get; init; } = true;
+
+    /// <summary>The selected product context (team) id; a selection, never proof of membership.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContextId { get; init; }
+
+    /// <summary>The staff subject in an impersonation session; null otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SessionActor? Actor { get; init; }
 }
 
 public sealed record SessionGrant(
@@ -141,7 +159,37 @@ public sealed record SessionGrant(
     SessionState Session
 )
 {
+    /// <summary>True when the store answered a retried login from its receipt instead of starting a session. Never stored, and not part of the grant's equality.</summary>
+    [JsonIgnore]
+    public bool Replayed { get; init; }
+
+    public bool Equals(SessionGrant? other) =>
+        other is not null
+        && AccessToken == other.AccessToken
+        && RefreshToken == other.RefreshToken
+        && Binding == other.Binding
+        && AccessExpiresAt == other.AccessExpiresAt
+        && RefreshExpiresAt == other.RefreshExpiresAt
+        && Session == other.Session;
+
+    public override int GetHashCode() =>
+        HashCode.Combine(
+            AccessToken,
+            RefreshToken,
+            Binding,
+            AccessExpiresAt,
+            RefreshExpiresAt,
+            Session
+        );
+
     public override string ToString() => "[session grant]";
+}
+
+/// <summary>Per-login session options.</summary>
+public sealed record SessionLoginOptions
+{
+    /// <summary>False caps the session at InteractiveSessionOptions.TransientAbsoluteLifetime and writes browser-session cookies.</summary>
+    public bool Persistent { get; init; } = true;
 }
 
 public sealed record SessionCredentials(
@@ -172,6 +220,9 @@ public sealed record SessionStart(
     public SessionLoginInformation? LoginInformation { get; init; }
 
     public SessionRestrictionPolicy? Restriction { get; init; }
+
+    /// <summary>Stored with the session; the service has already capped AbsoluteLifetime for a transient login.</summary>
+    public bool Persistent { get; init; } = true;
 }
 
 public sealed record SessionRefresh(
@@ -185,7 +236,11 @@ public sealed record SessionRefresh(
     TimeSpan AccessLifetime,
     TimeSpan RefreshLifetime,
     TimeSpan RetryWindow
-);
+)
+{
+    /// <summary>Shortens the session's absolute expiry to this instant when earlier (an impersonation grant renewed with a shorter lifetime); never extends it.</summary>
+    public DateTimeOffset? AbsoluteLimit { get; init; }
+}
 
 /// <summary>Store request to consume a step-up proof bound to the session and open an elevation window.</summary>
 public sealed record SessionElevationRequest(
@@ -325,6 +380,34 @@ public interface IInteractiveSessionStore
     ) =>
         throw new NotSupportedException(
             "The store must implement session restriction lifting."
+        );
+
+    /// <summary>
+    /// Starts an impersonation session for request.Target in one transaction:
+    /// a receipt keyed by the actor session and request hash replays the first
+    /// grant; otherwise the target account is locked, the actor session must
+    /// be current against the actor account, the target session records the
+    /// actor account versions, and the actor session is revoked. Never counted
+    /// toward MaximumSessions.
+    /// </summary>
+    Task<SessionGrant> StartImpersonationAsync(
+        ImpersonationStart request,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement impersonation sessions."
+        );
+
+    /// <summary>Writes the selected context id (null clears it) on a current session and returns the session.</summary>
+    Task<SessionState> SelectSessionContextAsync(
+        SessionState session,
+        SessionClient client,
+        string? contextId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement session context selection."
         );
 
     /// <summary>Consumes the matching step-up completion and stores the elevation in one transaction. A retry with the consumed proof returns the current state without writing.</summary>

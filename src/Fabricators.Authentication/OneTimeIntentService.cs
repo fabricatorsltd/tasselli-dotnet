@@ -50,45 +50,21 @@ public sealed partial class OneTimeIntentService(
     public static readonly TimeSpan MinimumLifetime = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan MaximumLifetime = TimeSpan.FromDays(30);
 
-    public async Task<IssuedOneTimeIntent> IssueAsync(
+    public Task<IssuedOneTimeIntent> IssueAsync(
         string purpose,
         AuthenticationSubject subject,
         long credentialVersion,
         TimeSpan lifetime,
         CancellationToken cancellationToken = default
-    )
-    {
-        RequirePurpose(purpose);
-        ArgumentNullException.ThrowIfNull(subject);
-        AuthenticationRules.Text(subject.Authority, 128);
-        AuthenticationRules.Text(subject.UserId, 256);
-        ArgumentOutOfRangeException.ThrowIfNegative(credentialVersion);
-        if (lifetime < MinimumLifetime || lifetime > MaximumLifetime)
-        {
-            throw new ArgumentOutOfRangeException(nameof(lifetime));
-        }
-        var id = Guid.NewGuid();
-        string secret = AuthenticationRules.Token();
-        DateTimeOffset now = clock.GetUtcNow();
-        DateTimeOffset expires = now + lifetime;
-        await store.AddAsync(
-            new(
-                id,
-                purpose,
-                subject,
-                credentialVersion,
-                Hash(secret),
-                now,
-                expires
-            ),
+    ) =>
+        IssueAsync(
+            purpose,
+            subject,
+            credentialVersion,
+            lifetime,
+            null,
             cancellationToken
         );
-        return new(
-            id,
-            Base64Url.EncodeToString(id.ToByteArray()) + "." + secret,
-            expires
-        );
-    }
 
     public Task<OneTimeIntentRedemption> ConsumeAsync(
         string token,
@@ -185,7 +161,106 @@ public sealed partial class OneTimeIntentService(
     public static bool IsWellFormed(string? token) =>
         TryParse(token, out _, out _);
 
-    private static bool TryParse(string? token, out Guid id, out string secret)
+    // login: email login links only, stored until consumption.
+    internal async Task<IssuedOneTimeIntent> IssueAsync(
+        string purpose,
+        AuthenticationSubject subject,
+        long credentialVersion,
+        TimeSpan lifetime,
+        string? login,
+        CancellationToken cancellationToken
+    )
+    {
+        RequirePurpose(purpose);
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.Text(subject.Authority, 128);
+        AuthenticationRules.Text(subject.UserId, 256);
+        ArgumentOutOfRangeException.ThrowIfNegative(credentialVersion);
+        if (lifetime < MinimumLifetime || lifetime > MaximumLifetime)
+        {
+            throw new ArgumentOutOfRangeException(nameof(lifetime));
+        }
+        var id = Guid.NewGuid();
+        string secret = AuthenticationRules.Token();
+        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset expires = now + lifetime;
+        await store.AddAsync(
+            new(
+                id,
+                purpose,
+                subject,
+                credentialVersion,
+                Hash(secret),
+                now,
+                expires
+            )
+            {
+                Login = login is null
+                    ? null
+                    : AuthenticationRules.Text(login, 256),
+            },
+            cancellationToken
+        );
+        return new(
+            id,
+            Base64Url.EncodeToString(id.ToByteArray()) + "." + secret,
+            expires
+        );
+    }
+
+    /// <summary>
+    /// Reads without writing: Redeemed carries the intent while the secret and
+    /// purpose match and it is unconsumed and unexpired, so a caller can check
+    /// a per-subject rule before ConsumeAsync spends it. The credential version
+    /// is checked only by ConsumeAsync.
+    /// </summary>
+    internal Task<OneTimeIntentRedemption> FindRedeemableAsync(
+        string token,
+        string purpose,
+        CancellationToken cancellationToken
+    )
+    {
+        RequirePurpose(purpose);
+        return FindRedeemableAsync(
+            token,
+            value => value == purpose,
+            cancellationToken
+        );
+    }
+
+    // As above for a family of purposes; the caller consumes with the stored
+    // Intent.Purpose.
+    internal async Task<OneTimeIntentRedemption> FindRedeemableAsync(
+        string token,
+        Func<string, bool> purposeAccepted,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!TryParse(token, out Guid id, out string secret))
+        {
+            return new(OneTimeIntentStatus.Invalid, null);
+        }
+        OneTimeIntent? intent = await store.FindAsync(id, cancellationToken);
+        if (
+            intent is null
+            || !CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(intent.TokenHash),
+                Encoding.ASCII.GetBytes(Hash(secret))
+            )
+            || !purposeAccepted(intent.Purpose)
+        )
+        {
+            return new(OneTimeIntentStatus.Invalid, null);
+        }
+        DateTimeOffset now = clock.GetUtcNow();
+        return intent.ConsumedAt is not null
+                ? new(OneTimeIntentStatus.AlreadyUsed, null)
+            : intent.ExpiresAt <= now ? new(OneTimeIntentStatus.Expired, null)
+            : new(OneTimeIntentStatus.Redeemed, intent);
+    }
+
+    // Shared with LoginFlowService, whose tokens have the same format.
+    internal static bool TryParse(string? token, out Guid id, out string secret)
     {
         id = Guid.Empty;
         secret = "";

@@ -86,13 +86,104 @@ VerifiedAt is the local validation time. ProviderAuthenticatedAt is the signed
 auth_time when supplied; its absence does not prove recent reauthentication.
 An upstream amr/acr claim does not satisfy local MFA. Product mapping to Foundation
 primary-login proofs must preserve these distinctions and enforce the chosen policy.
-The adapter does not solve cross-store example product credential/session transactions.
+The adapter does not solve cross-store credential/session transactions.
 
 Browser/PWA clients can use the local completion flow directly. Capacitor clients
 need a system-browser launch and a product-owned, single-use native handoff bound
 to the original registered app/client. Do not return provider tokens through a
 custom URL scheme or treat an embedded WebView as a trusted authentication origin.
 Native handoff/client UX and physical-device acceptance remain product work.
+
+## Sign in through Foundation
+
+Available since **0.26.0**, for browsers. The completion port above stays the
+product's, and a product that wrote its own `IOidcLoginCompletion` keeps it:
+`AddFoundationIdentityOidcLogin()` registers `FoundationOidcLoginCompletion` only
+when the host registered none, and a product completion calls
+`FoundationOidcLogin.CompleteLoginAsync` for the Login contexts it does not
+handle itself. Link and Reauthenticate contexts stay product-owned. The call
+needs `AddFoundationIdentity`, a host `ILoginProviderLinks` and an
+`ILoginContinuationStore`; a missing port fails start with
+`OptionsValidationException`, and `MapFoundationLogin` throws
+`InvalidOperationException` naming `ILoginProviderLinks`.
+
+```csharp
+services.AddFoundationIdentityOidcLogin();
+services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>();
+
+app.MapFoundationLogin();   // adds POST /auth/identity/login/browser/oidc/complete
+
+// google is the OidcProvider registered with AddFoundationOidc.
+app.MapPost("/auth/oidc/google/begin", async (HttpContext http, OidcLoginBridge bridge) =>
+{
+    await bridge.BeginAsync(http, google, FoundationOidcLogin.CreateContext(http, "/dashboard"));
+
+    // BeginAsync answers a 302 challenge, which a cross-origin XHR or fetch
+    // cannot use. Turn it into a 200 JSON body and keep the Set-Cookie headers.
+    if (http.Response.StatusCode == StatusCodes.Status302Found
+        && http.Response.Headers.Location.ToString() is { Length: > 0 } location)
+    {
+        http.Response.Headers.Remove("Location");
+        http.Response.StatusCode = StatusCodes.Status200OK;
+        await http.Response.WriteAsJsonAsync(new { authorizationUrl = location });
+    }
+});
+```
+
+The flow has three steps:
+
+1. **Begin, as an XHR.** The product's begin route passes
+   `FoundationOidcLogin.CreateContext(http, returnPath)` to
+   `OidcLoginBridge.BeginAsync`. `CreateContext` reads the session client and needs
+   the `X-Session-CSRF` header, so the begin call is a JSON POST from the SPA
+   (`BeginAsync` already requires HTTPS, a same-origin `Origin` and JSON). A
+   top-level form POST cannot send the header. The host endpoint turns the 302
+   challenge into a 200 JSON body `{ "authorizationUrl": <Location> }` that keeps
+   the Set-Cookie headers, as in the sample above, and the SPA sets
+   `window.location` to that URL. A BFF, including a Worker BFF, returns that JSON
+   to the SPA and never a raw 302. `CreateContext` also checks that
+   `LoginMethods.ExternalProvider` and `Primary` are enabled and throws
+   `Authentication.MethodUnavailable` otherwise. It sets the context id to
+   `foundation:` plus a hash of the client binding.
+2. **Callback.** The bridge validates the full flow as before.
+   `FoundationOidcLoginCompletion` resolves the identity through
+   `ILoginProviderLinks.ResolveAsync`, which maps provider, issuer and subject to
+   a subject and never goes by email. For a linked subject it reads the account
+   versions and stores a login continuation; for a subject that is not linked it
+   records `notLinked`. It then writes the `__Host-foundation-continuation` cookie
+   (`HttpOnly`, `Secure`, `SameSite=Lax`, 5 minutes) sealed with the binding hash,
+   and the bridge redirects to the return path. Setting the cookie on Apple's
+   cross-site form POST is allowed, and sending the session cookies on it is not,
+   so the binding travels in the context id and the sealed cookie instead.
+3. **Finish.** The SPA posts `{requestId, persistent?, context?, loginInformation?}` to
+   `/auth/identity/login/browser/oidc/complete`. Foundation reads and deletes the
+   cookie, checks its binding against the current client and continues: a signed-in
+   answer, or the second-factor prompt with the continuation token, after which the
+   client uses the [second-factor routes](doc:identity-http#map-the-login-routes).
+   A subject that is not linked answers 403 `Authentication.AccountNotLinked`, a
+   blocked one 403 `Authentication.AccountBlocked` (after the factor when the
+   subject has one), and a missing, expired or foreign cookie 400
+   `Authentication.InvalidProof`. The account versions are checked again at the
+   finish, so a reset between callback and finish ends the login. Every answer
+   deletes the cookie except 409 `Authentication.Conflict` (the same `requestId`
+   is still in progress), so the client can submit again, and a retry after a lost
+   response still finds the cookie and gets the same session.
+
+`ILoginProviderLinks` replaces `IExternalAccountLinks`, which is obsolete and
+removed in 0.28. `ListLinkedProvidersAsync` keeps the old contract. `ResolveAsync`
+returns an `AccountResolution` (null when not linked, `Blocked` with a reason for
+a blocked link) and may provision on a first login, because account registration
+is not part of 0.26.0. `UnlinkAsync` serves the
+[unlink route](doc:identity-http#unlink-a-login-provider). Foundation consumers
+resolve the new port first and fall back to the old one at request time, so a host
+that registers only `IExternalAccountLinks` keeps its `/state` output and keeps
+starting.
+
+`VerifiedAt` is the Foundation validation time, not the provider's `auth_time`,
+and provider `amr` and `acr` never count as local MFA. An OIDC link begin
+(`OidcLoginPurpose.Link`) inside an impersonation session answers 409
+`Impersonation.ActorRefused`, because linking an identity the staff member
+controls to the target would outlive the impersonation.
 
 ## Provider profiles
 
@@ -139,8 +230,8 @@ Since 0.25.0 `AddFoundationOidc` also registers an
 `IReauthenticationProviderCatalog` with the IDs of the providers whose
 `SupportsReauthentication` is true. Only the
 [authentication state](doc:identity-http#read-the-authentication-state) reads
-it, together with the product's `IExternalAccountLinks`, to list the providers
-a user can reauthenticate with.
+it, together with the product's `ILoginProviderLinks` (or, before 0.26.0, its
+`IExternalAccountLinks`), to list the providers a user can reauthenticate with.
 
 Controlled HTTPS issuer fixtures exercise real discovery/JWKS retrieval, signed
 token exchange, PKCE, Apple's form POST, invalid signatures/issuer/audience/nonce,

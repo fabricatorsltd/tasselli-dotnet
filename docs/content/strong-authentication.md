@@ -18,7 +18,9 @@ Proprietary push approvals and YubiOTP remain separate integrations.
 No method is enabled by default. Mandatory MFA must complete before ordinary
 session issuance. CompletePrimaryLoginAsync accepts only a trusted, fresh host
 actor and current policy; OIDC and magic-link verification remain with the
-host, and since 0.25.0 Foundation can [verify passwords](doc:passwords). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
+host unless it opts in to the 0.26.0 routes. Since 0.25.0 Foundation can
+[verify passwords](doc:passwords), and since 0.26.0 it can run password, email-link
+and OIDC browser login through [opt-in routes](doc:identity-http#map-the-login-routes). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
 
 ## Register and protect the lifecycle
 
@@ -236,7 +238,8 @@ NotSupportedException.
 Use a restricted session when a user may sign in but must finish a setup step
 first, for example enrolling a new factor after a reset. Set
 SessionPrincipal.Restriction to a SessionRestrictionPolicy with the kind
-(SetupRequired or EnrollmentOnly) and a maximum lifetime of 1 minute to 1 day.
+(SetupRequired, EnrollmentOnly or, since 0.26.0, PasswordChangeRequired) and a
+maximum lifetime of 1 minute to 1 day.
 At login the store caps the session's absolute expiry at that lifetime and
 persists the restriction inside the protected session record.
 SessionState.Restriction carries the kind and the capped expiry.
@@ -280,6 +283,17 @@ The restriction lives in the existing protected session column, so no schema
 change is needed, and sessions created by 0.21.x read as unrestricted. Do not
 issue restricted sessions until every node runs this version: an older node
 ignores the restriction.
+
+Since 0.26.0 `PasswordChangeRequired` marks a session whose password no longer
+meets the policy under `RequireChangeAtLogin` (see
+[tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)).
+The identity routes admit it on the credential-repair routes: `/state`,
+`/password`, password reauthentication, the factor routes and recovery codes.
+Foundation lifts a stored `SetupRequired` or `PasswordChangeRequired` restriction
+after a password change or an enrollment only once the principal source returns
+no restriction, so a subject who owes both repairs does both. A 0.25 node
+rejects the new kind as an invalid session; enable it only once every node runs
+0.26.0.
 
 ## Session elevation
 
@@ -461,12 +475,233 @@ request, `SessionClient.Binding`, as in the elevation example above. An actor
 with a different binding for the same subject is a host bug: the service
 throws `InvalidOperationException` instead of applying or ignoring the proof.
 
+Inside an [impersonation session](doc:strong-authentication#impersonate-a-user-as-staff)
+every assurance gate answers 409 `Impersonation.ActorRefused`, both
+`RequireFoundationAssurance` and the service-level `RequireCurrentAssuranceAsync`
+(all three public overloads), because the staff member's fresh MultiFactor
+authentication would otherwise satisfy a product step-up gate such as a payout
+account change as the target. An endpoint that must work inside impersonation
+declares `.AllowImpersonation()`; that lets the assurance comparison run against
+the copied staff authentication, and never accepts a step-up proof, which stays
+forbidden inside impersonation. `AuthenticationActor` gains `Impersonator`, the
+staff `SessionActor`, and `ImpersonationAllowed`. A host authority that builds
+`AuthenticationActor` itself must copy both from the session; Foundation's
+routes also refuse at route level, so an authority that forgets only loses the
+service-level gate.
+
 `StrongAuthenticationService` has a constructor that takes the scope before
 the optional passkey verifier. `AddStrongAuthentication` registers the service
 by type as before and the container selects that constructor, so the actor
 scope applies whether or not a passkey verifier is registered, and a missing
 store or authority still fails `ValidateOnBuild`. The 5-argument constructor is
 kept for code built against 0.24.0.
+
+## Start a transient session
+
+Available since **0.26.0**. A login that must not outlive the browser, such as
+a "do not remember me" login on a shared computer, passes
+`new SessionLoginOptions { Persistent = false }` to the new
+`InteractiveSessionService.LoginWithInformationAsync` overload; the 0.25
+overloads mean `Persistent = true`. `/auth/session/{profile}/login` and the
+Foundation login routes accept an optional `persistent` member, and omitting it
+changes nothing.
+
+A transient session is capped at `InteractiveSessionOptions.TransientAbsoluteLifetime`
+(12 hours, at least 1 minute; the effective value is at most `AbsoluteLifetime`),
+which the service passes as `SessionStart.AbsoluteLifetime`, so the cap holds
+even when a store ignores the flag. Its browser access, refresh and binding
+cookies carry no `Expires`, on login and on every refresh, read from
+`SessionState.Persistent`; native clients get the lifetime cap only. The flag
+lives in the nullable column `interactive_sessions.Persistent`, and null reads as
+persistent. Use transient logins only once every node runs 0.26.0: a 0.25 refresh
+writes persistent cookies.
+
+## React to logins and security events
+
+Available since **0.26.0**. Two ports let a product react without joining
+Foundation's transactions.
+
+`IPostLoginHook` runs after a new session is committed and before the response,
+for every method, in registration order:
+
+```csharp
+public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
+{
+    public async Task OnLoginAsync(PostLoginContext context, CancellationToken cancellationToken)
+    {
+        if (context.Method == LoginMethods.EmailLink && context.EmailLinkLogin is { } email)
+        {
+            await invites.MarkEmailVerifiedAsync(context.Session.Authentication.Subject, email, cancellationToken);
+        }
+    }
+}
+
+services.AddScoped<IPostLoginHook, InviteHook>();
+```
+
+`PostLoginContext` carries the new `SessionState`, the `Method`, whether a second
+factor completed the login (`SecondFactor`), the `ExternalIdentity` for an OIDC
+login, `EmailLinkLogin`, the `Actor` for an impersonation start and
+`ProductContext`. `ProductContext` is the `context` member of the login request:
+client input, so verify anything in it, such as an invite code against the
+subject's verified email, before you act on it. A product-owned OIDC completion
+reports `Method = None` in the hook context.
+
+The hook cannot veto a login; blocking belongs to the account resolver and the
+facts source. It is best effort and at most once per session: an exception,
+including a cancellation after the session committed, is counted on
+`fabricators.post_login.failures` and the login succeeds. It never runs on a
+replayed request (`SessionGrant.Replayed`), so write it idempotent by
+`Session.Id` and put work that must happen into an outbox write. The login
+response reflects the principal from before the hook; roles it grants apply from
+the next request, and a hook that removes the reason for a product restriction
+calls `LiftRestrictionAsync` itself. Foundation login flows fill the scoped
+`LoginFlowScope` before they start the session; a host that calls
+`LoginWithInformationAsync` itself may call `LoginFlowScope.Set` first, and
+without it `Method` is `LoginMethods.None`. A host that registered
+`InteractiveSessionService` with its own factory keeps its constructor and gets
+no hooks. Third-party session stores must set `SessionGrant.Replayed` in their
+replay branch, as the EF store does.
+
+`ISecurityEventObserver` reports a committed write, awaited in the request, in
+registration order, at most once:
+
+| `SecurityEventKind` | Emitted after |
+| --- | --- |
+| `PasswordSet`, `PasswordChanged`, `PasswordImportedReplace` | `SetPasswordAsync`, the change route, a `Replace` import |
+| `PasswordReset` | A completed reset |
+| `PasswordResetIssued` | A staff issue only, never a self-service request |
+| `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | The factor write |
+| `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` returned true |
+| `ImpersonationStarted` | The start commit |
+| `ImpersonationEnded` | The impersonation's own logout or revoke, and an end at refresh or authentication (staff deactivated, authorizer refusal) |
+
+`SecurityEvent` carries the kind, the subject, the time, the `ActorKey` or
+`Actor` and, for factor events, the `Method`. It never carries a token,
+password or code. Logins (use the hook), a rehash, an `IfAbsent` import,
+self-service reset requests, failed writes and an impersonation that merely
+expires emit nothing. In 0.26.0 the ends that a store cascades, such as a staff
+revoke-all or a staff password write ending the staff member's impersonations,
+write `Authentication.ImpersonationEnded` audit rows but emit no event; 0.27.0
+is to report them. An observer exception is swallowed and counted on
+`fabricators.security_events.failures`; the `authentication_audit` row written in
+the same transaction stays the durable record. `SecondFactorLimitReached` is not
+in 0.26.0.
+
+`StrongAuthenticationService` has a public constructor that takes
+`IEnumerable<ISecurityEventObserver>` after the `AuthenticationActorScope`, and
+both 0.25 constructors stay. A host that registers a factory for
+`StrongAuthenticationService` gets no events.
+
+## Impersonate a user as staff
+
+Available since **0.26.0**, off by default. A support member signs in as a target
+user for a bounded time, every action stays attributable to the staff member, and
+Foundation refuses the operations that would let the staff member change the
+target's credentials. Enable it only once every node runs 0.26.0: a 0.25 node
+ignores the actor columns and would treat the session as the target's own.
+
+```csharp
+public sealed class SupportImpersonation : IImpersonationAuthorizer
+{
+    public Task<ImpersonationGrant?> AuthorizeAsync(
+        ImpersonationRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(
+            request.ActorRoles.Contains("support") && !request.TargetRoles.Contains("support")
+                ? new ImpersonationGrant(TimeSpan.FromMinutes(30))
+                : null);
+}
+
+services.AddScoped<IImpersonationAuthorizer, SupportImpersonation>();
+services.AddFoundationIdentity(options =>
+{
+    options.Impersonation.Enabled = true;
+    options.Impersonation.MaximumLifetime = TimeSpan.FromHours(1);
+});
+
+app.MapFoundationImpersonation();
+```
+
+| Option (`FoundationIdentityOptions.Impersonation`) | Default | Rule |
+| --- | --- | --- |
+| `Enabled` | false | `MapFoundationImpersonation` throws at map time while false, or without an `IImpersonationAuthorizer` |
+| `MaximumLifetime` | 1 hour | 5 minutes to 8 hours; a smaller grant wins, at least 1 minute |
+| `StartFreshness` | 5 minutes | 1 to 15 minutes; the staff MultiFactor authentication must be this recent |
+
+`POST /auth/identity/impersonation/{browser|native}` takes `{ "userId": "...",
+"reasonCode": "...", "requestId": "..." }` from a staff session with CSRF. The
+target is a user of the staff member's own authority, and `reasonCode` is a
+product code of 1 to 64 characters from `A-Z a-z 0-9 . _ -`; record the reason in
+your own audit. The route answers:
+
+| Condition | Answer |
+| --- | --- |
+| Staff authentication older than `StartFreshness` | 401 `Authentication.StepUpRequired` (Primary) or `ReauthenticationRequired` (MultiFactor); a step-up proof or elevation also counts |
+| Staff member owes MFA setup | 403 `Authentication.MfaSetupRequired` |
+| Authorizer returns null, or the target does not resolve | 403 `Authentication.AccessDenied` |
+| The caller is already impersonating | 409 `Impersonation.ActorRefused` |
+| The target is the staff member, or `reasonCode` is invalid | 400 `Authentication.InvalidInput` |
+
+The authorizer receives the actor and target subjects and roles. Deny
+staff-to-staff and more privileged targets there: Foundation decides nothing
+about roles. It runs again at every refresh; null ends the session, and a
+shorter `MaximumLifetime` returned then caps the absolute expiry from the start
+of the session, never extending it.
+
+A successful start returns the normal grant. The grant replaces the staff
+cookies, and the staff session is revoked in the same transaction (the store
+method `IInteractiveSessionStore.StartImpersonationAsync`), so neither an explicit
+end nor expiry leaves a cookie-less staff session counting toward the staff
+member's cap, and the browser is signed out when the impersonation ends. A start
+retried with the same `requestId` replays the grant in the store, but over HTTP
+the retry carries the revoked staff cookies and answers 401, so a client that lost
+the response signs in again. The impersonation session:
+
+- is never persistent, lives at most the clamped grant, and never counts toward
+  the target's `MaximumSessions`;
+- copies assurance, method and authentication time from the staff side, taking
+  the step-up proof redeemed for the request, else a stronger current elevation,
+  else the login;
+- applies the staff member's MFA policy for admission, never the target's:
+  Foundation-derived `SetupRequired` and `PasswordChangeRequired` restrictions
+  are ignored (`SessionPrincipal.RestrictionIsCredentialSetup`), a product
+  restriction stays in force, `principal.Policy` still applies, and tenant MFA is
+  judged on the staff member's factors;
+- shows `actor` in `/auth/session/me`, the grants and `/state`, `act` in the
+  session assertion and `PostLoginContext.Actor` and
+  `IdentityPolicyContext.Actor`; the product reads `SessionIdentity.Session.Actor`
+  for its own rules, such as hiding billing pages;
+- writes `Authentication.ImpersonationStarted` on both accounts, and every
+  audit row written inside it carries the staff `ActorKey`.
+
+The session stays valid only while all of these hold, checked on every request:
+the staff account keeps its security and session versions, the staff principal
+still resolves in `ISessionPrincipalSource`, and the target session is not
+revoked. So an impersonation ends on the staff member's logout of it, expiry, a
+staff revoke-all or revoke-others from any device, any staff password change
+(sessions preserved or not), a staff factor reset, the product deactivating the
+staff principal, the authorizer refusing at refresh, the target revoking it or
+a reset of the target's credentials with `RevokeAll`. The staff member signing
+out one other device does not end it. A logout, a refresh refusal, a store
+cascade or an `InvalidateSubjectAsync` writes `Authentication.ImpersonationEnded`
+on both accounts; expiry writes none.
+
+Inside the session these operations answer 409 `Impersonation.ActorRefused`,
+and the error names the action from `ImpersonationActions`:
+
+| Action | Operations |
+| --- | --- |
+| `foundation.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
+| `foundation.factor-management` | Factor enrollment and removal, recovery codes |
+| `foundation.password` | Password reauthentication and change |
+| `foundation.session-revocation` | Revoke-all, revoke-others and revoking another session |
+| `foundation.login-provider-unlink` | Unlink |
+| `foundation.login-provider-link` | An OIDC link begin |
+| `foundation.impersonation.nested` | Starting another impersonation |
+
+Logout and revoking the impersonation session itself are allowed. The 409 body
+is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
+`/auth/session/*`.
 
 ## Upgrade from 0.21.x
 
@@ -493,3 +728,4 @@ refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
 
 Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.
 For Foundation-owned MFA policy and routes see [the identity routes](doc:identity-http), and for password storage and verification [passwords](doc:passwords).
+Before you move to 0.26.0 read [upgrade from 0.25.0](doc:identity-http#upgrade-from-0250): the migration comes first.

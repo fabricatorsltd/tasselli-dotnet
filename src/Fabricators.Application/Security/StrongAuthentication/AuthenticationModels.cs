@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Fabricators.Application.Security.Passwords;
 using Fabricators.Kernel.Common;
 
 namespace Fabricators.Application.Security.StrongAuthentication;
@@ -43,6 +44,9 @@ public enum FactorChangeSessionEffect
 {
     Preserve,
     RevokeAll,
+
+    /// <summary>Password change only: revokes every other session of the subject in the write transaction, keeping PasswordWrite.KeepSessionId; no security version bump.</summary>
+    RevokeOthers,
 }
 
 public sealed record AuthenticationSubject(string Authority, string UserId);
@@ -77,6 +81,12 @@ public sealed record AuthenticationActor(
 {
     /// <summary>The session's elevation window, copied by the host from the session it validated. Never fold it into AuthenticatedAt or Assurance.</summary>
     public SessionElevation? Elevation { get; init; }
+
+    /// <summary>The staff actor of an impersonation session, copied by the host from the session; step-up and factor management are then refused.</summary>
+    public SessionActor? Impersonator { get; init; }
+
+    /// <summary>The endpoint carries AllowImpersonation(): assurance checks run normally in an impersonation session instead of answering Impersonation.ActorRefused.</summary>
+    public bool ImpersonationAllowed { get; init; }
 
     public override string ToString() => "[authentication actor]";
 }
@@ -294,6 +304,9 @@ public sealed record AuthenticationFactorSummary(
 )
 {
     public const int MaximumBatchSize = 500;
+
+    /// <summary>A password login found the password below a RequireChangeAtLogin policy; cleared by the next set, reset or changing import.</summary>
+    public bool PasswordChangeRequired { get; init; }
 }
 
 public sealed record PasskeyOptions(string PublicKeyJson, string State);
@@ -303,7 +316,7 @@ public sealed record VerifiedPasskey(
     PasskeyCredential Credential
 );
 
-public sealed class StrongAuthenticationException(string code)
+public class StrongAuthenticationException(string code)
     : Exception(code),
         IRetryAfterException
 {
@@ -324,7 +337,12 @@ public sealed class StrongAuthenticationException(string code)
     /// Authentication.PasswordPolicy, 429 for
     /// Authentication.AttemptsExceeded, 401 for
     /// Authentication.MfaLoginRequired and 403 for
-    /// Authentication.MfaSetupRequired; 403 for Authentication.AccessDenied
+    /// Authentication.MfaSetupRequired; 401 for
+    /// Authentication.ReauthenticationRequired, 400 for
+    /// Authentication.InvalidProof, 409 for Authentication.Conflict, 403 for
+    /// Authentication.AccountBlocked (an AccountBlockedError) and
+    /// Authentication.AccountNotLinked, 409 for
+    /// Authentication.LastLoginMethod; 403 for Authentication.AccessDenied
     /// from the tenant MFA check only; null for every other code.
     /// </summary>
     public Error? ClientError =>
@@ -360,6 +378,36 @@ public sealed class StrongAuthenticationException(string code)
                 Code,
                 "A second factor must be set up."
             ),
+            "Authentication.ReauthenticationRequired" => Error.Unauthorized(
+                Code,
+                "A more recent authentication is required."
+            ),
+            "Authentication.InvalidProof" => Error.Failure(
+                Code,
+                "The proof is invalid or expired."
+            ),
+            "Authentication.Conflict" => Error.Conflict(
+                Code,
+                "The request conflicts with the current state."
+            ),
+            "Authentication.AccountBlocked" => new AccountBlockedError(null),
+            "Authentication.AccountNotLinked" => Error.Forbidden(
+                Code,
+                "The external account is not linked."
+            ),
+            "Authentication.LastLoginMethod" => Error.Conflict(
+                Code,
+                "The last sign-in method cannot be removed."
+            ),
             _ => null,
+        };
+
+    // A Foundation operation refused in an impersonation session (409).
+    internal static StrongAuthenticationException ImpersonationRefused(
+        string action
+    ) =>
+        new(ImpersonationRefusedError.DefaultCode)
+        {
+            MappedError = new ImpersonationRefusedError(action, null),
         };
 }

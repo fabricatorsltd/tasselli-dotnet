@@ -16,44 +16,66 @@ namespace Fabricators.Foundation.Tests;
 [Collection(nameof(ErrorHttpStatus))]
 public sealed class ErrorWireShapeTests
 {
-    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    private static readonly JsonSerializerOptions Camel = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
-    public static TheoryData<Error, string> Golden => new()
+    private static readonly JsonSerializerOptions Web = new(
+        JsonSerializerDefaults.Web
+    );
+    private static readonly JsonSerializerOptions Camel = new()
     {
-        {
-            new FieldValidationError("Billing.TooLong", "Too long.", "vatNumber", 28),
-            """{"field":"vatNumber","max":28,"code":"Billing.TooLong","description":"Too long.","type":1}"""
-        },
-        {
-            new FieldValidationError("Billing.Required", "Required.", "postalCode"),
-            """{"field":"postalCode","max":null,"code":"Billing.Required","description":"Required.","type":1}"""
-        },
-        {
-            new ValidationError([new FieldValidationError("a", "b", "c")]),
-            """{"errors":[{"field":"c","max":null,"code":"a","description":"b","type":1}],"code":"Validation.General","description":"One or more validation errors occurred","type":1}"""
-        },
-        {
-            new RetryAfterError("Integrations.RateLimited", "Slow down.", 0),
-            """{"retryAfterSeconds":1,"code":"Integrations.RateLimited","description":"Slow down.","type":0}"""
-        },
-        {
-            new LimitExceededError("members", 5, 5),
-            """{"limitKey":"members","max":5,"used":5,"code":"Licensing.LimitExceeded","description":"Plan limit reached for \u0027members\u0027 (5 of 5).","type":4}"""
-        },
-        {
-            new ImpersonationRefusedError("OAuthConnect", true),
-            """{"action":"OAuthConnect","subjectAllowed":true,"code":"Impersonation.ActorRefused","description":"Not available while impersonating: the user has to do this from their own account.","type":4}"""
-        },
-        {
-            new ImpersonationRefusedError("Consent", null),
-            """{"action":"Consent","subjectAllowed":null,"code":"Impersonation.ActorRefused","description":"Not available while impersonating: the user has to do this from their own account.","type":4}"""
-        },
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
+
+    public static TheoryData<Error, string> Golden =>
+        new()
+        {
+            {
+                new FieldValidationError(
+                    "Billing.TooLong",
+                    "Too long.",
+                    "vatNumber",
+                    28
+                ),
+                """{"field":"vatNumber","max":28,"code":"Billing.TooLong","description":"Too long.","type":1}"""
+            },
+            {
+                new FieldValidationError(
+                    "Billing.Required",
+                    "Required.",
+                    "postalCode"
+                ),
+                """{"field":"postalCode","max":null,"code":"Billing.Required","description":"Required.","type":1}"""
+            },
+            {
+                new ValidationError([new FieldValidationError("a", "b", "c")]),
+                """{"errors":[{"field":"c","max":null,"code":"a","description":"b","type":1}],"code":"Validation.General","description":"One or more validation errors occurred","type":1}"""
+            },
+            {
+                new RetryAfterError(
+                    "Integrations.RateLimited",
+                    "Slow down.",
+                    0
+                ),
+                """{"retryAfterSeconds":1,"code":"Integrations.RateLimited","description":"Slow down.","type":0}"""
+            },
+            {
+                new LimitExceededError("members", 5, 5),
+                """{"limitKey":"members","max":5,"used":5,"code":"Licensing.LimitExceeded","description":"Plan limit reached for \u0027members\u0027 (5 of 5).","type":4}"""
+            },
+            {
+                new ImpersonationRefusedError("OAuthConnect", true),
+                """{"action":"OAuthConnect","subjectAllowed":true,"code":"Impersonation.ActorRefused","description":"Not available while impersonating: the user has to do this from their own account.","type":4}"""
+            },
+            {
+                new ImpersonationRefusedError("Consent", null),
+                """{"action":"Consent","subjectAllowed":null,"code":"Impersonation.ActorRefused","description":"Not available while impersonating: the user has to do this from their own account.","type":4}"""
+            },
+        };
 
     [Theory]
     [MemberData(nameof(Golden))]
-    public void Kernel_subtypes_serialize_without_registration(Error error, string expected)
+    public void Kernel_subtypes_serialize_without_registration(
+        Error error,
+        string expected
+    )
     {
         Assert.Equal(expected, JsonSerializer.Serialize(error, Web));
         Assert.Equal(expected, JsonSerializer.Serialize(error, Camel));
@@ -69,11 +91,22 @@ public sealed class ErrorWireShapeTests
     [Fact]
     public void Generic_subtypes_map_to_their_status()
     {
-
-        Assert.Equal(422, ErrorHttpStatus.Resolve(new FieldValidationError("x", "y", "f")));
-        Assert.Equal(409, ErrorHttpStatus.Resolve(new LimitExceededError("k", 1, 1)));
-        Assert.Equal(409, ErrorHttpStatus.Resolve(new ImpersonationRefusedError("a", null)));
-        Assert.Equal(429, ErrorHttpStatus.Resolve(new RetryAfterError("x", "y", 5)));
+        Assert.Equal(
+            422,
+            ErrorHttpStatus.Resolve(new FieldValidationError("x", "y", "f"))
+        );
+        Assert.Equal(
+            409,
+            ErrorHttpStatus.Resolve(new LimitExceededError("k", 1, 1))
+        );
+        Assert.Equal(
+            409,
+            ErrorHttpStatus.Resolve(new ImpersonationRefusedError("a", null))
+        );
+        Assert.Equal(
+            429,
+            ErrorHttpStatus.Resolve(new RetryAfterError("x", "y", 5))
+        );
     }
 
     [Fact]
@@ -81,19 +114,35 @@ public sealed class ErrorWireShapeTests
     {
         DefaultHttpContext context = new()
         {
-            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+            RequestServices = new ServiceCollection()
+                .AddLogging()
+                .BuildServiceProvider(),
         };
         context.Response.Body = new MemoryStream();
 
-        IResult result = Result.Failure(new RetryAfterError("Provider.RateLimited", "Slow down.", 42)).ToApiResult();
+        IResult result = Result
+            .Failure(
+                new RetryAfterError("Provider.RateLimited", "Slow down.", 42)
+            )
+            .ToApiResult();
         await result.ExecuteAsync(context);
 
         Assert.Equal(429, context.Response.StatusCode);
-        Assert.Equal(429, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal(
+            429,
+            Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode
+        );
         Assert.Equal("42", context.Response.Headers.RetryAfter.ToString());
         context.Response.Body.Position = 0;
-        using JsonDocument body = await JsonDocument.ParseAsync(context.Response.Body);
-        Assert.Equal(42, body.RootElement.GetProperty("error").GetProperty("retryAfterSeconds").GetInt32());
+        using JsonDocument body = await JsonDocument.ParseAsync(
+            context.Response.Body
+        );
+        Assert.Equal(
+            42,
+            body.RootElement.GetProperty("error")
+                .GetProperty("retryAfterSeconds")
+                .GetInt32()
+        );
     }
 
     [Fact]
@@ -101,11 +150,16 @@ public sealed class ErrorWireShapeTests
     {
         DefaultHttpContext context = new()
         {
-            RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+            RequestServices = new ServiceCollection()
+                .AddLogging()
+                .BuildServiceProvider(),
         };
         context.Response.Body = new MemoryStream();
 
-        await Result.Failure(new LimitExceededError("k", 1, 1)).ToApiResult().ExecuteAsync(context);
+        await Result
+            .Failure(new LimitExceededError("k", 1, 1))
+            .ToApiResult()
+            .ExecuteAsync(context);
 
         Assert.Equal(409, context.Response.StatusCode);
         Assert.False(context.Response.Headers.ContainsKey("Retry-After"));
@@ -114,16 +168,22 @@ public sealed class ErrorWireShapeTests
     [Fact]
     public async Task Retry_after_header_follows_the_resolved_status()
     {
-        ErrorHttpStatus.Configure(error => error is RetryAfterError ? 400 : null);
+        ErrorHttpStatus.Configure(error =>
+            error is RetryAfterError ? 400 : null
+        );
         try
         {
             DefaultHttpContext context = new()
             {
-                RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+                RequestServices = new ServiceCollection()
+                    .AddLogging()
+                    .BuildServiceProvider(),
             };
             context.Response.Body = new MemoryStream();
 
-            IResult result = Result.Failure(new RetryAfterError("x", "y", 5)).ToApiResult();
+            IResult result = Result
+                .Failure(new RetryAfterError("x", "y", 5))
+                .ToApiResult();
             await result.ExecuteAsync(context);
 
             Assert.Equal(400, context.Response.StatusCode);
@@ -138,10 +198,13 @@ public sealed class ErrorWireShapeTests
     [Fact]
     public void Retry_after_result_keeps_the_envelope_reachable()
     {
-        IResult result = Result.Failure(new RetryAfterError("x", "y", 5)).ToApiResult();
+        IResult result = Result
+            .Failure(new RetryAfterError("x", "y", 5))
+            .ToApiResult();
 
         ResultEnvelope<object> envelope = Assert.IsType<ResultEnvelope<object>>(
-            Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+            Assert.IsAssignableFrom<IValueHttpResult>(result).Value
+        );
         Assert.IsType<RetryAfterError>(envelope.Error);
     }
 }

@@ -698,8 +698,14 @@ public sealed class PasswordStoreTests
                 model.GetRelationalModel()
             );
 
+        // AddFoundationPasswordStore also registers the login continuation
+        // store, whose table the password login flow uses.
         Assert.Equal(
-            ["action_limits", "authentication_passwords"],
+            [
+                "action_limits",
+                "authentication_login_continuations",
+                "authentication_passwords",
+            ],
             operations
                 .OfType<CreateTableOperation>()
                 .Select(table => table.Name)

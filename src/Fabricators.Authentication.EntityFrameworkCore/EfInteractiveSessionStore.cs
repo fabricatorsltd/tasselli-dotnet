@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -104,11 +105,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             "Authentication.RefreshSuperseded"
                         );
                     }
+                    // Rebuilt here, so a value inside the stored payload is
+                    // never what marks the replay.
                     return ReplayResponse(
                         receipt,
                         request.RequestHash,
                         request.Now
-                    );
+                    ) with
+                    {
+                        Replayed = true,
+                    };
                 }
                 AuthenticationCompletion completion =
                     account.Completions.SingleOrDefault(value =>
@@ -139,6 +145,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     .CountAsync(
                         value =>
                             value.AccountKey == key
+                            && value.ActorAccountKey == null
                             && value.RevokedUtcTicks == null
                             && value.AbsoluteExpiresUtcTicks
                                 > request.Now.UtcTicks
@@ -182,6 +189,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     Restriction = request.Restriction is { } kind
                         ? new(kind.Kind, absolute)
                         : null,
+                    Persistent = request.Persistent,
                 };
                 var created = new InteractiveSessionRecord
                 {
@@ -196,6 +204,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     CreatedUtcTicks = request.Now.UtcTicks,
                     AbsoluteExpiresUtcTicks = absolute.UtcTicks,
                     RefreshExpiresUtcTicks = refresh.UtcTicks,
+                    // Null reads as persistent, as on rows written by 0.25.
+                    Persistent = request.Persistent ? null : false,
                     ProtectedAuthentication = Protect(
                         "session:" + state.Id.ToString("N"),
                         Stored(authentication, state.Restriction)
@@ -299,6 +309,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 );
                 RequireBinding(session, request.Client);
                 if (
+                    !await ActorCurrentAsync(
+                        context,
+                        session,
+                        cancellationToken
+                    )
+                )
+                {
+                    throw InvalidSession();
+                }
+                if (
                     token.Kind != RefreshTokenKind
                     || token.CreatedUtcTicks > request.Now.UtcTicks
                     || token.ExpiresUtcTicks <= request.Now.UtcTicks
@@ -359,12 +379,25 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             account.Subject.Authority,
                             key,
                             "Authentication.SessionReplayRevoked",
-                            request.Now
+                            request.Now,
+                            session.ActorAccountKey
                         )
                     );
                     await context.SaveChangesAsync(cancellationToken);
                     // Commit the revocation before the service reports rejection.
                     return null;
+                }
+                if (
+                    request.AbsoluteLimit is { } limit
+                    && limit < state.AbsoluteExpiresAt
+                )
+                {
+                    if (limit <= request.Now)
+                    {
+                        throw InvalidSession();
+                    }
+                    state = state with { AbsoluteExpiresAt = limit };
+                    session.AbsoluteExpiresUtcTicks = limit.UtcTicks;
                 }
                 DateTimeOffset refresh = Earlier(
                     request.Now + request.RefreshLifetime,
@@ -399,7 +432,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         account.Subject.Authority,
                         key,
                         "Authentication.SessionRefreshed",
-                        request.Now
+                        request.Now,
+                        session.ActorAccountKey
                     )
                 );
                 await context.SaveChangesAsync(cancellationToken);
@@ -452,7 +486,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         )
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
-        return session is null
+        // Only impersonation rows pay the extra read of the staff account.
+        return
+            session is null
+            || !await ActorCurrentAsync(
+                context,
+                session.family,
+                cancellationToken
+            )
             ? null
             : DecodeSession(session.family, session.CredentialVersion) with
             {
@@ -603,7 +644,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         current.Authentication,
                         null,
                         current.Elevation,
-                        ReadStored(family).ElevationProofHash
+                        ReadStored(family).ElevationProofHash,
+                        current.Actor
                     )
                 );
                 context.Add(
@@ -613,7 +655,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         "Authentication.SessionRestrictionLifted",
                         now,
                         actorKey is null
-                            ? null
+                            ? family.ActorAccountKey
                             : AuthenticationRules.ActorKey(actorKey)
                     )
                 );
@@ -756,7 +798,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         current.Authentication,
                         null,
                         elevation,
-                        request.ProofHash
+                        request.ProofHash,
+                        current.Actor
                     )
                 );
                 context.Add(
@@ -772,6 +815,426 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             },
             cancellationToken
         );
+
+    public async Task<SessionGrant> StartImpersonationAsync(
+        ImpersonationStart request,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        // A target with no strong-authentication row yet gets an empty one,
+        // as subject invalidation does.
+        if (await ReadAsync(request.Target, cancellationToken) is null)
+        {
+            await TryCommitAsync(
+                new(
+                    AuthenticationRules.Empty(request.Target),
+                    -1,
+                    null,
+                    request.Now,
+                    1,
+                    "Authentication.SubjectInitialized"
+                ),
+                cancellationToken
+            );
+        }
+        return await SessionTransactionAsync(
+            async context =>
+            {
+                SessionState staff = request.ActorSession;
+                string key = AuthenticationRules.SubjectKey(request.Target);
+                string staffKey = AuthenticationRules.SubjectKey(
+                    staff.Authentication.Subject
+                );
+                AuthenticationAccount account = DecodeAccount(
+                    await LockAccountAsync(context, key, cancellationToken)
+                );
+                string receiptHash = AuthenticationRules.Hash(
+                    "impersonation:"
+                        + staff.Id.ToString("N")
+                        + request.RequestHash
+                );
+                InteractiveSessionTokenRecord? receipt = await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        value => value.Hash == receiptHash,
+                        cancellationToken
+                    );
+                // Checked first: the staff session is already revoked when
+                // a lost response is retried.
+                if (receipt is not null)
+                {
+                    InteractiveSessionRecord started = await context
+                        .Set<InteractiveSessionRecord>()
+                        .AsNoTracking()
+                        .SingleAsync(
+                            value => value.Id == receipt.SessionId,
+                            cancellationToken
+                        );
+                    RequireSession(
+                        started,
+                        account,
+                        request.ApplicationId,
+                        request.Client.Profile,
+                        request.Client.ClientId,
+                        request.Now
+                    );
+                    if (
+                        receipt.LoginBindingHash
+                            != AuthenticationRules.Hash(request.Client.Binding)
+                        || started.ActorAccountKey != staffKey
+                        || !await ActorCurrentAsync(
+                            context,
+                            started,
+                            cancellationToken
+                        )
+                        || await context
+                            .Set<InteractiveSessionTokenRecord>()
+                            .AnyAsync(
+                                value =>
+                                    value.Hash == receipt.SuccessorHash
+                                    && value.UsedUtcTicks != null,
+                                cancellationToken
+                            )
+                    )
+                    {
+                        throw InvalidSession();
+                    }
+                    return ReplayResponse(
+                        receipt,
+                        request.RequestHash,
+                        request.Now
+                    ) with
+                    {
+                        Replayed = true,
+                    };
+                }
+                if (staffKey == key)
+                {
+                    throw InvalidSession();
+                }
+                InteractiveSessionRecord replaced = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == staff.Id,
+                        cancellationToken
+                    )
+                    ?? throw InvalidSession();
+                AuthenticationAccountRecord? staffAccount = await context
+                    .Set<AuthenticationAccountRecord>()
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        value => value.Key == staffKey,
+                        cancellationToken
+                    );
+                // The staff session only needs to be live and current: its
+                // refresh expiry is meaningless once its cookies are replaced.
+                if (
+                    staffAccount is null
+                    || replaced.AccountKey != staffKey
+                    || replaced.ActorAccountKey is not null
+                    || replaced.ApplicationId != request.ApplicationId
+                    || replaced.BindingHash != staff.BindingHash
+                    || replaced.RevokedUtcTicks is not null
+                    || replaced.CreatedUtcTicks > request.Now.UtcTicks
+                    || replaced.AbsoluteExpiresUtcTicks <= request.Now.UtcTicks
+                    || replaced.SecurityVersion != staffAccount.SecurityVersion
+                    || replaced.SessionVersion != staffAccount.SessionVersion
+                )
+                {
+                    throw InvalidSession();
+                }
+                SessionAuthentication copied = staff.Authentication;
+                var authentication = new SessionAuthentication(
+                    account.Subject,
+                    copied.Method,
+                    copied.Assurance,
+                    copied.AuthenticatedAt,
+                    account.SecurityVersion,
+                    account.SessionVersion
+                );
+                SessionRules.RequireLoginPolicy(
+                    authentication,
+                    request.TargetPolicy,
+                    request.Now
+                );
+                if (
+                    request.AbsoluteLifetime < TimeSpan.FromMinutes(1)
+                    || request.AbsoluteLifetime > TimeSpan.FromHours(8)
+                )
+                {
+                    throw InvalidSession();
+                }
+                DateTimeOffset absolute =
+                    request.Now + request.AbsoluteLifetime;
+                var actor = new SessionActor(
+                    staff.Authentication.Subject,
+                    replaced.Id
+                )
+                {
+                    ReasonCode = request.ReasonCode,
+                };
+                var state = new SessionState(
+                    Guid.NewGuid(),
+                    request.ApplicationId,
+                    request.Client.Profile,
+                    request.Client.ClientId,
+                    AuthenticationRules.Hash(request.Credentials.Binding),
+                    authentication,
+                    request.Now,
+                    absolute,
+                    absolute,
+                    null
+                )
+                {
+                    Persistent = false,
+                    Actor = actor,
+                };
+                context.Add(
+                    new InteractiveSessionRecord
+                    {
+                        Id = state.Id,
+                        AccountKey = key,
+                        ApplicationId = state.ApplicationId,
+                        Profile = (int)state.Profile,
+                        ClientId = state.ClientId,
+                        BindingHash = state.BindingHash,
+                        SecurityVersion = authentication.SecurityVersion,
+                        SessionVersion = authentication.SessionVersion,
+                        CreatedUtcTicks = request.Now.UtcTicks,
+                        AbsoluteExpiresUtcTicks = absolute.UtcTicks,
+                        RefreshExpiresUtcTicks = absolute.UtcTicks,
+                        Persistent = false,
+                        ActorAccountKey = staffKey,
+                        ActorSessionId = replaced.Id,
+                        ActorSecurityVersion = staffAccount.SecurityVersion,
+                        ActorSessionVersion = staffAccount.SessionVersion,
+                        ProtectedAuthentication = Protect(
+                            "session:" + state.Id.ToString("N"),
+                            Stored(authentication, null, actor: actor)
+                        ),
+                    }
+                );
+                SessionGrant grant = Grant(
+                    state,
+                    request.Credentials,
+                    request.Now,
+                    request.AccessLifetime
+                );
+                AddTokens(context, grant, request.Now);
+                context.Add(
+                    new InteractiveSessionTokenRecord
+                    {
+                        Hash = receiptHash,
+                        SessionId = state.Id,
+                        Kind = LoginReceiptKind,
+                        CreatedUtcTicks = request.Now.UtcTicks,
+                        ExpiresUtcTicks = (
+                            request.Now + request.RetryWindow
+                        ).UtcTicks,
+                        RequestHash = request.RequestHash,
+                        LoginBindingHash = AuthenticationRules.Hash(
+                            request.Client.Binding
+                        ),
+                        SuccessorHash = AuthenticationRules.Hash(
+                            grant.RefreshToken
+                        ),
+                        RetryUntilUtcTicks = (
+                            request.Now + request.RetryWindow
+                        ).UtcTicks,
+                        ProtectedResponse = Protect(
+                            "session-response:" + receiptHash,
+                            grant
+                        ),
+                    }
+                );
+                // Its cookies are replaced in this response, so it must not
+                // keep counting toward the staff member's session cap.
+                replaced.RevokedUtcTicks = request.Now.UtcTicks;
+                context.Add(
+                    Audit(
+                        account.Subject.Authority,
+                        key,
+                        "Authentication.ImpersonationStarted",
+                        request.Now,
+                        staffKey
+                    )
+                );
+                context.Add(
+                    Audit(
+                        staff.Authentication.Subject.Authority,
+                        staffKey,
+                        "Authentication.ImpersonationStarted",
+                        request.Now,
+                        staffKey
+                    )
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return grant;
+            },
+            cancellationToken
+        );
+    }
+
+    public Task<SessionState> SelectSessionContextAsync(
+        SessionState session,
+        SessionClient client,
+        string? contextId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync(
+            async context =>
+            {
+                if (
+                    contextId is not null
+                    && (
+                        string.IsNullOrWhiteSpace(contextId)
+                        || contextId.Length > 128
+                        || contextId.Any(char.IsControl)
+                    )
+                )
+                {
+                    throw new StrongAuthenticationException(
+                        "Authentication.InvalidInput"
+                    );
+                }
+                string key = AuthenticationRules.SubjectKey(
+                    session.Authentication.Subject
+                );
+                AuthenticationAccount account = DecodeAccount(
+                    await LockAccountAsync(context, key, cancellationToken)
+                );
+                InteractiveSessionRecord family = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == session.Id,
+                        cancellationToken
+                    )
+                    ?? throw InvalidSession();
+                RequireSession(
+                    family,
+                    account,
+                    session.ApplicationId,
+                    client.Profile,
+                    client.ClientId,
+                    now
+                );
+                RequireBinding(family, client);
+                if (
+                    !await ActorCurrentAsync(context, family, cancellationToken)
+                )
+                {
+                    throw InvalidSession();
+                }
+                if (family.ContextKey != contextId)
+                {
+                    family.ContextKey = contextId;
+                    context.Add(
+                        Audit(
+                            account.Subject.Authority,
+                            key,
+                            "Authentication.SessionContextSelected",
+                            now,
+                            family.ActorAccountKey
+                        )
+                    );
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+                return DecodeSession(family, account.CredentialVersion);
+            },
+            cancellationToken
+        );
+
+    // Revokes every live impersonation the staff account started and writes
+    // ImpersonationEnded on both accounts of each: a staff credential change
+    // or revoke-others must not leave an impersonation running.
+    private static async Task EndImpersonationsByAsync(
+        TContext context,
+        AuthenticationSubject staff,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string staffKey = AuthenticationRules.SubjectKey(staff);
+        string[] targets = await context
+            .Set<InteractiveSessionRecord>()
+            .Where(value =>
+                value.ActorAccountKey == staffKey
+                && value.RevokedUtcTicks == null
+            )
+            .Select(value => value.AccountKey)
+            .ToArrayAsync(cancellationToken);
+        if (targets.Length == 0)
+        {
+            return;
+        }
+        await context
+            .Set<InteractiveSessionRecord>()
+            .Where(value =>
+                value.ActorAccountKey == staffKey
+                && value.RevokedUtcTicks == null
+            )
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        value => value.RevokedUtcTicks,
+                        now.UtcTicks
+                    ),
+                cancellationToken
+            );
+        foreach (string target in targets)
+        {
+            // Impersonation targets share the staff authority (10.3).
+            context.Add(
+                Audit(
+                    staff.Authority,
+                    target,
+                    "Authentication.ImpersonationEnded",
+                    now,
+                    staffKey
+                )
+            );
+            context.Add(
+                Audit(
+                    staff.Authority,
+                    staffKey,
+                    "Authentication.ImpersonationEnded",
+                    now,
+                    staffKey
+                )
+            );
+        }
+    }
+
+    // An impersonation row is current only while the staff account keeps
+    // the security and session versions recorded at start; a missing staff
+    // account fails closed. Other rows need no read.
+    private static async Task<bool> ActorCurrentAsync(
+        TContext context,
+        InteractiveSessionRecord session,
+        CancellationToken cancellationToken
+    )
+    {
+        if (session.ActorAccountKey is not { } staff)
+        {
+            return true;
+        }
+        var versions = await context
+            .Set<AuthenticationAccountRecord>()
+            .AsNoTracking()
+            .Where(value => value.Key == staff)
+            .Select(value => new
+            {
+                value.SecurityVersion,
+                value.SessionVersion,
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        return versions is not null
+            && versions.SecurityVersion == session.ActorSecurityVersion
+            && versions.SessionVersion == session.ActorSessionVersion;
+    }
 
     private async Task InvalidateAsync(
         AuthenticationSubject subject,
@@ -834,6 +1297,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     }
                     return true;
                 }
+                // Impersonations of this subject that end here, audited as
+                // in RevokeSessionsAsync.
+                string[] impersonations = await context
+                    .Set<InteractiveSessionRecord>()
+                    .Where(value =>
+                        value.AccountKey == key
+                        && value.RevokedUtcTicks == null
+                        && value.ActorAccountKey != null
+                    )
+                    .Select(value => value.ActorAccountKey!)
+                    .ToArrayAsync(cancellationToken);
                 await context
                     .Set<InteractiveSessionRecord>()
                     .Where(value =>
@@ -847,6 +1321,34 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             ),
                         cancellationToken
                     );
+                foreach (string staff in impersonations)
+                {
+                    context.Add(
+                        Audit(
+                            subject.Authority,
+                            key,
+                            "Authentication.ImpersonationEnded",
+                            now,
+                            staff
+                        )
+                    );
+                    context.Add(
+                        Audit(
+                            subject.Authority,
+                            staff,
+                            "Authentication.ImpersonationEnded",
+                            now,
+                            staff
+                        )
+                    );
+                }
+                // And every impersonation this subject started as staff.
+                await EndImpersonationsByAsync(
+                    context,
+                    subject,
+                    now,
+                    cancellationToken
+                );
                 WriteAccount(
                     row,
                     account with
@@ -925,6 +1427,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         && value.ApplicationId == initiator.ApplicationId
                     );
                 }
+                // Impersonation sessions of this account that end here, from
+                // inside or from one of the target's own sessions.
+                string[] impersonations = await targets
+                    .Where(value => value.ActorAccountKey != null)
+                    .Select(value => value.ActorAccountKey!)
+                    .ToArrayAsync(cancellationToken);
                 int changed = await targets.ExecuteUpdateAsync(
                     update =>
                         update.SetProperty(
@@ -933,8 +1441,35 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         ),
                     cancellationToken
                 );
+                foreach (string staff in impersonations)
+                {
+                    context.Add(
+                        Audit(
+                            account.Subject.Authority,
+                            key,
+                            "Authentication.ImpersonationEnded",
+                            now,
+                            staff
+                        )
+                    );
+                    context.Add(
+                        Audit(
+                            account.Subject.Authority,
+                            staff,
+                            "Authentication.ImpersonationEnded",
+                            now,
+                            staff
+                        )
+                    );
+                }
                 if (all || others)
                 {
+                    await EndImpersonationsByAsync(
+                        context,
+                        account.Subject,
+                        now,
+                        cancellationToken
+                    );
                     WriteAccount(
                         row,
                         account with
@@ -955,7 +1490,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             others ? "Authentication.OtherSessionsRevoked"
                                 : all ? "Authentication.AllSessionsRevoked"
                                 : "Authentication.SessionRevoked",
-                            now
+                            now,
+                            actor.ActorAccountKey
                         )
                     );
                     await context.SaveChangesAsync(cancellationToken);
@@ -1069,7 +1605,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         SessionAuthentication proof,
         SessionRestriction? restriction,
         SessionElevation? elevation = null,
-        string? elevationProofHash = null
+        string? elevationProofHash = null,
+        SessionActor? actor = null
     ) =>
         new(
             proof.Subject,
@@ -1083,6 +1620,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             Restriction = restriction,
             Elevation = elevation,
             ElevationProofHash = elevation is null ? null : elevationProofHash,
+            Actor = actor?.Subject,
+            ActorReason = actor?.ReasonCode,
         };
 
     private StoredAuthentication ReadStored(InteractiveSessionRecord row) =>
@@ -1152,6 +1691,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             AuthenticationRules.SubjectKey(proof.Subject) != row.AccountKey
             || proof.SecurityVersion != row.SecurityVersion
             || proof.SessionVersion != row.SessionVersion
+            || stored.Actor is null != row.ActorAccountKey is null
+            || stored.Actor is { } staff
+                && (
+                    AuthenticationRules.SubjectKey(staff) != row.ActorAccountKey
+                    || row.ActorSessionId is null
+                    || row.ActorSecurityVersion is null
+                    || row.ActorSessionVersion is null
+                )
         )
         {
             throw InvalidState();
@@ -1177,6 +1724,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 ),
             Restriction = stored.Restriction,
             Elevation = stored.Elevation,
+            Persistent = row.Persistent ?? true,
+            ContextId = row.ContextKey,
+            Actor = stored.Actor is { } actor
+                ? new(actor, row.ActorSessionId!.Value)
+                {
+                    ReasonCode = stored.ActorReason,
+                }
+                : null,
         };
         return Current(state, credentialVersion);
     }
@@ -1292,5 +1847,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public SessionElevation? Elevation { get; init; }
 
         public string? ElevationProofHash { get; init; }
+
+        // Impersonation rows only; omitted otherwise, so other payloads keep
+        // their 0.25 bytes.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public AuthenticationSubject? Actor { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ActorReason { get; init; }
     }
 }

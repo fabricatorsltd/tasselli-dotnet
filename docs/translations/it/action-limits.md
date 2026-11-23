@@ -131,7 +131,10 @@ il login con password lo usa per restituire il tentativo di
 `password.reset.login`, `password.reset.network`, `passkey.login.network` e
 `passkey.login.global`, nella stessa tabella `action_limits` e con la stessa
 `PartitionKey` dei tuoi limiti. Non riusare questi nomi per i limiti del
-prodotto.
+prodotto. La versione 0.26.0 aggiunge `mfa.login.pair` e `mfa.login.subject` per
+il secondo fattore di un login (un fattore corretto restituisce i tentativi del
+soggetto e della coppia tramite `ReleaseAsync`) e `email-link.pair`,
+`email-link.login` e `email-link.network` per i link di login via email.
 
 ## Provider supportati
 

@@ -22,7 +22,10 @@ Per impostazione predefinita, i metodi sono disabilitati. Quando l'MFA è
 obbligatoria, completala prima di emettere una sessione ordinaria.
 CompletePrimaryLoginAsync richiede un attore attendibile fornito dall'host
 e autenticato di recente, oltre alla policy corrente. L'host verifica OIDC e
-link di accesso; dalla 0.25.0 Foundation può [verificare le password](doc:passwords). Un flag di esito biometrico fornito dal
+link di accesso, a meno che non aderisca alle route della 0.26.0. Dalla 0.25.0
+Foundation può [verificare le password](doc:passwords), e dalla 0.26.0 può
+eseguire il login con password, con link via email e OIDC per browser tramite
+[route facoltative](doc:identity-http#map-the-login-routes). Un flag di esito biometrico fornito dal
 client e claim OIDC amr o acr arbitrari non sono prove attendibili.
 
 ## Registra e proteggi il ciclo di vita
@@ -270,8 +273,9 @@ interfaccia predefinito che genera NotSupportedException.
 Usa una sessione con restrizioni quando un utente può accedere ma deve prima
 completare un passaggio di configurazione, per esempio registrare un nuovo
 fattore dopo un reset. Imposta SessionPrincipal.Restriction su una
-SessionRestrictionPolicy con il tipo (SetupRequired o EnrollmentOnly) e una
-durata massima compresa tra 1 minuto e 1 giorno. Al login lo store limita la
+SessionRestrictionPolicy con il tipo (SetupRequired, EnrollmentOnly o, dalla
+0.26.0, PasswordChangeRequired) e una durata massima compresa tra 1 minuto e 1
+giorno. Al login lo store limita la
 scadenza assoluta della sessione a quella durata e salva la restrizione nel
 record protetto della sessione. SessionState.Restriction riporta il tipo e la
 scadenza limitata.
@@ -318,6 +322,18 @@ La restrizione è salvata nella colonna protetta esistente della sessione, quind
 non serve una modifica dello schema, e le sessioni create dalla 0.21.x risultano
 senza restrizioni. Non emettere sessioni con restrizioni finché tutti i nodi non
 eseguono questa versione: un nodo precedente ignora la restrizione.
+
+Dalla 0.26.0 `PasswordChangeRequired` contrassegna una sessione la cui password
+non rispetta più la policy con `RequireChangeAtLogin` (consulta
+[rendi più severa la policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)).
+Le route di identità la ammettono sulle route di riparazione delle credenziali:
+`/state`, `/password`, la riautenticazione con password, le route dei fattori e i
+codici di recupero. Foundation rimuove una restrizione `SetupRequired` o
+`PasswordChangeRequired` salvata dopo un cambio di password o una registrazione
+solo quando la sorgente dei principal non restituisce più alcuna restrizione,
+quindi un soggetto che deve entrambe le riparazioni le esegue entrambe. Un nodo
+0.25 rifiuta il nuovo tipo come sessione non valida; abilitalo solo quando ogni
+nodo esegue la 0.26.0.
 
 ## Elevazione della sessione
 
@@ -516,6 +532,22 @@ nell'esempio di elevazione sopra. Un attore con un binding diverso per lo
 stesso soggetto è un errore dell'host: il servizio genera
 `InvalidOperationException` invece di applicare o ignorare la prova.
 
+All'interno di una [sessione di impersonificazione](doc:strong-authentication#impersonate-a-user-as-staff)
+ogni controllo di garanzia risponde 409 `Impersonation.ActorRefused`, sia
+`RequireFoundationAssurance` sia `RequireCurrentAssuranceAsync` a livello di
+servizio (tutti e tre gli overload pubblici), perché altrimenti
+l'autenticazione MultiFactor recente del membro dello staff soddisferebbe un
+controllo di verifica rafforzata del prodotto, come la modifica di un conto di
+pagamento, come se fosse il destinatario. Un endpoint che deve funzionare
+durante l'impersonificazione dichiara `.AllowImpersonation()`; questo fa
+eseguire il confronto del livello di garanzia sull'autenticazione copiata dallo
+staff e non accetta mai una prova di verifica rafforzata, che resta vietata
+durante l'impersonificazione. `AuthenticationActor` acquisisce `Impersonator`,
+il `SessionActor` dello staff, e `ImpersonationAllowed`. Un'authority dell'host
+che costruisce da sé `AuthenticationActor` deve copiare entrambi dalla sessione;
+anche le route di Foundation rifiutano a livello di route, quindi un'authority
+che se ne dimentica perde solo il controllo a livello di servizio.
+
 `StrongAuthenticationService` ha un costruttore che riceve lo scope prima del
 verificatore di passkey opzionale. `AddStrongAuthentication` registra il
 servizio per tipo come prima e il container sceglie quel costruttore, così lo
@@ -523,6 +555,224 @@ scope dell'attore si applica che sia registrato o meno un verificatore di
 passkey, e uno store o un'authority mancante fa ancora fallire
 `ValidateOnBuild`. Il costruttore a 5 argomenti resta per il codice compilato
 con la 0.24.0.
+
+## Avvia una sessione transitoria
+
+Disponibile dalla **0.26.0**. Un login che non deve sopravvivere al browser, come
+un login "non ricordarmi" su un computer condiviso, passa
+`new SessionLoginOptions { Persistent = false }` al nuovo overload di
+`InteractiveSessionService.LoginWithInformationAsync`; gli overload della 0.25
+equivalgono a `Persistent = true`. `/auth/session/{profile}/login` e le route di
+login di Foundation accettano un membro `persistent` facoltativo, e ometterlo non
+cambia nulla.
+
+Una sessione transitoria è limitata a
+`InteractiveSessionOptions.TransientAbsoluteLifetime` (12 ore, almeno 1 minuto; il
+valore effettivo è al massimo `AbsoluteLifetime`), che il servizio passa come
+`SessionStart.AbsoluteLifetime`, quindi il limite vale anche quando uno store
+ignora il flag. I suoi cookie del browser di accesso, di rinnovo e di binding non
+hanno `Expires`, al login e a ogni rinnovo, letti da `SessionState.Persistent`; i
+client nativi ottengono solo il limite di durata. Il flag risiede nella colonna
+nullable `interactive_sessions.Persistent`, e null viene letto come persistente.
+Usa i login transitori solo quando ogni nodo esegue la 0.26.0: un rinnovo di un
+nodo 0.25 scrive cookie persistenti.
+
+## Reagisci ai login e agli eventi di sicurezza
+
+Disponibile dalla **0.26.0**. Due porte permettono a un prodotto di reagire senza
+unirsi alle transazioni di Foundation.
+
+`IPostLoginHook` viene eseguito dopo il commit di una nuova sessione e prima
+della risposta, per ogni metodo, nell'ordine di registrazione:
+
+```csharp
+public sealed class InviteHook(ProductInvites invites) : IPostLoginHook
+{
+    public async Task OnLoginAsync(PostLoginContext context, CancellationToken cancellationToken)
+    {
+        if (context.Method == LoginMethods.EmailLink && context.EmailLinkLogin is { } email)
+        {
+            await invites.MarkEmailVerifiedAsync(context.Session.Authentication.Subject, email, cancellationToken);
+        }
+    }
+}
+
+services.AddScoped<IPostLoginHook, InviteHook>();
+```
+
+`PostLoginContext` contiene il nuovo `SessionState`, il `Method`, se un secondo
+fattore ha completato il login (`SecondFactor`), l'`ExternalIdentity` per un
+login OIDC, `EmailLinkLogin`, l'`Actor` per un avvio di impersonificazione e
+`ProductContext`. `ProductContext` è il membro `context` della richiesta di
+login: input del client, quindi verifica tutto ciò che contiene, come un codice
+di invito rispetto all'email verificata del soggetto, prima di agire. Un
+completamento OIDC gestito dal prodotto riporta `Method = None` nel contesto
+dell'hook.
+
+L'hook non può porre il veto a un login; il blocco spetta al resolver degli
+account e all'origine dei fatti. È best effort e al massimo una volta per
+sessione: un'eccezione, compresa una cancellazione dopo il commit della sessione,
+viene contata su `fabricators.post_login.failures` e il login riesce. Non viene
+mai eseguito su una richiesta rieseguita (`SessionGrant.Replayed`), quindi
+scrivilo idempotente per `Session.Id` e metti il lavoro che deve avvenire in una
+scrittura outbox. La risposta del login riflette il principal precedente
+all'hook; i ruoli che assegna si applicano dalla richiesta successiva, e un hook
+che rimuove il motivo di una restrizione del prodotto chiama da sé
+`LiftRestrictionAsync`. I flussi di login di Foundation riempiono il
+`LoginFlowScope` con scope prima di avviare la sessione; un host che chiama da sé
+`LoginWithInformationAsync` può chiamare prima `LoginFlowScope.Set`, e senza di
+esso `Method` è `LoginMethods.None`. Un host che ha registrato
+`InteractiveSessionService` con una propria factory mantiene il proprio
+costruttore e non ottiene alcun hook. Gli store di sessione di terze parti devono
+impostare `SessionGrant.Replayed` nel proprio ramo di riesecuzione, come fa lo
+store EF.
+
+`ISecurityEventObserver` riporta una scrittura confermata, atteso nella
+richiesta, nell'ordine di registrazione, al massimo una volta:
+
+| `SecurityEventKind` | Emesso dopo |
+| --- | --- |
+| `PasswordSet`, `PasswordChanged`, `PasswordImportedReplace` | `SetPasswordAsync`, la route di cambio, un'importazione `Replace` |
+| `PasswordReset` | Un reset completato |
+| `PasswordResetIssued` | Solo un'emissione dello staff, mai una richiesta self-service |
+| `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | La scrittura del fattore |
+| `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` ha restituito true |
+| `ImpersonationStarted` | Il commit dell'avvio |
+| `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, e una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) |
+
+`SecurityEvent` contiene il tipo, il soggetto, l'ora, `ActorKey` o `Actor` e, per
+gli eventi sui fattori, il `Method`. Non contiene mai un token, una password o un
+codice. I login (usa l'hook), un ricalcolo, un'importazione `IfAbsent`, le
+richieste di reset self-service, le scritture fallite e un'impersonificazione che
+semplicemente scade non emettono nulla. Nella 0.26.0 le fini a cascata gestite da
+uno store, come un revoke-all dello staff o una scrittura della password dello
+staff che termina le impersonificazioni del membro dello staff, scrivono righe di
+audit `Authentication.ImpersonationEnded` ma non emettono eventi; la 0.27.0
+dovrebbe riportarle. Un'eccezione dell'osservatore viene ignorata e contata su
+`fabricators.security_events.failures`; la riga di `authentication_audit` scritta
+nella stessa transazione resta la registrazione duratura. `SecondFactorLimitReached`
+non è nella 0.26.0.
+
+`StrongAuthenticationService` ha un costruttore pubblico che riceve
+`IEnumerable<ISecurityEventObserver>` dopo `AuthenticationActorScope`, ed entrambi
+i costruttori della 0.25 restano. Un host che registra una factory per
+`StrongAuthenticationService` non ottiene eventi.
+
+## Impersonifica un utente come staff
+
+Disponibile dalla **0.26.0**, disattivata per impostazione predefinita. Un membro
+dell'assistenza accede come utente destinatario per un tempo limitato, ogni
+azione resta attribuibile al membro dello staff e Foundation rifiuta le
+operazioni che permetterebbero allo staff di cambiare le credenziali del
+destinatario. Abilitala solo quando ogni nodo esegue la 0.26.0: un nodo 0.25
+ignora le colonne dell'attore e tratterebbe la sessione come quella del
+destinatario.
+
+```csharp
+public sealed class SupportImpersonation : IImpersonationAuthorizer
+{
+    public Task<ImpersonationGrant?> AuthorizeAsync(
+        ImpersonationRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(
+            request.ActorRoles.Contains("support") && !request.TargetRoles.Contains("support")
+                ? new ImpersonationGrant(TimeSpan.FromMinutes(30))
+                : null);
+}
+
+services.AddScoped<IImpersonationAuthorizer, SupportImpersonation>();
+services.AddFoundationIdentity(options =>
+{
+    options.Impersonation.Enabled = true;
+    options.Impersonation.MaximumLifetime = TimeSpan.FromHours(1);
+});
+
+app.MapFoundationImpersonation();
+```
+
+| Opzione (`FoundationIdentityOptions.Impersonation`) | Predefinito | Regola |
+| --- | --- | --- |
+| `Enabled` | false | `MapFoundationImpersonation` genera un'eccezione alla mappatura finché è false, o senza un `IImpersonationAuthorizer` |
+| `MaximumLifetime` | 1 ora | Da 5 minuti a 8 ore; vince una concessione più piccola, di almeno 1 minuto |
+| `StartFreshness` | 5 minuti | Da 1 a 15 minuti; l'autenticazione MultiFactor dello staff deve essere così recente |
+
+`POST /auth/identity/impersonation/{browser|native}` accetta `{ "userId": "...",
+"reasonCode": "...", "requestId": "..." }` da una sessione dello staff con CSRF.
+Il destinatario è un utente della stessa authority del membro dello staff, e
+`reasonCode` è un codice del prodotto di 1-64 caratteri tra `A-Z a-z 0-9 . _ -`;
+registra il motivo nel tuo audit. La route risponde:
+
+| Condizione | Risposta |
+| --- | --- |
+| Autenticazione dello staff più vecchia di `StartFreshness` | 401 `Authentication.StepUpRequired` (Primary) o `ReauthenticationRequired` (MultiFactor); contano anche una prova di verifica rafforzata o un'elevazione |
+| Il membro dello staff deve ancora configurare l'MFA | 403 `Authentication.MfaSetupRequired` |
+| L'authorizer restituisce null, o il destinatario non viene risolto | 403 `Authentication.AccessDenied` |
+| Il chiamante sta già impersonificando | 409 `Impersonation.ActorRefused` |
+| Il destinatario è il membro dello staff, o `reasonCode` non è valido | 400 `Authentication.InvalidInput` |
+
+L'authorizer riceve i soggetti e i ruoli dell'attore e del destinatario. Nega
+staff verso staff e destinatari con più privilegi lì: Foundation non decide nulla
+sui ruoli. Viene eseguito di nuovo a ogni rinnovo; null termina la sessione, e un
+`MaximumLifetime` più breve restituito in quel momento limita la scadenza
+assoluta dall'inizio della sessione, senza mai estenderla.
+
+Un avvio riuscito restituisce il normale grant. Il grant sostituisce i cookie
+dello staff, e la sessione dello staff viene revocata nella stessa transazione (il
+metodo dello store `IInteractiveSessionStore.StartImpersonationAsync`), quindi né
+una fine esplicita né la scadenza lasciano una sessione dello staff senza cookie
+che conta per il limite del membro dello staff, e il browser risulta disconnesso
+quando l'impersonificazione termina. Un avvio ritentato con lo stesso `requestId`
+riesegue il grant nello store, ma via HTTP il nuovo tentativo porta i cookie
+revocati dello staff e risponde 401, quindi un client che ha perso la risposta
+accede di nuovo. La sessione di impersonificazione:
+
+- non è mai persistente, dura al massimo la concessione limitata e non conta mai
+  per `MaximumSessions` del destinatario;
+- copia livello di garanzia, metodo e ora di autenticazione dal lato dello staff,
+  prendendo la prova di verifica rafforzata riscattata per la richiesta, altrimenti
+  un'elevazione corrente più forte, altrimenti il login;
+- applica la policy MFA del membro dello staff per l'ammissione, mai quella del
+  destinatario: le restrizioni `SetupRequired` e `PasswordChangeRequired` derivate
+  da Foundation vengono ignorate (`SessionPrincipal.RestrictionIsCredentialSetup`),
+  una restrizione del prodotto resta in vigore, `principal.Policy` si applica
+  ancora e l'MFA del tenant viene valutata sui fattori del membro dello staff;
+- mostra `actor` in `/auth/session/me`, nei grant e in `/state`, `act`
+  nell'asserzione di sessione e `PostLoginContext.Actor` e
+  `IdentityPolicyContext.Actor`; il prodotto legge `SessionIdentity.Session.Actor`
+  per le proprie regole, come nascondere le pagine di fatturazione;
+- scrive `Authentication.ImpersonationStarted` su entrambi gli account, e ogni
+  riga di audit scritta al suo interno porta l'`ActorKey` dello staff.
+
+La sessione resta valida solo finché tutte queste condizioni valgono, verificate
+a ogni richiesta: l'account dello staff mantiene le versioni di sicurezza e di
+sessione, il principal dello staff viene ancora risolto in
+`ISessionPrincipalSource` e la sessione del destinatario non è revocata.
+Un'impersonificazione termina quindi con il logout dello staff da essa, la
+scadenza, un revoke-all o un revoke-others dello staff da qualsiasi dispositivo,
+qualsiasi cambio di password dello staff (sessioni preservate o no), un reset dei
+fattori dello staff, la disattivazione del principal dello staff da parte del
+prodotto, il rifiuto dell'authorizer al rinnovo, la revoca da parte del
+destinatario o un reset delle credenziali del destinatario con `RevokeAll`. Il
+fatto che il membro dello staff esca da un altro dispositivo non la termina. Un
+logout, un rifiuto al rinnovo, una cascata dello store o un
+`InvalidateSubjectAsync` scrivono `Authentication.ImpersonationEnded` su entrambi
+gli account; la scadenza non ne scrive nessuna.
+
+All'interno della sessione queste operazioni rispondono 409
+`Impersonation.ActorRefused`, e l'errore indica l'azione di `ImpersonationActions`:
+
+| Azione | Operazioni |
+| --- | --- |
+| `foundation.step-up` | Avvio e completamento della verifica rafforzata, `/auth/session/{profile}/elevate` e qualsiasi controllo di garanzia senza `AllowImpersonation()` |
+| `foundation.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
+| `foundation.password` | Riautenticazione e cambio della password |
+| `foundation.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |
+| `foundation.login-provider-unlink` | Scollegamento |
+| `foundation.login-provider-link` | L'avvio di un collegamento OIDC |
+| `foundation.impersonation.nested` | Avvio di un'altra impersonificazione |
+
+Il logout e la revoca della sessione di impersonificazione stessa sono
+consentiti. Il corpo 409 è il `ResultEnvelope` sulle route di identità e il
+`{code, traceId}` piatto su `/auth/session/*`.
 
 ## Aggiornamento dalla 0.21.x
 
@@ -551,3 +801,4 @@ Parti dalla [scelta del percorso di autenticazione](doc:authentication-paths) pe
 client e fonte dell'identità, quindi consulta [la guida BFF](doc:bff-authentication) per
 l'accesso tramite provider.
 Per la policy MFA e le route gestite da Foundation consulta [le route di identità](doc:identity-http), e per salvare e verificare le password [le password](doc:passwords).
+Prima di passare alla 0.26.0 leggi [aggiornamento dalla 0.25.0](doc:identity-http#upgrade-from-0250): la migrazione viene per prima.

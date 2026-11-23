@@ -97,8 +97,8 @@ I worker possono creare direttamente `PermissionCatalog` e
 `PermissionChecker` e passare un `PermissionActor` verificato dal server, un ID
 esatto e un `PermissionResource`. Il verificatore controlla i limiti delle
 chiavi. La loro provenienza resta da verificare a monte. `Kind`, `Id` e
-`Scope` facoltativo della risorsa sono chiavi opache del prodotto. Il modello
-dei tenant example product resta separato. Il prodotto deve tenere conto dell'ambito della
+`Scope` facoltativo della risorsa sono chiavi opache del prodotto. Un modello
+di tenant resta separato. Il prodotto deve tenere conto dell'ambito della
 risorsa e del tipo di attore.
 
 ## Più moduli, un solo host
@@ -178,10 +178,35 @@ app.MapPost("/account/factors/setup", BeginSetup)
   richiederla, così le chiamate successive a `StrongAuthenticationService`, come
   la registrazione di un fattore, vedono il suo livello di garanzia.
 - `AllowRestrictedSession(kinds)` ammette le sessioni con restrizioni come prima.
+  Dalla 0.26.0 un tipo può essere `PasswordChangeRequired`, prodotto da
+  `RequireChangeAtLogin`; un endpoint che non elenca alcun tipo la ammette
+  comunque, e un endpoint del prodotto che non aderisce risponde 403
+  `Authentication.SessionRestricted`.
+- `AllowImpersonation()` fa eseguire il controllo di garanzia dell'endpoint
+  all'interno di una
+  [sessione di impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff).
+  Senza di esso, ogni controllo di garanzia sull'endpoint risponde 409
+  `Impersonation.ActorRefused` (azione `foundation.step-up`) in quella sessione,
+  perché altrimenti l'autenticazione MultiFactor recente del membro dello staff
+  soddisferebbe un controllo di verifica rafforzata, come una modifica di
+  pagamento, come se fosse il destinatario. Questo copre il wrapper e un handler
+  che chiama da sé `RequireCurrentAssuranceAsync`. Il controllo confronta poi
+  l'autenticazione copiata dallo staff, e non accetta comunque alcuna prova di
+  verifica rafforzata. Gli endpoint senza requisito di garanzia restano una tua
+  decisione: leggi `SessionIdentity.Session.Actor`, che è null fuori
+  dall'impersonificazione.
 - Più voci di garanzia sullo stesso endpoint, per esempio su un gruppo e
   sull'endpoint, si combinano in un solo requisito: il livello più restrittivo,
   l'età più breve e l'elevazione solo se ogni voce la consente. La prova viene
   comunque riscattata una sola volta.
+
+L'header di verifica rafforzata è `FoundationAssuranceOptions.StepUpHeader`.
+Dalla 0.26.0 è l'unico nome: l'opzione `LegacyStepUpHeader` della 0.25.0 è
+rimossa, e una richiesta che porta solo `X-Identity-Step-Up` conta come priva di
+prova, quindi un endpoint con un requisito risponde 401
+`Authentication.StepUpRequired` e un endpoint che solo accetta la prova viene
+eseguito senza la sovrapposizione. Un host che impostava la vecchia opzione non
+compila più; passa prima i suoi client a `X-Fabricators-Step-Up`.
 
 La prova viene riscattata dopo che il middleware di autorizzazione ha ammesso
 la richiesta, quindi un permesso negato o una sessione con restrizioni non la
@@ -204,6 +229,11 @@ e gli endpoint con chiave API e MCP mantengono i loro challenge. Il wrapper del
 livello di garanzia scrive i propri rifiuti come `ResultEnvelope` su ogni
 endpoint, oppure con `FoundationAssuranceOptions.WriteDenial` quando l'host lo
 imposta.
+
+In una sessione di impersonificazione il wrapper risponde inoltre 409
+`Impersonation.ActorRefused` come `ResultEnvelope`, e il controllo a livello di
+servizio genera lo stesso errore, che `UseFoundationExceptionHandler` risponde
+come un envelope 409.
 
 L'MFA del tenant non è un requisito dell'endpoint: Foundation la applica solo
 dove il prodotto chiama `RequireFoundationTenantMfaAsync`, di solito
@@ -282,6 +312,17 @@ diagnostiche. La verifica delle password va valutata separatamente per il
 comportamento a tempo costante. La verifica delle credenziali, i controlli
 contro l'enumerazione e i limiti di frequenza restano requisiti di
 autenticazione indipendenti.
+
+## Collegamento ai permessi esistenti
+
+Un host che conserva già un'assegnazione di diagnostica, come
+`example.diagnostics.read`, mantiene l'identificativo e le sessioni
+esistenti. Il suo adattatore può mappare esplicitamente l'operazione
+`foundation.diagnostics.read` a questa assegnazione del prodotto, preservando
+i controlli correnti di ambiente, livello di garanzia della sessione e
+identità. Il mapping spetta all'applicazione che usa Foundation, che non ha
+fallback legacy per il permesso. CLI di deployment, catalogo e audit dell'host
+restano a carico del prodotto. L'adozione è un intervento a sé.
 
 ## Verifiche di accettazione
 

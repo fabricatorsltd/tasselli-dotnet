@@ -15,11 +15,19 @@ public static class ResultExtensions
     /// also sets the <c>Retry-After</c> header (seconds). The written body carries
     /// the request <see cref="FoundationTraceId"/> as <c>traceId</c>.
     /// </summary>
-    private static FailureResult<T> FailureToHttp<T>(Error error, T? value = default) =>
-        new FailureResult<T>(new ResultEnvelope<T>(false, value, error), ErrorHttpStatus.Resolve(error));
+    private static FailureResult<T> FailureToHttp<T>(
+        Error error,
+        T? value = default
+    ) =>
+        new FailureResult<T>(
+            new ResultEnvelope<T>(false, value, error),
+            ErrorHttpStatus.Resolve(error)
+        );
 
-    private sealed class FailureResult<T>(ResultEnvelope<T> envelope, int status)
-        : IResult, IStatusCodeHttpResult, IValueHttpResult, IContentTypeHttpResult
+    private sealed class FailureResult<T>(
+        ResultEnvelope<T> envelope,
+        int status
+    ) : IResult, IStatusCodeHttpResult, IValueHttpResult, IContentTypeHttpResult
     {
         public int? StatusCode => status;
 
@@ -30,14 +38,26 @@ public static class ResultExtensions
         public Task ExecuteAsync(HttpContext httpContext)
         {
             ArgumentNullException.ThrowIfNull(httpContext);
-            if (envelope.Error is RetryAfterError retry
-                && status is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable)
+            if (
+                envelope.Error is RetryAfterError retry
+                && status
+                    is StatusCodes.Status429TooManyRequests
+                        or StatusCodes.Status503ServiceUnavailable
+            )
             {
-                httpContext.Response.Headers.RetryAfter = retry.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                httpContext.Response.Headers.RetryAfter =
+                    retry.RetryAfterSeconds.ToString(
+                        CultureInfo.InvariantCulture
+                    );
             }
 
-            ResultEnvelope<T> body = envelope with { TraceId = FoundationTraceId.Get(httpContext) };
-            return Results.Json(body, statusCode: status).ExecuteAsync(httpContext);
+            ResultEnvelope<T> body = envelope with
+            {
+                TraceId = FoundationTraceId.Get(httpContext),
+            };
+            return Results
+                .Json(body, statusCode: status)
+                .ExecuteAsync(httpContext);
         }
     }
 
@@ -55,41 +75,45 @@ public static class ResultExtensions
     /// Projects the success value before wrapping, useful when the domain result type (e.g. AuthResult)
     /// must not be sent to the client directly.
     /// </summary>
-    public static IResult ToApiResult<TValue, TOut>(this Result<TValue> result, Func<TValue, TOut> selector) =>
+    public static IResult ToApiResult<TValue, TOut>(
+        this Result<TValue> result,
+        Func<TValue, TOut> selector
+    ) =>
         result.IsSuccess
-            ? Results.Ok(new ResultEnvelope<TOut>(true, selector(result.Value), null))
+            ? Results.Ok(
+                new ResultEnvelope<TOut>(true, selector(result.Value), null)
+            )
             : FailureToHttp<TOut>(result.Error);
 
-
     public static TOut Match<TOut>(
         this Result result,
         Func<TOut> onSuccess,
-        Func<Error, TOut> onFailure)
-        => result.IsSuccess ? onSuccess() : onFailure(result.Error);
+        Func<Error, TOut> onFailure
+    ) => result.IsSuccess ? onSuccess() : onFailure(result.Error);
 
     public static TOut Match<TOut>(
         this Result result,
         Func<TOut> onSuccess,
         Func<Error, TOut> onFailure,
-        Func<Error, TOut> onValidationFailure)
-        => result.IsSuccess ? onSuccess() :
-            result.Error is ValidationError ?
-                onValidationFailure(result.Error) :
-                onFailure(result.Error);
+        Func<Error, TOut> onValidationFailure
+    ) =>
+        result.IsSuccess ? onSuccess()
+        : result.Error is ValidationError ? onValidationFailure(result.Error)
+        : onFailure(result.Error);
 
     public static TOut Match<TValue, TOut>(
         this Result<TValue> result,
         Func<TValue, TOut> onSuccess,
-        Func<Error, TOut> onFailure)
-        => result.IsSuccess ? onSuccess(result.Value) : onFailure(result.Error);
+        Func<Error, TOut> onFailure
+    ) => result.IsSuccess ? onSuccess(result.Value) : onFailure(result.Error);
 
     public static TOut Match<TValue, TOut>(
         this Result<TValue> result,
         Func<TValue, TOut> onSuccess,
         Func<Error, TOut> onFailure,
-        Func<Error, TOut> onValidationFailure)
-        => result.IsSuccess ? onSuccess(result.Value) :
-            result.Error is ValidationError ?
-                onValidationFailure(result.Error) :
-                onFailure(result.Error);
+        Func<Error, TOut> onValidationFailure
+    ) =>
+        result.IsSuccess ? onSuccess(result.Value)
+        : result.Error is ValidationError ? onValidationFailure(result.Error)
+        : onFailure(result.Error);
 }

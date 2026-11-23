@@ -1,7 +1,7 @@
 # fabricators .NET foundation
 
 Shared, domain-agnostic .NET kernel for fabricators products, published as versioned NuGet
-packages. Consumers upgrade
+packages. Extracted from a product backend and owned as an internal product so consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
 Version **0.25.0** adds opt-in password credentials (protected Argon2id
@@ -67,7 +67,7 @@ are not included in 0.19.0. Existing default scopes remain `openid email`.
 
 Version **0.18.0** adds [shared module persistence](docs/platform-integrations.md#shared-module-persistence)
 and [presentation response controls](docs/content/presentation-localization.md#response-controls).
-Both are explicit opt-ins; published presentation defaults and the consumer pagination remain
+Both are explicit opt-ins; published presentation defaults and host pagination remain
 unchanged. These APIs are not included in the published 0.17.0 packages.
 
 The 0.18.0 [JSON timestamp fix](docs/content/runtime-defaults.md) also preserves
@@ -85,8 +85,8 @@ These additions are not included in the published 0.16.0 packages.
 Version **0.16.0** preserves cache policies during diagnostic disclosure and removes
 expected-denial authorization log noise while retaining live permission checks.
 It keeps EF/hosting failures, supplies safe SMTP cause diagnostics, supports
-bounded large-digest rendering/composition and aligns locale/timezone override
-semantics with sfeedo. See [capability status](docs/feature-status.md),
+bounded large-digest rendering/composition and supports configurable locale/timezone
+override semantics. See [capability status](docs/feature-status.md),
 [observability](docs/content/observability.md) and
 [presentation](docs/content/presentation-localization.md).
 
@@ -152,7 +152,7 @@ lifecycle for browser/PWA and Capacitor. See [advanced authentication](docs/adva
 and the [capability status register](docs/feature-status.md).
 
 Version **0.6.0** adds optional adapters as separate packages, selected by
-the trusted product host. Installing one does not configure an example product deployment.
+the trusted product host. Installing one does not configure a host deployment.
 
 ## Packages
 

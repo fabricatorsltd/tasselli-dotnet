@@ -340,7 +340,7 @@ public sealed partial class SessionHttpTests
                         RetryAfterSeconds = 0,
                     },
                     "unmapped" => new StrongAuthenticationException(
-                        "Authentication.InvalidProof"
+                        "Authentication.FactorRequired"
                     )
                     {
                         RetryAfterSeconds = 30,

@@ -15,6 +15,24 @@ public sealed record PasswordCredential(
     public override string ToString() => "[password credential]";
 }
 
+/// <summary>
+/// A known account that may not sign in. A 403 whose <see cref="Reason"/> is a product code the client turns into a
+/// message. Register it with <c>ErrorPolymorphism.Register</c> (AddFoundationPasswords and AddFoundationIdentity do).
+/// </summary>
+public sealed record AccountBlockedError : Error
+{
+    public const string DefaultCode = "Authentication.AccountBlocked";
+
+    public AccountBlockedError(string? reason)
+        : base(DefaultCode, "The account cannot sign in.", ErrorType.Forbidden)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>Product reason code; null when the product gave none.</summary>
+    public string? Reason { get; }
+}
+
 public enum PasswordWriteKind
 {
     Set,
@@ -52,6 +70,12 @@ public sealed record PasswordWrite(
     /// <summary>Opaque key of the trusted operator or service, never an email or name.</summary>
     public string? ActorKey { get; init; }
 
+    /// <summary>Required with FactorChangeSessionEffect.RevokeOthers: the session that stays signed in.</summary>
+    public Guid? KeepSessionId { get; init; }
+
+    /// <summary>Set: the subject changed its own password with the current one (audited as Authentication.PasswordChanged).</summary>
+    public bool SelfService { get; init; }
+
     public override string ToString() => "[password write]";
 }
 
@@ -70,11 +94,38 @@ public interface IPasswordCredentialStore
         CancellationToken cancellationToken
     );
 
-    /// <summary>Applies the write, its account change and one audit row in one transaction.</summary>
+    /// <summary>
+    /// Applies the write, its account change and one audit row in one
+    /// transaction. Set, Reset and a changing Import also clear the
+    /// password-change marker. RevokeOthers is sent only when
+    /// SupportsRevokeOthers is true.
+    /// </summary>
     Task<PasswordWriteStatus> WriteAsync(
         PasswordWrite write,
         CancellationToken cancellationToken
     );
+
+    /// <summary>True when WriteAsync handles FactorChangeSessionEffect.RevokeOthers inside its transaction.</summary>
+    bool SupportsRevokeOthers => false;
+
+    /// <summary>
+    /// Records whether the current password met the policy at a login: sets
+    /// (compliant false) or clears the account's password-change marker,
+    /// only while the account credential version still equals
+    /// expectedCredentialVersion. Changes no account version. False when the
+    /// condition failed. The default throws NotSupportedException, and the
+    /// login then completes without the re-check.
+    /// </summary>
+    Task<bool> MarkComplianceAsync(
+        AuthenticationSubject subject,
+        long expectedCredentialVersion,
+        bool compliant,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement password compliance markers."
+        );
 
     /// <summary>One Authentication.PasswordRejected audit row; subject null writes a row without an account key.</summary>
     Task RecordRejectionAsync(
@@ -83,6 +134,46 @@ public interface IPasswordCredentialStore
         DateTimeOffset now,
         CancellationToken cancellationToken
     );
+
+    /// <summary>One Authentication.LoginBlocked audit row: a correct password for a blocked account. The default writes nothing. Passkey and email link sign-ins write theirs through IStrongAuthenticationStore.</summary>
+    Task RecordLoginBlockedAsync(
+        string authority,
+        AuthenticationSubject subject,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => Task.CompletedTask;
+
+    /// <summary>
+    /// One audit row for the subject with eventCode and actorKey, committed
+    /// before it returns. Changes no account version. The default throws
+    /// NotSupportedException, and a staff-issued reset then fails before its
+    /// link is mailed.
+    /// </summary>
+    Task RecordEventAsync(
+        AuthenticationSubject subject,
+        string eventCode,
+        string? actorKey,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement password audit events."
+        );
+
+    /// <summary>
+    /// The actor key of the subject's Authentication.PasswordResetIssued
+    /// audit row whose actor key digest starts with actorDigest (32
+    /// lower-case hex characters of its SHA-256); null when none matches.
+    /// The default throws NotSupportedException.
+    /// </summary>
+    Task<string?> FindResetIssuerAsync(
+        AuthenticationSubject subject,
+        string actorDigest,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement password audit events."
+        );
 }
 
 /// <summary>At most Max attempts per sliding Window.</summary>
@@ -110,12 +201,80 @@ public interface IAuthenticationAttemptLimiter
     );
 }
 
+public enum AccountResolutionStatus
+{
+    Active,
+    Blocked,
+}
+
+/// <summary>A resolved account. Blocked accounts still verify their password, so the answer reveals nothing without it.</summary>
+public sealed record AccountResolution(
+    AuthenticationSubject Subject,
+    AccountResolutionStatus Status
+)
+{
+    /// <summary>Product reason code, 1 to 64 of [A-Za-z0-9._-]; returned to the client only after a correct proof.</summary>
+    public string? Reason { get; init; }
+
+    public override string ToString() => "[account resolution]";
+}
+
 /// <summary>Product account resolution. A miss should cost about the same as a hit (one indexed read).</summary>
 public interface IAuthenticationAccountResolver
 {
     /// <summary>Login name or email to an admitted subject; null when unknown, disabled or not eligible.</summary>
     Task<AuthenticationSubject?> FindByLoginAsync(
         string login,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Password and email link login resolution. The default answers
+    /// FindByLoginAsync as Active; override it to report known but blocked
+    /// accounts, which then answer Blocked only after every factor the login
+    /// needs. A blocked account is mailed its link as an active one is. A
+    /// blocked, an active and an unknown login must cost the same (one
+    /// indexed read each), or the timing tells them apart. Password reset
+    /// keeps using FindByLoginAsync, so return null there for blocked
+    /// accounts. Override ResolveSubjectAsync with it: a resolver that
+    /// overrides only one of the two fails when Foundation first resolves it.
+    /// </summary>
+    async Task<AccountResolution?> ResolveLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    ) =>
+        await FindByLoginAsync(login, cancellationToken) is { } subject
+            ? new AccountResolution(subject, AccountResolutionStatus.Active)
+            : null;
+
+    /// <summary>
+    /// Resolution of a subject a sign-in learned without a login name: a
+    /// discoverable passkey, or an email link whose intent store keeps no
+    /// login. The default answers Active; override it with ResolveLoginAsync
+    /// to report the same blocked accounts (a resolver that overrides only
+    /// one of the two fails when Foundation first resolves it). The answer
+    /// must name the subject asked about. Null leaves the sign-in to the
+    /// session principal source.
+    /// </summary>
+    Task<AccountResolution?> ResolveSubjectAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        Task.FromResult<AccountResolution?>(
+            new AccountResolution(subject, AccountResolutionStatus.Active)
+        );
+}
+
+/// <summary>
+/// Optional product check of a candidate password after the declarative policy
+/// passed: blocklist, context words, breach corpus, a composition rule. Runs on
+/// set, change, reset and the login re-check. Must not log or store the value.
+/// </summary>
+public interface IPasswordCandidateCheck
+{
+    ValueTask<bool> IsAcceptableAsync(
+        string candidate,
+        IdentityPolicyContext context,
         CancellationToken cancellationToken
     );
 }
@@ -166,6 +325,9 @@ public enum PasswordLoginStatus
     SecondFactorRequired,
     Failed,
     Throttled,
+
+    /// <summary>A correct password for a blocked account. With HasSecondFactor, reveal it only after every factor succeeded.</summary>
+    Blocked,
 }
 
 public sealed record PasswordLoginResult(PasswordLoginStatus Status)
@@ -173,14 +335,27 @@ public sealed record PasswordLoginResult(PasswordLoginStatus Status)
     /// <summary>Succeeded: a Login proof for InteractiveSessionService.</summary>
     public AuthenticationTicket? Proof { get; init; }
 
-    /// <summary>Succeeded and SecondFactorRequired.</summary>
+    /// <summary>Succeeded, SecondFactorRequired and Blocked.</summary>
     public AuthenticationSubject? Subject { get; init; }
 
-    /// <summary>SecondFactorRequired: the AuthenticatedAt of the Primary actor for the second-factor step.</summary>
+    /// <summary>Succeeded, SecondFactorRequired and Blocked: the account versions read before the password was verified, for LoginFlowService.</summary>
+    public LoginEpoch? Epoch { get; init; }
+
+    /// <summary>Succeeded, SecondFactorRequired and Blocked: the AuthenticatedAt of the Primary actor for the second-factor step.</summary>
     public DateTimeOffset? VerifiedAt { get; init; }
 
-    /// <summary>SecondFactorRequired: the SecurityVersion of that actor.</summary>
+    /// <summary>SecondFactorRequired and Blocked: the SecurityVersion of that actor.</summary>
     public long? SecurityVersion { get; init; }
+
+    /// <summary>Blocked: the product reason code, or null when the product gave none.</summary>
+    public string? BlockedReason { get; init; }
+
+    /// <summary>
+    /// Blocked: the subject has a TOTP or passkey factor. Then never reveal
+    /// Blocked or the reason to the client until every factor succeeded;
+    /// LoginFlowService defers it so.
+    /// </summary>
+    public bool HasSecondFactor { get; init; }
 
     /// <summary>Throttled.</summary>
     public int? RetryAfterSeconds { get; init; }
@@ -203,8 +378,32 @@ public sealed record PasswordResetLink(
 /// so it must only enqueue, for example with IMailOutbox.EnqueueAndSaveAsync,
 /// and never send inline. The product resolves the recipient and builds the
 /// link URL; an exception is swallowed so the caller sees the unknown-login result.
+/// A staff-issued link (PasswordResetService.IssueForSubjectAsync) comes
+/// through the same method; there the exception reaches the staff caller.
 /// </summary>
 public interface IPasswordResetMailer
 {
     Task SendAsync(PasswordResetLink link, CancellationToken cancellationToken);
+}
+
+/// <summary>An email login link for the product to deliver to Login. The token is never stored; only its digest is.</summary>
+public sealed record EmailLoginLink(
+    AuthenticationSubject Subject,
+    string Login,
+    string Token,
+    DateTimeOffset ExpiresAt
+)
+{
+    public override string ToString() => "[email login link]";
+}
+
+/// <summary>
+/// Product delivery of email login links, under the IPasswordResetMailer
+/// rules: it runs inside the padded request window, so it must only enqueue,
+/// and an exception is swallowed. Put the token in the URL fragment, so it
+/// never reaches server logs or Referer.
+/// </summary>
+public interface IEmailLinkLoginMailer
+{
+    Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken);
 }

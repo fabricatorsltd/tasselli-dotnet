@@ -18,6 +18,55 @@ public sealed class PasswordResetTests
     private const string NewPassword = "a brand new passphrase";
 
     [Fact]
+    public async Task ThePolicyOfTheLinksSubjectIsCheckedAfterTheTokenMatchedAndKeepsTheLink()
+    {
+        var provider = new SubjectPolicyProvider();
+        await using var r = new ResetFixture(more: services =>
+            services.AddSingleton<IIdentityPolicyProvider>(provider)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        string token = Assert.Single(r.Mailer.Links).Token;
+        provider.Calls.Clear();
+
+        // Each completion is its own request scope, as on a route.
+        async Task<PasswordResetStatus> CompleteAsync(
+            string value,
+            string password
+        )
+        {
+            using IServiceScope scope = r.F.NewScope();
+            return await scope
+                .ServiceProvider.GetRequiredService<PasswordResetService>()
+                .CompleteAsync(value, password);
+        }
+
+        // A token that does not match never reaches the policy.
+        Assert.Equal(
+            PasswordResetStatus.Invalid,
+            await CompleteAsync(token[..23] + new string('A', 43), "x")
+        );
+        Assert.Empty(provider.Calls);
+
+        provider.SubjectMinimum = 30;
+        Assert.Equal(
+            PasswordResetStatus.PolicyRejected,
+            await CompleteAsync(token, NewPassword)
+        );
+        Assert.Equal(r.F.Subject, Assert.Single(provider.Calls));
+
+        provider.SubjectMinimum = 12;
+        Assert.Equal(
+            PasswordResetStatus.Completed,
+            await CompleteAsync(token, NewPassword)
+        );
+    }
+
+    [Fact]
     public async Task RequestedLinkResetsThePasswordOnceAndIsStoredAsADigest()
     {
         await using var r = new ResetFixture();
@@ -600,6 +649,32 @@ internal sealed class RecordingMailer : IPasswordResetMailer
     }
 }
 
+// Answers 8 for anonymous checks and SubjectMinimum once a subject is known.
+internal sealed class SubjectPolicyProvider : IIdentityPolicyProvider
+{
+    public int SubjectMinimum { get; set; } = 12;
+    public List<AuthenticationSubject?> Calls { get; } = [];
+
+    public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        Calls.Add(context.Subject);
+        return ValueTask.FromResult(
+            new PasswordPolicy(
+                context.Subject is null ? 8 : SubjectMinimum,
+                128
+            )
+        );
+    }
+
+    public ValueTask<MfaPolicy> GetMfaPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult(new MfaPolicy());
+}
+
 internal sealed class ResetFixture : IAsyncDisposable
 {
     public PrimitivesFixture Intents { get; } = new();
@@ -610,7 +685,10 @@ internal sealed class ResetFixture : IAsyncDisposable
     public PasswordResetService Reset =>
         F.Services.GetRequiredService<PasswordResetService>();
 
-    public ResetFixture(Action<PasswordCredentialOptions>? configure = null)
+    public ResetFixture(
+        Action<PasswordCredentialOptions>? configure = null,
+        Action<IServiceCollection>? more = null
+    )
     {
         Principals = new(new("cloud", "user-1"));
         F = new PasswordFixture(
@@ -624,6 +702,7 @@ internal sealed class ResetFixture : IAsyncDisposable
             {
                 AddResetServices(services, Intents, Mailer);
                 services.AddSingleton<ISessionPrincipalSource>(Principals);
+                more?.Invoke(services);
             }
         );
     }

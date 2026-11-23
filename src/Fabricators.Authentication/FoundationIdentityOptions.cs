@@ -3,6 +3,7 @@ using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Fabricators.Authentication;
 
@@ -26,13 +27,18 @@ public sealed class FoundationMfaOptions
     /// <summary>Absolute lifetime of a SetupRequired session, 1 minute to 1 day.</summary>
     public TimeSpan SetupSessionLifetime { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>Factor kinds that count for compliance and may be newly enrolled: Totp, Passkey or both.</summary>
+    public StrongAuthenticationMethods AllowedFactors { get; set; } =
+        StrongAuthenticationMethods.Totp | StrongAuthenticationMethods.Passkey;
+
     internal bool IsValid() =>
-        ValidRoles(RequiredRoles)
+        IdentityPolicyRules.ValidFactors(AllowedFactors)
+        && ValidRoles(RequiredRoles)
         && ValidRoles(TenantRoles)
         && SetupSessionLifetime >= TimeSpan.FromMinutes(1)
         && SetupSessionLifetime <= TimeSpan.FromDays(1);
 
-    private static bool ValidRoles(ImmutableArray<string> roles) =>
+    internal static bool ValidRoles(ImmutableArray<string> roles) =>
         !roles.IsDefault
         && roles.Length <= 50
         && roles.All(role =>
@@ -40,6 +46,57 @@ public sealed class FoundationMfaOptions
             && role.Length <= 128
             && !role.Any(char.IsControl)
         );
+}
+
+public sealed class FoundationImpersonationOptions
+{
+    /// <summary>Lets MapFoundationImpersonation map the start route. Enable only once every node runs 0.26: older nodes ignore the actor columns.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Upper bound on an impersonation session's absolute lifetime, 5 minutes to 8 hours.</summary>
+    public TimeSpan MaximumLifetime { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>The staff MultiFactor authentication that starts an impersonation must be this recent, 1 to 15 minutes.</summary>
+    public TimeSpan StartFreshness { get; set; } = TimeSpan.FromMinutes(5);
+
+    internal bool IsValid() =>
+        MaximumLifetime >= TimeSpan.FromMinutes(5)
+        && MaximumLifetime <= TimeSpan.FromHours(8)
+        && StartFreshness >= TimeSpan.FromMinutes(1)
+        && StartFreshness <= TimeSpan.FromMinutes(15);
+}
+
+public sealed class FoundationEmailLinkOptions
+{
+    /// <summary>Email login link lifetime, 5 minutes to 1 hour.</summary>
+    public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Only the client context that requested a link can redeem it; another browser or device gets Authentication.InvalidProof. Blocks login CSRF through mailed links.</summary>
+    public bool SameClient { get; set; } = true;
+
+    /// <summary>Key: login plus network. A full key ends the request silently.</summary>
+    public AttemptLimit PairLimit { get; set; } = new(TimeSpan.FromHours(1), 5);
+
+    /// <summary>Key: login only, from any network; caps mail sent to one account. A full key ends the request silently.</summary>
+    public ImmutableArray<AttemptLimit> LoginLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
+
+    /// <summary>Key: network only. A full key answers Authentication.AttemptsExceeded.</summary>
+    public AttemptLimit NetworkLimit { get; set; } =
+        new(TimeSpan.FromHours(1), 20);
+
+    /// <summary>Every link request takes at least this long, 0 to 2 seconds, so known and unknown logins answer alike.</summary>
+    public TimeSpan MinimumDuration { get; set; } =
+        TimeSpan.FromMilliseconds(400);
+
+    internal bool IsValid() =>
+        Lifetime >= TimeSpan.FromMinutes(5)
+        && Lifetime <= TimeSpan.FromHours(1)
+        && PasswordCredentialOptions.ValidLimit(PairLimit)
+        && PasswordCredentialOptions.ValidLimits(LoginLimits)
+        && PasswordCredentialOptions.ValidLimit(NetworkLimit)
+        && MinimumDuration >= TimeSpan.Zero
+        && MinimumDuration <= TimeSpan.FromSeconds(2);
 }
 
 /// <summary>
@@ -92,6 +149,32 @@ public sealed class FoundationIdentityOptions
     public AttemptLimit PasskeyLoginGlobalLimit { get; set; } =
         new(TimeSpan.FromMinutes(1), 600);
 
+    /// <summary>Lifetime of a login continuation, 30 seconds to 15 minutes when set; the effective value is at most StepUpMaximumAge (5 minutes when null).</summary>
+    public TimeSpan? ContinuationLifetime { get; set; }
+
+    /// <summary>Second-factor login attempts per subject and client network (key mfa.login.pair).</summary>
+    public AttemptLimit SecondFactorPairLimit { get; set; } =
+        new(TimeSpan.FromMinutes(15), 5);
+
+    /// <summary>Second-factor login attempts per subject from any network (key mfa.login.subject); a success gives its attempt back.</summary>
+    public ImmutableArray<AttemptLimit> SecondFactorSubjectLimits { get; set; } =
+    [new(TimeSpan.FromMinutes(15), 10), new(TimeSpan.FromDays(1), 50)];
+
+    /// <summary>Email login links; used only with LoginMethods.EmailLink.</summary>
+    public FoundationEmailLinkOptions EmailLink { get; set; } = new();
+
+    /// <summary>Staff impersonation; off by default.</summary>
+    public FoundationImpersonationOptions Impersonation { get; set; } = new();
+
+    internal TimeSpan EffectiveContinuationLifetime
+    {
+        get
+        {
+            TimeSpan value = ContinuationLifetime ?? TimeSpan.FromMinutes(5);
+            return value < StepUpMaximumAge ? value : StepUpMaximumAge;
+        }
+    }
+
     public bool IsValid() =>
         Mfa is not null
         && Mfa.IsValid()
@@ -130,6 +213,7 @@ public sealed class FoundationIdentityOptions
                 && elevation <= SessionPolicy.MaximumElevationLifetime
         )
         && Enum.IsDefined(FactorChangeEffect)
+        && FactorChangeEffect != FactorChangeSessionEffect.RevokeOthers
         && (
             Revocation is not { } revocation
             || Enum.IsDefined(revocation.RequiredAssurance)
@@ -139,17 +223,33 @@ public sealed class FoundationIdentityOptions
         && Password is not null
         && Password.IsValid()
         && PasswordCredentialOptions.ValidLimit(PasskeyLoginNetworkLimit)
-        && PasswordCredentialOptions.ValidLimit(PasskeyLoginGlobalLimit);
+        && PasswordCredentialOptions.ValidLimit(PasskeyLoginGlobalLimit)
+        && (
+            ContinuationLifetime is not { } continuation
+            || continuation >= TimeSpan.FromSeconds(30)
+                && continuation <= TimeSpan.FromMinutes(15)
+        )
+        && PasswordCredentialOptions.ValidLimit(SecondFactorPairLimit)
+        && PasswordCredentialOptions.ValidLimits(SecondFactorSubjectLimits)
+        && EmailLink is not null
+        && EmailLink.IsValid()
+        && Impersonation is not null
+        && Impersonation.IsValid();
 }
 
 public static class FoundationIdentityRegistration
 {
     /// <summary>
-    /// Registers the Foundation identity policy: AuthenticationPolicyEvaluator,
+    /// Registers the Foundation identity policy: IIdentityPolicyProvider over
+    /// these options unless the host registered its own (which then replaces
+    /// the MFA options entirely), AuthenticationPolicyEvaluator,
     /// FoundationAuthenticationPolicy for host authorities to delegate to, and
     /// FoundationSessionPrincipalSource as ISessionPrincipalSource unless the
-    /// host registered its own. Requires an IAuthenticationFactsSource,
-    /// AddStrongAuthentication and AddInteractiveSessions.
+    /// host registered its own, LoginFlowService and EmailLinkLoginService. Requires an
+    /// IAuthenticationFactsSource, AddStrongAuthentication and
+    /// AddInteractiveSessions; LoginFlowService also needs an
+    /// ILoginContinuationStore and an IAuthenticationAttemptLimiter (for
+    /// example AddFoundationPasswordStore), checked at its first use.
     /// </summary>
     public static IServiceCollection AddFoundationIdentityPolicy(
         this IServiceCollection services,
@@ -168,12 +268,56 @@ public static class FoundationIdentityRegistration
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();
+        IdentityPolicyRegistration.Add(services);
         services.TryAddScoped<AuthenticationPolicyEvaluator>();
         services.TryAddScoped<FoundationAuthenticationPolicy>();
         services.TryAddScoped<
             ISessionPrincipalSource,
             FoundationSessionPrincipalSource
         >();
+        services.TryAddScoped<LoginFlowScope>();
+        // A factory, so a host without the continuation store or a limiter
+        // still builds with ValidateOnBuild; the flow names the missing
+        // registration when it is first used.
+        services.TryAddScoped(provider => new LoginFlowService(
+            provider.GetService<ILoginContinuationStore>(),
+            provider.GetService<IAuthenticationAttemptLimiter>(),
+            provider.GetRequiredService<IStrongAuthenticationStore>(),
+            provider.GetRequiredService<IStrongAuthenticationAuthority>(),
+            provider.GetRequiredService<InteractiveSessionService>(),
+            provider.GetRequiredService<LoginFlowScope>(),
+            provider.GetRequiredService<AuthenticationActorScope>(),
+            provider.GetRequiredService<IOptions<FoundationIdentityOptions>>(),
+            provider.GetRequiredService<
+                IOptions<StrongAuthenticationOptions>
+            >(),
+            provider.GetRequiredService<IOptions<InteractiveSessionOptions>>(),
+            provider
+                .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                .Value.NetworkLimit,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IPasskeyVerifier>(),
+            provider.GetService<AuthenticationPolicyEvaluator>(),
+            provider.GetService<IAuthenticationAccountResolver>()
+        ));
+        // Resolved only by the email link routes, which MapFoundationLogin
+        // maps when an IEmailLinkLoginMailer is registered and checks the
+        // other dependencies of.
+        services.TryAddScoped(provider => new EmailLinkLoginService(
+            provider.GetRequiredService<IAuthenticationAttemptLimiter>(),
+            provider.GetRequiredService<IAuthenticationAccountResolver>(),
+            provider.GetRequiredService<IStrongAuthenticationStore>(),
+            provider.GetRequiredService<OneTimeIntentService>(),
+            provider.GetRequiredService<IEmailLinkLoginMailer>(),
+            provider.GetRequiredService<ISessionPrincipalSource>(),
+            provider.GetRequiredService<LoginFlowService>(),
+            provider.GetRequiredService<IOptions<FoundationIdentityOptions>>(),
+            provider.GetRequiredService<
+                IOptions<StrongAuthenticationOptions>
+            >(),
+            provider.GetRequiredService<IOptions<InteractiveSessionOptions>>(),
+            provider.GetRequiredService<TimeProvider>()
+        ));
         return services;
     }
 }

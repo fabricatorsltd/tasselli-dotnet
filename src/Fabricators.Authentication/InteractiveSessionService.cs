@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -15,6 +16,15 @@ public sealed class InteractiveSessionOptions
     public TimeSpan RetryWindow { get; set; } = TimeSpan.FromSeconds(30);
     public int MaximumSessions { get; set; } = 10;
 
+    /// <summary>Absolute lifetime of a transient ("do not remember me") session, at least 1 minute; the effective value is at most AbsoluteLifetime.</summary>
+    public TimeSpan TransientAbsoluteLifetime { get; set; } =
+        TimeSpan.FromHours(12);
+
+    internal TimeSpan EffectiveTransientLifetime =>
+        TransientAbsoluteLifetime < AbsoluteLifetime
+            ? TransientAbsoluteLifetime
+            : AbsoluteLifetime;
+
     public bool IsValid() =>
         !string.IsNullOrWhiteSpace(Authority)
         && Authority.Length <= 128
@@ -30,16 +40,39 @@ public sealed class InteractiveSessionOptions
         && AbsoluteLifetime <= TimeSpan.FromDays(90)
         && RetryWindow >= TimeSpan.FromSeconds(1)
         && RetryWindow <= TimeSpan.FromMinutes(1)
-        && MaximumSessions is >= 1 and <= 100;
+        && MaximumSessions is >= 1 and <= 100
+        && TransientAbsoluteLifetime >= TimeSpan.FromMinutes(1)
+        && TransientAbsoluteLifetime <= TimeSpan.FromDays(90);
 }
 
-public sealed class InteractiveSessionService(
+public sealed partial class InteractiveSessionService(
     IInteractiveSessionStore store,
     ISessionPrincipalSource principals,
     IOptions<InteractiveSessionOptions> configured,
     TimeProvider clock
 )
 {
+    // The Authentication package has no logging dependency; operators read
+    // these through the "Fabricators.Authentication" meter.
+    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+
+    private static readonly Counter<long> HookFailures =
+        Telemetry.CreateCounter<long>(
+            "fabricators.post_login.failures",
+            description: "Post-login hooks that threw or were cancelled; the login still succeeded."
+        );
+
+    private readonly IPostLoginHook[] _hooks = [];
+
+    private readonly LoginFlowScope? _flow;
+
+    private readonly IImpersonationAuthorizer? _impersonation;
+
+    private readonly ISecurityEventObserver[] _observers = [];
+
+    // The staff principal of an impersonation session, once per scope.
+    private (AuthenticationSubject Subject, SessionPrincipal Principal)? _actor;
+
     private readonly InteractiveSessionOptions _options =
         configured.Value.IsValid()
             ? configured.Value
@@ -48,6 +81,40 @@ public sealed class InteractiveSessionService(
                 typeof(InteractiveSessionOptions),
                 ["Invalid session configuration."]
             );
+
+    /// <summary>Runs every IPostLoginHook after each new session, with how the login was made from the scoped LoginFlowScope.</summary>
+    public InteractiveSessionService(
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> configured,
+        TimeProvider clock,
+        IEnumerable<IPostLoginHook> hooks,
+        LoginFlowScope flow
+    )
+        : this(store, principals, configured, clock)
+    {
+        ArgumentNullException.ThrowIfNull(hooks);
+        ArgumentNullException.ThrowIfNull(flow);
+        _hooks = [.. hooks];
+        _flow = flow;
+    }
+
+    /// <summary>Also re-runs impersonation (an IImpersonationAuthorizer) at every refresh of an impersonation session; without one such a refresh ends the session.</summary>
+    public InteractiveSessionService(
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> configured,
+        TimeProvider clock,
+        IEnumerable<IPostLoginHook> hooks,
+        LoginFlowScope flow,
+        IImpersonationAuthorizer? impersonation = null,
+        IEnumerable<ISecurityEventObserver>? observers = null
+    )
+        : this(store, principals, configured, clock, hooks, flow)
+    {
+        _impersonation = impersonation;
+        _observers = [.. observers ?? []];
+    }
 
     public Task<SessionGrant> LoginAsync(
         AuthenticationSubject subject,
@@ -65,66 +132,142 @@ public sealed class InteractiveSessionService(
             cancellationToken
         );
 
-    public async Task<SessionGrant> LoginWithInformationAsync(
+    public Task<SessionGrant> LoginWithInformationAsync(
         AuthenticationSubject subject,
         string proof,
         string requestId,
         SessionClient client,
         SessionLoginInformation? loginInformation,
         CancellationToken cancellationToken = default
-    )
-    {
-        ValidateClient(client);
-        SessionRules.ValidateLoginInformation(
-            loginInformation,
-            clock.GetUtcNow()
-        );
-        SessionPrincipal principal = await PrincipalAsync(
+    ) =>
+        LoginWithInformationAsync(
             subject,
+            proof,
+            requestId,
+            client,
+            loginInformation,
+            new SessionLoginOptions(),
             cancellationToken
         );
-        SessionGrant grant = await store.StartSessionAsync(
-            new(
+
+    /// <summary>A login with per-login options. Persistent false caps the session at the effective TransientAbsoluteLifetime, whether or not the store keeps the flag.</summary>
+    public async Task<SessionGrant> LoginWithInformationAsync(
+        AuthenticationSubject subject,
+        string proof,
+        string requestId,
+        SessionClient client,
+        SessionLoginInformation? loginInformation,
+        SessionLoginOptions options,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        try
+        {
+            SessionGrant grant = await StartAsync(
                 subject,
+                proof,
+                requestId,
+                client,
+                loginInformation,
+                options.Persistent,
+                cancellationToken
+            );
+            if (!grant.Replayed)
+            {
+                await AfterLoginAsync(grant, cancellationToken);
+            }
+            return grant;
+        }
+        finally
+        {
+            _flow?.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Trusted: the caller has checked the actor session, its freshness, the
+    /// staff MFA policy and the authorizer. actor.Session.Authentication is
+    /// the staff authentication to copy (the caller folds in a redeemed
+    /// step-up or the elevation). Starts a session for target recording the
+    /// staff actor, revokes the staff session and never counts toward
+    /// MaximumSessions. A retry with the same requestId replays the grant.
+    /// </summary>
+    public async Task<SessionGrant> StartImpersonationAsync(
+        SessionIdentity actor,
+        AuthenticationSubject target,
+        string reasonCode,
+        string requestId,
+        SessionClient client,
+        ImpersonationGrant grant,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(grant);
+        ValidateClient(client);
+        if (actor.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.Nested
+            );
+        }
+        AuthenticationSubject staff = actor.Session.Authentication.Subject;
+        if (
+            target == staff
+            || !ImpersonationActions.ValidReason(reasonCode)
+            || grant.MaximumLifetime < TimeSpan.FromMinutes(1)
+            || grant.MaximumLifetime > TimeSpan.FromHours(8)
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        await PrincipalAsync(staff, cancellationToken);
+        SessionPrincipal principal = await PrincipalAsync(
+            target,
+            cancellationToken
+        );
+        SessionGrant started = await store.StartImpersonationAsync(
+            new(
+                actor.Session,
+                target,
                 _options.ApplicationId,
                 client,
-                SecretHash(proof),
                 SecretHash(requestId),
                 NewCredentials(),
                 principal.Policy,
                 clock.GetUtcNow(),
                 _options.AccessLifetime,
-                _options.RefreshLifetime,
-                _options.AbsoluteLifetime,
-                _options.RetryWindow,
-                _options.MaximumSessions
+                grant.MaximumLifetime,
+                _options.RetryWindow
             )
             {
-                LoginInformation = loginInformation,
-                Restriction = principal.Restriction,
+                ReasonCode = reasonCode,
             },
             cancellationToken
         );
-        // A store that drops the restriction must not yield a full session.
         if (
-            principal.Restriction is { } requested
-            && (
-                grant.Session.Restriction is null
-                || grant.Session.AbsoluteExpiresAt
-                    > grant.Session.CreatedAt + requested.MaximumLifetime
-            )
+            started.Session.Actor?.Subject != staff
+            || started.Session.Authentication.Subject != target
+            || started.Session.Restriction is not null
         )
         {
-            await store.RevokeSessionAsync(
-                grant.Session,
-                grant.Session.Id,
-                clock.GetUtcNow(),
-                false,
-                cancellationToken
-            );
             throw Invalid();
         }
-        return grant;
+        if (!started.Replayed)
+        {
+            _flow?.Clear();
+            await EmitAsync(
+                SecurityEventKind.ImpersonationStarted,
+                started.Session,
+                cancellationToken
+            );
+            await AfterLoginAsync(started, cancellationToken, staff);
+        }
+        return started with { Session = Restrict(started.Session, principal) };
     }
 
     public async Task<SessionGrant> RefreshAsync(
@@ -148,6 +291,9 @@ public sealed class InteractiveSessionService(
             state.Authentication.Subject,
             cancellationToken
         );
+        DateTimeOffset? limit = state.Actor is { } actor
+            ? await ReauthorizeAsync(state, actor, principal, cancellationToken)
+            : null;
         SessionGrant grant = await store.RefreshSessionAsync(
             new(
                 hash,
@@ -160,9 +306,17 @@ public sealed class InteractiveSessionService(
                 _options.AccessLifetime,
                 _options.RefreshLifetime,
                 _options.RetryWindow
-            ),
+            )
+            {
+                AbsoluteLimit = limit,
+            },
             cancellationToken
         ) ?? throw Invalid();
+        // A store that ignores the limit must not extend the impersonation.
+        if (limit is { } until && grant.Session.AbsoluteExpiresAt > until)
+        {
+            await EndAsync(grant.Session, cancellationToken);
+        }
         return grant with
         {
             Session = Elevated(
@@ -191,6 +345,19 @@ public sealed class InteractiveSessionService(
             state.Authentication.Subject,
             cancellationToken
         );
+        if (state.Actor is { } actor)
+        {
+            try
+            {
+                await ActorPrincipalAsync(actor.Subject, cancellationToken);
+            }
+            catch (StrongAuthenticationException error)
+                when (error.Code == "Authentication.InvalidSession")
+            {
+                // Staff no longer eligible: the impersonation ends here.
+                await EndAsync(state, cancellationToken);
+            }
+        }
         SessionRules.RequirePolicy(
             state.Authentication,
             principal.Policy,
@@ -216,6 +383,12 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        if (identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.StepUp
+            );
+        }
         identity.RequireUnrestricted();
         SessionPrincipal principal = await PrincipalAsync(
             identity.Session.Authentication.Subject,
@@ -317,6 +490,11 @@ public sealed class InteractiveSessionService(
                 false,
                 cancellationToken
             );
+            await EmitAsync(
+                SecurityEventKind.ImpersonationEnded,
+                state,
+                cancellationToken
+            );
         }
     }
 
@@ -333,6 +511,29 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        // Inside impersonation only this session may be revoked (an exit).
+        if (identity.Session.Actor is not null)
+        {
+            if (all || target is { } other && other != identity.Session.Id)
+            {
+                throw StrongAuthenticationException.ImpersonationRefused(
+                    ImpersonationActions.SessionRevocation
+                );
+            }
+            await store.RevokeSessionAsync(
+                identity.Session,
+                identity.Session.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+            await EmitAsync(
+                SecurityEventKind.ImpersonationEnded,
+                identity.Session,
+                cancellationToken
+            );
+            return;
+        }
         identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, false, all, cancellationToken);
         await store.RevokeSessionAsync(
@@ -355,6 +556,12 @@ public sealed class InteractiveSessionService(
             client,
             cancellationToken
         );
+        if (identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.SessionRevocation
+            );
+        }
         identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, true, false, cancellationToken);
         await store.RevokeOtherSessionsAsync(
@@ -364,7 +571,237 @@ public sealed class InteractiveSessionService(
         );
     }
 
+    /// <summary>
+    /// Trusted: the caller has checked ISessionClaimsSource.CanSelectContextAsync.
+    /// Writes the selected context id (null clears it) on this session; any
+    /// restriction refuses. The selection survives refresh.
+    /// </summary>
+    public async Task<SessionState> SelectContextAsync(
+        string accessToken,
+        SessionClient client,
+        string? contextId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        identity.RequireUnrestricted();
+        SessionState stored = await store.SelectSessionContextAsync(
+            identity.Session,
+            client,
+            contextId,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+        return identity.Session with { ContextId = stored.ContextId };
+    }
+
     public static string NewRequestId() => AuthenticationRules.Token();
+
+    // A selection the product no longer allows is cleared at refresh.
+    internal Task ClearContextAsync(
+        SessionState session,
+        SessionClient client,
+        CancellationToken cancellationToken
+    ) =>
+        store.SelectSessionContextAsync(
+            session,
+            client,
+            null,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
+
+    /// <summary>
+    /// After a credential repair (enrollment or password change): lifts a
+    /// stored SetupRequired or PasswordChangeRequired restriction when the
+    /// principal source, read again, restricts the subject no more. Null when
+    /// the session is unrestricted, carries another kind or is still
+    /// restricted (the other repair is pending); false when the store had
+    /// nothing stored to lift; true when lifted.
+    /// </summary>
+    internal async Task<bool?> LiftRepairedRestrictionAsync(
+        string accessToken,
+        SessionClient client,
+        CancellationToken cancellationToken
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        if (
+            identity.Session.Restriction?.Kind
+            is not (
+                SessionRestrictionKind.SetupRequired
+                or SessionRestrictionKind.PasswordChangeRequired
+            )
+        )
+        {
+            return null;
+        }
+        SessionPrincipal principal = await PrincipalAsync(
+            identity.Session.Authentication.Subject,
+            cancellationToken
+        );
+        if (principal.Restriction is not null)
+        {
+            return null;
+        }
+        return await store.LiftSessionRestrictionAsync(
+            identity.Session,
+            clock.GetUtcNow(),
+            null,
+            cancellationToken
+        );
+    }
+
+    private async Task<SessionGrant> StartAsync(
+        AuthenticationSubject subject,
+        string proof,
+        string requestId,
+        SessionClient client,
+        SessionLoginInformation? loginInformation,
+        bool persistent,
+        CancellationToken cancellationToken
+    )
+    {
+        ValidateClient(client);
+        SessionRules.ValidateLoginInformation(
+            loginInformation,
+            clock.GetUtcNow()
+        );
+        SessionPrincipal principal = await PrincipalAsync(
+            subject,
+            cancellationToken
+        );
+        // The cap does not depend on a store honouring Persistent.
+        TimeSpan absolute = persistent
+            ? _options.AbsoluteLifetime
+            : _options.EffectiveTransientLifetime;
+        SessionGrant grant = await store.StartSessionAsync(
+            new(
+                subject,
+                _options.ApplicationId,
+                client,
+                SecretHash(proof),
+                SecretHash(requestId),
+                NewCredentials(),
+                principal.Policy,
+                clock.GetUtcNow(),
+                _options.AccessLifetime,
+                _options.RefreshLifetime,
+                absolute,
+                _options.RetryWindow,
+                _options.MaximumSessions
+            )
+            {
+                LoginInformation = loginInformation,
+                Restriction = principal.Restriction,
+                Persistent = persistent,
+            },
+            cancellationToken
+        );
+        // A store that drops the restriction or the transient cap must not
+        // yield a full session. The transient cap is judged only on a new
+        // session: a replay returns the one the first call started, whose
+        // options a retry cannot change.
+        if (
+            principal.Restriction is { } requested
+                && (
+                    grant.Session.Restriction is null
+                    || grant.Session.AbsoluteExpiresAt
+                        > grant.Session.CreatedAt + requested.MaximumLifetime
+                )
+            || !persistent
+                && !grant.Replayed
+                && grant.Session.AbsoluteExpiresAt
+                    > grant.Session.CreatedAt + absolute
+        )
+        {
+            await store.RevokeSessionAsync(
+                grant.Session,
+                grant.Session.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+            await EmitAsync(
+                SecurityEventKind.ImpersonationEnded,
+                grant.Session,
+                cancellationToken
+            );
+            throw Invalid();
+        }
+        // The cookie mode follows the request, not the store's echo; a
+        // replay keeps the mode of the session it returns.
+        return persistent || grant.Replayed
+            ? grant
+            : grant with
+            {
+                Session = grant.Session with { Persistent = false },
+            };
+    }
+
+    // Each hook runs once, awaited in registration order; any failure,
+    // including cancellation after the session committed, is counted and
+    // the login is answered normally (a replay never reruns it).
+    private async Task AfterLoginAsync(
+        SessionGrant grant,
+        CancellationToken cancellationToken,
+        AuthenticationSubject? actor = null
+    )
+    {
+        if (_hooks.Length == 0)
+        {
+            return;
+        }
+        LoginFlowScope? flow = _flow;
+        var context = new PostLoginContext(
+            grant.Session,
+            flow?.Method ?? LoginMethods.None
+        )
+        {
+            SecondFactor = flow?.SecondFactor ?? false,
+            ExternalIdentity = flow?.ExternalIdentity,
+            EmailLinkLogin = flow?.EmailLinkLogin,
+            ProductContext = flow?.ProductContext,
+            Actor = actor,
+        };
+        foreach (IPostLoginHook hook in _hooks)
+        {
+            try
+            {
+                await hook.OnLoginAsync(context, cancellationToken);
+            }
+            catch (Exception)
+            {
+                HookFailures.Add(1);
+            }
+        }
+    }
+
+    // Impersonation start and explicit end only; other sessions report nothing.
+    private Task EmitAsync(
+        SecurityEventKind kind,
+        SessionState session,
+        CancellationToken cancellationToken
+    ) =>
+        session.Actor is not { } actor
+            ? Task.CompletedTask
+            : SecurityEventEmitter.EmitAsync(
+                _observers,
+                new(kind, session.Authentication.Subject, clock.GetUtcNow())
+                {
+                    Actor = actor.Subject,
+                    ActorKey = AuthenticationRules.SubjectKey(actor.Subject),
+                },
+                cancellationToken
+            );
 
     private async Task RequireRevocationAsync(
         SessionIdentity identity,
@@ -399,6 +836,89 @@ public sealed class InteractiveSessionService(
             policy.MaximumAuthenticationAge,
             clock.GetUtcNow()
         );
+    }
+
+    // The staff member must still resolve in the product (not deactivated).
+    private async Task<SessionPrincipal> ActorPrincipalAsync(
+        AuthenticationSubject subject,
+        CancellationToken token
+    )
+    {
+        if (_actor is { } cached && cached.Subject == subject)
+        {
+            return cached.Principal;
+        }
+        SessionPrincipal principal = await PrincipalAsync(subject, token);
+        _actor = (subject, principal);
+        return principal;
+    }
+
+    // Revokes an impersonation session (ImpersonationEnded rows) and rejects.
+    private async Task EndAsync(SessionState state, CancellationToken token)
+    {
+        await store.RevokeSessionAsync(
+            state,
+            state.Id,
+            clock.GetUtcNow(),
+            false,
+            token
+        );
+        await EmitAsync(SecurityEventKind.ImpersonationEnded, state, token);
+        throw Invalid();
+    }
+
+    // At refresh the product decides again; no authorizer or a null grant
+    // ends the impersonation, a shorter grant caps its absolute expiry.
+    private async Task<DateTimeOffset> ReauthorizeAsync(
+        SessionState state,
+        SessionActor actor,
+        SessionPrincipal target,
+        CancellationToken token
+    )
+    {
+        SessionPrincipal staff;
+        try
+        {
+            staff = await ActorPrincipalAsync(actor.Subject, token);
+        }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.InvalidSession")
+        {
+            await EndAsync(state, token);
+            throw;
+        }
+        ImpersonationGrant? grant =
+            _impersonation is null
+            || !ImpersonationActions.ValidReason(actor.ReasonCode)
+                ? null
+                : await _impersonation.AuthorizeAsync(
+                    new(
+                        actor.Subject,
+                        state.Authentication.Subject,
+                        _options.ApplicationId,
+                        actor.ReasonCode!
+                    )
+                    {
+                        ActorRoles = staff.Roles,
+                        TargetRoles = target.Roles,
+                    },
+                    token
+                );
+        if (grant is null)
+        {
+            await EndAsync(state, token);
+        }
+        TimeSpan lifetime =
+            grant!.MaximumLifetime < TimeSpan.FromMinutes(1)
+                ? TimeSpan.FromMinutes(1)
+            : grant.MaximumLifetime > TimeSpan.FromHours(8)
+                ? TimeSpan.FromHours(8)
+            : grant.MaximumLifetime;
+        if (state.CreatedAt + lifetime <= clock.GetUtcNow())
+        {
+            await EndAsync(state, token);
+        }
+        return state.CreatedAt + lifetime;
     }
 
     private async Task<SessionPrincipal> PrincipalAsync(
@@ -447,7 +967,15 @@ public sealed class InteractiveSessionService(
         {
             throw Invalid();
         }
-        return state.Restriction is null && principal.Restriction is { } added
+        // Inside impersonation the target's own credential setup (which staff
+        // cannot perform) is not applied; a product restriction is.
+        return
+            state.Restriction is null
+            && principal.Restriction is { } added
+            && !(
+                state.Actor is not null
+                && principal.RestrictionIsCredentialSetup
+            )
             ? state with
             {
                 Restriction = new(added.Kind, state.AbsoluteExpiresAt),
@@ -519,6 +1047,24 @@ public sealed class InteractiveSessionService(
 
     private static StrongAuthenticationException Invalid() =>
         new("Authentication.InvalidSession");
+}
+
+/// <summary>The ImpersonationRefusedError action names Foundation answers in an impersonation session.</summary>
+public static class ImpersonationActions
+{
+    public const string StepUp = "foundation.step-up";
+    public const string Nested = "foundation.impersonation.nested";
+    public const string FactorManagement = "foundation.factor-management";
+    public const string Password = "foundation.password";
+    public const string SessionRevocation = "foundation.session-revocation";
+    public const string LoginProviderUnlink =
+        "foundation.login-provider-unlink";
+
+    internal static bool ValidReason(string? value) =>
+        value is { Length: >= 1 and <= 64 }
+        && value.All(item =>
+            char.IsAsciiLetterOrDigit(item) || item is '.' or '_' or '-'
+        );
 }
 
 public static class SessionRules
@@ -699,6 +1245,7 @@ public static class InteractiveSessionRegistration
                 "Configure session authority and lifetimes."
             )
             .ValidateOnStart();
+        services.TryAddScoped<LoginFlowScope>();
         services.AddScoped<InteractiveSessionService>();
         return services;
     }

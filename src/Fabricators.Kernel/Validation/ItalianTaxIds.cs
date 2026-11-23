@@ -16,17 +16,57 @@ public static partial class ItalianTaxIds
     public const int PartitaIvaLength = 11;
 
     // DM 23 dicembre 1976: the value of 0-9 and A-Z in an odd position (1st, 3rd, ... counted from 1).
-    private static readonly int[] OddDigits = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21];
+    private static readonly int[] OddDigits =
+    [
+        1,
+        0,
+        5,
+        7,
+        9,
+        13,
+        15,
+        17,
+        19,
+        21,
+    ];
 
     private static readonly int[] OddLetters =
-        [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+    [
+        1,
+        0,
+        5,
+        7,
+        9,
+        13,
+        15,
+        17,
+        19,
+        21,
+        2,
+        4,
+        18,
+        20,
+        11,
+        3,
+        6,
+        8,
+        12,
+        14,
+        16,
+        10,
+        22,
+        25,
+        24,
+        23,
+    ];
 
     /// <summary>
     /// True when <paramref name="value"/> has the 16-character shape of a personal codice fiscale, omocodia letters
     /// included. The check character is not verified; see <see cref="IsValidCodiceFiscale"/>.
     /// </summary>
     public static bool HasCodiceFiscaleFormat(string? value) =>
-        value is { Length: CodiceFiscaleLength } && CodiceFiscalePattern().IsMatch(value);
+        value is { Length: CodiceFiscaleLength }
+        && CodiceFiscalePattern().IsMatch(value);
 
     /// <summary>A personal codice fiscale: the <see cref="HasCodiceFiscaleFormat"/> shape with a valid check character.</summary>
     public static bool IsValidCodiceFiscale(string? value)
@@ -59,7 +99,11 @@ public static partial class ItalianTaxIds
     /// </summary>
     public static bool IsValidPartitaIva(string? value)
     {
-        if (value is not { Length: PartitaIvaLength } || !value.All(char.IsAsciiDigit) || value.All(c => c == '0'))
+        if (
+            value is not { Length: PartitaIvaLength }
+            || !value.All(char.IsAsciiDigit)
+            || value.All(c => c == '0')
+        )
         {
             return false;
         }
@@ -84,6 +128,7 @@ public static partial class ItalianTaxIds
     // Fixed length, anchored with \z so a trailing newline never passes. The length is checked before matching.
     [GeneratedRegex(
         @"\A[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-EHLMPR-T][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]\z",
-        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant
+    )]
     private static partial Regex CodiceFiscalePattern();
 }

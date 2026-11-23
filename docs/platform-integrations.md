@@ -1,10 +1,10 @@
 # Optional platform integrations
 
 Introduced in release `0.6.0`, adding optional integrations to the 0.5.0 baseline.
-These are reusable adapters, not an example product installation or a production identity,
+These are reusable adapters, not a business application installation or a production identity,
 licensing, durable-job or fiscal implementation. No frontend is included.
 
-Release **0.12.0** adds reviewed the consumer composition helpers,
+Release **0.12.0** adds reviewed host composition helpers,
 default metadata/template caches and the latest stable dependencies compatible
 with the selected .NET/EF 10 baseline. See [dependency pins](dependency-baseline.md)
 and [cache behavior](content/caching.md). Consumers select the release explicitly.
@@ -15,7 +15,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | --- | --- | --- |
 | Public authorization and diagnostic capability gate | Supplied in 0.14.0 | [Authorization](content/authorization.md); products supply current identity/resource/grant adapters; 0.13.0 does not contain this increment |
 | Runtime secret protection and EF key-ring registration | Implemented in 0.13.0 | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
-| Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no the consumer migration or rollout is implied |
+| Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no consumer migration or rollout is implied |
 | `AddFoundationHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
 | Default bounded Scriban syntax and approved-assembly metadata caches | Implemented in 0.12.0 | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
 | Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |
@@ -31,6 +31,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | Separate developer documentation MCP | Implemented | Real stdio client and installed NuGet tool; only embedded docs are accessible |
 | Authoring analyzer/formatter/layout kit | Implemented | Positive/negative package consumers and installed layout tool |
 | Durable cron execution, mail retries, distributed backplanes | Product integration required | No lease, delivery or exactly-once guarantee is inferred from an adapter |
+| App MCP contributions and real workload authorization | Planned in the consuming product | SDK composition, identity, licensing, approvals, quotas and audit gates still required |
 | Publication and downstream adoption | Versioned release workflow | The `v0.6.0` tag publishes verified packages; products upgrade their pinned references explicitly |
 
 Run `dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify` from the repository root. The gate checks the new
@@ -338,7 +339,9 @@ HTTP uses stateless Streamable HTTP and a named transport policy; descriptor pol
 is a second gate. Writes require an operation key forwarded to the owning
 transaction/idempotency coordinator. This adapter does not create a second ledger
 transaction, deduplicate SMTP delivery or guarantee exactly-once effects. Products
-own audit, approval, quotas, denial freshness and idempotency recovery.
+own audit, approval, quotas, denial freshness and idempotency recovery. A consuming app SDK
+could compose approved `IMcpToolContribution` providers from installed apps and
+apply its Core/activation/company/agent rules. That integration is still planned.
 
 This is typed discovery/dispatch, not arbitrary JavaScript/C# execution. Cloudflare's
 [search-and-execute portal mode](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/)
@@ -406,6 +409,6 @@ fabricators-source-check src tests
 dotnet csharpier check src tests
 ```
 
-Both packages and the formatter manifest belong in the future example product app SDK's
+Both packages and the formatter manifest belong in a future app SDK's
 conformance workflow. Static checks do not sandbox native third-party code or
 certify marketplace security.

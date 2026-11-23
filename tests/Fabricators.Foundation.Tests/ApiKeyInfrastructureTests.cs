@@ -19,11 +19,13 @@ public sealed class ApiKeyInfrastructureTests
     [Fact]
     public void Usage_channel_coalesces_latest_observation_per_key()
     {
-        ChannelApiKeyUsageSink sink = new(new ApiKeyProviderOptions
-        {
-            UsageChannelCapacity = 8,
-            UsageBatchSize = 8,
-        });
+        ChannelApiKeyUsageSink sink = new(
+            new ApiKeyProviderOptions
+            {
+                UsageChannelCapacity = 8,
+                UsageBatchSize = 8,
+            }
+        );
         DateTimeOffset now = new(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
 
         Assert.True(sink.TryRecord("key-1", now));
@@ -39,11 +41,13 @@ public sealed class ApiKeyInfrastructureTests
     [Fact]
     public void Full_usage_channel_rejects_without_blocking_and_counts_the_drop()
     {
-        ChannelApiKeyUsageSink sink = new(new ApiKeyProviderOptions
-        {
-            UsageChannelCapacity = 1,
-            UsageBatchSize = 1,
-        });
+        ChannelApiKeyUsageSink sink = new(
+            new ApiKeyProviderOptions
+            {
+                UsageChannelCapacity = 1,
+                UsageBatchSize = 1,
+            }
+        );
 
         Assert.True(sink.TryRecord("key-1", DateTimeOffset.UtcNow));
         Assert.False(sink.TryRecord("key-2", DateTimeOffset.UtcNow));
@@ -66,22 +70,38 @@ public sealed class ApiKeyInfrastructureTests
         Assert.Equal("security", consumer["Relational:Schema"]);
         Assert.Equal("ApiKeys", key!["Relational:TableName"]);
         Assert.Contains(key.GetIndexes(), index =>
-            index.IsUnique && index.Properties.Single().Name == nameof(ApiKeyRecord.KeyHash));
+            index.IsUnique
+            && index.Properties.Single().Name == nameof(ApiKeyRecord.KeyHash)
+        );
         Assert.Contains(key.GetForeignKeys(), foreignKey =>
-            foreignKey.PrincipalEntityType.ClrType == typeof(ApiConsumer));
+            foreignKey.PrincipalEntityType.ClrType == typeof(ApiConsumer)
+        );
     }
 
     [Fact]
     public void Persisted_key_hash_is_not_exposed_by_default_json_serialization()
     {
         ApiKeyRecord key = new(
-            "key", "consumer", new string('a', 64), "fab_consumer_abcd1234",
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+            "key",
+            "consumer",
+            new string('a', 64),
+            "fab_consumer_abcd1234",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow.AddDays(1)
+        );
 
         string json = JsonSerializer.Serialize(key);
 
-        Assert.DoesNotContain("KeyHash", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(new string('a', 64), json, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "KeyHash",
+            json,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            new string('a', 64),
+            json,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
@@ -89,19 +109,28 @@ public sealed class ApiKeyInfrastructureTests
     {
         ServiceCollection services = new();
         services.AddLogging();
-        services.AddSingleton<IDbContextFactory<RegistrationContext>>(new UnsupportedFactory());
+        services.AddSingleton<IDbContextFactory<RegistrationContext>>(
+            new UnsupportedFactory()
+        );
         services.AddFabricatorsApiKeys<RegistrationContext>(
             static context => context.ApiConsumers,
-            static context => context.ApiKeys);
+            static context => context.ApiKeys
+        );
         using ServiceProvider provider = services.BuildServiceProvider();
 
-        ApiKeySnapshotCache cache = provider.GetRequiredService<ApiKeySnapshotCache>();
+        ApiKeySnapshotCache cache =
+            provider.GetRequiredService<ApiKeySnapshotCache>();
 
         Assert.Same(cache, provider.GetRequiredService<IApiKeyResolver>());
-        Assert.Same(cache, provider.GetRequiredService<IApiKeyCacheInvalidator>());
+        Assert.Same(
+            cache,
+            provider.GetRequiredService<IApiKeyCacheInvalidator>()
+        );
         Assert.NotNull(provider.GetRequiredService<IApiKeyManager>());
         Assert.NotNull(provider.GetRequiredService<ApiKeyMaintenance>());
-        Assert.IsType<ApiKeyHostedService>(provider.GetServices<IHostedService>().Single());
+        Assert.IsType<ApiKeyHostedService>(
+            provider.GetServices<IHostedService>().Single()
+        );
     }
 
     [Fact]
@@ -112,19 +141,25 @@ public sealed class ApiKeyInfrastructureTests
             UsageChannelCapacity = 8,
             UsageBatchSize = 8,
         };
-        MaintenanceStore store = new() { UpdateException = new InvalidOperationException("write failed") };
+        MaintenanceStore store = new()
+        {
+            UpdateException = new InvalidOperationException("write failed"),
+        };
         ChannelApiKeyUsageSink sink = new(options);
         using ApiKeySnapshotCache cache = new(
             store,
             new Sha256ApiKeyHasher(),
             sink,
             options,
-            TimeProvider.System);
+            TimeProvider.System
+        );
         ApiKeyMaintenance maintenance = new(cache, sink, store, options);
         await maintenance.InitializeAsync();
         sink.TryRecord("key-1", DateTimeOffset.UtcNow);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => maintenance.RunOnceAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            maintenance.RunOnceAsync()
+        );
 
         Assert.Contains("key-1", sink.Drain(8));
     }
@@ -132,15 +167,19 @@ public sealed class ApiKeyInfrastructureTests
     [Fact]
     public async Task Ef_store_enforces_rotation_limit_and_persists_revocation_and_usage()
     {
-        DbContextOptions<StoreContext> options = new DbContextOptionsBuilder<StoreContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-            .Options;
+        DbContextOptions<StoreContext> options =
+            new DbContextOptionsBuilder<StoreContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+                .ConfigureWarnings(warnings =>
+                    warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)
+                )
+                .Options;
         StoreFactory factory = new(options);
         EfApiConsumerStore<StoreContext> store = new(
             factory,
             static context => context.ApiConsumers,
-            static context => context.ApiKeys);
+            static context => context.ApiKeys
+        );
         ApiConsumer consumer = new("mirror", "Mirror", ["read"]);
         DateTimeOffset now = new(2026, 8, 31, 12, 0, 0, TimeSpan.Zero);
         Sha256ApiKeyHasher hasher = new();
@@ -156,27 +195,41 @@ public sealed class ApiKeyInfrastructureTests
 
         Assert.True(await store.RevokeKeyAsync(first.Id, now.AddHours(1)));
         Assert.True(await store.TryAddKeyAsync(third, 2, now.AddHours(1)));
-        await store.UpdateLastUsedAsync(new Dictionary<string, DateTimeOffset>
-        {
-            [second.Id] = now.AddHours(2),
-        });
+        await store.UpdateLastUsedAsync(
+            new Dictionary<string, DateTimeOffset>
+            {
+                [second.Id] = now.AddHours(2),
+            }
+        );
 
-        IReadOnlyList<ApiKeyRecord> persisted = await store.GetKeysAsync(consumer.Id);
+        IReadOnlyList<ApiKeyRecord> persisted = await store.GetKeysAsync(
+            consumer.Id
+        );
         Assert.Equal(3, persisted.Count);
         Assert.NotNull(persisted.Single(key => key.Id == first.Id).RevokedUtc);
-        Assert.Equal(now.AddHours(2), persisted.Single(key => key.Id == second.Id).LastUsedUtc);
+        Assert.Equal(
+            now.AddHours(2),
+            persisted.Single(key => key.Id == second.Id).LastUsedUtc
+        );
     }
 
     [Fact]
     public async Task Hosted_lifecycle_fails_startup_when_initial_hydration_fails()
     {
-        MaintenanceStore store = new() { LoadException = new InvalidOperationException("database unavailable") };
-        (ApiKeyHostedService hosted, ApiKeySnapshotCache cache, _) = CreateHostedService(store);
+        MaintenanceStore store = new()
+        {
+            LoadException = new InvalidOperationException(
+                "database unavailable"
+            ),
+        };
+        (ApiKeyHostedService hosted, ApiKeySnapshotCache cache, _) =
+            CreateHostedService(store);
         using ApiKeyHostedService service = hosted;
         using (cache)
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.StartAsync(CancellationToken.None));
+                service.StartAsync(CancellationToken.None)
+            );
             Assert.False(cache.IsUsable);
         }
     }
@@ -185,8 +238,11 @@ public sealed class ApiKeyInfrastructureTests
     public async Task Hosted_lifecycle_hydrates_before_start_and_flushes_usage_on_stop()
     {
         MaintenanceStore store = new();
-        (ApiKeyHostedService hosted, ApiKeySnapshotCache cache, ChannelApiKeyUsageSink sink) =
-            CreateHostedService(store);
+        (
+            ApiKeyHostedService hosted,
+            ApiKeySnapshotCache cache,
+            ChannelApiKeyUsageSink sink
+        ) = CreateHostedService(store);
         using ApiKeyHostedService service = hosted;
         using (cache)
         {
@@ -218,12 +274,14 @@ public sealed class ApiKeyInfrastructureTests
             new Sha256ApiKeyHasher(),
             sink,
             options,
-            TimeProvider.System);
+            TimeProvider.System
+        );
         using ApiKeyHostedService service = new(
             new ApiKeyMaintenance(cache, sink, store, options),
             options,
             TimeProvider.System,
-            NullLogger<ApiKeyHostedService>.Instance);
+            NullLogger<ApiKeyHostedService>.Instance
+        );
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(2));
 
         await service.StartAsync(timeout.Token);
@@ -254,15 +312,19 @@ public sealed class ApiKeyInfrastructureTests
             new Sha256ApiKeyHasher(),
             sink,
             options,
-            cacheTime);
+            cacheTime
+        );
         using ApiKeyHostedService service = new(
             new ApiKeyMaintenance(cache, sink, store, options),
             options,
             TimeProvider.System,
-            NullLogger<ApiKeyHostedService>.Instance);
+            NullLogger<ApiKeyHostedService>.Instance
+        );
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(30));
         await service.StartAsync(timeout.Token);
-        store.LoadException = new InvalidOperationException("refresh unavailable");
+        store.LoadException = new InvalidOperationException(
+            "refresh unavailable"
+        );
 
         while (cache.LastRefreshError is null)
         {
@@ -277,8 +339,11 @@ public sealed class ApiKeyInfrastructureTests
         await service.StopAsync(CancellationToken.None);
     }
 
-    private static (ApiKeyHostedService Service, ApiKeySnapshotCache Cache, ChannelApiKeyUsageSink Sink)
-        CreateHostedService(MaintenanceStore store)
+    private static (
+        ApiKeyHostedService Service,
+        ApiKeySnapshotCache Cache,
+        ChannelApiKeyUsageSink Sink
+    ) CreateHostedService(MaintenanceStore store)
     {
         ApiKeyProviderOptions options = new()
         {
@@ -293,13 +358,15 @@ public sealed class ApiKeyInfrastructureTests
             new Sha256ApiKeyHasher(),
             sink,
             options,
-            TimeProvider.System);
+            TimeProvider.System
+        );
         ApiKeyMaintenance maintenance = new(cache, sink, store, options);
         ApiKeyHostedService service = new(
             maintenance,
             options,
             TimeProvider.System,
-            NullLogger<ApiKeyHostedService>.Instance);
+            NullLogger<ApiKeyHostedService>.Instance
+        );
         return (service, cache, sink);
     }
 
@@ -307,10 +374,19 @@ public sealed class ApiKeyInfrastructureTests
         string id,
         string plaintext,
         DateTimeOffset now,
-        Sha256ApiKeyHasher hasher) =>
-        new(id, "mirror", hasher.Hash(plaintext), $"fab_mirror_{id}", now, now.AddDays(30));
+        Sha256ApiKeyHasher hasher
+    ) =>
+        new(
+            id,
+            "mirror",
+            hasher.Hash(plaintext),
+            $"fab_mirror_{id}",
+            now,
+            now.AddDays(30)
+        );
 
-    private sealed class LifecycleTimeProvider(DateTimeOffset now) : TimeProvider
+    private sealed class LifecycleTimeProvider(DateTimeOffset now)
+        : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
 
@@ -324,15 +400,19 @@ public sealed class ApiKeyInfrastructureTests
         public DbSet<ApiKeyRecord> ApiKeys => Set<ApiKeyRecord>();
     }
 
-    private sealed class UnsupportedFactory : IDbContextFactory<RegistrationContext>
+    private sealed class UnsupportedFactory
+        : IDbContextFactory<RegistrationContext>
     {
-        public RegistrationContext CreateDbContext() => throw new NotSupportedException();
-
-        public Task<RegistrationContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+        public RegistrationContext CreateDbContext() =>
             throw new NotSupportedException();
+
+        public Task<RegistrationContext> CreateDbContextAsync(
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
-    private sealed class StoreContext(DbContextOptions<StoreContext> options) : DbContext(options)
+    private sealed class StoreContext(DbContextOptions<StoreContext> options)
+        : DbContext(options)
     {
         public DbSet<ApiConsumer> ApiConsumers => Set<ApiConsumer>();
 
@@ -350,8 +430,9 @@ public sealed class ApiKeyInfrastructureTests
     {
         public StoreContext CreateDbContext() => new(options);
 
-        public Task<StoreContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(CreateDbContext());
+        public Task<StoreContext> CreateDbContextAsync(
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(CreateDbContext());
     }
 
     private sealed class MaintenanceStore : IApiConsumerStore
@@ -364,37 +445,61 @@ public sealed class ApiKeyInfrastructureTests
 
         public int LoadCount => Volatile.Read(ref _loadCount);
 
-        public IReadOnlyDictionary<string, DateTimeOffset> LastObservations { get; private set; } =
-            new Dictionary<string, DateTimeOffset>();
+        public IReadOnlyDictionary<string, DateTimeOffset> LastObservations
+        {
+            get;
+            private set;
+        } = new Dictionary<string, DateTimeOffset>();
 
-        public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(CancellationToken cancellationToken = default)
+        public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
+            CancellationToken cancellationToken = default
+        )
         {
             Interlocked.Increment(ref _loadCount);
             return LoadException is null
                 ? Task.FromResult<IReadOnlyList<ApiKeySnapshotEntry>>([])
-                : Task.FromException<IReadOnlyList<ApiKeySnapshotEntry>>(LoadException);
+                : Task.FromException<IReadOnlyList<ApiKeySnapshotEntry>>(
+                    LoadException
+                );
         }
 
-        public Task UpdateLastUsedAsync(IReadOnlyDictionary<string, DateTimeOffset> observations, CancellationToken cancellationToken = default)
+        public Task UpdateLastUsedAsync(
+            IReadOnlyDictionary<string, DateTimeOffset> observations,
+            CancellationToken cancellationToken = default
+        )
         {
             LastObservations = observations;
-            return UpdateException is null ? Task.CompletedTask : Task.FromException(UpdateException);
+            return UpdateException is null
+                ? Task.CompletedTask
+                : Task.FromException(UpdateException);
         }
 
-        public Task<ApiConsumer?> GetConsumerAsync(string consumerId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<ApiConsumer?> GetConsumerAsync(
+            string consumerId,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<ApiKeyRecord>> GetKeysAsync(string consumerId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<IReadOnlyList<ApiKeyRecord>> GetKeysAsync(
+            string consumerId,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task AddConsumerAsync(ApiConsumer consumer, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task AddConsumerAsync(
+            ApiConsumer consumer,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<bool> TryAddKeyAsync(ApiKeyRecord key, int maximumActiveKeys, DateTimeOffset nowUtc, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<bool> TryAddKeyAsync(
+            ApiKeyRecord key,
+            int maximumActiveKeys,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<bool> RevokeKeyAsync(string keyId, DateTimeOffset revokedUtc, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<bool> RevokeKeyAsync(
+            string keyId,
+            DateTimeOffset revokedUtc,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
-
 }

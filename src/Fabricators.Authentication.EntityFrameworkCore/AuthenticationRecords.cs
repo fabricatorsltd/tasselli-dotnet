@@ -16,6 +16,9 @@ public sealed class AuthenticationAccountRecord
     public int? PasskeyCount { get; set; }
     public bool? HasRecovery { get; set; }
     public long? CredentialVersion { get; set; }
+
+    // Null when no password change is required; written only by 0.26 code.
+    public long? PasswordChangeRequiredUtcTicks { get; set; }
 }
 
 public sealed class AuthenticationCredentialRecord

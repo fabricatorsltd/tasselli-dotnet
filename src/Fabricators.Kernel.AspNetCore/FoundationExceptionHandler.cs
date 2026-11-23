@@ -62,9 +62,10 @@ public static partial class FoundationExceptionHandler
 
     private const int MaxLoggedExceptions = 16;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(
-        JsonSerializerDefaults.Web
-    );
+    private static readonly JsonSerializerOptions JsonOptions =
+        new JsonSerializerOptions(
+            JsonSerializerDefaults.Web
+        ).AddErrorPolymorphism();
 
     /// <summary>
     /// Registers ASP.NET Core exception handling with the Foundation envelope. Place it first, before routing,

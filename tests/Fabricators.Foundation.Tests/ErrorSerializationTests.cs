@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Fabricators.Application.Security.Passwords;
 using Fabricators.Kernel.Common;
 using Xunit;
 
@@ -7,7 +8,8 @@ namespace Fabricators.Foundation.Tests;
 // A product-defined error subtype registered at runtime through
 // ErrorPolymorphism.Register (NOT declared with a JsonDerivedType attribute on
 // Error). This is the case the foundation's extensibility must support.
-public sealed record RateLimitedError() : Error("Test.RateLimited", "Too many requests.", ErrorType.Forbidden)
+public sealed record RateLimitedError()
+    : Error("Test.RateLimited", "Too many requests.", ErrorType.Forbidden)
 {
     public int RetryAfterSeconds { get; init; } = 30;
 }
@@ -18,7 +20,10 @@ public sealed class ErrorSerializationTests : IDisposable
 
     public ErrorSerializationTests()
     {
-        ErrorPolymorphism.Register(typeof(RateLimitedError));
+        ErrorPolymorphism.Register(
+            typeof(RateLimitedError),
+            typeof(AccountBlockedError)
+        );
         _options = new JsonSerializerOptions().AddErrorPolymorphism();
     }
 
@@ -27,7 +32,9 @@ public sealed class ErrorSerializationTests : IDisposable
     [Fact]
     public void Kernel_subtype_serializes_its_derived_members()
     {
-        Error error = new ValidationError([Error.Failure("field.required", "Required.")]);
+        Error error = new ValidationError([
+            Error.Failure("field.required", "Required."),
+        ]);
 
         string json = JsonSerializer.Serialize(error, _options);
 
@@ -47,31 +54,56 @@ public sealed class ErrorSerializationTests : IDisposable
     }
 
     [Fact]
+    public void Account_blocked_error_serializes_its_reason_and_code()
+    {
+        string json = JsonSerializer.Serialize<Error>(
+            new AccountBlockedError("suspended"),
+            _options
+        );
+
+        Assert.Equal(
+            """{"Reason":"suspended","Code":"Authentication.AccountBlocked","Description":"The account cannot sign in.","Type":9}""",
+            json
+        );
+    }
+
+    [Fact]
     public void Attribute_and_modifier_subtypes_coexist_on_the_same_base()
     {
         Error validation = new ValidationError([Error.Failure("a", "b")]);
         Error rateLimited = new RateLimitedError();
 
         string validationJson = JsonSerializer.Serialize(validation, _options);
-        string rateLimitedJson = JsonSerializer.Serialize(rateLimited, _options);
+        string rateLimitedJson = JsonSerializer.Serialize(
+            rateLimited,
+            _options
+        );
 
         Assert.Contains("Errors", validationJson, StringComparison.Ordinal);
-        Assert.Contains("RetryAfterSeconds", rateLimitedJson, StringComparison.Ordinal);
+        Assert.Contains(
+            "RetryAfterSeconds",
+            rateLimitedJson,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
     public void Register_rejects_a_non_error_type()
     {
-        Assert.Throws<ArgumentException>(() => ErrorPolymorphism.Register(typeof(string)));
+        Assert.Throws<ArgumentException>(() =>
+            ErrorPolymorphism.Register(typeof(string))
+        );
     }
 
     [Fact]
     public void Reset_removes_runtime_registrations()
     {
         ErrorPolymorphism.Reset();
-        JsonSerializerOptions options = new JsonSerializerOptions().AddErrorPolymorphism();
+        JsonSerializerOptions options =
+            new JsonSerializerOptions().AddErrorPolymorphism();
 
         Assert.Throws<NotSupportedException>(() =>
-            JsonSerializer.Serialize<Error>(new RateLimitedError(), options));
+            JsonSerializer.Serialize<Error>(new RateLimitedError(), options)
+        );
     }
 }

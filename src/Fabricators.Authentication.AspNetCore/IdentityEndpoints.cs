@@ -34,19 +34,8 @@ public sealed class FoundationHttpAuthenticationAuthority(
         SessionHttpIdentityFeature feature =
             http.HttpContext?.Features.Get<SessionHttpIdentityFeature>()
             ?? throw AuthenticationPolicyEvaluator.Denied();
-        SessionState session = feature.Identity.Session;
-        SessionAuthentication login = session.Authentication;
         return Task.FromResult(
-            new AuthenticationActor(
-                login.Subject,
-                feature.Client.Binding,
-                login.AuthenticatedAt,
-                login.Assurance,
-                login.SecurityVersion
-            )
-            {
-                Elevation = session.Elevation,
-            }
+            FoundationAssurance.SessionActor(feature, http.HttpContext)
         );
     }
 
@@ -62,9 +51,10 @@ public static partial class IdentityEndpoints
 {
     private const int PasskeyBodyBytes = 72 * 1024;
 
-    private static readonly JsonSerializerOptions Json = new(
-        JsonSerializerDefaults.Web
-    );
+    private static readonly JsonSerializerOptions Json =
+        new JsonSerializerOptions(
+            JsonSerializerDefaults.Web
+        ).AddErrorPolymorphism();
 
     private static readonly AuthorizeAttribute SessionScheme = new()
     {
@@ -75,6 +65,15 @@ public static partial class IdentityEndpoints
     [
         SessionRestrictionKind.SetupRequired,
         SessionRestrictionKind.EnrollmentOnly,
+    ];
+
+    // The credential-repair routes: password reauthentication and change,
+    // and factor listing and enrollment. Step-up keeps SetupKinds.
+    private static readonly SessionRestrictionKind[] RepairKinds =
+    [
+        SessionRestrictionKind.SetupRequired,
+        SessionRestrictionKind.EnrollmentOnly,
+        SessionRestrictionKind.PasswordChangeRequired,
     ];
 
     /// <summary>
@@ -98,6 +97,7 @@ public static partial class IdentityEndpoints
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
+        ErrorPolymorphism.Register(typeof(AccountBlockedError));
         services.AddFoundationAssurance();
         services.AddFoundationIdentityPolicy(configure);
         if (passwords)
@@ -118,6 +118,10 @@ public static partial class IdentityEndpoints
                 );
         }
         services.TryAddSingleton(new IdentityRegistration(passwords));
+        if (passwords)
+        {
+            services.TryAddSingleton<IdentityPasswordSettings>();
+        }
         services.AddHttpContextAccessor();
         services.TryAddScoped<
             IStrongAuthenticationAuthority,
@@ -194,6 +198,7 @@ public static partial class IdentityEndpoints
                     (HttpContext http, PasswordCredentialService passwords) =>
                         HandleAsync(http, async () =>
                         {
+                            RefuseImpersonation(http, Feature(http));
                             PasswordInput input =
                                 await SessionEndpoints.ReadAsync<PasswordInput>(
                                     http
@@ -201,7 +206,8 @@ public static partial class IdentityEndpoints
                             AuthenticationTicket proof = await Scope(http)
                                 .RunAsAsync(
                                     FoundationAssurance.SessionActor(
-                                        Feature(http)
+                                        Feature(http),
+                                        http
                                     ),
                                     () =>
                                         passwords.ReauthenticateAsync(
@@ -214,7 +220,8 @@ public static partial class IdentityEndpoints
                         })
                 )
                 .RequireAuthorization(SessionScheme)
-                .AllowRestrictedSession(SetupKinds);
+                .RefuseImpersonation(ImpersonationActions.Password)
+                .AllowRestrictedSession(RepairKinds);
         }
         MapFactors(group);
         MapStepUp(group);
@@ -222,6 +229,67 @@ public static partial class IdentityEndpoints
         MapPasskeyLogin(group, "native", SessionProfile.Native);
         return group;
     }
+
+    /// <summary>
+    /// The change-password handler (POST /password, 4.3), mounted by
+    /// MapFoundationPasswordRoutes on a session route that admits RepairKinds;
+    /// MapFoundationIdentity does not map it.
+    /// </summary>
+    internal static Task<IResult> ChangePasswordAsync(
+        HttpContext http,
+        PasswordCredentialService passwords
+    ) => HandleAsync(http, async () =>
+        {
+            SessionHttpIdentityFeature feature = Feature(http);
+            RefuseImpersonation(http, feature);
+            PasswordChangeInput input =
+                await SessionEndpoints.ReadAsync<PasswordChangeInput>(http);
+            bool revoked = await Scope(http)
+                .RunAsAsync(
+                    FoundationAssurance.SessionActor(feature, http),
+                    () =>
+                        passwords.ChangePasswordAsync(
+                            input.CurrentPassword,
+                            input.NewPassword,
+                            http.GetClientIpPartition(),
+                            feature.Identity.Session.Id,
+                            true,
+                            http.RequestAborted
+                        )
+                );
+            bool? lifted = await LiftRepairedAsync(http, feature);
+            return Ok(
+                new
+                {
+                    restrictionLifted = lifted == true,
+                    otherSessionsRevoked = revoked,
+                }
+            );
+        });
+
+    /// <summary>
+    /// The password-policy handler (GET /password-policy, 3.4), mounted by
+    /// MapFoundationPasswordRoutes. It takes no login, so it reveals nothing
+    /// per account.
+    /// </summary>
+    internal static Task<IResult> PasswordPolicyAsync(
+        HttpContext http,
+        PasswordPolicyChecker policies
+    ) => HandleAsync(http, async () =>
+        {
+            PasswordPolicy policy = await policies.PolicyAsync(
+                null,
+                http.RequestAborted
+            );
+            return Ok(
+                new
+                {
+                    policy.MinimumLength,
+                    policy.MaximumLength,
+                    policy.MinimumCharacterClasses,
+                }
+            );
+        });
 
     private static void MapFactors(RouteGroupBuilder group)
     {
@@ -246,15 +314,20 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds);
+            .AllowRestrictedSession(RepairKinds);
         group
             .MapPost(
                 "/factors/totp/enrollment",
                 Session(
-                    async (http, service, _) =>
+                    async (http, service, feature) =>
                     {
                         NameInput input =
                             await SessionEndpoints.ReadAsync<NameInput>(http);
+                        await RequireAllowedFactorAsync(
+                            http,
+                            feature,
+                            StrongAuthenticationMethods.Totp
+                        );
                         TotpEnrollment enrollment =
                             await service.BeginTotpEnrollmentAsync(
                                 input.Name,
@@ -275,7 +348,8 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
+            .AllowRestrictedSession(RepairKinds)
             .AcceptFoundationStepUp();
         group
             .MapPost(
@@ -303,15 +377,21 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
+            .AllowRestrictedSession(RepairKinds)
             .AcceptFoundationStepUp();
         group
             .MapPost(
                 "/factors/passkeys/enrollment",
                 Session(
-                    async (http, service, _) =>
+                    async (http, service, feature) =>
                     {
                         await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                        await RequireAllowedFactorAsync(
+                            http,
+                            feature,
+                            StrongAuthenticationMethods.Passkey
+                        );
                         return Ok(
                             Options(
                                 await service.BeginPasskeyEnrollmentAsync(
@@ -324,7 +404,8 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
+            .AllowRestrictedSession(RepairKinds)
             .AcceptFoundationStepUp();
         group
             .MapPost(
@@ -357,7 +438,8 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
+            .AllowRestrictedSession(RepairKinds)
             .AcceptFoundationStepUp();
         group
             .MapDelete(
@@ -373,6 +455,7 @@ public static partial class IdentityEndpoints
                     })
             )
             .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AcceptFoundationStepUp();
         group
             .MapPost(
@@ -393,8 +476,34 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(SetupKinds)
+            .RefuseImpersonation(ImpersonationActions.FactorManagement)
+            .AllowRestrictedSession(RepairKinds)
             .AcceptFoundationStepUp();
+    }
+
+    // A new factor of a kind outside the subject's AllowedFactors is refused
+    // (4.5). AllowedFactors belongs to the identity policy layer, which these
+    // routes sit on; the service only knows the authority's policy methods,
+    // which must still accept a grandfathered factor as the enrollment proof.
+    /// <remarks>Hosts that call StrongAuthenticationService directly are not gated by AllowedFactors.</remarks>
+    private static async Task RequireAllowedFactorAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        StrongAuthenticationMethods kind
+    )
+    {
+        MfaPolicy policy = await http
+            .RequestServices.GetRequiredService<AuthenticationPolicyEvaluator>()
+            .MfaPolicyAsync(
+                feature.Identity.Session.Authentication.Subject,
+                http.RequestAborted
+            );
+        if ((policy.AllowedFactors & kind) == 0)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
     }
 
     private static void MapStepUp(RouteGroupBuilder group)
@@ -419,6 +528,7 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
             .AllowRestrictedSession(SetupKinds);
         group
             .MapPost(
@@ -442,6 +552,7 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
             .AllowRestrictedSession(SetupKinds);
         group
             .MapPost(
@@ -464,6 +575,7 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
             .AllowRestrictedSession(SetupKinds);
         group
             .MapPost(
@@ -490,6 +602,7 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
             .AllowRestrictedSession(SetupKinds);
     }
 
@@ -550,15 +663,21 @@ public static partial class IdentityEndpoints
                                 PasskeyBodyBytes
                             );
                         string credential = Credential(input.Credential);
+                        // A blocked subject answers AccountBlocked here,
+                        // before the session and the post-login hook.
                         AuthenticationTicket proof = await Scope(http)
                             .RunAsAsync(Anonymous(client), () =>
-                                Passkeys(http)
+                                http
+                                    .RequestServices.GetRequiredService<LoginFlowService>()
                                     .CompletePasskeyLoginAsync(
+                                        Passkeys(http),
                                         input.ChallengeId,
                                         credential,
                                         http.RequestAborted
                                     )
                             );
+                        http.RequestServices.GetService<LoginFlowScope>()
+                            ?.Set(LoginMethods.Passkey);
                         SessionGrant grant =
                             await sessions.LoginWithInformationAsync(
                                 proof.Subject,
@@ -572,7 +691,11 @@ public static partial class IdentityEndpoints
                                 http.RequestAborted
                             );
                         return Ok(
-                            SessionEndpoints.Grant(http, transport, grant)
+                            await SessionEndpoints.GrantAsync(
+                                http,
+                                transport,
+                                grant
+                            )
                         );
                     })
             )
@@ -650,11 +773,12 @@ public static partial class IdentityEndpoints
                 .Value.Methods & StrongAuthenticationMethods.Passkey
         ) != 0;
 
-    // After a factor enrollment: lifts a stored SetupRequired restriction
-    // once the rules are met and the product has no restriction of its own.
-    // Best effort: the enrollment is already committed. The factor state is
-    // read fresh, past the evaluator's cache for this request. Returns
-    // whether the client should offer a new login to reach MultiFactor.
+    // After a factor enrollment: lifts a stored SetupRequired or
+    // PasswordChangeRequired restriction once the rules are met and the
+    // product has no restriction of its own. Best effort: the enrollment is
+    // already committed. The factor state is read fresh, past the
+    // evaluator's cache for this request. Returns whether the client should
+    // offer a new login to reach MultiFactor.
     private static async Task<bool> EnrolledAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature
@@ -682,46 +806,64 @@ public static partial class IdentityEndpoints
             ),
             false,
             login.Assurance,
-            evaluator.Now
+            evaluator.Now,
+            await evaluator.MfaPolicyAsync(login.Subject, http.RequestAborted)
         );
-        if (
-            session.Restriction?.Kind == SessionRestrictionKind.SetupRequired
-            && facts.Restriction is null
-            && !requirements.SetupRequired
-        )
+        if (facts.Restriction is null && !requirements.SetupRequired)
         {
-            ILogger logger = services
-                .GetRequiredService<ILoggerFactory>()
-                .CreateLogger(typeof(IdentityEndpoints));
-            try
-            {
-                if (
-                    !await services
-                        .GetRequiredService<InteractiveSessionService>()
-                        .LiftRestrictionAsync(
-                            services
-                                .GetRequiredService<SessionHttpTransport>()
-                                .AccessToken(http, feature.Client),
-                            feature.Client,
-                            null,
-                            http.RequestAborted
-                        )
-                )
-                {
-                    LogLiftRefused(logger, session.Id);
-                }
-            }
-            catch (Exception error)
-                when (error is not OperationCanceledException)
-            {
-                LogLiftFailed(logger, session.Id, error);
-            }
+            await LiftRepairedAsync(http, feature);
         }
         return requirements.MfaRequired
             && !AuthenticationRules.Meets(
                 login.Assurance,
                 AuthenticationAssurance.MultiFactor
             );
+    }
+
+    // Best effort after a committed repair; null while a restriction still
+    // applies (for example a password change pending after an enrollment).
+    private static async Task<bool?> LiftRepairedAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        SessionState session = feature.Identity.Session;
+        if (
+            session.Restriction?.Kind
+            is not (
+                SessionRestrictionKind.SetupRequired
+                or SessionRestrictionKind.PasswordChangeRequired
+            )
+        )
+        {
+            return null;
+        }
+        IServiceProvider services = http.RequestServices;
+        ILogger logger = services
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(IdentityEndpoints));
+        try
+        {
+            bool? lifted = await services
+                .GetRequiredService<InteractiveSessionService>()
+                .LiftRepairedRestrictionAsync(
+                    services
+                        .GetRequiredService<SessionHttpTransport>()
+                        .AccessToken(http, feature.Client),
+                    feature.Client,
+                    http.RequestAborted
+                );
+            if (lifted == false)
+            {
+                LogLiftRefused(logger, session.Id);
+            }
+            return lifted;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            LogLiftFailed(logger, session.Id, error);
+            return null;
+        }
     }
 
     private static Delegate Session(
@@ -753,6 +895,7 @@ public static partial class IdentityEndpoints
     ) => HandleAsync(http, () =>
         {
             SessionHttpIdentityFeature feature = Feature(http);
+            RefuseImpersonation(http, feature);
             StrongAuthenticationService service = FoundationAssurance.Service(
                 http.RequestServices,
                 passkeys
@@ -760,10 +903,35 @@ public static partial class IdentityEndpoints
                     : null
             );
             return Scope(http)
-                .RunAsAsync(FoundationAssurance.SessionActor(feature), () =>
-                    action(service, feature)
+                .RunAsAsync(
+                    FoundationAssurance.SessionActor(feature, http),
+                    () => action(service, feature)
                 );
         });
+
+    // Foundation routes refuse these operations themselves, so a host
+    // authority that does not copy the actor cannot open them here.
+    private static RouteHandlerBuilder RefuseImpersonation(
+        this RouteHandlerBuilder builder,
+        string action
+    ) => builder.WithMetadata(new ImpersonationRefusal(action));
+
+    private static void RefuseImpersonation(
+        HttpContext http,
+        SessionHttpIdentityFeature feature
+    )
+    {
+        if (
+            feature.Identity.Session.Actor is not null
+            && http.GetEndpoint()?.Metadata.GetMetadata<ImpersonationRefusal>()
+                is { } refusal
+        )
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                refusal.Action
+            );
+        }
+    }
 
     private static async Task<IResult> HandleAsync(
         HttpContext http,
@@ -775,6 +943,12 @@ public static partial class IdentityEndpoints
         try
         {
             return await action();
+        }
+        // Only these routes give the field and the reason (3.4); the
+        // exception's own ClientError stays Error.Validation for hosts.
+        catch (PasswordPolicyException error)
+        {
+            return Failure(http, PasswordPolicyError(error));
         }
         // Unmapped codes (a host configuration error such as InvalidPolicy)
         // propagate to the host exception handler.
@@ -794,6 +968,38 @@ public static partial class IdentityEndpoints
                 )
             );
         }
+    }
+
+    // The reason the refused password carries.
+    private static FieldValidationError PasswordPolicyError(
+        PasswordPolicyException refusal
+    )
+    {
+        const string code = "Authentication.PasswordPolicy";
+        (string description, int? max) = refusal.Result switch
+        {
+            PasswordPolicyResult.TooShort => (
+                "The password is too short.",
+                (int?)null
+            ),
+            PasswordPolicyResult.TooLong => (
+                "The password is too long.",
+                refusal.MaximumLength
+            ),
+            PasswordPolicyResult.TooFewCharacterClasses => (
+                "The password has too few character classes.",
+                (int?)null
+            ),
+            PasswordPolicyResult.Rejected => (
+                "The password is not allowed.",
+                (int?)null
+            ),
+            _ => (
+                "The password does not meet the password policy.",
+                (int?)null
+            ),
+        };
+        return new FieldValidationError(code, description, "newPassword", max);
     }
 
     private static Error? Describe(StrongAuthenticationException error) =>
@@ -848,7 +1054,8 @@ public static partial class IdentityEndpoints
                 "The request conflicts with the current factors."
             ),
             // SessionRestricted, InvalidCredentials, PasswordPolicy,
-            // AttemptsExceeded, MfaLoginRequired and MfaSetupRequired.
+            // AttemptsExceeded, MfaLoginRequired, MfaSetupRequired,
+            // AccountBlocked, AccountNotLinked and LastLoginMethod.
             _ => error.ClientError,
         };
 
@@ -929,13 +1136,13 @@ public static partial class IdentityEndpoints
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "The setup restriction of session {SessionId} was not lifted after an enrollment."
+        Message = "The repair restriction of session {SessionId} was not lifted after a repair."
     )]
     private static partial void LogLiftRefused(ILogger logger, Guid sessionId);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Lifting the setup restriction of session {SessionId} failed after an enrollment."
+        Message = "Lifting the repair restriction of session {SessionId} failed after a repair."
     )]
     private static partial void LogLiftFailed(
         ILogger logger,
@@ -945,11 +1152,21 @@ public static partial class IdentityEndpoints
 
     private sealed record IdentityRegistration(bool Passwords);
 
+    private sealed record ImpersonationRefusal(string Action);
+
     private sealed record EmptyInput;
 
     private sealed record PasswordInput(string Password)
     {
         public override string ToString() => "[password input]";
+    }
+
+    private sealed record PasswordChangeInput(
+        string CurrentPassword,
+        string NewPassword
+    )
+    {
+        public override string ToString() => "[password change input]";
     }
 
     private sealed record NameInput(string Name);

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
@@ -12,6 +13,9 @@ public sealed record AuthenticationFactorState(
 )
 {
     public bool HasFactor => HasTotp || PasskeyCount > 0;
+
+    /// <summary>The account's password-change marker (AuthenticationFactorSummary.PasswordChangeRequired).</summary>
+    public bool PasswordChangeRequired { get; init; }
 }
 
 /// <summary>
@@ -60,6 +64,17 @@ public sealed class AuthenticationPolicyEvaluator
         AuthenticationFactorState
     > _factors = [];
 
+    private readonly Dictionary<
+        (
+            AuthenticationSubject Subject,
+            string? TenantId,
+            AuthenticationSubject? Actor
+        ),
+        MfaPolicy
+    > _mfa = [];
+
+    private readonly IIdentityPolicyProvider? _policies;
+
     internal FoundationIdentityOptions Options { get; }
 
     internal string ApplicationId { get; }
@@ -68,6 +83,7 @@ public sealed class AuthenticationPolicyEvaluator
 
     internal DateTimeOffset Now => _clock.GetUtcNow();
 
+    /// <summary>The 0.25 constructor: the MFA policy comes from the options.</summary>
     public AuthenticationPolicyEvaluator(
         IAuthenticationFactsSource facts,
         IStrongAuthenticationStore store,
@@ -75,6 +91,18 @@ public sealed class AuthenticationPolicyEvaluator
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock
+    )
+        : this(facts, store, options, strong, sessions, clock, null) { }
+
+    /// <summary>Resolves the MFA policy from policies per subject, once per scope; null uses the options.</summary>
+    public AuthenticationPolicyEvaluator(
+        IAuthenticationFactsSource facts,
+        IStrongAuthenticationStore store,
+        IOptions<FoundationIdentityOptions> options,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<InteractiveSessionOptions> sessions,
+        TimeProvider clock,
+        IIdentityPolicyProvider? policies = null
     )
     {
         ArgumentNullException.ThrowIfNull(facts);
@@ -95,9 +123,10 @@ public sealed class AuthenticationPolicyEvaluator
         _strong = strong.Value;
         ApplicationId = sessions.Value.ApplicationId;
         _clock = clock;
+        _policies = policies;
     }
 
-    /// <summary>Global and role rules; pure.</summary>
+    /// <summary>Global and role rules from the options, as the default provider gives them for these facts; pure.</summary>
     public AuthenticationRequirements Evaluate(
         AuthenticationPrincipalFacts facts,
         AuthenticationFactorState factors,
@@ -107,15 +136,31 @@ public sealed class AuthenticationPolicyEvaluator
     )
     {
         ArgumentNullException.ThrowIfNull(facts);
+        return Evaluate(
+            facts,
+            factors,
+            hasPassword,
+            sessionAssurance,
+            now,
+            OptionsIdentityPolicyProvider.Mfa(Options, facts.Roles)
+        );
+    }
+
+    /// <summary>The rules of policy for this subject; pure. Only a factor in policy.AllowedFactors counts for compliance.</summary>
+    public AuthenticationRequirements Evaluate(
+        AuthenticationPrincipalFacts facts,
+        AuthenticationFactorState factors,
+        bool hasPassword,
+        AuthenticationAssurance sessionAssurance,
+        DateTimeOffset now,
+        MfaPolicy policy
+    )
+    {
+        ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(factors);
-        FoundationMfaOptions mfa = Options.Mfa;
-        bool applies =
-            mfa.Required
-            || !facts.Roles.IsDefault
-                && facts.Roles.Any(role =>
-                    mfa.RequiredRoles.Contains(role, StringComparer.Ordinal)
-                );
-        bool inForce = InForce(mfa.EnforceFrom, now);
+        ArgumentNullException.ThrowIfNull(policy);
+        bool applies = policy.Required;
+        bool inForce = InForce(policy.EnforceFrom, now);
         bool required = applies && inForce;
         AuthenticationAssurance stepUp = factors.HasFactor
             ? AuthenticationAssurance.MultiFactor
@@ -137,8 +182,8 @@ public sealed class AuthenticationPolicyEvaluator
         methods &= Options.StepUpMethods & _strong.Methods;
         return new(
             required,
-            applies && !inForce ? mfa.EnforceFrom : null,
-            required && !factors.HasFactor,
+            applies && !inForce ? policy.EnforceFrom : null,
+            required && !HasAllowedFactor(factors, policy),
             stepUp,
             methods,
             (Options.ReauthenticationMethods & ReauthenticationMethods.Password)
@@ -161,37 +206,52 @@ public sealed class AuthenticationPolicyEvaluator
         );
     }
 
-    /// <summary>The tenant rule; pure.</summary>
+    /// <summary>The tenant rule with the options' tenant roles; pure.</summary>
     public AuthenticationTenantRequirements EvaluateTenant(
         AuthenticationTenantFacts tenant,
         AuthenticationFactorState factors,
         AuthenticationAssurance sessionAssurance,
         DateTimeOffset now
+    ) =>
+        EvaluateTenant(
+            tenant,
+            factors,
+            sessionAssurance,
+            now,
+            OptionsIdentityPolicyProvider.Mfa(Options, [])
+        );
+
+    /// <summary>The tenant rule with policy.TenantRoles; pure. Only a factor in policy.AllowedFactors counts.</summary>
+    public AuthenticationTenantRequirements EvaluateTenant(
+        AuthenticationTenantFacts tenant,
+        AuthenticationFactorState factors,
+        AuthenticationAssurance sessionAssurance,
+        DateTimeOffset now,
+        MfaPolicy policy
     )
     {
         ArgumentNullException.ThrowIfNull(tenant);
         ArgumentNullException.ThrowIfNull(factors);
+        ArgumentNullException.ThrowIfNull(policy);
         bool applies = tenant.Mfa switch
         {
             TenantMfaMode.RequiredForEveryone => true,
             TenantMfaMode.RequiredForRoles => !tenant.Roles.IsDefault
                 && tenant.Roles.Any(role =>
-                    Options.Mfa.TenantRoles.Contains(
-                        role,
-                        StringComparer.Ordinal
-                    )
+                    policy.TenantRoles.Contains(role, StringComparer.Ordinal)
                 ),
             _ => false,
         };
         bool inForce = InForce(tenant.MfaEnforceFrom, now);
         bool required = applies && inForce;
+        bool allowed = HasAllowedFactor(factors, policy);
         return new(
             tenant.TenantId,
             required,
             applies && !inForce ? tenant.MfaEnforceFrom : null,
-            required && !factors.HasFactor,
+            required && !allowed,
             !required
-                || factors.HasFactor
+                || allowed
                     && AuthenticationRules.Meets(
                         sessionAssurance,
                         AuthenticationAssurance.MultiFactor
@@ -220,15 +280,23 @@ public sealed class AuthenticationPolicyEvaluator
             tenantId,
             cancellationToken
         ) ?? throw Denied();
+        // Inside impersonation the human present is the staff member: the
+        // staff's factors are judged against the session assurance.
         AuthenticationFactorState factors = await FactorsAsync(
-            login.Subject,
+            session.Session.Actor?.Subject ?? login.Subject,
             cancellationToken
         );
         AuthenticationTenantRequirements result = EvaluateTenant(
             tenant,
             factors,
             login.Assurance,
-            _clock.GetUtcNow()
+            _clock.GetUtcNow(),
+            await MfaPolicyAsync(
+                login.Subject,
+                tenantId,
+                session.Session.Actor?.Subject,
+                cancellationToken
+            )
         );
         if (result.SetupRequired)
         {
@@ -243,6 +311,16 @@ public sealed class AuthenticationPolicyEvaluator
             );
         }
     }
+
+    /// <summary>
+    /// The MFA policy for subject, from the IIdentityPolicyProvider (or the
+    /// options without one), validated and cached for the scope. The context
+    /// carries the subject's product roles and enrolled factors.
+    /// </summary>
+    public Task<MfaPolicy> MfaPolicyAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken = default
+    ) => MfaPolicyAsync(subject, null, cancellationToken);
 
     /// <summary>One validated tenant from the product; null when the tenant id, the subject or the facts are not admissible.</summary>
     internal async Task<AuthenticationTenantFacts?> TenantAsync(
@@ -297,8 +375,59 @@ public sealed class AuthenticationPolicyEvaluator
                 await FactorsAsync(subject, cancellationToken),
                 hasPassword,
                 sessionAssurance,
-                _clock.GetUtcNow()
+                _clock.GetUtcNow(),
+                await MfaPolicyAsync(subject, cancellationToken)
             );
+    }
+
+    /// <summary>tenantId is set only for a tenant rule; the default provider ignores it.</summary>
+    internal Task<MfaPolicy> MfaPolicyAsync(
+        AuthenticationSubject subject,
+        string? tenantId,
+        CancellationToken cancellationToken
+    ) => MfaPolicyAsync(subject, tenantId, null, cancellationToken);
+
+    /// <summary>actor is the staff subject inside an impersonation session (IdentityPolicyContext.Actor).</summary>
+    internal async Task<MfaPolicy> MfaPolicyAsync(
+        AuthenticationSubject subject,
+        string? tenantId,
+        AuthenticationSubject? actor,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        if (_mfa.TryGetValue((subject, tenantId, actor), out MfaPolicy? cached))
+        {
+            return cached;
+        }
+        // The default policy for a tenant rule needs only TenantRoles, so the
+        // tenant check reads no principal facts, as in 0.25.
+        bool defaultTenant =
+            tenantId is not null
+            && _policies is null or OptionsIdentityPolicyProvider;
+        AuthenticationPrincipalFacts? facts = defaultTenant
+            ? null
+            : await PrincipalAsync(subject, cancellationToken);
+        ImmutableArray<string> roles = facts?.Roles ?? [];
+        MfaPolicy policy = _policies is null
+            ? OptionsIdentityPolicyProvider.Mfa(Options, roles)
+            : IdentityPolicyRules.Check(
+                await _policies.GetMfaPolicyAsync(
+                    new(ApplicationId)
+                    {
+                        Subject = subject,
+                        Roles = roles,
+                        EnrolledFactors = IdentityPolicyRules.Enrolled(
+                            await FactorsAsync(subject, cancellationToken)
+                        ),
+                        TenantId = tenantId,
+                        Actor = actor,
+                    },
+                    cancellationToken
+                )
+            );
+        _mfa[(subject, tenantId, actor)] = policy;
+        return policy;
     }
 
     /// <summary>Product facts, validated and cached for the scope; null denies.</summary>
@@ -352,11 +481,25 @@ public sealed class AuthenticationPolicyEvaluator
         {
             return cached;
         }
-        AuthenticationFactorState state;
+        AuthenticationFactorState state = await ReadFactorsAsync(
+            _store,
+            subject,
+            cancellationToken
+        );
+        _factors[subject] = state;
+        return state;
+    }
+
+    internal static async Task<AuthenticationFactorState> ReadFactorsAsync(
+        IStrongAuthenticationStore store,
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
         try
         {
             IReadOnlyList<AuthenticationFactorSummary> summaries =
-                await _store.ReadFactorSummariesAsync(
+                await store.ReadFactorSummariesAsync(
                     subject.Authority,
                     [subject.UserId],
                     cancellationToken
@@ -369,26 +512,28 @@ public sealed class AuthenticationPolicyEvaluator
                         StringComparison.Ordinal
                     )
             );
-            state = new(
+            return new(
                 summary?.HasTotp ?? false,
                 summary?.PasskeyCount ?? 0,
                 summary?.HasRecovery ?? false
-            );
+            )
+            {
+                PasswordChangeRequired = summary?.PasswordChangeRequired
+                    ?? false,
+            };
         }
         catch (NotSupportedException)
         {
-            AuthenticationAccount? account = await _store.ReadAsync(
+            AuthenticationAccount? account = await store.ReadAsync(
                 subject,
                 cancellationToken
             );
-            state = new(
+            return new(
                 account?.Totp is not null,
                 account?.Passkeys.Length ?? 0,
                 account is { RecoveryHashes.IsDefaultOrEmpty: false }
             );
         }
-        _factors[subject] = state;
-        return state;
     }
 
     /// <summary>Authentication.AccessDenied answered as 403: denied facts, an unknown tenant, no session.</summary>
@@ -418,6 +563,11 @@ public sealed class AuthenticationPolicyEvaluator
         && roles.All(role =>
             !string.IsNullOrWhiteSpace(role) && role.Length <= 128
         );
+
+    private static bool HasAllowedFactor(
+        AuthenticationFactorState factors,
+        MfaPolicy policy
+    ) => (IdentityPolicyRules.Enrolled(factors) & policy.AllowedFactors) != 0;
 
     private static bool InForce(DateTimeOffset? from, DateTimeOffset now) =>
         from is not { } value || now >= value;
@@ -464,6 +614,10 @@ public sealed class FoundationAuthenticationPolicy(
             ) ?? throw AuthenticationPolicyEvaluator.Denied();
         bool hasFactor =
             requirements.StepUpAssurance != AuthenticationAssurance.Primary;
+        MfaPolicy mfa = await evaluator.MfaPolicyAsync(
+            known,
+            cancellationToken
+        );
         return operation switch
         {
             // Recovery is offered for login only while recovery sessions are
@@ -472,7 +626,7 @@ public sealed class FoundationAuthenticationPolicy(
                 options.StepUpMethods
                     | StrongAuthenticationMethods.Primary
                     | (
-                        options.AllowRecoverySessions
+                        mfa.AllowRecoverySessions
                             ? StrongAuthenticationMethods.Recovery
                             : default
                     ),
@@ -520,13 +674,36 @@ public sealed class FoundationAuthenticationPolicy(
 /// <summary>
 /// ISessionPrincipalSource over the product facts and the Foundation identity
 /// policy. Session admission applies only the global and role rules; tenant
-/// rules are checked per tenant by RequireTenantMfaAsync.
+/// rules are checked per tenant by RequireTenantMfaAsync. With passwords, a
+/// subject whose password-change marker is set while its password policy says
+/// RequireChangeAtLogin gets a PasswordChangeRequired restriction.
 /// </summary>
-public sealed class FoundationSessionPrincipalSource(
-    AuthenticationPolicyEvaluator evaluator,
-    IOptions<StrongAuthenticationOptions> strong
-) : ISessionPrincipalSource
+public sealed class FoundationSessionPrincipalSource : ISessionPrincipalSource
 {
+    private readonly AuthenticationPolicyEvaluator _evaluator;
+    private readonly IOptions<StrongAuthenticationOptions> _strong;
+    private readonly PasswordPolicyChecker? _passwords;
+
+    public FoundationSessionPrincipalSource(
+        AuthenticationPolicyEvaluator evaluator,
+        IOptions<StrongAuthenticationOptions> strong
+    )
+        : this(evaluator, strong, null) { }
+
+    /// <summary>passwords resolves the password policy of a subject whose marker is set; null never restricts for the password.</summary>
+    public FoundationSessionPrincipalSource(
+        AuthenticationPolicyEvaluator evaluator,
+        IOptions<StrongAuthenticationOptions> strong,
+        PasswordPolicyChecker? passwords = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(evaluator);
+        ArgumentNullException.ThrowIfNull(strong);
+        _evaluator = evaluator;
+        _strong = strong;
+        _passwords = passwords;
+    }
+
     public async Task<SessionPrincipal?> ResolveAsync(
         AuthenticationSubject subject,
         string applicationId,
@@ -537,14 +714,14 @@ public sealed class FoundationSessionPrincipalSource(
         if (
             !string.Equals(
                 applicationId,
-                evaluator.ApplicationId,
+                _evaluator.ApplicationId,
                 StringComparison.Ordinal
             )
         )
         {
             return null;
         }
-        AuthenticationPrincipalFacts? facts = await evaluator.PrincipalAsync(
+        AuthenticationPrincipalFacts? facts = await _evaluator.PrincipalAsync(
             subject,
             cancellationToken
         );
@@ -554,47 +731,72 @@ public sealed class FoundationSessionPrincipalSource(
         }
         // Read fresh, so a lift after an enrollment earlier in the same
         // request sees the new factor; later policy calls reuse this read.
-        AuthenticationFactorState factors = await evaluator.FactorsAsync(
+        AuthenticationFactorState factors = await _evaluator.FactorsAsync(
             subject,
             cancellationToken,
             fresh: true
         );
-        AuthenticationRequirements requirements = evaluator.Evaluate(
+        MfaPolicy mfa = await _evaluator.MfaPolicyAsync(
+            subject,
+            cancellationToken
+        );
+        AuthenticationRequirements requirements = _evaluator.Evaluate(
             facts,
             factors,
             false,
             AuthenticationAssurance.None,
-            evaluator.Now
+            _evaluator.Now,
+            mfa
         );
-        FoundationIdentityOptions options = evaluator.Options;
+        FoundationIdentityOptions options = _evaluator.Options;
+        // Precedence: the product's restriction, then SetupRequired, then a
+        // pending password change. The policy is resolved only for a marked
+        // subject, so a compliant one costs nothing extra.
+        SessionRestrictionPolicy? restriction = facts.Restriction
+            ?? (
+                requirements.SetupRequired && mfa.RestrictSetupRequiredSessions
+                    ? new(
+                        SessionRestrictionKind.SetupRequired,
+                        mfa.SetupSessionLifetime
+                    )
+                    : null
+            );
+        if (
+            restriction is null
+            && factors.PasswordChangeRequired
+            && _passwords is not null
+            && await _passwords.PolicyAsync(subject, cancellationToken)
+                is {
+                    Enforcement: PasswordPolicyEnforcement.RequireChangeAtLogin,
+                } policy
+        )
+        {
+            restriction = new(
+                SessionRestrictionKind.PasswordChangeRequired,
+                policy.ChangeSessionLifetime
+            );
+        }
         return new(
             subject,
             facts.Roles,
             new SessionPolicy(
                 AuthenticationAssurance.Primary,
-                strong.Value.Methods,
+                _strong.Value.Methods,
                 options.SessionMaximumAuthenticationAge
             )
             {
                 LoginRequiredAssurance = factors.HasFactor
                     ? AuthenticationAssurance.MultiFactor
                     : null,
-                AllowRecoverySessions = options.AllowRecoverySessions,
+                AllowRecoverySessions = mfa.AllowRecoverySessions,
                 ElevationLifetime = options.ElevationLifetime,
                 Revocation = options.Revocation,
             }
         )
         {
-            Restriction = facts.Restriction
-                ?? (
-                    requirements.SetupRequired
-                    && options.Mfa.RestrictSetupRequiredSessions
-                        ? new(
-                            SessionRestrictionKind.SetupRequired,
-                            options.Mfa.SetupSessionLifetime
-                        )
-                        : null
-                ),
+            Restriction = restriction,
+            RestrictionIsCredentialSetup =
+                restriction is not null && facts.Restriction is null,
         };
     }
 }

@@ -159,6 +159,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 row.PasskeyCount,
                 row.HasRecovery,
                 row.CredentialVersion,
+                row.PasswordChangeRequiredUtcTicks,
             })
             .ToArrayAsync(cancellationToken);
         var found = new Dictionary<string, AuthenticationFactorSummary>(
@@ -182,7 +183,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     count,
                     recovery,
                     version
-                );
+                )
+                {
+                    PasswordChangeRequired =
+                        row.PasswordChangeRequiredUtcTicks is not null,
+                };
             }
         }
         string[] legacy =
@@ -203,7 +208,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             )
             {
                 AuthenticationAccount account = DecodeAccount(row);
-                found[row.Key] = Summary(keys[row.Key], account);
+                found[row.Key] = Summary(keys[row.Key], account) with
+                {
+                    PasswordChangeRequired =
+                        row.PasswordChangeRequiredUtcTicks is not null,
+                };
             }
         }
         return

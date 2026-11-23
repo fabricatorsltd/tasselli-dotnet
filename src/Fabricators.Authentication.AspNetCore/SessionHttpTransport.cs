@@ -130,6 +130,12 @@ public sealed class SessionHttpTransport(
     public string AccessCookie => _options.CookiePrefix + "access";
     public string RefreshCookie => _options.CookiePrefix + "refresh";
     public string BindingCookie => _options.CookiePrefix + "client";
+
+    /// <summary>The Foundation OIDC login outcome between the provider callback and the finish route.</summary>
+    public string ContinuationCookie => _options.CookiePrefix + "continuation";
+
+    /// <summary>The session assertion; written only with AddFoundationSessionAssertions.</summary>
+    public string ContextCookie => _options.CookiePrefix + "context";
     public IReadOnlyList<NativeSessionClient> NativeClients =>
         _options.NativeClients;
 
@@ -261,20 +267,25 @@ public sealed class SessionHttpTransport(
         string binding = SealClient(client, grant.Session.AbsoluteExpiresAt);
         if (client.Profile == SessionProfile.Browser)
         {
+            // A transient session gets browser-session cookies, on login and
+            // on every refresh; the sealed values keep their own expiry.
+            bool persistent = grant.Session.Persistent;
             context.Response.Cookies.Append(
                 AccessCookie,
                 grant.AccessToken,
-                CookieOptions(grant.AccessExpiresAt)
+                CookieOptions(persistent ? grant.AccessExpiresAt : null)
             );
             context.Response.Cookies.Append(
                 RefreshCookie,
                 grant.RefreshToken,
-                CookieOptions(grant.RefreshExpiresAt)
+                CookieOptions(persistent ? grant.RefreshExpiresAt : null)
             );
             context.Response.Cookies.Append(
                 BindingCookie,
                 binding,
-                CookieOptions(grant.Session.AbsoluteExpiresAt)
+                CookieOptions(
+                    persistent ? grant.Session.AbsoluteExpiresAt : null
+                )
             );
         }
         return binding;
@@ -379,6 +390,65 @@ public sealed class SessionHttpTransport(
                     )
             );
     }
+
+    // The assertion cookie follows the session's cookie mode; null deletes
+    // it, so a BFF never keeps an older ctx or prd.
+    internal void WriteContext(
+        HttpContext context,
+        string? assertion,
+        DateTimeOffset expiresAt,
+        bool persistent
+    )
+    {
+        if (assertion is null)
+        {
+            context.Response.Cookies.Delete(
+                ContextCookie,
+                CookieOptions(clock.GetUtcNow())
+            );
+            return;
+        }
+        context.Response.Cookies.Append(
+            ContextCookie,
+            assertion,
+            CookieOptions(persistent ? expiresAt : null)
+        );
+    }
+
+    // Set on the OIDC callback response, which may answer a cross-site form
+    // POST: setting a Lax cookie there is allowed, only sending one is not.
+    internal void WriteOidcOutcome(HttpContext context, OidcOutcome outcome) =>
+        context.Response.Cookies.Append(
+            ContinuationCookie,
+            Seal("oidc-outcome", outcome),
+            CookieOptions(outcome.ExpiresAt)
+        );
+
+    // Null when the cookie is missing, unreadable or expired.
+    internal OidcOutcome? ReadOidcOutcome(HttpContext context)
+    {
+        try
+        {
+            OidcOutcome outcome = Unseal<OidcOutcome>(
+                "oidc-outcome",
+                Cookie(context, ContinuationCookie)
+            );
+            DateTimeOffset now = clock.GetUtcNow();
+            return outcome.CreatedAt <= now && outcome.ExpiresAt > now
+                ? outcome
+                : null;
+        }
+        catch (StrongAuthenticationException)
+        {
+            return null;
+        }
+    }
+
+    internal void ClearOidcOutcome(HttpContext context) =>
+        context.Response.Cookies.Delete(
+            ContinuationCookie,
+            CookieOptions(clock.GetUtcNow())
+        );
 
     private string SealClient(SessionClient client, DateTimeOffset expiresAt) =>
         Seal(
@@ -512,7 +582,7 @@ public sealed class SessionHttpTransport(
         context.Response.Headers.Pragma = "no-cache";
     }
 
-    private static CookieOptions CookieOptions(DateTimeOffset expires) =>
+    private static CookieOptions CookieOptions(DateTimeOffset? expires) =>
         new()
         {
             HttpOnly = true,
@@ -525,6 +595,18 @@ public sealed class SessionHttpTransport(
 
     private static StrongAuthenticationException Denied() =>
         new("Authentication.ClientRejected");
+
+    /// <summary>Status is continuation (Continuation set) or notLinked; a blocked subject gets a continuation and is told at the finish.</summary>
+    internal sealed record OidcOutcome(
+        string BindingHash,
+        string Status,
+        string? Continuation,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset ExpiresAt
+    )
+    {
+        public override string ToString() => "[OIDC login outcome]";
+    }
 
     private sealed record ClientEnvelope(
         string Authority,

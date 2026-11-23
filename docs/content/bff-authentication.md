@@ -4,6 +4,12 @@ Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
 uses Foundation 0.25.0; the exact API contract is in [external login](doc:oidc-login).
 
+A signed session assertion never authorizes an API call. Since 0.26.0 Foundation
+can give a stateless BFF a signed statement of who the session belongs to, but
+every API request is still authenticated by the opaque access token and the
+session row and authorized by the product inside the API; see
+[verify the session assertion in the BFF](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
+
 ## Establish the topology first
 
 For example, the browser reaches `https://app.example.test` and the BFF proxies
@@ -75,8 +81,15 @@ stores. A valid provider identity is not an application session or tenant grant.
 ## Complete browser login
 
 From a CSRF-protected product POST, create the trusted `OidcLoginContext` and call
-`BeginAsync`. Relay the redirect, preserve Origin and the individual Set-Cookie
-headers. Correlation, nonce and intent cookies belong to the BFF's public host.
+`BeginAsync`. Since 0.26.0, when Foundation completes the login, the context comes
+from `FoundationOidcLogin.CreateContext`, which needs `X-Session-CSRF`: the begin
+call is a JSON POST from script, not a top-level form POST, which cannot send
+that header. `BeginAsync` answers a 302 challenge, which a cross-origin XHR or
+fetch cannot use: the host endpoint turns it into a 200 JSON body
+`{ "authorizationUrl": <Location> }` that keeps the Set-Cookie headers, and the
+SPA navigates to that URL. The BFF returns that JSON to the SPA, never a raw 302.
+See [sign in through Foundation](doc:oidc-login#sign-in-through-foundation).
+Preserve Origin and the individual Set-Cookie headers. Correlation, nonce and intent cookies belong to the BFF's public host.
 Apple's form POST needs its cross-site SameSite behavior preserved.
 
 The callback validates the full code flow, consumes the original intent and calls
@@ -84,6 +97,120 @@ the product completion port. Record a local client-bound result; the BFF redeems
 that result and sets its own session cookies. Never put a provider token or unbound
 ContextId into a redirect as a completion credential. Do not sign the upstream
 provider principal directly into the application's session.
+
+## Forward the Foundation cookies and headers
+
+The BFF must forward every Foundation cookie and header in both directions, and
+preserve each `Set-Cookie` header individually. With the default
+`CookiePrefix` of `__Host-foundation-`:
+
+| Cookie | Written by | Purpose |
+| --- | --- | --- |
+| `__Host-foundation-access` | session login, refresh | Opaque access token |
+| `__Host-foundation-refresh` | session login, refresh | Opaque refresh token |
+| `__Host-foundation-client` | session context, login | Session client binding |
+| `__Host-foundation-context` | session grants, since 0.26.0 | Signed session assertion; only with `AddFoundationSessionAssertions` |
+| `__Host-foundation-continuation` | OIDC callback, since 0.26.0 | Sealed outcome of an OIDC login for 5 minutes; only with `AddFoundationIdentityOidcLogin` |
+| `__Host-foundation.oidc.*`, `__Host-foundation.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
+
+Browser writes also need the `X-Session-CSRF` header, and native clients the
+`X-Session-Binding` header. The context cookie is `HttpOnly`, `Secure`,
+`SameSite=Lax` and expires with the access token; for a transient login
+(`persistent: false`) and for an impersonation it is a session cookie. The
+continuation cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, path `/` and lasts 5
+minutes. Foundation deletes the context cookie on logout, on revoke-all and
+whenever it writes a grant or a context selection without an assertion, so the BFF
+never keeps an older context.
+
+## Verify the session assertion in the BFF
+
+The assertion never authorizes an API call. Every API request is authenticated
+by the opaque access token and the session row, and authorized by the product
+inside the API. The BFF may use the assertion for routing, rendering and early
+rejection only, and the API must authorize the team, tenant and permission
+itself. Available since **0.26.0**, and only when the host opts in:
+
+```csharp
+services.AddFoundationSessionHttp(...);
+services.AddScoped<ISessionClaimsSource, ProductSessionClaims>();
+services.AddFoundationSessionAssertions(options =>
+    options.Keys = [new SessionAssertionKey("2026-11", privateKeyPemFromVault)]);
+
+app.MapFoundationSessionContext();
+```
+
+Wherever a session grant is written (the session login and refresh, every
+Foundation login route, impersonation start and context selection), Foundation
+issues a compact ES256 JWS with the header `typ` `foundation-session+jwt` and
+these claims:
+
+| Claim | Value |
+| --- | --- |
+| `iss`, `aud` | `StrongAuthenticationOptions.Issuer`, `InteractiveSessionOptions.ApplicationId` |
+| `sub`, `auth` | User id and authority |
+| `sid` | Session id |
+| `iat`, `exp` | Now, and the expiry of the access token the grant carries |
+| `asr`, `aat` | Session assurance as a camelCase name, and authentication time in epoch seconds |
+| `rst` | Restriction kind, when restricted |
+| `ctx` | Selected context id, when one is selected |
+| `act` | `{ "sub": "<staff user id>" }` in an impersonation session |
+| `prd` | Product claims from `ISessionClaimsSource`, when it returns any |
+
+Browsers receive it in the `__Host-foundation-context` cookie, which the Worker
+reads from the forwarded cookie header; native clients get a `context` member in
+the grant, `null` when none was issued. Verify the signature with the public key
+from `GET /auth/identity/jwks` (anonymous, `Cache-Control: public, max-age=300`,
+never a private member; publishing is on unless `PublishKeys` is false). A Worker
+that holds only public keys cannot mint assertions, which is why ES256 and not a
+shared secret.
+
+Limits and freshness:
+
+- The assertion is issued at login and refresh, not on ordinary requests, so
+  its claims are as fresh as the refresh cadence: at most `AccessLifetime`
+  (5 minutes by default, at most 15). A logout or revocation reaches the BFF at
+  its next refresh, bounded by `exp`.
+- The encoded JWS is capped at 3,800 bytes, so that the cookie name and value stay
+  under the 4,096-byte browser limit; a larger cookie is dropped silently. Over the
+  cap, or when `ISessionClaimsSource` throws, no assertion is issued, the cookie is
+  deleted, the login succeeds and the skip is counted on
+  `fabricators.session_assertions.skipped`. Keep product claims within about 2 KB.
+  The API path is unaffected.
+- `prd` is readable by anyone who holds the cookie. Never put a secret there.
+- A claims source that returns null omits `prd`; the assertion is still issued.
+- Without the registration every session response keeps its 0.25 body and
+  `Set-Cookie` headers.
+
+`POST /auth/identity/session-context` takes `{ "contextId": "team-7" }` (1 to 128
+characters, no control characters, or `null` to clear) from a session with no
+restriction. `ISessionClaimsSource.CanSelectContextAsync` decides; false, or no
+claims source registered, answers 403 `Authentication.AccessDenied`. The choice
+is stored on the session, survives refresh and is checked again at each refresh;
+when it turns false the selection is cleared and the new assertion has no `ctx`.
+`ContextId` is a selection, never proof of membership: API code that reads it
+authorizes the team itself. `GET /auth/identity/session` returns the claims as
+JSON plus `expiresAt`, the introspection fallback for a BFF that prefers a call
+(it works even with no keys configured).
+
+### Keep the signing keys
+
+Load each key from your secret store into `SessionAssertionOptions.Keys`, never
+from committed configuration. Keys are P-256 in PEM, up to four with distinct
+ids of 1 to 64 characters from `A-Z a-z 0-9 . _ -`; the first signs and all are
+published. An invalid PEM, a key that is not P-256 or a bad id fails start.
+Zero keys is valid and leaves only the introspection route. See
+[secret protection](doc:secret-protection).
+
+Rotate without a window in which a valid assertion fails to verify:
+
+1. Add the new key second and deploy.
+2. Wait at least the JWKS `max-age` (300 seconds) plus any key cache in the Worker.
+3. Move the new key first and deploy; new assertions are signed with it.
+4. Wait `AccessLifetime`, so assertions signed with the old key have expired.
+5. Remove the old key.
+
+Removing a compromised key takes effect at a verifier only after the same cache
+time.
 
 ## Elevate the session through the proxy
 

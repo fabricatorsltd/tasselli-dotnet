@@ -16,6 +16,14 @@ public sealed class InteractiveSessionRecord
     public long? RevokedUtcTicks { get; set; }
     public string ProtectedAuthentication { get; set; } = "";
     public string? ProtectedLoginInformation { get; set; }
+
+    // Null on rows written by 0.25 code.
+    public string? ContextKey { get; set; }
+    public bool? Persistent { get; set; }
+    public string? ActorAccountKey { get; set; }
+    public Guid? ActorSessionId { get; set; }
+    public long? ActorSecurityVersion { get; set; }
+    public long? ActorSessionVersion { get; set; }
 }
 
 public sealed class InteractiveSessionTokenRecord

@@ -12,6 +12,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     where TContext : DbContext
 {
     private const int MaximumHashLength = 512;
+    private const string PasswordResetIssued =
+        "Authentication.PasswordResetIssued";
+
+    public bool SupportsRevokeOthers => true;
 
     async Task<PasswordCredential?> IPasswordCredentialStore.ReadAsync(
         AuthenticationSubject subject,
@@ -58,6 +62,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 && (
                     write.ExpectedPasswordVersion is null
                     || write.ExpectedHash is null
+                )
+            // Only a set names the session that stays.
+            || write.SessionEffect == FactorChangeSessionEffect.RevokeOthers
+                && (
+                    write.Kind != PasswordWriteKind.Set
+                    || write.KeepSessionId is null
                 )
         )
         {
@@ -132,7 +142,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         break;
                     default:
                         changesCredential = true;
-                        eventCode = "Authentication.PasswordSet";
+                        eventCode = write.SelfService
+                            ? "Authentication.PasswordChanged"
+                            : "Authentication.PasswordSet";
                         break;
                 }
                 if (password is null)
@@ -151,6 +163,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 password.UpdatedUtcTicks = write.Now.UtcTicks;
                 if (changesCredential)
                 {
+                    // A new password is judged at its own next login.
+                    row.PasswordChangeRequiredUtcTicks = null;
                     WriteAccount(
                         row,
                         account with
@@ -167,6 +181,46 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         }
                     );
                 }
+                if (
+                    write.SessionEffect
+                    == FactorChangeSessionEffect.RevokeOthers
+                )
+                {
+                    // In this transaction and after the account lock, so a
+                    // session started meanwhile is either revoked or waits.
+                    Guid keep = write.KeepSessionId!.Value;
+                    long now = write.Now.UtcTicks;
+                    await context
+                        .Set<InteractiveSessionRecord>()
+                        .Where(session =>
+                            session.AccountKey == key
+                            && session.RevokedUtcTicks == null
+                            && session.Id != keep
+                        )
+                        .ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(
+                                    session => session.RevokedUtcTicks,
+                                    now
+                                ),
+                            cancellationToken
+                        );
+                }
+                // Whatever the session effect, a new password ends every
+                // impersonation this subject started as staff.
+                if (
+                    changesCredential
+                    || write.SessionEffect
+                        == FactorChangeSessionEffect.RevokeOthers
+                )
+                {
+                    await EndImpersonationsByAsync(
+                        context,
+                        write.Subject,
+                        write.Now,
+                        cancellationToken
+                    );
+                }
                 context.Add(
                     Audit(
                         write.Subject.Authority,
@@ -178,6 +232,56 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return PasswordWriteStatus.Written;
+            },
+            cancellationToken
+        );
+    }
+
+    public Task<bool> MarkComplianceAsync(
+        AuthenticationSubject subject,
+        long expectedCredentialVersion,
+        bool compliant,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        // Judged on the decoded account, so legacy rows without summary
+        // columns are covered; a set, reset or changing import that commits
+        // first bumps the credential version, and the marker is not written.
+        return SessionTransactionAsync(
+            async context =>
+            {
+                AuthenticationAccountRecord row;
+                try
+                {
+                    row = await LockAccountAsync(
+                        context,
+                        key,
+                        cancellationToken
+                    );
+                }
+                catch (StrongAuthenticationException)
+                {
+                    return false;
+                }
+                if (
+                    DecodeAccount(row).CredentialVersion
+                    != expectedCredentialVersion
+                )
+                {
+                    return false;
+                }
+                long? marker = compliant ? null : now.UtcTicks;
+                if (
+                    row.PasswordChangeRequiredUtcTicks is null
+                    != marker is null
+                )
+                {
+                    row.PasswordChangeRequiredUtcTicks = marker;
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+                return true;
             },
             cancellationToken
         );
@@ -201,6 +305,77 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             Audit(authority, key, "Authentication.PasswordRejected", now)
         );
         await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task RecordLoginBlockedAsync(
+        string authority,
+        AuthenticationSubject subject,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationRules.Text(authority, 128);
+        string key = AuthenticationRules.SubjectKey(subject);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(Audit(authority, key, "Authentication.LoginBlocked", now));
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task RecordEventAsync(
+        AuthenticationSubject subject,
+        string eventCode,
+        string? actorKey,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        AuthenticationRules.Text(eventCode, 100);
+        if (actorKey is not null)
+        {
+            AuthenticationRules.ActorKey(actorKey);
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(Audit(subject.Authority, key, eventCode, now, actorKey));
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<string?> FindResetIssuerAsync(
+        AuthenticationSubject subject,
+        string actorDigest,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        if (actorDigest is not { Length: 32 })
+        {
+            return null;
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        // Few staff reset one subject, so the digest is matched here rather
+        // than in SQL, which has no portable SHA-256.
+        List<string?> actors = await context
+            .Set<AuthenticationAuditRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.AccountKey == key
+                && row.EventCode == PasswordResetIssued
+                && row.ActorKey != null
+            )
+            .Select(row => row.ActorKey)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        return actors.FirstOrDefault(actor =>
+            AuthenticationRules
+                .Hash(actor!)
+                .StartsWith(actorDigest, StringComparison.Ordinal)
+        );
     }
 
     private async Task EnsureAccountAsync(
@@ -237,9 +412,11 @@ public static class PasswordStoreRegistration
 {
     /// <summary>
     /// The password store on the strong authentication tables, plus an
-    /// attempt limiter that commits in its own transaction. Apply
+    /// attempt limiter that commits in its own transaction and the login
+    /// continuation store (AddFoundationLoginContinuationStore). Apply
     /// AuthenticationPasswordConfiguration and ActionLimitConfiguration to
-    /// TContext, and call AddFoundationActionLimiter for the partition key.
+    /// TContext, and call AddFoundationActionLimiter for the partition key;
+    /// the Foundation login flow also needs LoginContinuationConfiguration.
     /// </summary>
     public static IServiceCollection AddFoundationPasswordStore<TContext>(
         this IServiceCollection services
@@ -259,6 +436,7 @@ public static class PasswordStoreRegistration
                     .Value
             )
         );
+        services.AddFoundationLoginContinuationStore<TContext>();
         return services;
     }
 }

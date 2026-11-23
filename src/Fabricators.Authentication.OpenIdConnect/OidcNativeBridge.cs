@@ -30,6 +30,7 @@ public sealed partial class OidcLoginBridge
             clientBinding
         );
         ValidateContext(context);
+        await OidcImpersonation.RefuseLinkAsync(http, context);
         if (context.Purpose == OidcLoginPurpose.Reauthenticate)
         {
             await AuthorizeReauthenticationAsync(http, provider, context);

@@ -38,6 +38,7 @@ public sealed partial class OidcLoginBridge(
         provider.Validate();
         Uri origin = PublicOrigin(http, provider);
         ValidateContext(context);
+        await OidcImpersonation.RefuseLinkAsync(http, context);
         if (
             !HttpMethods.IsPost(http.Request.Method)
             || http.Request.Headers.Origin.Count != 1

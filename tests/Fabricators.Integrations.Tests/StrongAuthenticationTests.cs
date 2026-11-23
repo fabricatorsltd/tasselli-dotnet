@@ -1,8 +1,11 @@
 using System.Security.Cryptography;
+using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -42,6 +45,59 @@ public sealed class StrongAuthenticationTests
         Assert.Null(Totp.Verify(VectorSecret, "12345", now, -1));
         Assert.Throws<ArgumentException>(() =>
             Totp.Compute(VectorSecret, step, 6, HashAlgorithmName.MD5)
+        );
+    }
+
+    [Theory]
+    [InlineData("Authentication.SessionRestricted", ErrorType.Forbidden, 403)]
+    [InlineData("Authentication.StepUpRequired", ErrorType.Unauthorized, 401)]
+    [InlineData("Authentication.InvalidCredentials", ErrorType.Failure, 400)]
+    [InlineData("Authentication.PasswordPolicy", ErrorType.Validation, 422)]
+    [InlineData("Authentication.MfaLoginRequired", ErrorType.Unauthorized, 401)]
+    [InlineData("Authentication.MfaSetupRequired", ErrorType.Forbidden, 403)]
+    [InlineData(
+        "Authentication.ReauthenticationRequired",
+        ErrorType.Unauthorized,
+        401
+    )]
+    [InlineData("Authentication.InvalidProof", ErrorType.Failure, 400)]
+    [InlineData("Authentication.Conflict", ErrorType.Conflict, 409)]
+    [InlineData("Authentication.AccountBlocked", ErrorType.Forbidden, 403)]
+    [InlineData("Authentication.AccountNotLinked", ErrorType.Forbidden, 403)]
+    [InlineData("Authentication.LastLoginMethod", ErrorType.Conflict, 409)]
+    public void ClientErrorMapsEveryListedCode(
+        string code,
+        ErrorType type,
+        int status
+    )
+    {
+        Error error = Assert.IsType<Error>(
+            new StrongAuthenticationException(code).ClientError,
+            exactMatch: false
+        );
+
+        Assert.Equal(code, error.Code);
+        Assert.Equal(type, error.Type);
+        Assert.Equal(status, ErrorHttpStatus.Resolve(error));
+    }
+
+    [Fact]
+    public void ClientErrorMapsAttemptsExceededAndLeavesOtherCodesUnmapped()
+    {
+        Assert.IsType<RetryAfterError>(
+            new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            ).ClientError
+        );
+        Assert.Null(
+            new StrongAuthenticationException(
+                "Authentication.FactorRequired"
+            ).ClientError
+        );
+        Assert.IsType<AccountBlockedError>(
+            new StrongAuthenticationException(
+                "Authentication.AccountBlocked"
+            ).ClientError
         );
     }
 

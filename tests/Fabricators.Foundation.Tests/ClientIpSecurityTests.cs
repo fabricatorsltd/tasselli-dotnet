@@ -14,13 +14,17 @@ namespace Fabricators.Foundation.Tests;
 
 public sealed class ClientIpSecurityTests
 {
-    private const string TestSecret = "synthetic-test-secret-not-for-production";
+    private const string TestSecret =
+        "synthetic-test-secret-not-for-production";
 
     [Theory]
     [InlineData("198.51.100.2", "198.51.100.2")]
     [InlineData("::ffff:198.51.100.2", "198.51.100.2")]
     [InlineData("2001:db8::1234", "2001:db8::1234")]
-    public async Task Only_authenticated_bff_forwarding_replaces_the_resolved_address(string forwarded, string expected)
+    public async Task Only_authenticated_bff_forwarding_replaces_the_resolved_address(
+        string forwarded,
+        string expected
+    )
     {
         DefaultHttpContext context = Context();
         context.Request.Headers["X-Bff-Client-IP"] = forwarded;
@@ -28,12 +32,15 @@ public sealed class ClientIpSecurityTests
         context.Request.Headers["X-Forwarded-For"] = "203.0.113.99";
         context.Request.Headers["CF-Connecting-IP"] = "203.0.113.100";
         string? downstream = null;
-        var middleware = new BffClientIpMiddleware(ctx =>
-        {
-            Assert.False(ctx.Request.Headers.ContainsKey("X-Bff-Secret"));
-            downstream = ctx.GetClientIp();
-            return Task.CompletedTask;
-        }, Options());
+        var middleware = new BffClientIpMiddleware(
+            ctx =>
+            {
+                Assert.False(ctx.Request.Headers.ContainsKey("X-Bff-Secret"));
+                downstream = ctx.GetClientIp();
+                return Task.CompletedTask;
+            },
+            Options()
+        );
 
         await middleware.InvokeAsync(context);
         Assert.Equal(expected, downstream);
@@ -43,12 +50,18 @@ public sealed class ClientIpSecurityTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("wrong-secret")]
-    public async Task Missing_or_wrong_proof_keeps_the_socket_peer_and_removes_the_secret(string? proof)
+    public async Task Missing_or_wrong_proof_keeps_the_socket_peer_and_removes_the_secret(
+        string? proof
+    )
     {
         DefaultHttpContext context = Context();
         context.Request.Headers["X-Bff-Client-IP"] = "198.51.100.2";
-        if (proof is not null) context.Request.Headers["X-Bff-Secret"] = proof;
-        await new BffClientIpMiddleware(_ => Task.CompletedTask, Options()).InvokeAsync(context);
+        if (proof is not null)
+            context.Request.Headers["X-Bff-Secret"] = proof;
+        await new BffClientIpMiddleware(
+            _ => Task.CompletedTask,
+            Options()
+        ).InvokeAsync(context);
         Assert.Equal("192.0.2.1", context.GetClientIp());
         Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
     }
@@ -61,12 +74,18 @@ public sealed class ClientIpSecurityTests
     [InlineData("fe80::1%eth0")]
     [InlineData("fe80::1%0")]
     [InlineData("198.51.100.2:443")]
-    public async Task Malformed_forwarding_keeps_the_socket_peer_even_with_valid_proof(string? ip)
+    public async Task Malformed_forwarding_keeps_the_socket_peer_even_with_valid_proof(
+        string? ip
+    )
     {
         DefaultHttpContext context = Context();
-        if (ip is not null) context.Request.Headers["X-Bff-Client-IP"] = ip;
+        if (ip is not null)
+            context.Request.Headers["X-Bff-Client-IP"] = ip;
         context.Request.Headers["X-Bff-Secret"] = TestSecret;
-        await new BffClientIpMiddleware(_ => Task.CompletedTask, Options()).InvokeAsync(context);
+        await new BffClientIpMiddleware(
+            _ => Task.CompletedTask,
+            Options()
+        ).InvokeAsync(context);
         Assert.Equal("192.0.2.1", context.GetClientIp());
     }
 
@@ -78,8 +97,14 @@ public sealed class ClientIpSecurityTests
         DefaultHttpContext context = Context();
         context.Request.Headers["X-Bff-Client-IP"] = "198.51.100.2";
         context.Request.Headers["X-Bff-Secret"] = TestSecret;
-        context.Request.Headers[header] = new StringValues([context.Request.Headers[header].ToString(), "extra"]);
-        await new BffClientIpMiddleware(_ => Task.CompletedTask, Options()).InvokeAsync(context);
+        context.Request.Headers[header] = new StringValues([
+            context.Request.Headers[header].ToString(),
+            "extra",
+        ]);
+        await new BffClientIpMiddleware(
+            _ => Task.CompletedTask,
+            Options()
+        ).InvokeAsync(context);
         Assert.Equal("192.0.2.1", context.GetClientIp());
         Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
     }
@@ -92,20 +117,36 @@ public sealed class ClientIpSecurityTests
         context.Request.Headers["X-Bff-Secret"] = TestSecret;
         context.Request.Headers["CF-Connecting-IP"] = "203.0.113.2";
         context.Request.Headers["X-Forwarded-For"] = "203.0.113.3";
-        await new BffClientIpMiddleware(_ => Task.CompletedTask, new BffClientIpOptions()).InvokeAsync(context);
+        await new BffClientIpMiddleware(
+            _ => Task.CompletedTask,
+            new BffClientIpOptions()
+        ).InvokeAsync(context);
         Assert.Equal("192.0.2.1", context.GetClientIp());
         Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
-        Assert.Equal("ip:192.0.2.1", ApiKeyRateLimitPartition.ResolveClientKey(context, true));
+        Assert.Equal(
+            "ip:192.0.2.1",
+            ApiKeyRateLimitPartition.ResolveClientKey(context, true)
+        );
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("short")]
     [InlineData("                                ")]
-    public void Enabled_forwarding_without_a_sufficient_secret_fails_at_startup(string? secret)
+    public void Enabled_forwarding_without_a_sufficient_secret_fails_at_startup(
+        string? secret
+    )
     {
-        Assert.Throws<InvalidOperationException>(() => new BffClientIpMiddleware(_ => Task.CompletedTask,
-            new BffClientIpOptions { TrustBffClientIpHeader = true, BffClientIpSecret = secret }));
+        Assert.Throws<InvalidOperationException>(() =>
+            new BffClientIpMiddleware(
+                _ => Task.CompletedTask,
+                new BffClientIpOptions
+                {
+                    TrustBffClientIpHeader = true,
+                    BffClientIpSecret = secret,
+                }
+            )
+        );
     }
 
     [Fact]
@@ -117,7 +158,10 @@ public sealed class ClientIpSecurityTests
         BffClientIpOptions options = Options();
         options.ClientIpHeaderName = "X-QA-Client-IP";
         options.SecretHeaderName = "X-QA-Bff-Secret";
-        await new BffClientIpMiddleware(_ => Task.CompletedTask, options).InvokeAsync(context);
+        await new BffClientIpMiddleware(
+            _ => Task.CompletedTask,
+            options
+        ).InvokeAsync(context);
         Assert.Equal("198.51.100.2", context.GetClientIp());
         Assert.False(context.Request.Headers.ContainsKey("X-QA-Bff-Secret"));
     }
@@ -128,11 +172,19 @@ public sealed class ClientIpSecurityTests
     [InlineData("2001:db8:1:2::abcd", "ip:2001:db8:1:2::/64")]
     [InlineData("2001:db8:1:2::ffff", "ip:2001:db8:1:2::/64")]
     [InlineData(null, "anonymous")]
-    public void Rate_limits_use_canonical_addresses_and_ipv6_subnets(string? ip, string expected)
+    public void Rate_limits_use_canonical_addresses_and_ipv6_subnets(
+        string? ip,
+        string expected
+    )
     {
         DefaultHttpContext context = Context();
-        context.Connection.RemoteIpAddress = ip is null ? null : IPAddress.Parse(ip);
-        Assert.Equal(expected, ApiKeyRateLimitPartition.ResolveClientKey(context));
+        context.Connection.RemoteIpAddress = ip is null
+            ? null
+            : IPAddress.Parse(ip);
+        Assert.Equal(
+            expected,
+            ApiKeyRateLimitPartition.ResolveClientKey(context)
+        );
     }
 
     [Theory]
@@ -140,78 +192,130 @@ public sealed class ClientIpSecurityTests
     [InlineData("ASPNETCORE_FORWARDEDHEADERS_ENABLED")]
     public void Automatic_host_forwarded_headers_are_rejected(string key)
     {
-        IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(
-            new Dictionary<string, string?> { [key] = "true" }).Build();
-        Assert.Throws<InvalidOperationException>(() => ClientIpExtensions.EnsureHostForwardedHeadersOff(config));
+        IConfiguration config = new ConfigurationBuilder()
+            .AddInMemoryCollection(
+                new Dictionary<string, string?> { [key] = "true" }
+            )
+            .Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            ClientIpExtensions.EnsureHostForwardedHeadersOff(config)
+        );
     }
 
     [Fact]
     public void Forwarded_headers_cannot_enable_xff_or_trust_every_peer()
     {
-        Assert.Throws<InvalidOperationException>(() => ClientIpExtensions.CreateForwardedHeadersOptions(
-            options => options.ForwardedHeaders |= ForwardedHeaders.XForwardedFor));
-        Assert.Throws<InvalidOperationException>(() => ClientIpExtensions.CreateForwardedHeadersOptions(options =>
-        {
-            options.KnownProxies.Clear();
-            options.KnownIPNetworks.Clear();
-        }));
+        Assert.Throws<InvalidOperationException>(() =>
+            ClientIpExtensions.CreateForwardedHeadersOptions(options =>
+                options.ForwardedHeaders |= ForwardedHeaders.XForwardedFor
+            )
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            ClientIpExtensions.CreateForwardedHeadersOptions(options =>
+            {
+                options.KnownProxies.Clear();
+                options.KnownIPNetworks.Clear();
+            })
+        );
     }
 
     [Fact]
     public async Task Real_rate_limiter_separates_visitors_and_does_not_allow_spoofed_headers_to_evade_a_limit()
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Network:TrustBffClientIpHeader"] = "true",
-            ["Network:BffClientIpSecret"] = TestSecret
-        });
+        builder.Configuration.AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Network:TrustBffClientIpHeader"] = "true",
+                ["Network:BffClientIpSecret"] = TestSecret,
+            }
+        );
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy("visitor", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.GetClientIpPartition(), _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 1,
-                    Window = TimeSpan.FromHours(1),
-                    QueueLimit = 0
-                }));
+            options.AddPolicy("visitor", context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    context.GetClientIpPartition(),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 1,
+                        Window = TimeSpan.FromHours(1),
+                        QueueLimit = 0,
+                    }
+                )
+            );
         });
         await using WebApplication app = builder.Build();
-        app.Use((context, next) =>
-        {
-            context.Connection.RemoteIpAddress = IPAddress.Loopback;
-            return next(context);
-        });
-        app.UseForwardedHeaders(ClientIpExtensions.CreateForwardedHeadersOptions());
+        app.Use(
+            (context, next) =>
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                return next(context);
+            }
+        );
+        app.UseForwardedHeaders(
+            ClientIpExtensions.CreateForwardedHeadersOptions()
+        );
         app.UseBffClientIp(builder.Configuration);
         app.UseRouting();
         app.UseRateLimiter();
         app.MapGet("/limited", (HttpContext context) =>
-        {
-            Assert.False(context.Request.Headers.ContainsKey("X-Bff-Secret"));
-            return Results.Text(context.GetClientIp()!);
-        }).RequireRateLimiting("visitor");
+            {
+                Assert.False(
+                    context.Request.Headers.ContainsKey("X-Bff-Secret")
+                );
+                return Results.Text(context.GetClientIp()!);
+            })
+            .RequireRateLimiting("visitor");
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
 
-        async Task<HttpResponseMessage> Send(string? ip, string? proof, string spoofed)
+        async Task<HttpResponseMessage> Send(
+            string? ip,
+            string? proof,
+            string spoofed
+        )
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, "/limited");
-            if (ip is not null) request.Headers.Add("X-Bff-Client-IP", ip);
-            if (proof is not null) request.Headers.Add("X-Bff-Secret", proof);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                "/limited"
+            );
+            if (ip is not null)
+                request.Headers.Add("X-Bff-Client-IP", ip);
+            if (proof is not null)
+                request.Headers.Add("X-Bff-Secret", proof);
             request.Headers.Add("CF-Connecting-IP", spoofed);
             request.Headers.Add("X-Forwarded-For", spoofed);
             return await client.SendAsync(request);
         }
 
-        using HttpResponseMessage first = await Send("198.51.100.1", TestSecret, "203.0.113.1");
-        using HttpResponseMessage same = await Send("198.51.100.1", TestSecret, "203.0.113.2");
-        using HttpResponseMessage other = await Send("198.51.100.2", TestSecret, "203.0.113.3");
-        using HttpResponseMessage direct = await Send(null, null, "203.0.113.4");
-        using HttpResponseMessage forged = await Send("198.51.100.3", "invalid", "203.0.113.5");
+        using HttpResponseMessage first = await Send(
+            "198.51.100.1",
+            TestSecret,
+            "203.0.113.1"
+        );
+        using HttpResponseMessage same = await Send(
+            "198.51.100.1",
+            TestSecret,
+            "203.0.113.2"
+        );
+        using HttpResponseMessage other = await Send(
+            "198.51.100.2",
+            TestSecret,
+            "203.0.113.3"
+        );
+        using HttpResponseMessage direct = await Send(
+            null,
+            null,
+            "203.0.113.4"
+        );
+        using HttpResponseMessage forged = await Send(
+            "198.51.100.3",
+            "invalid",
+            "203.0.113.5"
+        );
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal("198.51.100.1", await first.Content.ReadAsStringAsync());
@@ -228,9 +332,6 @@ public sealed class ClientIpSecurityTests
         return context;
     }
 
-    private static BffClientIpOptions Options() => new()
-    {
-        TrustBffClientIpHeader = true,
-        BffClientIpSecret = TestSecret
-    };
+    private static BffClientIpOptions Options() =>
+        new() { TrustBffClientIpHeader = true, BffClientIpSecret = TestSecret };
 }

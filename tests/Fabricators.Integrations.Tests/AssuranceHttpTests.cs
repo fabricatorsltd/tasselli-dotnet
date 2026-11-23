@@ -132,78 +132,45 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task LegacyHeaderIsReadOnlyWhenConfiguredAndOneProofIsAllowed()
+    public async Task LegacyHeaderIsIgnoredAndOneProofIsAllowed()
     {
-        await using (var host = new HttpFixture())
-        {
-            await StartAssuranceAsync(host);
-            Caller caller = await OldSessionAsync(host, SessionProfile.Native);
-            string proof = await StepUpAsync(caller);
-            Assert.Equal(
-                "Authentication.ReauthenticationRequired",
-                await EnvelopeAsync(
-                    await caller.SendAsync(
-                        "/assurance/primary",
-                        new { },
-                        (LegacyHeader, proof)
-                    ),
-                    HttpStatusCode.Unauthorized
+        await using var host = new HttpFixture();
+        await StartAssuranceAsync(host);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        string proof = await StepUpAsync(caller);
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/assurance/primary",
+                    new { },
+                    (LegacyHeader, proof)
+                ),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidInput",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    "/assurance/accept",
+                    new { },
+                    (StepUpHeader, proof),
+                    (StepUpHeader, proof)
+                ),
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Primary",
+            await StepUpSeenAsync(
+                await caller.SendAsync(
+                    "/assurance/primary",
+                    new { },
+                    (StepUpHeader, proof)
                 )
-            );
-            Assert.Equal(
-                "Authentication.InvalidInput",
-                await EnvelopeAsync(
-                    await caller.SendAsync(
-                        "/assurance/accept",
-                        new { },
-                        (StepUpHeader, proof),
-                        (StepUpHeader, proof)
-                    ),
-                    HttpStatusCode.BadRequest
-                )
-            );
-            Assert.Equal(
-                "Primary",
-                await StepUpSeenAsync(
-                    await caller.SendAsync(
-                        "/assurance/primary",
-                        new { },
-                        (StepUpHeader, proof)
-                    )
-                )
-            );
-        }
-
-        await using (var host = new HttpFixture())
-        {
-            await StartAssuranceAsync(host, options =>
-                options.LegacyStepUpHeader = LegacyHeader
-            );
-            Caller caller = await OldSessionAsync(host, SessionProfile.Native);
-            string proof = await StepUpAsync(caller);
-            Assert.Equal(
-                "Authentication.InvalidInput",
-                await EnvelopeAsync(
-                    await caller.SendAsync(
-                        "/assurance/primary",
-                        new { },
-                        (StepUpHeader, proof),
-                        (LegacyHeader, proof)
-                    ),
-                    HttpStatusCode.BadRequest
-                )
-            );
-            Assert.Equal(
-                "Primary",
-                await StepUpSeenAsync(
-                    await caller.SendAsync(
-                        "/assurance/primary",
-                        new { },
-                        (LegacyHeader, proof)
-                    )
-                )
-            );
-        }
+            )
+        );
     }
 
     [Fact]
@@ -428,18 +395,6 @@ public sealed partial class SessionHttpTests
             new FoundationAssuranceOptions
             {
                 StepUpHeader = "X-Step Up",
-            }.IsValid()
-        );
-        Assert.False(
-            new FoundationAssuranceOptions
-            {
-                LegacyStepUpHeader = "x-fabricators-step-up",
-            }.IsValid()
-        );
-        Assert.True(
-            new FoundationAssuranceOptions
-            {
-                LegacyStepUpHeader = LegacyHeader,
             }.IsValid()
         );
         Assert.Throws<ArgumentOutOfRangeException>(() =>

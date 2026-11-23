@@ -19,6 +19,9 @@ public sealed class OneTimeIntentRecord
     public long ExpiresUtcTicks { get; set; }
     public long? ConsumedUtcTicks { get; set; }
     public long? FinishedUtcTicks { get; set; }
+
+    /// <summary>Email login links only; cleared at consumption.</summary>
+    public string? Login { get; set; }
 }
 
 public sealed class OneTimeIntentConfiguration(string? schema = null)
@@ -33,6 +36,7 @@ public sealed class OneTimeIntentConfiguration(string? schema = null)
         builder.Property(row => row.Authority).IsRequired().HasMaxLength(128);
         builder.Property(row => row.UserId).IsRequired().HasMaxLength(256);
         builder.Property(row => row.TokenHash).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.Login).HasMaxLength(256);
         builder.HasIndex(row => row.ExpiresUtcTicks);
     }
 }
@@ -53,6 +57,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
             || intent.ExpiresAt <= intent.CreatedAt
             || intent.ConsumedAt is not null
             || intent.FinishedAt is not null
+            || intent.Login is { Length: 0 or > 256 }
         )
         {
             throw new ArgumentException("Invalid one-time intent.");
@@ -71,6 +76,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
                 TokenHash = intent.TokenHash,
                 CreatedUtcTicks = intent.CreatedAt.UtcTicks,
                 ExpiresUtcTicks = intent.ExpiresAt.UtcTicks,
+                Login = intent.Login,
             }
         );
         await context.SaveChangesAsync(cancellationToken);
@@ -106,6 +112,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
                 FinishedAt = row.FinishedUtcTicks is { } finished
                     ? Utc(finished)
                     : null,
+                Login = row.Login,
             };
     }
 
@@ -134,7 +141,9 @@ public sealed class EfOneTimeIntentStore<TContext>(
             )
             .ExecuteUpdateAsync(
                 update =>
-                    update.SetProperty(row => row.ConsumedUtcTicks, ticks),
+                    update
+                        .SetProperty(row => row.ConsumedUtcTicks, ticks)
+                        .SetProperty(row => row.Login, (string?)null),
                 cancellationToken
             );
         return changed == 1;

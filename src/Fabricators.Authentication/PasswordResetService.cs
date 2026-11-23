@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Diagnostics.Metrics;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.Common;
@@ -28,7 +30,23 @@ public sealed class PasswordResetService
     /// <summary>The one-time intent purpose of reset links.</summary>
     internal const string Purpose = "foundation.password-reset";
 
+    /// <summary>
+    /// Staff-issued links: this prefix and the first 32 hex characters of
+    /// the issuing actor key's SHA-256, 64 characters in all.
+    /// </summary>
+    internal const string StaffPurposePrefix =
+        "foundation.password-reset.staff.";
+
     private const string ActorKey = "foundation.password-reset";
+
+    // Completion of a staff link whose PasswordResetIssued row is gone.
+    private const string StaffActorKey = "foundation.password-reset.staff";
+
+    private const string IssuedEvent = "Authentication.PasswordResetIssued";
+
+    private static readonly SearchValues<char> LowerHex = SearchValues.Create(
+        "0123456789abcdef"
+    );
 
     // The Authentication package has no logging dependency; operators read
     // these through the "Fabricators.Authentication" meter.
@@ -59,6 +77,9 @@ public sealed class PasswordResetService
     private readonly string _authority;
     private readonly PasswordCredentialOptions _options;
     private readonly TimeProvider _clock;
+    private readonly PasswordPolicyChecker _policy;
+    private readonly IInteractiveSessionStore? _sessions;
+    private readonly ISecurityEventObserver[] _observers;
 
     internal PasswordResetService(
         PasswordVerifier verifier,
@@ -72,7 +93,10 @@ public sealed class PasswordResetService
         IOptions<InteractiveSessionOptions> sessions,
         IOptions<StrongAuthenticationOptions> strong,
         PasswordCredentialOptions options,
-        TimeProvider clock
+        TimeProvider clock,
+        PasswordPolicyChecker policy,
+        IInteractiveSessionStore? sessionStore,
+        IEnumerable<ISecurityEventObserver>? observers = null
     )
     {
         _verifier = verifier;
@@ -93,6 +117,9 @@ public sealed class PasswordResetService
                 ["Invalid password configuration."]
             );
         _clock = clock;
+        _policy = policy;
+        _sessions = sessionStore;
+        _observers = [.. observers ?? []];
     }
 
     /// <summary>
@@ -190,10 +217,100 @@ public sealed class PasswordResetService
     }
 
     /// <summary>
+    /// Trusted: the caller has authorized actorKey to reset this subject's
+    /// password; Foundation checks nothing about either. The product decides
+    /// whether an impersonating actor, a staff target or a target more
+    /// privileged than the actor is allowed, and rate-limits its staff tool;
+    /// no request limit applies here. With revokeSessions (the default) every
+    /// session of the subject ends first, through the actor-keyed
+    /// IInteractiveSessionStore.InvalidateSubjectAsync. Then a link bound to
+    /// the current credential version is issued, an
+    /// Authentication.PasswordResetIssued audit row with actorKey is written,
+    /// and the link goes to IPasswordResetMailer. The link never returns to
+    /// the caller; a mailer exception does, with the link unused. Earlier
+    /// outstanding links stay valid until a password write. The current
+    /// password keeps signing in until the reset completes; a host that needs
+    /// immediate lockout combines this with
+    /// PasswordPolicyEnforcement.RequireChangeAtLogin or revokes
+    /// the credential itself.
+    /// </summary>
+    public async Task IssueForSubjectAsync(
+        AuthenticationSubject subject,
+        string actorKey,
+        bool revokeSessions = true,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.ActorKey(actorKey);
+        // Reserved for Foundation's own reset rows, so staff stay distinct.
+        if (actorKey is ActorKey or StaffActorKey)
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        }
+        AuthenticationRules.SubjectKey(subject);
+        if (subject.Authority != _authority)
+        {
+            throw new ArgumentException(
+                "The subject belongs to another authority.",
+                nameof(subject)
+            );
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (revokeSessions)
+        {
+            IInteractiveSessionStore sessions = _sessions
+                ?? throw new InvalidOperationException(
+                    "Revoking sessions needs a registered IInteractiveSessionStore."
+                );
+            await sessions.InvalidateSubjectAsync(
+                subject,
+                Guid.NewGuid(),
+                now,
+                actorKey,
+                cancellationToken
+            );
+        }
+        long version = await CredentialVersionAsync(subject, cancellationToken);
+        IssuedOneTimeIntent issued = await _intents.IssueAsync(
+            StaffPurpose(actorKey),
+            subject,
+            version,
+            _options.ResetLifetime,
+            cancellationToken
+        );
+        // Before the token leaves the service, so every delivered link has
+        // its issuer on record.
+        await _passwords.RecordEventAsync(
+            subject,
+            IssuedEvent,
+            actorKey,
+            now,
+            cancellationToken
+        );
+        await _mailer.SendAsync(
+            new(subject, issued.Token, issued.ExpiresAt),
+            cancellationToken
+        );
+        await SecurityEventEmitter.EmitAsync(
+            _observers,
+            new(SecurityEventKind.PasswordResetIssued, subject, now)
+            {
+                ActorKey = actorKey,
+            },
+            cancellationToken
+        );
+    }
+
+    /// <summary>
     /// Sets the new password from a reset link under the account lock, as a
     /// Reset write bound to the link's credential version, with
-    /// ResetSessionEffect. The length policy is checked before the link is
-    /// spent; eligibility is checked again after.
+    /// ResetSessionEffect. The password policy of the link's subject is
+    /// checked after the token matched and before the link is spent;
+    /// eligibility is checked again after. A staff-issued link is audited
+    /// with the actor key of the staff member who issued it.
     /// </summary>
     public async Task<PasswordResetStatus> CompleteAsync(
         string token,
@@ -201,17 +318,58 @@ public sealed class PasswordResetService
         CancellationToken cancellationToken = default
     )
     {
-        if (
-            newPassword is null
-            || newPassword.Length < _options.MinimumLength
-            || newPassword.Length > _options.MaximumLength
-        )
+        try
+        {
+            return await CompleteOrThrowAsync(
+                token,
+                newPassword,
+                cancellationToken
+            );
+        }
+        catch (PasswordPolicyException)
         {
             return PasswordResetStatus.PolicyRejected;
         }
+    }
+
+    // CompleteAsync, with a refused password thrown so the routes can give the reason.
+    internal async Task<PasswordResetStatus> CompleteOrThrowAsync(
+        string token,
+        string newPassword,
+        CancellationToken cancellationToken
+    )
+    {
+        if (newPassword is null)
+        {
+            throw new PasswordPolicyException(PasswordPolicyResult.TooShort, 0);
+        }
+        // Resolved only for a matching token, so a guessed token learns
+        // nothing about any subject's policy.
+        OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
+            token,
+            IsResetPurpose,
+            cancellationToken
+        );
+        if (pending.Intent is not { } found)
+        {
+            return Status(pending.Status);
+        }
+        if (found.Subject.Authority == _authority)
+        {
+            await _policy.RequireAsync(
+                found.Subject,
+                newPassword,
+                cancellationToken
+            );
+        }
+        // Looked up before the link is spent, so a store failure keeps it.
+        string actor =
+            found.Purpose == Purpose
+                ? ActorKey
+                : await IssuerAsync(found, cancellationToken);
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
             token,
-            Purpose,
+            found.Purpose,
             CredentialVersionAsync,
             cancellationToken
         );
@@ -220,15 +378,7 @@ public sealed class PasswordResetService
             || redemption.Intent is not { } intent
         )
         {
-            return redemption.Status switch
-            {
-                OneTimeIntentStatus.Expired => PasswordResetStatus.Expired,
-                OneTimeIntentStatus.AlreadyUsed =>
-                    PasswordResetStatus.AlreadyUsed,
-                OneTimeIntentStatus.CredentialChanged =>
-                    PasswordResetStatus.CredentialChanged,
-                _ => PasswordResetStatus.Invalid,
-            };
+            return Status(redemption.Status);
         }
         if (
             intent.Subject.Authority != _authority
@@ -261,7 +411,7 @@ public sealed class PasswordResetService
             {
                 ExpectedCredentialVersion = intent.CredentialVersion,
                 SessionEffect = _options.ResetSessionEffect,
-                ActorKey = ActorKey,
+                ActorKey = actor,
             },
             cancellationToken
         );
@@ -269,8 +419,43 @@ public sealed class PasswordResetService
         {
             return PasswordResetStatus.CredentialChanged;
         }
+        await SecurityEventEmitter.EmitAsync(
+            _observers,
+            new(
+                SecurityEventKind.PasswordReset,
+                intent.Subject,
+                _clock.GetUtcNow()
+            )
+            {
+                ActorKey = actor,
+            },
+            cancellationToken
+        );
         await _intents.FinishAsync(intent.Id, cancellationToken);
         return PasswordResetStatus.Completed;
+    }
+
+    internal static string StaffPurpose(string actorKey) =>
+        StaffPurposePrefix + AuthenticationRules.Hash(actorKey)[..32];
+
+    // A store without the lookup still completes, under the staff path.
+    private async Task<string> IssuerAsync(
+        OneTimeIntent intent,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await _passwords.FindResetIssuerAsync(
+                intent.Subject,
+                intent.Purpose[StaffPurposePrefix.Length..],
+                cancellationToken
+            ) ?? StaffActorKey;
+        }
+        catch (NotSupportedException)
+        {
+            return StaffActorKey;
+        }
     }
 
     // Every failure after the limits is swallowed: an exception only on the
@@ -311,6 +496,24 @@ public sealed class PasswordResetService
             DeliveryFailures.Add(1);
         }
     }
+
+    private static bool IsResetPurpose(string purpose) =>
+        purpose == Purpose
+        || purpose.Length == StaffPurposePrefix.Length + 32
+            && purpose.StartsWith(StaffPurposePrefix, StringComparison.Ordinal)
+            && !purpose
+                .AsSpan(StaffPurposePrefix.Length)
+                .ContainsAnyExcept(LowerHex);
+
+    private static PasswordResetStatus Status(OneTimeIntentStatus status) =>
+        status switch
+        {
+            OneTimeIntentStatus.Expired => PasswordResetStatus.Expired,
+            OneTimeIntentStatus.AlreadyUsed => PasswordResetStatus.AlreadyUsed,
+            OneTimeIntentStatus.CredentialChanged =>
+                PasswordResetStatus.CredentialChanged,
+            _ => PasswordResetStatus.Invalid,
+        };
 
     private async ValueTask<long> CredentialVersionAsync(
         AuthenticationSubject subject,

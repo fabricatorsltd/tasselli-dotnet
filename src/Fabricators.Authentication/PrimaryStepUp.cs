@@ -61,6 +61,7 @@ public sealed partial class StrongAuthenticationService
             policy,
             challenge,
             AuthenticationAssurance.Primary,
+            static fresh => fresh,
             cancellationToken,
             consumeChallenge: false,
             authenticatedAt: actor.AuthenticatedAt

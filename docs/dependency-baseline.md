@@ -96,7 +96,7 @@ verification for the published commit.
 1. Select SDK 10.0.404 and the .NET/EF 10.0.15 baseline; keep Npgsql 10.0.3.
 2. Pin every consumed Foundation package to the same new release and regenerate
    lockfiles with central transitive pinning enabled.
-3. Use `AddFoundationHandlers` for the reviewed handler composition API. The the consumer
+3. Use `AddFoundationHandlers` for the reviewed handler composition API. The consumer
    contribution's original `AddFabricatorsHandlers` name was unreleased and is
    intentionally not retained as an alias.
 4. Update custom OpenAPI code from `Microsoft.OpenApi.Models` to the current

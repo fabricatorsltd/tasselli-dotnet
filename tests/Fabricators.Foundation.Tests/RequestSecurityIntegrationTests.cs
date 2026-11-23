@@ -23,15 +23,30 @@ public sealed class RequestSecurityIntegrationTests
     [InlineData("PUT")]
     [InlineData("PATCH")]
     [InlineData("DELETE")]
-    public async Task Json_writes_reject_missing_and_invalid_tokens_before_side_effects(string method)
+    public async Task Json_writes_reject_missing_and_invalid_tokens_before_side_effects(
+        string method
+    )
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using HttpResponseMessage missing = await host.SendAsync("/write", method, user: "alice");
-        using HttpResponseMessage invalid = await host.SendAsync("/write", method, "alice", "bogus", "bogus");
+        using HttpResponseMessage missing = await host.SendAsync(
+            "/write",
+            method,
+            user: "alice"
+        );
+        using HttpResponseMessage invalid = await host.SendAsync(
+            "/write",
+            method,
+            "alice",
+            "bogus",
+            "bogus"
+        );
 
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Contains("Antiforgery.Invalid", await missing.Content.ReadAsStringAsync());
+        Assert.Contains(
+            "Antiforgery.Invalid",
+            await missing.Content.ReadAsStringAsync()
+        );
         Assert.Equal("no-store", missing.Headers.CacheControl?.ToString());
         Assert.Equal(0, host.Writes);
     }
@@ -41,9 +56,25 @@ public sealed class RequestSecurityIntegrationTests
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
         (string token, string cookie) = await host.MintAsync("alice");
-        using HttpResponseMessage noCookie = await host.SendAsync("/write", "POST", "alice", token);
-        using HttpResponseMessage noToken = await host.SendAsync("/write", "POST", "alice", cookie: cookie);
-        using HttpResponseMessage valid = await host.SendAsync("/write", "POST", "alice", token, cookie);
+        using HttpResponseMessage noCookie = await host.SendAsync(
+            "/write",
+            "POST",
+            "alice",
+            token
+        );
+        using HttpResponseMessage noToken = await host.SendAsync(
+            "/write",
+            "POST",
+            "alice",
+            cookie: cookie
+        );
+        using HttpResponseMessage valid = await host.SendAsync(
+            "/write",
+            "POST",
+            "alice",
+            token,
+            cookie
+        );
 
         Assert.Equal(HttpStatusCode.BadRequest, noCookie.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
@@ -55,7 +86,10 @@ public sealed class RequestSecurityIntegrationTests
     public async Task Authentication_failure_precedes_antiforgery_failure()
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using HttpResponseMessage response = await host.SendAsync("/write", "POST");
+        using HttpResponseMessage response = await host.SendAsync(
+            "/write",
+            "POST"
+        );
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal(0, host.Writes);
     }
@@ -65,13 +99,41 @@ public sealed class RequestSecurityIntegrationTests
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
         (string anonymousToken, string cookie) = await host.MintAsync();
-        using HttpResponseMessage staleAnonymous = await host.SendAsync("/write", "POST", "alice", anonymousToken, cookie);
+        using HttpResponseMessage staleAnonymous = await host.SendAsync(
+            "/write",
+            "POST",
+            "alice",
+            anonymousToken,
+            cookie
+        );
         (string aliceToken, _) = await host.MintAsync("alice", cookie);
-        using HttpResponseMessage signedIn = await host.SendAsync("/write", "POST", "alice", aliceToken, cookie);
-        using HttpResponseMessage changedUser = await host.SendAsync("/write", "POST", "bob", aliceToken, cookie);
-        using HttpResponseMessage signedOut = await host.SendAsync("/anonymous-write", "POST", token: aliceToken, cookie: cookie);
+        using HttpResponseMessage signedIn = await host.SendAsync(
+            "/write",
+            "POST",
+            "alice",
+            aliceToken,
+            cookie
+        );
+        using HttpResponseMessage changedUser = await host.SendAsync(
+            "/write",
+            "POST",
+            "bob",
+            aliceToken,
+            cookie
+        );
+        using HttpResponseMessage signedOut = await host.SendAsync(
+            "/anonymous-write",
+            "POST",
+            token: aliceToken,
+            cookie: cookie
+        );
         (string newAnonymousToken, _) = await host.MintAsync(cookie: cookie);
-        using HttpResponseMessage newAnonymous = await host.SendAsync("/anonymous-write", "POST", token: newAnonymousToken, cookie: cookie);
+        using HttpResponseMessage newAnonymous = await host.SendAsync(
+            "/anonymous-write",
+            "POST",
+            token: newAnonymousToken,
+            cookie: cookie
+        );
 
         Assert.Equal(HttpStatusCode.BadRequest, staleAnonymous.StatusCode);
         Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
@@ -85,11 +147,28 @@ public sealed class RequestSecurityIntegrationTests
     public async Task Anonymous_opt_in_and_last_explicit_metadata_are_enforced()
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using HttpResponseMessage optedIn = await host.SendAsync("/anonymous-write", "POST");
-        using HttpResponseMessage lastRequires = await host.SendAsync("/require-last", "POST");
-        using HttpResponseMessage optedOut = await host.SendAsync("/disable-last", "POST", "alice");
-        using HttpResponseMessage machine = await host.SendAsync("/machine", "POST", "alice");
-        using HttpResponseMessage anonymous = await host.SendAsync("/unprotected", "POST");
+        using HttpResponseMessage optedIn = await host.SendAsync(
+            "/anonymous-write",
+            "POST"
+        );
+        using HttpResponseMessage lastRequires = await host.SendAsync(
+            "/require-last",
+            "POST"
+        );
+        using HttpResponseMessage optedOut = await host.SendAsync(
+            "/disable-last",
+            "POST",
+            "alice"
+        );
+        using HttpResponseMessage machine = await host.SendAsync(
+            "/machine",
+            "POST",
+            "alice"
+        );
+        using HttpResponseMessage anonymous = await host.SendAsync(
+            "/unprotected",
+            "POST"
+        );
 
         Assert.Equal(HttpStatusCode.BadRequest, optedIn.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, lastRequires.StatusCode);
@@ -106,16 +185,30 @@ public sealed class RequestSecurityIntegrationTests
     public async Task Safe_methods_do_not_require_a_token(string method)
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using HttpResponseMessage response = await host.SendAsync("/write", method, "alice");
+        using HttpResponseMessage response = await host.SendAsync(
+            "/write",
+            method,
+            "alice"
+        );
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]
     public async Task Fallback_and_inline_authorization_policies_cannot_bypass_the_gate()
     {
-        await using SecurityHost host = await SecurityHost.StartAsync(fallback: true);
-        using HttpResponseMessage fallback = await host.SendAsync("/fallback", "POST", "alice");
-        using HttpResponseMessage inline = await host.SendAsync("/inline-policy", "POST", "alice");
+        await using SecurityHost host = await SecurityHost.StartAsync(
+            fallback: true
+        );
+        using HttpResponseMessage fallback = await host.SendAsync(
+            "/fallback",
+            "POST",
+            "alice"
+        );
+        using HttpResponseMessage inline = await host.SendAsync(
+            "/inline-policy",
+            "POST",
+            "alice"
+        );
         Assert.Equal(HttpStatusCode.BadRequest, fallback.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, inline.StatusCode);
     }
@@ -124,7 +217,11 @@ public sealed class RequestSecurityIntegrationTests
     public async Task A_positive_validation_feature_is_not_a_substitute_for_token_validation()
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using HttpResponseMessage response = await host.SendAsync("/positive-feature", "POST", "alice");
+        using HttpResponseMessage response = await host.SendAsync(
+            "/positive-feature",
+            "POST",
+            "alice"
+        );
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(0, host.Writes);
     }
@@ -133,10 +230,15 @@ public sealed class RequestSecurityIntegrationTests
     public async Task Forwarded_proto_allows_secure_token_cookies_without_trusting_forwarded_for()
     {
         await using SecurityHost host = await SecurityHost.StartAsync();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost/token");
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "http://localhost/token"
+        );
         request.Headers.Add("X-Forwarded-Proto", "https");
         request.Headers.Add("X-Forwarded-For", "203.0.113.66");
-        using HttpResponseMessage response = await host.Client.SendAsync(request);
+        using HttpResponseMessage response = await host.Client.SendAsync(
+            request
+        );
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         string cookie = Assert.Single(response.Headers.GetValues("Set-Cookie"));
@@ -144,7 +246,11 @@ public sealed class RequestSecurityIntegrationTests
         Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal sealed class SecurityHost(WebApplication app, HttpClient client, Counter counter) : IAsyncDisposable
+    internal sealed class SecurityHost(
+        WebApplication app,
+        HttpClient client,
+        Counter counter
+    ) : IAsyncDisposable
     {
         public HttpClient Client { get; } = client;
         public int Writes => counter.Value;
@@ -154,51 +260,103 @@ public sealed class RequestSecurityIntegrationTests
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
-            builder.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("test", _ => { });
+            builder
+                .Services.AddAuthentication("test")
+                .AddScheme<
+                    AuthenticationSchemeOptions,
+                    TestAuthenticationHandler
+                >("test", _ => { });
             builder.Services.AddAuthorization(options =>
             {
                 if (fallback)
                 {
-                    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+                    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                        .RequireAuthenticatedUser()
+                        .Build();
                 }
             });
-            builder.Services.AddAntiforgeryEnforcement(options => options.Cookie.Name = "Test-XSRF");
+            builder.Services.AddAntiforgeryEnforcement(options =>
+                options.Cookie.Name = "Test-XSRF"
+            );
             WebApplication app = builder.Build();
             var counter = new Counter();
-            app.Use((context, next) =>
-            {
-                context.Connection.RemoteIpAddress = IPAddress.Loopback;
-                return next(context);
-            });
-            app.UseForwardedHeaders(ClientIpExtensions.CreateForwardedHeadersOptions());
+            app.Use(
+                (context, next) =>
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                    return next(context);
+                }
+            );
+            app.UseForwardedHeaders(
+                ClientIpExtensions.CreateForwardedHeadersOptions()
+            );
             app.UseRouting();
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseAntiforgery();
-            app.Use((context, next) =>
-            {
-                if (context.Request.Path == "/positive-feature")
+            app.Use(
+                (context, next) =>
                 {
-                    context.Features.Set<IAntiforgeryValidationFeature>(new PositiveFeature());
+                    if (context.Request.Path == "/positive-feature")
+                    {
+                        context.Features.Set<IAntiforgeryValidationFeature>(
+                            new PositiveFeature()
+                        );
+                    }
+                    return next(context);
                 }
-                return next(context);
-            });
+            );
             app.UseAntiforgeryEnforcement();
             IResult Write()
             {
                 Interlocked.Increment(ref counter.Value);
                 return Results.Ok();
             }
-            app.MapGet("/token", (HttpContext context, IAntiforgery antiforgery) =>
-                Results.Json(antiforgery.GetAndStoreTokens(context).RequestToken)).AllowAnonymous();
-            app.MapMethods("/write", ["GET", "HEAD", "OPTIONS", "TRACE", "POST", "PUT", "PATCH", "DELETE"], Write).RequireAuthorization();
-            app.MapPost("/anonymous-write", Write).AllowAnonymous().RequireAntiforgery();
-            app.MapPost("/require-last", Write).AllowAnonymous().DisableAntiforgery().RequireAntiforgery();
-            app.MapPost("/disable-last", Write).RequireAuthorization().RequireAntiforgery().DisableAntiforgery();
-            app.MapPost("/machine", Write).RequireAuthorization().DisableAntiforgery();
+            app.MapGet(
+                    "/token",
+                    (HttpContext context, IAntiforgery antiforgery) =>
+                        Results.Json(
+                            antiforgery.GetAndStoreTokens(context).RequestToken
+                        )
+                )
+                .AllowAnonymous();
+            app.MapMethods(
+                    "/write",
+                    [
+                        "GET",
+                        "HEAD",
+                        "OPTIONS",
+                        "TRACE",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                    ],
+                    Write
+                )
+                .RequireAuthorization();
+            app.MapPost("/anonymous-write", Write)
+                .AllowAnonymous()
+                .RequireAntiforgery();
+            app.MapPost("/require-last", Write)
+                .AllowAnonymous()
+                .DisableAntiforgery()
+                .RequireAntiforgery();
+            app.MapPost("/disable-last", Write)
+                .RequireAuthorization()
+                .RequireAntiforgery()
+                .DisableAntiforgery();
+            app.MapPost("/machine", Write)
+                .RequireAuthorization()
+                .DisableAntiforgery();
             app.MapPost("/unprotected", Write).AllowAnonymous();
             app.MapPost("/fallback", Write);
-            app.MapPost("/inline-policy", Write).RequireAuthorization(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+            app.MapPost("/inline-policy", Write)
+                .RequireAuthorization(
+                    new AuthorizationPolicyBuilder()
+                        .RequireAuthenticatedUser()
+                        .Build()
+                );
             app.MapPost("/positive-feature", Write).RequireAuthorization();
             await app.StartAsync();
             HttpClient client = app.GetTestClient();
@@ -206,24 +364,50 @@ public sealed class RequestSecurityIntegrationTests
             return new SecurityHost(app, client, counter);
         }
 
-        public async Task<(string Token, string Cookie)> MintAsync(string? user = null, string? cookie = null)
+        public async Task<(string Token, string Cookie)> MintAsync(
+            string? user = null,
+            string? cookie = null
+        )
         {
-            using HttpResponseMessage response = await SendAsync("/token", "GET", user, cookie: cookie);
+            using HttpResponseMessage response = await SendAsync(
+                "/token",
+                "GET",
+                user,
+                cookie: cookie
+            );
             response.EnsureSuccessStatusCode();
-            string token = (await response.Content.ReadFromJsonAsync<string>())!;
-            string actualCookie = response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? values)
-                ? values.Single().Split(';')[0] : cookie!;
+            string token = (
+                await response.Content.ReadFromJsonAsync<string>()
+            )!;
+            string actualCookie = response.Headers.TryGetValues(
+                "Set-Cookie",
+                out IEnumerable<string>? values
+            )
+                ? values.Single().Split(';')[0]
+                : cookie!;
             return (token, actualCookie);
         }
 
-        public async Task<HttpResponseMessage> SendAsync(string path, string method, string? user = null,
-            string? token = null, string? cookie = null)
+        public async Task<HttpResponseMessage> SendAsync(
+            string path,
+            string method,
+            string? user = null,
+            string? token = null,
+            string? cookie = null
+        )
         {
-            using var request = new HttpRequestMessage(new HttpMethod(method), path);
-            if (user is not null) request.Headers.Add("X-Test-User", user);
-            if (token is not null) request.Headers.Add("X-XSRF-TOKEN", token);
-            if (cookie is not null) request.Headers.Add("Cookie", cookie);
-            if (method is "POST" or "PUT" or "PATCH") request.Content = JsonContent.Create(new { value = "write" });
+            using var request = new HttpRequestMessage(
+                new HttpMethod(method),
+                path
+            );
+            if (user is not null)
+                request.Headers.Add("X-Test-User", user);
+            if (token is not null)
+                request.Headers.Add("X-XSRF-TOKEN", token);
+            if (cookie is not null)
+                request.Headers.Add("Cookie", cookie);
+            if (method is "POST" or "PUT" or "PATCH")
+                request.Content = JsonContent.Create(new { value = "write" });
             return await Client.SendAsync(request);
         }
 
@@ -234,7 +418,10 @@ public sealed class RequestSecurityIntegrationTests
         }
     }
 
-    internal sealed class Counter { public int Value; }
+    internal sealed class Counter
+    {
+        public int Value;
+    }
 
     private sealed class PositiveFeature : IAntiforgeryValidationFeature
     {
@@ -242,15 +429,33 @@ public sealed class RequestSecurityIntegrationTests
         public Exception? Error => null;
     }
 
-    private sealed class TestAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    private sealed class TestAuthenticationHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder
+    )
+        : AuthenticationHandler<AuthenticationSchemeOptions>(
+            options,
+            logger,
+            encoder
+        )
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             string? user = Request.Headers["X-Test-User"].SingleOrDefault();
-            if (user is null) return Task.FromResult(AuthenticateResult.NoResult());
-            var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, user)], Scheme.Name));
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+            if (user is null)
+                return Task.FromResult(AuthenticateResult.NoResult());
+            var principal = new ClaimsPrincipal(
+                new ClaimsIdentity(
+                    [new Claim(ClaimTypes.NameIdentifier, user)],
+                    Scheme.Name
+                )
+            );
+            return Task.FromResult(
+                AuthenticateResult.Success(
+                    new AuthenticationTicket(principal, Scheme.Name)
+                )
+            );
         }
     }
 }

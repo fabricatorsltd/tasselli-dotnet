@@ -520,6 +520,71 @@ public sealed partial class SessionHttpTests
             return caller;
         }
 
+        // A discoverable passkey login of the device's subject.
+        public static async Task<Caller> PasskeyLoginAsync(
+            HttpFixture host,
+            SessionProfile profile,
+            PasskeyTests.SoftwareAuthenticator device
+        )
+        {
+            var caller = new Caller { _host = host };
+            if (profile == SessionProfile.Browser)
+            {
+                caller._browser = new Browser(host);
+                await caller._browser.BeginAsync();
+                JsonElement options = await ValueAsync(
+                    await caller._browser.SendAsync(
+                        Identity + "/passkey-login/browser/begin",
+                        new { }
+                    )
+                );
+                caller.Adopt(
+                    await ValueAsync(
+                        await caller._browser.SendAsync(
+                            Identity + "/passkey-login/browser/complete",
+                            PasskeyLogin(options, device)
+                        )
+                    )
+                );
+                return caller;
+            }
+            string binding = await host.NativeContextAsync("ios");
+            JsonElement begin = await ValueAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/begin",
+                    new { },
+                    binding
+                )
+            );
+            caller.Adopt(
+                await ValueAsync(
+                    await host.SendAsync(
+                        Identity + "/passkey-login/native/complete",
+                        PasskeyLogin(begin, device),
+                        binding
+                    )
+                )
+            );
+            return caller;
+        }
+
+        public string? BrowserCookie(string name) =>
+            _browser?.CookieValue(name);
+
+        // Takes over the credentials of a grant this caller received.
+        public void Adopt(JsonElement grant)
+        {
+            Login = grant;
+            if (_browser is not null)
+            {
+                _browser.Csrf = grant.GetProperty("csrfToken").GetString()!;
+            }
+            else
+            {
+                Remember(grant);
+            }
+        }
+
         public Task<HttpResponseMessage> SendAsync(
             string path,
             object? body = null,
@@ -566,6 +631,15 @@ public sealed partial class SessionHttpTests
                         refreshToken = _refresh,
                         requestId = InteractiveSessionService.NewRequestId(),
                     },
+                    _binding
+                );
+
+        public Task<HttpResponseMessage> LogoutAsync() =>
+            _browser is not null
+                ? _browser.SendAsync("/auth/session/browser/logout", new { })
+                : _host.SendAsync(
+                    "/auth/session/native/logout",
+                    new { refreshToken = _refresh },
                     _binding
                 );
 

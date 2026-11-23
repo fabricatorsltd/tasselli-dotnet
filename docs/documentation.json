@@ -87,7 +87,7 @@
     {
       "id": "authorization",
       "title": "Authorize product capabilities",
-      "summary": "Compose current actor/resource authorization and explicitly gated diagnostic timing.",
+      "summary": "Compose current actor/resource authorization, endpoint assurance and explicitly gated diagnostic timing.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
@@ -96,7 +96,8 @@
         "permissions",
         "authorization",
         "diagnostics",
-        "roles"
+        "roles",
+        "assurance"
       ]
     },
     {
@@ -172,7 +173,7 @@
     {
       "id": "strong-authentication",
       "title": "Integrate strong authentication",
-      "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities.",
+      "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities, post-login hooks and staff impersonation.",
       "group": "Security",
       "kind": "concept",
       "status": "released",
@@ -181,13 +182,15 @@
         "passkey",
         "MFA",
         "WebAuthn",
-        "biometric"
+        "biometric",
+        "impersonation",
+        "post-login hook"
       ]
     },
     {
       "id": "identity-http",
       "title": "Map the Foundation identity routes",
-      "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication and passkey login routes.",
+      "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication, passkey, password, email-link and OIDC login, reset and unlink routes, and upgrade from 0.25.0.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
@@ -197,13 +200,16 @@
         "step-up",
         "tenant",
         "passkey login",
-        "authentication state"
+        "authentication state",
+        "login continuation",
+        "email link",
+        "upgrade"
       ]
     },
     {
       "id": "passwords",
       "title": "Verify and store passwords",
-      "summary": "Store protected Argon2id hashes, verify logins without enumeration, reauthenticate, import and reset.",
+      "summary": "Store protected Argon2id hashes, verify logins without enumeration, set the password policy at runtime, enforce it without lockout, reauthenticate, import, reset and issue staff resets.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
@@ -213,7 +219,9 @@
         "Argon2id",
         "lockout",
         "password reset",
-        "import"
+        "import",
+        "password policy",
+        "blocked account"
       ]
     },
     {
@@ -340,17 +348,21 @@
     {
       "id": "bff-authentication",
       "title": "Integrate OIDC behind a BFF",
-      "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges and local completion.",
+      "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges, local completion and signed session assertions.",
       "group": "Security",
       "kind": "guide",
       "source": "docs/content/bff-authentication.md",
       "status": "released",
-      "keywords": []
+      "keywords": [
+        "BFF",
+        "session assertion",
+        "JWKS"
+      ]
     },
     {
       "id": "oidc-login",
       "title": "Validate external login before product admission",
-      "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports.",
+      "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports, or let Foundation complete a browser login.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
@@ -361,7 +373,8 @@
         "Apple",
         "Microsoft",
         "login",
-        "PKCE"
+        "PKCE",
+        "ILoginProviderLinks"
       ]
     },
     {

@@ -65,6 +65,7 @@ public sealed partial class ExternalLoginBridge
         }
 
         ValidateContext(context);
+        await OidcImpersonation.RefuseLinkAsync(http, context);
         (
             ExternalProviderDefinition definition,
             ExternalProviderDriver driver,

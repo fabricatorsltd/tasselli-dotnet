@@ -24,8 +24,9 @@ namespace Fabricators.Infrastructure.Security.Persistence;
 /// The tick column is not shipped here because it would let one provider's
 /// limitation pick an unreadable column type for every consumer.
 /// </summary>
-public sealed class RefreshSessionRecordConfiguration(string schema = "security")
-    : IEntityTypeConfiguration<RefreshSessionRecord>
+public sealed class RefreshSessionRecordConfiguration(
+    string schema = "security"
+) : IEntityTypeConfiguration<RefreshSessionRecord>
 {
     public void Configure(EntityTypeBuilder<RefreshSessionRecord> builder)
     {
@@ -35,16 +36,27 @@ public sealed class RefreshSessionRecordConfiguration(string schema = "security"
         builder.HasAnnotation("Relational:Schema", schema);
         builder.HasKey(static session => session.Id);
         builder.Property(static session => session.Id).HasMaxLength(32);
-        builder.Property(static session => session.UserId).HasMaxLength(128).IsRequired();
-        builder.Property(static session => session.TokenHash).HasMaxLength(64).IsRequired();
+        builder
+            .Property(static session => session.UserId)
+            .HasMaxLength(128)
+            .IsRequired();
+        builder
+            .Property(static session => session.TokenHash)
+            .HasMaxLength(64)
+            .IsRequired();
         builder.Property(static session => session.Family).IsRequired();
         builder.Property(static session => session.CreatedUtc).IsRequired();
         builder.Property(static session => session.ExpiresUtc).IsRequired();
 
         builder.HasIndex(static session => session.TokenHash).IsUnique();
         builder.HasIndex(static session => session.Family);
-        builder.HasIndex(static session => new { session.UserId, session.RevokedUtc });
-        builder.HasOne<UserSessionCounter>()
+        builder.HasIndex(static session => new
+        {
+            session.UserId,
+            session.RevokedUtc,
+        });
+        builder
+            .HasOne<UserSessionCounter>()
             .WithMany()
             .HasForeignKey(static session => session.UserId)
             .OnDelete(DeleteBehavior.Restrict);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -13,15 +14,14 @@ namespace Fabricators.Authentication.AspNetCore;
 
 public static class SessionEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(
-        JsonSerializerDefaults.Web
-    )
-    {
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        RespectNullableAnnotations = true,
-        RespectRequiredConstructorParameters = true,
-        MaxDepth = 16,
-    };
+    private static readonly JsonSerializerOptions Json =
+        new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            RespectNullableAnnotations = true,
+            RespectRequiredConstructorParameters = true,
+            MaxDepth = 16,
+        }.AddErrorPolymorphism();
 
     // A rejected proof on /elevate leaves the session valid, so it must not
     // look like an expired session to client interceptors.
@@ -263,27 +263,65 @@ public static class SessionEndpoints
     }
 
     // Writes the grant to the transport and returns the login response value.
-    internal static object Grant(
+    // Only with AddFoundationSessionAssertions: the assertion cookie (browser)
+    // or the "context" member (native, null when none was issued).
+    internal static async Task<object> GrantAsync(
         HttpContext http,
         SessionHttpTransport transport,
         SessionGrant grant
     )
     {
         string binding = transport.WriteGrant(http, grant);
-        return grant.Session.Profile == SessionProfile.Browser
-            ? (
-                new
-                {
-                    session = Info(grant.Session),
-                    csrfToken = transport.CreateCsrf(
-                        new(
-                            grant.Session.Profile,
-                            grant.Session.ClientId,
-                            grant.Binding
-                        )
-                    ),
-                }
-            )
+        SessionAssertionIssuer? issuer =
+            http.RequestServices.GetService<SessionAssertionIssuer>();
+        string? assertion = null;
+        if (issuer is not null)
+        {
+            (SessionState current, bool confirmed) = await issuer.CurrentAsync(
+                grant,
+                http.RequestAborted
+            );
+            assertion = confirmed
+                ? await issuer.IssueAsync(
+                    current,
+                    grant.AccessExpiresAt,
+                    http.RequestAborted
+                )
+                : null;
+            if (grant.Session.Profile == SessionProfile.Browser)
+            {
+                transport.WriteContext(
+                    http,
+                    assertion,
+                    grant.AccessExpiresAt,
+                    grant.Session.Persistent
+                );
+            }
+        }
+        if (grant.Session.Profile == SessionProfile.Browser)
+        {
+            return new
+            {
+                session = Info(grant.Session),
+                csrfToken = transport.CreateCsrf(
+                    new(
+                        grant.Session.Profile,
+                        grant.Session.ClientId,
+                        grant.Binding
+                    )
+                ),
+            };
+        }
+        return issuer is null
+            ? new
+            {
+                session = Info(grant.Session),
+                accessToken = grant.AccessToken,
+                refreshToken = grant.RefreshToken,
+                binding,
+                grant.AccessExpiresAt,
+                grant.RefreshExpiresAt,
+            }
             : new
             {
                 session = Info(grant.Session),
@@ -292,7 +330,25 @@ public static class SessionEndpoints
                 binding,
                 grant.AccessExpiresAt,
                 grant.RefreshExpiresAt,
+                context = assertion,
             };
+    }
+
+    // Logout and revoke-all; the assertion cookie only when assertions are
+    // registered, so 0.25 responses keep their header set.
+    internal static void ClearBrowser(
+        HttpContext http,
+        SessionHttpTransport transport
+    )
+    {
+        transport.ClearBrowser(http);
+        if (
+            http.RequestServices.GetService<SessionAssertionIssuer>()
+            is not null
+        )
+        {
+            transport.WriteContext(http, null, default, false);
+        }
     }
 
     // Reads at most maximumBytes of JSON with the session reader rules.
@@ -367,9 +423,13 @@ public static class SessionEndpoints
                                     http,
                                     input.LoginInformation
                                 ),
+                                new SessionLoginOptions
+                                {
+                                    Persistent = input.Persistent ?? true,
+                                },
                                 http.RequestAborted
                             );
-                        return Reply(http, transport, grant);
+                        return await ReplyAsync(http, transport, grant);
                     })
             )
             .AllowAnonymous();
@@ -410,7 +470,7 @@ public static class SessionEndpoints
                             client,
                             http.RequestAborted
                         );
-                        return Reply(http, transport, grant);
+                        return await ReplyAsync(http, transport, grant);
                     })
             )
             .AllowAnonymous();
@@ -441,7 +501,7 @@ public static class SessionEndpoints
                         );
                         if (profile == SessionProfile.Browser)
                         {
-                            transport.ClearBrowser(http);
+                            ClearBrowser(http, transport);
                         }
                         return Results.NoContent();
                     })
@@ -506,7 +566,7 @@ public static class SessionEndpoints
                         );
                         if (profile == SessionProfile.Browser)
                         {
-                            transport.ClearBrowser(http);
+                            ClearBrowser(http, transport);
                         }
                         return Results.NoContent();
                     })
@@ -577,26 +637,43 @@ public static class SessionEndpoints
             );
     }
 
-    private static IResult Reply(
+    private static async Task<IResult> ReplyAsync(
         HttpContext http,
         SessionHttpTransport transport,
         SessionGrant grant
-    ) => Results.Ok(Grant(http, transport, grant));
+    ) => Results.Ok(await GrantAsync(http, transport, grant));
 
+    // The 0.25 shape; an impersonation session alone gains "actor", so no
+    // other body carries "actor": null.
     private static object Info(SessionState state) =>
-        new
-        {
-            state.Id,
-            state.Authentication.Subject.UserId,
-            state.Authentication.Subject.Authority,
-            state.Authentication.Assurance,
-            state.Authentication.AuthenticatedAt,
-            state.AbsoluteExpiresAt,
-            state.LoginInformation,
-            state.Restriction,
-            ElevatedUntil = state.Elevation?.ExpiresAt,
-            ElevatedAssurance = state.Elevation?.Assurance,
-        };
+        state.Actor is { } actor
+            ? new
+            {
+                state.Id,
+                state.Authentication.Subject.UserId,
+                state.Authentication.Subject.Authority,
+                state.Authentication.Assurance,
+                state.Authentication.AuthenticatedAt,
+                state.AbsoluteExpiresAt,
+                state.LoginInformation,
+                state.Restriction,
+                ElevatedUntil = state.Elevation?.ExpiresAt,
+                ElevatedAssurance = state.Elevation?.Assurance,
+                Actor = new { actor.Subject.UserId },
+            }
+            : new
+            {
+                state.Id,
+                state.Authentication.Subject.UserId,
+                state.Authentication.Subject.Authority,
+                state.Authentication.Assurance,
+                state.Authentication.AuthenticatedAt,
+                state.AbsoluteExpiresAt,
+                state.LoginInformation,
+                state.Restriction,
+                ElevatedUntil = state.Elevation?.ExpiresAt,
+                ElevatedAssurance = state.Elevation?.Assurance,
+            };
 
     private static async Task<IResult> HandleAsync(
         HttpContext http,
@@ -618,6 +695,7 @@ public static class SessionEndpoints
                 : error.Code
                     is "Authentication.RefreshConflict"
                         or "Authentication.RefreshSuperseded"
+                        or ImpersonationRefusedError.DefaultCode
                     ? 409
                 : error.Code
                     is "Authentication.ClientRejected"
@@ -672,7 +750,8 @@ public static class SessionEndpoints
         string UserId,
         string Proof,
         string RequestId,
-        SessionClientInformation? LoginInformation = null
+        SessionClientInformation? LoginInformation = null,
+        bool? Persistent = null
     );
 
     private sealed record RefreshInput(string RequestId);

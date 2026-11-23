@@ -13,7 +13,11 @@ public sealed class ApiKeySnapshotCacheTests
         DateTimeOffset now = new(2026, 8, 31, 10, 0, 0, TimeSpan.Zero);
         MutableTimeProvider time = new(now);
         Sha256ApiKeyHasher hasher = new();
-        ApiConsumer consumer = new("sports-mirror", "Sports Mirror", ["sport:football:read"]);
+        ApiConsumer consumer = new(
+            "sports-mirror",
+            "Sports Mirror",
+            ["sport:football:read"]
+        );
         ApiKeyRecord first = Key("key-1", "first", now, hasher);
         ApiKeyRecord second = Key("key-2", "second", now, hasher);
         RecordingUsageSink usage = new();
@@ -21,7 +25,8 @@ public sealed class ApiKeySnapshotCacheTests
             new FakeStore([new(consumer, first), new(consumer, second)]),
             hasher,
             usage,
-            time);
+            time
+        );
 
         await cache.InitializeAsync();
         ApiKeyIdentity? firstIdentity = cache.Resolve("first");
@@ -40,17 +45,39 @@ public sealed class ApiKeySnapshotCacheTests
         MutableTimeProvider time = new(now);
         Sha256ApiKeyHasher hasher = new();
         ApiConsumer enabled = new("enabled", "Enabled", ["read"]);
-        ApiConsumer disabled = new("disabled", "Disabled", ["read"], enabled: false);
+        ApiConsumer disabled = new(
+            "disabled",
+            "Disabled",
+            ["read"],
+            enabled: false
+        );
         ApiKeyRecord revoked = Key("revoked", "revoked-secret", now, hasher);
         revoked.Revoke(now);
         ApiKeyRecord expired = new(
-            "expired", "enabled", hasher.Hash("expired-secret"), "fab_enabled", now.AddHours(-2), now.AddHours(-1));
-        ApiKeyRecord disabledKey = Key("disabled-key", "disabled-secret", now, hasher, "disabled");
+            "expired",
+            "enabled",
+            hasher.Hash("expired-secret"),
+            "fab_enabled",
+            now.AddHours(-2),
+            now.AddHours(-1)
+        );
+        ApiKeyRecord disabledKey = Key(
+            "disabled-key",
+            "disabled-secret",
+            now,
+            hasher,
+            "disabled"
+        );
         using ApiKeySnapshotCache cache = Create(
-            new FakeStore([new(enabled, revoked), new(enabled, expired), new(disabled, disabledKey)]),
+            new FakeStore([
+                new(enabled, revoked),
+                new(enabled, expired),
+                new(disabled, disabledKey),
+            ]),
             hasher,
             new RecordingUsageSink(),
-            time);
+            time
+        );
 
         await cache.InitializeAsync();
 
@@ -71,7 +98,8 @@ public sealed class ApiKeySnapshotCacheTests
             new FakeStore([new(consumer, Key("key", "secret", now, hasher))]),
             hasher,
             new RecordingUsageSink(),
-            time);
+            time
+        );
 
         await cache.InitializeAsync();
         time.Advance(TimeSpan.FromMinutes(5).Add(TimeSpan.FromTicks(1)));
@@ -87,12 +115,23 @@ public sealed class ApiKeySnapshotCacheTests
         MutableTimeProvider time = new(now);
         Sha256ApiKeyHasher hasher = new();
         ApiConsumer consumer = new("consumer", "Consumer", ["read"]);
-        FakeStore store = new([new(consumer, Key("key", "secret", now, hasher))]);
-        using ApiKeySnapshotCache cache = Create(store, hasher, new RecordingUsageSink(), time);
+        FakeStore store = new([
+            new(consumer, Key("key", "secret", now, hasher)),
+        ]);
+        using ApiKeySnapshotCache cache = Create(
+            store,
+            hasher,
+            new RecordingUsageSink(),
+            time
+        );
         await cache.InitializeAsync();
-        store.LoadException = new InvalidOperationException("database unavailable");
+        store.LoadException = new InvalidOperationException(
+            "database unavailable"
+        );
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => cache.RefreshAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            cache.RefreshAsync()
+        );
 
         Assert.NotNull(cache.Resolve("secret"));
         time.Advance(TimeSpan.FromMinutes(5).Add(TimeSpan.FromTicks(1)));
@@ -108,7 +147,12 @@ public sealed class ApiKeySnapshotCacheTests
         ApiConsumer consumer = new("consumer", "Consumer", ["read"]);
         ApiKeyRecord key = Key("key", "secret", now, hasher);
         FakeStore store = new([new(consumer, key)]);
-        using ApiKeySnapshotCache cache = Create(store, hasher, new RecordingUsageSink(), time);
+        using ApiKeySnapshotCache cache = Create(
+            store,
+            hasher,
+            new RecordingUsageSink(),
+            time
+        );
         await cache.InitializeAsync();
         key.Revoke(now.AddMinutes(1));
 
@@ -121,12 +165,18 @@ public sealed class ApiKeySnapshotCacheTests
     public async Task Initial_hydration_failure_is_not_hidden()
     {
         using ApiKeySnapshotCache cache = Create(
-            new FakeStore([], new InvalidOperationException("database unavailable")),
+            new FakeStore(
+                [],
+                new InvalidOperationException("database unavailable")
+            ),
             new Sha256ApiKeyHasher(),
             new RecordingUsageSink(),
-            new MutableTimeProvider(DateTimeOffset.UtcNow));
+            new MutableTimeProvider(DateTimeOffset.UtcNow)
+        );
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => cache.InitializeAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            cache.InitializeAsync()
+        );
         Assert.False(cache.IsUsable);
         Assert.NotNull(cache.LastRefreshError);
     }
@@ -136,14 +186,23 @@ public sealed class ApiKeySnapshotCacheTests
         string plaintext,
         DateTimeOffset now,
         Sha256ApiKeyHasher hasher,
-        string consumerId = "sports-mirror") =>
-        new(id, consumerId, hasher.Hash(plaintext), $"fab_{consumerId}", now, now.AddDays(30));
+        string consumerId = "sports-mirror"
+    ) =>
+        new(
+            id,
+            consumerId,
+            hasher.Hash(plaintext),
+            $"fab_{consumerId}",
+            now,
+            now.AddDays(30)
+        );
 
     private static ApiKeySnapshotCache Create(
         IApiConsumerStore store,
         IApiKeyHasher hasher,
         IApiKeyUsageSink usage,
-        TimeProvider time) =>
+        TimeProvider time
+    ) =>
         new(
             store,
             hasher,
@@ -153,9 +212,11 @@ public sealed class ApiKeySnapshotCacheTests
                 RefreshInterval = TimeSpan.FromMinutes(1),
                 MaximumStaleAge = TimeSpan.FromMinutes(5),
             },
-            time);
+            time
+        );
 
-    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    private sealed class MutableTimeProvider(DateTimeOffset utcNow)
+        : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
 
@@ -175,31 +236,51 @@ public sealed class ApiKeySnapshotCacheTests
 
     private sealed class FakeStore(
         IReadOnlyList<ApiKeySnapshotEntry> rows,
-        Exception? loadException = null) : IApiConsumerStore
+        Exception? loadException = null
+    ) : IApiConsumerStore
     {
         public Exception? LoadException { get; set; } = loadException;
 
-        public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<ApiKeySnapshotEntry>> LoadSnapshotAsync(
+            CancellationToken cancellationToken = default
+        ) =>
             LoadException is null
                 ? Task.FromResult(rows)
-                : Task.FromException<IReadOnlyList<ApiKeySnapshotEntry>>(LoadException);
+                : Task.FromException<IReadOnlyList<ApiKeySnapshotEntry>>(
+                    LoadException
+                );
 
-        public Task<ApiConsumer?> GetConsumerAsync(string consumerId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<ApiConsumer?> GetConsumerAsync(
+            string consumerId,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<IReadOnlyList<ApiKeyRecord>> GetKeysAsync(string consumerId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<IReadOnlyList<ApiKeyRecord>> GetKeysAsync(
+            string consumerId,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task AddConsumerAsync(ApiConsumer consumer, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task AddConsumerAsync(
+            ApiConsumer consumer,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<bool> TryAddKeyAsync(ApiKeyRecord key, int maximumActiveKeys, DateTimeOffset nowUtc, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<bool> TryAddKeyAsync(
+            ApiKeyRecord key,
+            int maximumActiveKeys,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task<bool> RevokeKeyAsync(string keyId, DateTimeOffset revokedUtc, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<bool> RevokeKeyAsync(
+            string keyId,
+            DateTimeOffset revokedUtc,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
 
-        public Task UpdateLastUsedAsync(IReadOnlyDictionary<string, DateTimeOffset> observations, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task UpdateLastUsedAsync(
+            IReadOnlyDictionary<string, DateTimeOffset> observations,
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 }

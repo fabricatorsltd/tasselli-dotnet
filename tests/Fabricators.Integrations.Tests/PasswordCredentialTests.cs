@@ -590,12 +590,12 @@ public sealed class PasswordCredentialTests
         await f.InitializeAsync();
 
         StrongAuthenticationException policy =
-            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            await Assert.ThrowsAnyAsync<StrongAuthenticationException>(() =>
                 f.Passwords.SetPasswordAsync(f.Subject, "short", "test:admin")
             );
         Assert.Equal("Authentication.PasswordPolicy", policy.Code);
         Assert.Equal(ErrorType.Validation, policy.ClientError!.Type);
-        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+        await Assert.ThrowsAnyAsync<StrongAuthenticationException>(() =>
             f.Passwords.SetPasswordAsync(
                 f.Subject,
                 new string('x', 129),
@@ -986,11 +986,8 @@ public sealed class PasswordCredentialTests
             string code in new[]
             {
                 "Authentication.InvalidInput",
-                "Authentication.InvalidProof",
-                "Authentication.ReauthenticationRequired",
                 "Authentication.MethodUnavailable",
                 "Authentication.AccessDenied",
-                "Authentication.Conflict",
                 "Authentication.Unauthorized",
                 "Authentication.InvalidSession",
                 "Authentication.PrimaryRequired",
@@ -1212,6 +1209,189 @@ public sealed class PasswordCredentialTests
         Assert.Equal("seam-user", proof.Subject.UserId);
     }
 
+    [Fact]
+    public async Task ABlockedAccountWithAWrongPasswordAnswersLikeAnyWrongPassword()
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await BlockingFixtureAsync(resolver);
+        resolver.Block("alice@example.com", f.Subject, "suspended");
+        string stored = (
+            await f.PasswordStore.ReadAsync(f.Subject, default)
+        )!.Hash;
+
+        PasswordLoginResult blocked = await f.LoginAsync(
+            password: "wrong password value"
+        );
+        PasswordLoginResult unknown = await f.LoginAsync(
+            "nobody@example.com",
+            "wrong password value"
+        );
+
+        Assert.Equal(PasswordLoginStatus.Failed, blocked.Status);
+        Assert.Equal(unknown.Status, blocked.Status);
+        Assert.Null(blocked.Subject);
+        Assert.Null(blocked.BlockedReason);
+        Assert.Equal(2, f.Hasher.Verifies);
+        Assert.Equal(stored, f.Hasher.VerifiedHashes.First());
+        Assert.Equal(
+            2,
+            await f.AuditCountAsync("Authentication.PasswordRejected")
+        );
+        Assert.Equal(0, await f.AuditCountAsync("Authentication.LoginBlocked"));
+    }
+
+    [Fact]
+    public async Task ABlockedAccountWithTheCorrectPasswordAnswersBlockedWithoutAProof()
+    {
+        var resolver = new BlockingResolver();
+        string weak = Hash(
+            PasswordFixture.Password,
+            Argon2Type.DataIndependentAddressing,
+            memory: 4096,
+            time: 1
+        );
+        await using PasswordFixture f = await BlockingFixtureAsync(
+            resolver,
+            options =>
+                options.LoginNameLimits = [new(TimeSpan.FromHours(1), 2)],
+            weak
+        );
+        resolver.Block("alice@example.com", f.Subject, "suspended.by-admin_1");
+        AuthenticationAccount before = await f.AccountAsync();
+        Assert.False(
+            (await f.LoginAsync(network: "198.51.100.9")).HasSecondFactor
+        );
+        // With a factor the result says so, so the caller can defer the
+        // answer until every factor succeeded.
+        Assert.True(
+            await f.Store.TryCommitAsync(
+                new(
+                    before with
+                    {
+                        Totp = new(
+                            "totp",
+                            "Authenticator",
+                            Totp.CreateSecret(),
+                            0,
+                            f.Clock.GetUtcNow()
+                        ),
+                    },
+                    before.Version,
+                    null,
+                    f.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+
+        // The name budget is 2; a correct password gives its attempt back.
+        PasswordLoginResult[] results =
+        [
+            await f.LoginAsync(network: "198.51.100.1"),
+            await f.LoginAsync(network: "198.51.100.2"),
+            await f.LoginAsync(network: "198.51.100.3"),
+        ];
+
+        PasswordLoginResult result = results[0];
+        Assert.All(results, value =>
+            Assert.Equal(PasswordLoginStatus.Blocked, value.Status)
+        );
+        Assert.Null(result.Proof);
+        Assert.True(result.HasSecondFactor);
+        Assert.Equal(f.Subject, result.Subject);
+        Assert.Equal("suspended.by-admin_1", result.BlockedReason);
+        Assert.Equal(f.Clock.GetUtcNow(), result.VerifiedAt);
+        Assert.Equal(before.SecurityVersion, result.SecurityVersion);
+        Assert.Equal(4, await f.AuditCountAsync("Authentication.LoginBlocked"));
+        Assert.Equal(
+            0,
+            await f.AuditCountAsync("Authentication.PasswordRehashed")
+        );
+        Assert.Equal(
+            weak,
+            (await f.PasswordStore.ReadAsync(f.Subject, default))!.Hash
+        );
+        Assert.Empty((await f.AccountAsync()).Completions);
+
+        // An active resolution's reason is ignored, even a malformed one.
+        resolver.Unblock("alice@example.com", "not a reason code");
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await f.LoginAsync()).Status
+        );
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("has space")]
+    [InlineData(
+        "x0123456789012345678901234567890123456789012345678901234567890123"
+    )]
+    public async Task AnInvalidBlockedReasonFailsOnlyAfterTheCorrectPassword(
+        string reason
+    )
+    {
+        var resolver = new BlockingResolver();
+        await using PasswordFixture f = await BlockingFixtureAsync(resolver);
+        resolver.Block("alice@example.com", f.Subject, reason);
+
+        Assert.Equal(
+            PasswordLoginStatus.Failed,
+            (await f.LoginAsync(password: "wrong password value")).Status
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            f.LoginAsync()
+        );
+        Assert.Equal(0, await f.AuditCountAsync("Authentication.LoginBlocked"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AResolverOverridingOnlyOneResolutionIsRefused(bool login)
+    {
+        IAuthenticationAccountResolver partial = login
+            ? new LoginOnlyResolver()
+            : new SubjectOnlyResolver();
+
+        // The fixture resolves PasswordCredentialService, which fails before
+        // any sign-in can take the other default as Active.
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                new PasswordFixture(more: services =>
+                    services.AddSingleton(partial)
+                )
+            );
+        Assert.Contains(partial.GetType().FullName!, error.Message);
+        Assert.Contains("ResolveLoginAsync", error.Message);
+        Assert.Contains("ResolveSubjectAsync", error.Message);
+    }
+
+    [Fact]
+    public async Task TheDefaultResolutionIsFindByLoginAsActive()
+    {
+        var resolver = new TestResolver();
+        AuthenticationSubject subject = new("cloud", "user-1");
+        resolver.Add("alice@example.com", subject);
+        IAuthenticationAccountResolver port = resolver;
+
+        AccountResolution? found = await port.ResolveLoginAsync(
+            "alice@example.com",
+            default
+        );
+
+        Assert.Equal(
+            new AccountResolution(subject, AccountResolutionStatus.Active),
+            found
+        );
+        Assert.Null(
+            await port.ResolveLoginAsync("nobody@example.com", default)
+        );
+        Assert.Equal("[account resolution]", found!.ToString());
+    }
+
     internal static string Hash(
         string password,
         Argon2Type type,
@@ -1234,6 +1414,117 @@ public sealed class PasswordCredentialTests
                 HashLength = hashLength,
             }
         );
+
+    private static async Task<PasswordFixture> BlockingFixtureAsync(
+        BlockingResolver resolver,
+        Action<PasswordCredentialOptions>? configure = null,
+        string? importedHash = null
+    )
+    {
+        var f = new PasswordFixture(configure: configure, more: services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        await f.InitializeAsync();
+        if (importedHash is null)
+        {
+            await f.SeedAsync();
+        }
+        else
+        {
+            await f.Passwords.ImportAsync(
+                f.Subject,
+                importedHash,
+                "test:import"
+            );
+        }
+        return f;
+    }
+
+    // Reports blocked logins through ResolveLoginAsync and ResolveSubjectAsync;
+    // password reset stays on FindByLoginAsync.
+    private sealed class BlockingResolver : IAuthenticationAccountResolver
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<
+            string,
+            AccountResolution
+        > _logins = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Block(
+            string login,
+            AuthenticationSubject subject,
+            string? reason
+        ) =>
+            _logins[login] = new(subject, AccountResolutionStatus.Blocked)
+            {
+                Reason = reason,
+            };
+
+        public void Unblock(string login, string? reason = null) =>
+            _logins[login] = _logins[login] with
+            {
+                Status = AccountResolutionStatus.Active,
+                Reason = reason,
+            };
+
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                _logins.TryGetValue(login, out AccountResolution? found)
+                && found.Status == AccountResolutionStatus.Active
+                    ? found.Subject
+                    : null
+            );
+
+        public Task<AccountResolution?> ResolveLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                _logins.TryGetValue(login, out AccountResolution? found)
+                    ? found
+                    : null
+            );
+
+        public Task<AccountResolution?> ResolveSubjectAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<AccountResolution?>(
+                _logins.Values.FirstOrDefault(found => found.Subject == subject)
+                    ?? new AccountResolution(
+                        subject,
+                        AccountResolutionStatus.Active
+                    )
+            );
+    }
+
+    private sealed class LoginOnlyResolver : IAuthenticationAccountResolver
+    {
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<AuthenticationSubject?>(null);
+
+        public Task<AccountResolution?> ResolveLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<AccountResolution?>(null);
+    }
+
+    private sealed class SubjectOnlyResolver : IAuthenticationAccountResolver
+    {
+        public Task<AuthenticationSubject?> FindByLoginAsync(
+            string login,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<AuthenticationSubject?>(null);
+
+        public Task<AccountResolution?> ResolveSubjectAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<AccountResolution?>(null);
+    }
 
     private sealed class ThrowingReleaseLimiter : IAuthenticationAttemptLimiter
     {

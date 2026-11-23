@@ -1,0 +1,819 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Fabricators.Application.Security.OneTimeIntents;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+// Section 6.5: email link login through MapFoundationLogin over the real
+// stores (SQLite), on both profiles.
+public sealed class EmailLinkLoginTests
+{
+    public static TheoryData<SessionProfile> Profiles =>
+        [SessionProfile.Browser, SessionProfile.Native];
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ALinkSignsInOnceAndALostResponseRetryReturnsTheSameSession(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        LoginClient client = await host.ClientAsync(profile);
+
+        string token = await RequestAsync(client, mailer);
+        Assert.Equal(LoginHostDefaults.Login, await StoredLoginAsync(host));
+        EmailLoginLink link = mailer.Links.Single();
+        Assert.Equal(LoginHostDefaults.Login, link.Login);
+        Assert.Equal(host.F.Subject, link.Subject);
+        Assert.Equal(
+            host.F.Clock.GetUtcNow() + TimeSpan.FromMinutes(15),
+            link.ExpiresAt
+        );
+        string requestId = InteractiveSessionService.NewRequestId();
+        (Dictionary<string, string> Cookies, string Csrf) lost = client.Save();
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await CompleteAsync(client, token, requestId)
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        string id = signedIn
+            .GetProperty("session")
+            .GetProperty("id")
+            .GetString()!;
+
+        // The response was lost: the same link and requestId get the same
+        // session, and the hook ran once.
+        client.Restore(lost);
+        JsonElement retried = await LoginHost.ValueAsync(
+            await CompleteAsync(client, token, requestId)
+        );
+        Assert.Equal(
+            id,
+            retried.GetProperty("session").GetProperty("id").GetString()
+        );
+        PostLoginContext context = Assert.Single(hook.Logins);
+        Assert.Equal(LoginMethods.EmailLink, context.Method);
+        Assert.False(context.SecondFactor);
+        Assert.Equal(LoginHostDefaults.Login, context.EmailLinkLogin);
+        // The address left the intent row with the consumption.
+        Assert.Null(await StoredLoginAsync(host));
+        (Dictionary<string, string> Cookies, string Csrf) signedInState =
+            client.Save();
+        // Another requestId on the spent link gets nothing.
+        client.Restore(lost);
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        client.Restore(signedInState);
+        client.Remember(retried);
+        Assert.Equal(
+            "user-1",
+            (
+                await LoginHost.ValueAsync(
+                    await client.SendAsync("/auth/identity/state")
+                )
+            )
+                .GetProperty("userId")
+                .GetString()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task OnlyTheRequestingClientRedeemsTheLinkBySameClient(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        LoginClient requester = await host.ClientAsync(profile);
+        LoginClient other = await host.ClientAsync(profile);
+        string token = await RequestAsync(requester, mailer);
+
+        // Another browser or device (a mail client that opens another
+        // browser): the link does not redeem there and is not spent.
+        await InvalidProofAsync(
+            await CompleteAsync(
+                other,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                requester,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+
+        // Without SameClient the link is cross-device.
+        var open = new LinkMailer();
+        await using LoginHost crossDevice = await StartAsync(open, options =>
+            options.EmailLink.SameClient = false
+        );
+        string shared = await RequestAsync(
+            await crossDevice.ClientAsync(profile),
+            open
+        );
+        Assert.Equal(
+            "signedIn",
+            (
+                await LoginHost.ValueAsync(
+                    await CompleteAsync(
+                        await crossDevice.ClientAsync(profile),
+                        shared,
+                        InteractiveSessionService.NewRequestId()
+                    )
+                )
+            )
+                .GetProperty("status")
+                .GetString()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ACredentialChangeOrExpiryInvalidatesOutstandingLinks(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string changed = await RequestAsync(client, mailer);
+        string expired = await RequestAsync(client, mailer);
+
+        // A password set bumps the credential version.
+        await host.SeedAsync();
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                changed,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        string fresh = await RequestAsync(client, mailer);
+        host.F.Clock.Advance(TimeSpan.FromMinutes(16));
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                fresh,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                expired,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                "not-a-link",
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ASecondFactorFollowsTheLinkWithTheLinkAsContinuation(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        string secret = await host.SeedFactorsAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await RequestAsync(client, mailer);
+
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        Assert.Equal(token, prompt.GetProperty("continuation").GetString());
+        // A lost prompt: the link answers the prompt again.
+        JsonElement again = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal(token, again.GetProperty("continuation").GetString());
+        Assert.Empty(hook.Logins);
+
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await client.SecondFactorAsync(
+                "totp",
+                token,
+                host.Code(secret),
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        PostLoginContext context = Assert.Single(hook.Logins);
+        Assert.Equal(LoginMethods.EmailLink, context.Method);
+        Assert.True(context.SecondFactor);
+        Assert.Equal(LoginHostDefaults.Login, context.EmailLinkLogin);
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task RequestsAnswerAlikeForKnownUnknownBlockedAndInvalidLogins(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer, options =>
+            options.EmailLink.MinimumDuration = TimeSpan.FromMilliseconds(800)
+        );
+        host.Resolver.Add(
+            "blocked@example.com",
+            new("cloud", "user-4"),
+            "suspended"
+        );
+        LoginClient client = await host.ClientAsync(profile);
+        List<string> bodies = [];
+        List<double> durations = [];
+        // The first request pays the warm-up of the host.
+        (
+            await client.PostAsync(
+                client.Path("/email-link"),
+                new { login = "warmup@example.com" }
+            )
+        ).Dispose();
+
+        foreach (
+            string login in new[]
+            {
+                LoginHostDefaults.Login,
+                "nobody@example.com",
+                "blocked@example.com",
+                "bad\u0001login",
+            }
+        )
+        {
+            long started = Stopwatch.GetTimestamp();
+            using HttpResponseMessage response = await client.PostAsync(
+                client.Path("/email-link"),
+                new { login }
+            );
+            durations.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            bodies.Add(await response.Content.ReadAsStringAsync());
+        }
+
+        // A blocked account is mailed as an active one is.
+        Assert.Equal(
+            [LoginHostDefaults.Login, "blocked@example.com"],
+            mailer.Links.Select(link => link.Login)
+        );
+        Assert.All(bodies, body => Assert.Equal(bodies[0], body));
+        // Every answer, known login included, took at least the minimum: a
+        // lower bound only, since wall time under load has no upper bound.
+        // The small allowance covers timer granularity.
+        Assert.All(durations, duration =>
+            Assert.True(
+                duration >= 790,
+                duration.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture
+                )
+            )
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ABlockedAccountIsRevealedOnlyAfterTheLinkAndEveryFactor(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        AuthenticationSubject plain = new("cloud", "user-4");
+        host.Resolver.Add("plain@example.com", plain, "suspended");
+        await host.SeedAsync(plain);
+        AuthenticationSubject factor = new("cloud", "user-5");
+        host.Resolver.Add("factor@example.com", factor, "unpaid");
+        string secret = await host.SeedFactorsAsync(factor);
+        await host.SeedFactorsAsync();
+        // A product commonly has no facts for a blocked account.
+        host.Facts.Principals.Remove(plain);
+        host.Facts.Principals.Remove(factor);
+        LoginClient client = await host.ClientAsync(profile);
+
+        // Without a factor the block answers once the mailbox is proven.
+        using HttpResponseMessage direct = await CompleteAsync(
+            client,
+            await RequestAsync(client, mailer, "plain@example.com"),
+            InteractiveSessionService.NewRequestId()
+        );
+        JsonElement error = await LoginHost.ErrorAsync(
+            direct,
+            HttpStatusCode.Forbidden
+        );
+        Assert.Equal(
+            "Authentication.AccountBlocked",
+            error.GetProperty("code").GetString()
+        );
+        Assert.Equal("suspended", error.GetProperty("reason").GetString());
+
+        // With a factor the prompt is an active subject's.
+        JsonElement expected = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                await RequestAsync(client, mailer),
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        string token = await RequestAsync(client, mailer, "factor@example.com");
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        Assert.Equal(token, prompt.GetProperty("continuation").GetString());
+        Assert.Equal(
+            expected.GetProperty("methods").GetRawText(),
+            prompt.GetProperty("methods").GetRawText()
+        );
+        using HttpResponseMessage wrong = await client.SecondFactorAsync(
+            "totp",
+            token,
+            host.Code(secret, -20),
+            InteractiveSessionService.NewRequestId()
+        );
+        await InvalidProofAsync(wrong);
+        using HttpResponseMessage revealed = await client.SecondFactorAsync(
+            "totp",
+            token,
+            host.Code(secret),
+            InteractiveSessionService.NewRequestId()
+        );
+        Assert.Equal(
+            "unpaid",
+            (await LoginHost.ErrorAsync(revealed, HttpStatusCode.Forbidden))
+                .GetProperty("reason")
+                .GetString()
+        );
+
+        // No session started for either, and each blocked link is audited.
+        Assert.Empty(hook.Logins);
+        Assert.Equal(
+            2,
+            await host.F.AuditCountAsync("Authentication.LoginBlocked")
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ALinkWhoseLoginNowNamesAnotherAccountIsInvalid(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        AuthenticationSubject first = new("cloud", "user-4");
+        host.Resolver.Add("moved@example.com", first);
+        await host.SeedAsync(first);
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await RequestAsync(client, mailer, "moved@example.com");
+
+        // Reassigned, blocked or not, before the link is used.
+        host.Resolver.Add(
+            "moved@example.com",
+            new AuthenticationSubject("cloud", "user-5"),
+            "suspended"
+        );
+
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Empty(hook.Logins);
+        Assert.Equal(
+            0,
+            await host.F.AuditCountAsync("Authentication.LoginBlocked")
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task OnlyTheNetworkLimitAnswers429AndAFullLoginKeyEndsSilently(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer, options =>
+        {
+            options.EmailLink.LoginLimits = [new(TimeSpan.FromHours(1), 1)];
+            options.EmailLink.NetworkLimit = new(TimeSpan.FromHours(1), 3);
+        });
+        LoginClient client = await host.ClientAsync(profile);
+
+        await RequestAsync(client, mailer);
+        using (
+            HttpResponseMessage silent = await client.PostAsync(
+                client.Path("/email-link"),
+                new { login = LoginHostDefaults.Login }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Accepted, silent.StatusCode);
+        }
+        Assert.Single(mailer.Links);
+        using (
+            HttpResponseMessage third = await client.PostAsync(
+                client.Path("/email-link"),
+                new { login = "nobody@example.com" }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Accepted, third.StatusCode);
+        }
+        using HttpResponseMessage limited = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login = "nobody@example.com" }
+        );
+        Assert.NotNull(limited.Headers.RetryAfter);
+        Assert.Equal(
+            "Authentication.AttemptsExceeded",
+            (
+                await LoginHost.ErrorAsync(
+                    limited,
+                    HttpStatusCode.TooManyRequests
+                )
+            )
+                .GetProperty("code")
+                .GetString()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task RejectedClientsAndADisabledMethodSendNothing(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await RequestAsync(client, mailer);
+
+        foreach (
+            (string path, object body) in new (string, object)[]
+            {
+                ("/email-link", new { login = LoginHostDefaults.Login }),
+                (
+                    "/email-link/complete",
+                    new
+                    {
+                        token,
+                        requestId = InteractiveSessionService.NewRequestId(),
+                    }
+                ),
+            }
+        )
+        {
+            using HttpResponseMessage rejected = await client.PostAsync(
+                client.Path(path),
+                body,
+                LoginHttpTests.ClientFault.Rejected
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+        }
+        Assert.Single(mailer.Links);
+        using (
+            HttpResponseMessage unknown = await client.PostAsync(
+                client.Path("/email-link/complete"),
+                new
+                {
+                    token,
+                    requestId = InteractiveSessionService.NewRequestId(),
+                    unknown = 1,
+                }
+            )
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                (await LoginHost.ErrorAsync(unknown, HttpStatusCode.BadRequest))
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+        // The link was not spent by the rejected calls.
+        Assert.Equal(
+            "signedIn",
+            (
+                await LoginHost.ValueAsync(
+                    await CompleteAsync(
+                        client,
+                        token,
+                        InteractiveSessionService.NewRequestId()
+                    )
+                )
+            )
+                .GetProperty("status")
+                .GetString()
+        );
+
+        // Mapped with a mailer but the method off: 403 before the body.
+        var off = new LinkMailer();
+        await using LoginHost disabled = await LoginHost.StartAsync(
+            services: services =>
+                services.AddSingleton<IEmailLinkLoginMailer>(off)
+        );
+        LoginClient caller = await disabled.ClientAsync(profile);
+        foreach (string path in new[] { "/email-link", "/email-link/complete" })
+        {
+            using HttpResponseMessage response = await caller.PostAsync(
+                caller.Path(path),
+                new { }
+            );
+            Assert.Equal(
+                "Authentication.MethodUnavailable",
+                (await LoginHost.ErrorAsync(response, HttpStatusCode.Forbidden))
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+        Assert.Empty(off.Links);
+    }
+
+    [Fact]
+    public async Task ALinkConsumedConcurrentlyBeforeItsContinuationIsAConflict()
+    {
+        var mailer = new LinkMailer();
+        var race = new ConcurrentConsumption();
+        await using LoginHost host = await StartAsync(
+            mailer,
+            services: services =>
+                services.AddScoped<IOneTimeIntentStore>(
+                    provider => new RacingIntentStore(
+                        new EfOneTimeIntentStore<PrimitivesContext>(
+                            provider.GetRequiredService<
+                                IDbContextFactory<PrimitivesContext>
+                            >()
+                        ),
+                        race
+                    )
+                )
+        );
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+        string token = await RequestAsync(client, mailer);
+        string requestId = InteractiveSessionService.NewRequestId();
+
+        // Another call consumes the link between this call's read and its
+        // consumption and has not stored its continuation yet.
+        race.Armed = true;
+        using HttpResponseMessage raced = await CompleteAsync(
+            client,
+            token,
+            requestId
+        );
+
+        Assert.Equal(
+            "Authentication.Conflict",
+            (await LoginHost.ErrorAsync(raced, HttpStatusCode.Conflict))
+                .GetProperty("code")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task TheRoutesNeedAMailerAndTheMethodNeedsTheRoutes()
+    {
+        // Without a mailer the routes are not mapped.
+        await using LoginHost plain = await LoginHost.StartAsync();
+        LoginClient client = await plain.ClientAsync(SessionProfile.Browser);
+        using HttpResponseMessage absent = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login = LoginHostDefaults.Login }
+        );
+        Assert.Equal(HttpStatusCode.NotFound, absent.StatusCode);
+
+        // LoginMethods.EmailLink without a mailer fails at map time.
+        LoginHost prepared = await LoginHost.PrepareAsync(identity: options =>
+            options.LoginMethods |= LoginMethods.EmailLink
+        );
+        await using (prepared)
+        {
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            prepared.AddServices(builder.Services);
+            await using WebApplication app = builder.Build();
+            Assert.Contains(
+                "IEmailLinkLoginMailer",
+                Assert
+                    .Throws<InvalidOperationException>(() =>
+                        app.MapFoundationLogin()
+                    )
+                    .Message
+            );
+        }
+    }
+
+    private static Task<LoginHost> StartAsync(
+        LinkMailer mailer,
+        Action<FoundationIdentityOptions>? identity = null,
+        RecordingHook? hook = null,
+        Action<IServiceCollection>? services = null
+    ) =>
+        LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.LoginMethods |= LoginMethods.EmailLink;
+                options.EmailLink.MinimumDuration = TimeSpan.Zero;
+                identity?.Invoke(options);
+            },
+            services: registered =>
+            {
+                registered.AddSingleton<IEmailLinkLoginMailer>(mailer);
+                if (hook is not null)
+                {
+                    registered.AddSingleton<IPostLoginHook>(hook);
+                }
+                services?.Invoke(registered);
+            }
+        );
+
+    private static async Task<string> RequestAsync(
+        LoginClient client,
+        LinkMailer mailer,
+        string login = LoginHostDefaults.Login
+    )
+    {
+        int before = mailer.Links.Count;
+        using HttpResponseMessage response = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login }
+        );
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(before + 1, mailer.Links.Count);
+        return mailer.Links.Last().Token;
+    }
+
+    private static async Task<string?> StoredLoginAsync(LoginHost host)
+    {
+        await using PrimitivesContext context =
+            host.R.Intents.CreateDbContext();
+        return (await context.Set<OneTimeIntentRecord>().SingleAsync()).Login;
+    }
+
+    private static Task<HttpResponseMessage> CompleteAsync(
+        LoginClient client,
+        string token,
+        string requestId
+    ) =>
+        client.PostAsync(
+            client.Path("/email-link/complete"),
+            new { token, requestId }
+        );
+
+    private static async Task InvalidProofAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            Assert.Equal(
+                "Authentication.InvalidProof",
+                (
+                    await LoginHost.ErrorAsync(
+                        response,
+                        HttpStatusCode.BadRequest
+                    )
+                )
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+    }
+
+    internal sealed class LinkMailer : IEmailLinkLoginMailer
+    {
+        public ConcurrentQueue<EmailLoginLink> Links { get; } = new();
+
+        public Task SendAsync(
+            EmailLoginLink link,
+            CancellationToken cancellationToken
+        )
+        {
+            Links.Enqueue(link);
+            return Task.CompletedTask;
+        }
+    }
+
+    internal sealed class RecordingHook : IPostLoginHook
+    {
+        public ConcurrentQueue<PostLoginContext> Logins { get; } = new();
+
+        public Task OnLoginAsync(
+            PostLoginContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Logins.Enqueue(context);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ConcurrentConsumption
+    {
+        public bool Armed { get; set; }
+    }
+
+    // When armed, the next consumption is won by "another call": the row is
+    // consumed and this caller loses.
+    private sealed class RacingIntentStore(
+        IOneTimeIntentStore inner,
+        ConcurrentConsumption race
+    ) : IOneTimeIntentStore
+    {
+        public Task AddAsync(
+            OneTimeIntent intent,
+            CancellationToken cancellationToken
+        ) => inner.AddAsync(intent, cancellationToken);
+
+        public Task<OneTimeIntent?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => inner.FindAsync(id, cancellationToken);
+
+        public async Task<bool> TryConsumeAsync(
+            Guid id,
+            string tokenHash,
+            string purpose,
+            long credentialVersion,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            bool consumed = await inner.TryConsumeAsync(
+                id,
+                tokenHash,
+                purpose,
+                credentialVersion,
+                now,
+                cancellationToken
+            );
+            if (race.Armed)
+            {
+                race.Armed = false;
+                return false;
+            }
+            return consumed;
+        }
+
+        public Task<bool> TryFinishAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => inner.TryFinishAsync(id, now, cancellationToken);
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => inner.PurgeAsync(expiredBefore, cancellationToken);
+    }
+}

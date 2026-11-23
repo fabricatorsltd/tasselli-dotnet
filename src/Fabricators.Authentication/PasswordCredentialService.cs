@@ -30,6 +30,18 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             description: "Verified logins whose login-name attempt could not be given back."
         );
 
+    private static readonly Counter<long> RecheckFailures =
+        Telemetry.CreateCounter<long>(
+            "fabricators.password_login.recheck_failures",
+            description: "Verified logins whose password policy re-check failed; the login completed and the marker was left unchanged."
+        );
+
+    private static readonly Counter<long> ComplianceUnsupported =
+        Telemetry.CreateCounter<long>(
+            "fabricators.password_login.compliance_unsupported",
+            description: "Verified logins under RequireChangeAtLogin whose password store cannot record the compliance marker."
+        );
+
     // Read for unknown logins, so both paths do the same store reads.
     private static readonly string AbsentUserId =
         "foundation.absent." + AuthenticationRules.Token();
@@ -45,7 +57,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     private readonly AuthenticationActorScope _actorScope;
     private readonly TimeProvider _clock;
     private readonly StrongAuthenticationService _proofs;
+    private readonly PasswordPolicyChecker _policy;
     private readonly AuthenticationPolicyEvaluator? _identity;
+    private readonly ISecurityEventObserver[] _observers;
 
     internal PasswordCredentialService(
         PasswordVerifier verifier,
@@ -58,13 +72,17 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         IOptions<PasswordCredentialOptions> options,
         AuthenticationActorScope actorScope,
         TimeProvider clock,
-        AuthenticationPolicyEvaluator? identity = null
+        PasswordPolicyChecker policy,
+        AuthenticationPolicyEvaluator? identity = null,
+        IEnumerable<ISecurityEventObserver>? observers = null
     )
     {
         _verifier = verifier;
         _passwords = passwords;
         _limiter = limiter;
-        _resolver = resolver;
+        _resolver = resolver is null
+            ? null
+            : AccountResolverCheck.Require(resolver);
         _accounts = accounts;
         _authority = authority;
         _options = options.Value.IsValid()
@@ -79,7 +97,9 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         // Proofs come from the public flows, run as the verified actor.
         _proofs = new(accounts, authority, strong, clock, actorScope);
         _strong = strong.Value;
+        _policy = policy;
         _identity = identity;
+        _observers = [.. observers ?? []];
     }
 
     /// <summary>
@@ -88,52 +108,76 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     /// the password is correct an anonymous caller sees only Failed or
     /// Throttled, and the limit keys never depend on whether the login exists.
     /// A correct password gives back its login-name attempt; the pair and
-    /// network attempts stay counted.
+    /// network attempts stay counted. A correct password for an account that
+    /// IAuthenticationAccountResolver.ResolveLoginAsync reports as blocked
+    /// answers Blocked, with no proof; when the subject has a second factor
+    /// the caller reveals it only after that factor succeeded.
     /// </summary>
-    public async Task<PasswordLoginResult> VerifyLoginAsync(
+    public Task<PasswordLoginResult> VerifyLoginAsync(
         PasswordLoginRequest request,
+        CancellationToken cancellationToken = default
+    ) => VerifyLoginAsync(request, true, cancellationToken);
+
+    /// <summary>
+    /// Self-service change for the current session subject: verifies
+    /// currentPassword under the reauthentication limits, checks the policy
+    /// (failing closed), then writes a Set conditioned on the credential
+    /// version read before the verification. With revokeOtherSessions and a
+    /// store that declares SupportsRevokeOthers, the subject's other sessions
+    /// are revoked in the same transaction; currentSessionId stays. Returns
+    /// whether other sessions were revoked. Authentication.InvalidCredentials
+    /// for a wrong or missing current password, Authentication.PasswordPolicy,
+    /// Authentication.AttemptsExceeded, Authentication.Conflict when the
+    /// password changed meanwhile.
+    /// </summary>
+    public async Task<bool> ChangePasswordAsync(
+        string currentPassword,
+        string newPassword,
+        string? networkPartition,
+        Guid currentSessionId,
+        bool revokeOtherSessions = true,
         CancellationToken cancellationToken = default
     )
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.Client);
-        IAuthenticationAccountResolver resolver = _resolver
-            ?? throw new InvalidOperationException(
-                "Password login requires an IAuthenticationAccountResolver."
-            );
-        // A host setting, checked before any account-dependent work.
         if (
-            _identity is { } identity
-            && (identity.Options.LoginMethods & LoginMethods.Password) == 0
+            string.IsNullOrEmpty(currentPassword)
+            || currentPassword.Length
+                > PasswordCredentialOptions.VerifyMaximumLength
+            || newPassword is null
+            || currentSessionId == Guid.Empty
         )
         {
-            throw Error("Authentication.MethodUnavailable");
+            throw Error("Authentication.InvalidInput");
         }
         DateTimeOffset now = _clock.GetUtcNow();
-        string? login = Login(request.Login);
-        string? network = Network(request.NetworkPartition);
-        string loginPartition = login is null
-            ? InvalidLoginPartition
-            : AuthenticationRules.Hash(login.ToUpperInvariant());
-        // Acquired with the others so concurrent attempts admit exactly the
-        // limit, and given back when the password verifies, so only failed
-        // verifications spend the name budget.
-        ActionLimitKey[] nameKeys =
+        AuthenticationActor actor = _actorScope.Actor
+            ?? await _authority.GetActorAsync(cancellationToken);
+        if (actor.Impersonator is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.Password
+            );
+        }
+        AuthenticationSubject subject = actor.Subject
+            ?? throw Error("Authentication.AccessDenied");
+        CheckSubject(subject);
+        if (actor.Assurance == AuthenticationAssurance.None)
+        {
+            throw Error("Authentication.AccessDenied");
+        }
+        string? network = Network(networkPartition);
+        List<ActionLimitKey> keys =
         [
-            .. _options.LoginNameLimits.Select(limit =>
-                Key("password.login.name", loginPartition, limit)
+            .. _options.ReauthSubjectLimits.Select(limit =>
+                Key(
+                    "password.reauth",
+                    AuthenticationRules.SubjectKey(subject),
+                    limit
+                )
             ),
         ];
-        List<ActionLimitKey> keys = [.. nameKeys];
         if (network is not null)
         {
-            keys.Add(
-                Key(
-                    "password.login.pair",
-                    AuthenticationRules.Hash(loginPartition + "\0" + network),
-                    _options.LoginPairLimit
-                )
-            );
             keys.Add(
                 Key(
                     "password.network",
@@ -149,37 +193,35 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         );
         if (admitted.IsFailure)
         {
-            return Throttled(RetryAfter(admitted.Error));
+            throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = RetryAfter(admitted.Error),
+            };
         }
 
-        AuthenticationSubject? subject = login is null
-            ? null
-            : await resolver.FindByLoginAsync(login, cancellationToken);
-        AuthenticationSubject read = subject ?? Absent();
-        AuthenticationAccount? account = await _accounts.ReadAsync(
-            read,
+        // Read before the hash, so a change during the flow loses the write.
+        AuthenticationAccount account = await _accounts.ReadAsync(
+            subject,
             cancellationToken
-        );
+        ) ?? AuthenticationRules.Empty(subject);
         PasswordCredential? credential = await _passwords.ReadAsync(
-            read,
+            subject,
             cancellationToken
         );
-        string password = request.Password ?? "";
-        PasswordVerification? verified = await _verifier.VerifyAsync(
-            password,
-            subject is null ? null : credential?.Hash,
+        PasswordVerification verified = await _verifier.VerifyAsync(
+            currentPassword,
+            credential?.Hash,
             cancellationToken
-        );
-        if (verified is null)
-        {
-            return Throttled(1);
-        }
-        if (
-            verified == PasswordVerification.Failed
-            || subject is null
-            || credential is null
-            || account is null
         )
+            ?? throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
+            )
+            {
+                RetryAfterSeconds = 1,
+            };
+        if (verified == PasswordVerification.Failed || credential is null)
         {
             await _passwords.RecordRejectionAsync(
                 _strong.Authority,
@@ -187,61 +229,43 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 now,
                 cancellationToken
             );
-            return new(PasswordLoginStatus.Failed);
+            throw Error("Authentication.InvalidCredentials");
         }
-
-        try
-        {
-            // Best effort and not cancellable: a verified password keeps its
-            // outcome, and a failed release only leaves the attempt counted.
-            await _limiter.ReleaseAsync(nameKeys, now, CancellationToken.None);
-        }
-        catch (Exception)
-        {
-            ReleaseFailures.Add(1);
-        }
-        await RehashAsync(
-            credential,
-            password,
-            verified.Value,
-            now,
-            cancellationToken
-        );
-        var actor = new AuthenticationActor(
-            subject,
-            request.Client.Binding,
-            now,
-            AuthenticationAssurance.Primary,
-            account.SecurityVersion
-        );
-        AuthenticationPolicy policy = await _authority.AuthorizeAsync(
-            actor,
-            subject,
-            AuthenticationOperation.Login,
-            cancellationToken
-        );
-        if (
-            !AuthenticationRules.Meets(
-                AuthenticationAssurance.Primary,
-                policy.RequiredAssurance
+        await _policy.RequireAsync(subject, newPassword, cancellationToken);
+        string hash = await _verifier.HashAsync(newPassword, cancellationToken)
+            ?? throw new StrongAuthenticationException(
+                "Authentication.AttemptsExceeded"
             )
-        )
-        {
-            return new(PasswordLoginStatus.SecondFactorRequired)
             {
-                Subject = subject,
-                VerifiedAt = now,
-                SecurityVersion = account.SecurityVersion,
+                RetryAfterSeconds = 1,
             };
-        }
-        AuthenticationTicket proof = await _actorScope.RunAsAsync(actor, () =>
-            _proofs.CompletePrimaryLoginAsync(cancellationToken)
+        // RevokeOthers only reaches a store that declared it, so a store
+        // that switches on SessionEffect never misreads it.
+        bool revokeOthers =
+            revokeOtherSessions && _passwords.SupportsRevokeOthers;
+        PasswordWriteStatus status = await _passwords.WriteAsync(
+            new(subject, PasswordWriteKind.Set, hash, _clock.GetUtcNow())
+            {
+                ExpectedCredentialVersion = account.CredentialVersion,
+                SessionEffect = revokeOthers
+                    ? FactorChangeSessionEffect.RevokeOthers
+                    : FactorChangeSessionEffect.Preserve,
+                KeepSessionId = revokeOthers ? currentSessionId : null,
+                SelfService = true,
+            },
+            cancellationToken
         );
-        return new(PasswordLoginStatus.Succeeded)
+        if (status != PasswordWriteStatus.Written)
         {
-            Proof = proof,
-            Subject = subject,
-        };
+            throw Error("Authentication.Conflict");
+        }
+        await EmitAsync(
+            SecurityEventKind.PasswordChanged,
+            subject,
+            null,
+            cancellationToken
+        );
+        return revokeOthers;
     }
 
     /// <summary>
@@ -265,6 +289,12 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         DateTimeOffset now = _clock.GetUtcNow();
         AuthenticationActor actor = _actorScope.Actor
             ?? await _authority.GetActorAsync(cancellationToken);
+        if (actor.Impersonator is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.Password
+            );
+        }
         AuthenticationSubject subject = actor.Subject
             ?? throw Error("Authentication.AccessDenied");
         if (actor.Assurance == AuthenticationAssurance.Recovery)
@@ -371,7 +401,8 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     }
 
     /// <summary>
-    /// Trusted set by the host: bumps the credential version, clears
+    /// Trusted set by the host: checks the subject's password policy
+    /// (PasswordPolicyChecker), bumps the credential version, clears
     /// outstanding proofs and, with RevokeAll, ends every session.
     /// </summary>
     public async Task SetPasswordAsync(
@@ -385,18 +416,14 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     {
         CheckSubject(subject);
         AuthenticationRules.ActorKey(actorKey);
-        if (!Enum.IsDefined(sessionEffect))
+        if (
+            !Enum.IsDefined(sessionEffect)
+            || sessionEffect == FactorChangeSessionEffect.RevokeOthers
+        )
         {
             throw new ArgumentOutOfRangeException(nameof(sessionEffect));
         }
-        if (
-            newPassword is null
-            || newPassword.Length < _options.MinimumLength
-            || newPassword.Length > _options.MaximumLength
-        )
-        {
-            throw Error("Authentication.PasswordPolicy");
-        }
+        await _policy.RequireAsync(subject, newPassword, cancellationToken);
         string hash = await _verifier.HashAsync(newPassword, cancellationToken)
             ?? throw new StrongAuthenticationException(
                 "Authentication.AttemptsExceeded"
@@ -416,6 +443,12 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             throw Error("Authentication.Conflict");
         }
+        await EmitAsync(
+            SecurityEventKind.PasswordSet,
+            subject,
+            actorKey,
+            cancellationToken
+        );
     }
 
     public async Task<bool> HasPasswordAsync(
@@ -449,7 +482,10 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             throw new ArgumentOutOfRangeException(nameof(mode));
         }
-        if (!Enum.IsDefined(replaceEffect))
+        if (
+            !Enum.IsDefined(replaceEffect)
+            || replaceEffect == FactorChangeSessionEffect.RevokeOthers
+        )
         {
             throw new ArgumentOutOfRangeException(nameof(replaceEffect));
         }
@@ -474,12 +510,230 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             },
             cancellationToken
         );
+        if (
+            status == PasswordWriteStatus.Written
+            && mode == PasswordImportMode.Replace
+        )
+        {
+            await EmitAsync(
+                SecurityEventKind.PasswordImportedReplace,
+                subject,
+                actorKey,
+                cancellationToken
+            );
+        }
         return status switch
         {
             PasswordWriteStatus.Written => PasswordImportStatus.Imported,
             PasswordWriteStatus.Unchanged => PasswordImportStatus.Unchanged,
             PasswordWriteStatus.Present => PasswordImportStatus.Skipped,
             _ => throw Error("Authentication.Conflict"),
+        };
+    }
+
+    /// <summary>
+    /// VerifyLoginAsync for the Foundation login flow. Without mint a
+    /// Succeeded result carries no proof (the flow mints one when it finishes
+    /// the continuation). Every result past the password check carries the
+    /// LoginEpoch read before the hash.
+    /// </summary>
+    internal async Task<PasswordLoginResult> VerifyLoginAsync(
+        PasswordLoginRequest request,
+        bool mint,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Client);
+        IAuthenticationAccountResolver resolver = _resolver
+            ?? throw new InvalidOperationException(
+                "Password login requires an IAuthenticationAccountResolver."
+            );
+        // A host setting, checked before any account-dependent work.
+        if (
+            _identity is { } identity
+            && (identity.Options.LoginMethods & LoginMethods.Password) == 0
+        )
+        {
+            throw Error("Authentication.MethodUnavailable");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        string? login = Login(request.Login);
+        string? network = Network(request.NetworkPartition);
+        string loginPartition = login is null
+            ? InvalidLoginPartition
+            : AuthenticationRules.Hash(login.ToUpperInvariant());
+        // Acquired with the others so concurrent attempts admit exactly the
+        // limit, and given back when the password verifies, so only failed
+        // verifications spend the name budget.
+        ActionLimitKey[] nameKeys =
+        [
+            .. _options.LoginNameLimits.Select(limit =>
+                Key("password.login.name", loginPartition, limit)
+            ),
+        ];
+        List<ActionLimitKey> keys = [.. nameKeys];
+        if (network is not null)
+        {
+            keys.Add(
+                Key(
+                    "password.login.pair",
+                    AuthenticationRules.Hash(loginPartition + "\0" + network),
+                    _options.LoginPairLimit
+                )
+            );
+            keys.Add(
+                Key(
+                    "password.network",
+                    AuthenticationRules.Hash(network),
+                    _options.NetworkLimit
+                )
+            );
+        }
+        Result admitted = await _limiter.TryAcquireAsync(
+            keys,
+            now,
+            cancellationToken
+        );
+        if (admitted.IsFailure)
+        {
+            return Throttled(RetryAfter(admitted.Error));
+        }
+
+        // Blocked accounts take the same reads and the same Verify against
+        // their real hash; the resolution is judged only after a correct one.
+        AccountResolution? resolution = login is null
+            ? null
+            : await resolver.ResolveLoginAsync(login, cancellationToken);
+        AuthenticationSubject? subject = resolution?.Subject;
+        AuthenticationSubject read = subject ?? Absent();
+        AuthenticationAccount? account = await _accounts.ReadAsync(
+            read,
+            cancellationToken
+        );
+        PasswordCredential? credential = await _passwords.ReadAsync(
+            read,
+            cancellationToken
+        );
+        string password = request.Password ?? "";
+        PasswordVerification? verified = await _verifier.VerifyAsync(
+            password,
+            subject is null ? null : credential?.Hash,
+            cancellationToken
+        );
+        if (verified is null)
+        {
+            return Throttled(1);
+        }
+        if (
+            verified == PasswordVerification.Failed
+            || subject is null
+            || credential is null
+            || account is null
+        )
+        {
+            await _passwords.RecordRejectionAsync(
+                _strong.Authority,
+                subject,
+                now,
+                cancellationToken
+            );
+            return new(PasswordLoginStatus.Failed);
+        }
+
+        try
+        {
+            // Best effort and not cancellable: a verified password keeps its
+            // outcome, and a failed release only leaves the attempt counted.
+            await _limiter.ReleaseAsync(nameKeys, now, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            ReleaseFailures.Add(1);
+        }
+        var epoch = new LoginEpoch(
+            account.SecurityVersion,
+            account.SessionVersion,
+            account.CredentialVersion
+        );
+        if (Blocked(resolution!))
+        {
+            await _passwords.RecordLoginBlockedAsync(
+                _strong.Authority,
+                subject,
+                now,
+                cancellationToken
+            );
+            // The authority is not asked: product facts may deny a blocked
+            // subject. A factor is judged as LoginRequiredAssurance does.
+            return new(PasswordLoginStatus.Blocked)
+            {
+                Subject = subject,
+                VerifiedAt = now,
+                SecurityVersion = account.SecurityVersion,
+                Epoch = epoch,
+                BlockedReason = resolution!.Reason,
+                HasSecondFactor =
+                    account.Totp is not null || account.Passkeys.Length > 0,
+            };
+        }
+        await RehashAsync(
+            credential,
+            password,
+            verified.Value,
+            now,
+            cancellationToken
+        );
+        // The only point where the plaintext of an existing credential is
+        // at hand. Conditioned on the account credential version read before
+        // the hash, which the rehash above does not move.
+        await RecheckAsync(
+            subject,
+            password,
+            account.CredentialVersion,
+            now,
+            cancellationToken
+        );
+        var actor = new AuthenticationActor(
+            subject,
+            request.Client.Binding,
+            now,
+            AuthenticationAssurance.Primary,
+            account.SecurityVersion
+        );
+        AuthenticationPolicy policy = await _authority.AuthorizeAsync(
+            actor,
+            subject,
+            AuthenticationOperation.Login,
+            cancellationToken
+        );
+        if (
+            !AuthenticationRules.Meets(
+                AuthenticationAssurance.Primary,
+                policy.RequiredAssurance
+            )
+        )
+        {
+            return new(PasswordLoginStatus.SecondFactorRequired)
+            {
+                Subject = subject,
+                VerifiedAt = now,
+                SecurityVersion = account.SecurityVersion,
+                Epoch = epoch,
+            };
+        }
+        AuthenticationTicket? proof = mint
+            ? await _actorScope.RunAsAsync(actor, () =>
+                _proofs.CompletePrimaryLoginAsync(cancellationToken)
+            )
+            : null;
+        return new(PasswordLoginStatus.Succeeded)
+        {
+            Proof = proof,
+            Subject = subject,
+            VerifiedAt = now,
+            SecurityVersion = account.SecurityVersion,
+            Epoch = epoch,
         };
     }
 
@@ -507,6 +761,35 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 
     internal static int RetryAfter(Error error) =>
         error is RetryAfterError retry ? retry.RetryAfterSeconds : 1;
+
+    // A malformed resolution is a host bug, reported only after a correct
+    // primary so it never shows on the anonymous paths.
+    // subject, when given, is the one the resolver was asked about; an
+    // answer naming another is a resolver fault, never an active account.
+    internal static bool Blocked(
+        AccountResolution resolution,
+        AuthenticationSubject? subject = null
+    )
+    {
+        if (
+            subject is not null && resolution.Subject != subject
+            || !Enum.IsDefined(resolution.Status)
+            || resolution.Status == AccountResolutionStatus.Blocked
+                && resolution.Reason is { } reason
+                && (
+                    reason.Length is < 1 or > 64
+                    || !reason.All(c =>
+                        char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'
+                    )
+                )
+        )
+        {
+            throw new InvalidOperationException(
+                "The account resolver returned an invalid resolution."
+            );
+        }
+        return resolution.Status == AccountResolutionStatus.Blocked;
+    }
 
     // Password reauthentication raises a session only to Primary, so it is
     // offered only while step-up needs no more. The gate never reads the
@@ -565,6 +848,66 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         }
     }
 
+    // Fails open: a provider, candidate check or store failure leaves the
+    // marker as it was and the login completes; only cancellation of the
+    // request itself propagates.
+    private async Task RecheckAsync(
+        AuthenticationSubject subject,
+        string password,
+        long credentialVersion,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        bool compliant;
+        try
+        {
+            PasswordPolicy policy = await _policy.PolicyAsync(
+                subject,
+                cancellationToken
+            );
+            if (
+                policy.Enforcement
+                != PasswordPolicyEnforcement.RequireChangeAtLogin
+            )
+            {
+                return;
+            }
+            compliant =
+                await _policy.CheckAsync(subject, password, cancellationToken)
+                == PasswordPolicyResult.Accepted;
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            RecheckFailures.Add(1);
+            return;
+        }
+        try
+        {
+            await _passwords.MarkComplianceAsync(
+                subject,
+                credentialVersion,
+                compliant,
+                now,
+                cancellationToken
+            );
+        }
+        catch (NotSupportedException)
+        {
+            ComplianceUnsupported.Add(1);
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
+        {
+            RecheckFailures.Add(1);
+        }
+    }
+
     private async Task RehashAsync(
         PasswordCredential credential,
         string password,
@@ -608,6 +951,18 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
 
     private static PasswordLoginResult Throttled(int seconds) =>
         new(PasswordLoginStatus.Throttled) { RetryAfterSeconds = seconds };
+
+    private Task EmitAsync(
+        SecurityEventKind kind,
+        AuthenticationSubject subject,
+        string? actorKey,
+        CancellationToken cancellationToken
+    ) =>
+        SecurityEventEmitter.EmitAsync(
+            _observers,
+            new(kind, subject, _clock.GetUtcNow()) { ActorKey = actorKey },
+            cancellationToken
+        );
 
     private static StrongAuthenticationException Error(string code) =>
         new(code);

@@ -36,7 +36,7 @@ public sealed class PackagedMailTemplates
 
     /// <summary>
     /// Loads the embedded resources whose names start with the prefix and end
-    /// with .json, such as "Lab.MailTemplates." for MailTemplates/it.json.
+    /// with .json, such as "MyApp.MailTemplates." for MailTemplates/it.json.
     /// </summary>
     public static PackagedMailTemplates FromAssembly(
         Assembly assembly,

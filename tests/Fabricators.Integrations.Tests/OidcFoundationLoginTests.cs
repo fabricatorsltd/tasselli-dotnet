@@ -1,0 +1,631 @@
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Fabricators.Application.Security.OpenIdConnect;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+// Section 6.6: OIDC login through Foundation, the provider simulated by
+// OidcFixture and the session stack over the real stores (SQLite).
+public sealed class OidcFoundationLoginTests
+{
+    private const string ContinuationCookie = "__Host-foundation-continuation";
+
+    [Theory]
+    [InlineData(OidcProviderProfile.Google)]
+    [InlineData(OidcProviderProfile.Apple)]
+    public async Task ALinkedSubjectSignsInThroughTheFinishRoute(
+        OidcProviderProfile profile
+    )
+    {
+        var hook = new EmailLinkLoginTests.RecordingHook();
+        await using Harness h = await Harness.StartAsync(profile, hook: hook);
+        OidcBrowser browser = await h.BrowserAsync();
+
+        // The callback carries only the provider cookies, never the session
+        // binding cookie (Apple answers with a cross-site form POST).
+        using (
+            HttpResponseMessage callback = await h.SignInAtProviderAsync(
+                browser
+            )
+        )
+        {
+            Assert.True(
+                callback.StatusCode == HttpStatusCode.Redirect,
+                h.Oidc.Failure
+            );
+            Assert.Equal("/done", callback.Headers.Location!.OriginalString);
+            string cookie = Assert.Single(
+                callback.Headers.GetValues("Set-Cookie"),
+                value =>
+                    value.StartsWith(
+                        ContinuationCookie + "=",
+                        StringComparison.Ordinal
+                    )
+            );
+            Assert.Contains(
+                "httponly",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.Contains(
+                "samesite=lax",
+                cookie,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+        Assert.Empty(hook.Logins);
+        string requestId = InteractiveSessionService.NewRequestId();
+        Dictionary<string, string> lost = browser.Save();
+        using HttpResponseMessage finished = await browser.FinishAsync(
+            requestId
+        );
+        Assert.Contains(finished.Headers.GetValues("Set-Cookie"), value =>
+            value.StartsWith(
+                ContinuationCookie + "=;",
+                StringComparison.Ordinal
+            )
+        );
+        JsonElement signedIn = await LoginHost.ValueAsync(finished);
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        string id = signedIn
+            .GetProperty("session")
+            .GetProperty("id")
+            .GetString()!;
+        Assert.Equal(
+            "user-1",
+            signedIn.GetProperty("session").GetProperty("userId").GetString()
+        );
+        PostLoginContext context = Assert.Single(hook.Logins);
+        Assert.Equal(LoginMethods.ExternalProvider, context.Method);
+        Assert.False(context.SecondFactor);
+        Assert.Equal("external-subject", context.ExternalIdentity!.Subject);
+        Assert.Equal("test-provider", context.ExternalIdentity.ProviderId);
+
+        // The response was lost: the cookie is still there, and the same
+        // requestId gets the same session without running the hook again.
+        browser.Restore(lost);
+        JsonElement retried = await LoginHost.ValueAsync(
+            await browser.FinishAsync(requestId)
+        );
+        Assert.Equal(
+            id,
+            retried.GetProperty("session").GetProperty("id").GetString()
+        );
+        Assert.Single(hook.Logins);
+        browser.Restore(lost);
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task ASecondFactorFollowsTheProviderAndAmrNeverCounts()
+    {
+        var hook = new EmailLinkLoginTests.RecordingHook();
+        await using Harness h = await Harness.StartAsync(hook: hook);
+        string secret = await h.Host.SeedFactorsAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+
+        // The provider token carries amr "mfa"; it is not local MFA.
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        Assert.Empty(hook.Logins);
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await browser.PostAsync(
+                "/auth/identity/login/browser/second-factor/totp",
+                new
+                {
+                    continuation = prompt
+                        .GetProperty("continuation")
+                        .GetString(),
+                    code = Totp.Compute(
+                        secret,
+                        h.Oidc.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+                    ),
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+            )
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        PostLoginContext context = Assert.Single(hook.Logins);
+        Assert.Equal(LoginMethods.ExternalProvider, context.Method);
+        Assert.True(context.SecondFactor);
+        Assert.NotNull(context.ExternalIdentity);
+    }
+
+    [Fact]
+    public async Task NotLinkedAndBlockedLinksAnswer403AtTheFinish()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+
+        h.Links.Resolution = new(
+            h.Host.F.Subject,
+            AccountResolutionStatus.Blocked
+        )
+        {
+            Reason = "suspended",
+        };
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        JsonElement blocked = await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountBlocked"
+        );
+        Assert.Equal("suspended", blocked.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task ACookieFromAnotherClientContextOrNoCookieGets400()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser victim = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(victim)).Dispose();
+        OidcBrowser attacker = await h.BrowserAsync();
+        await ErrorAsync(
+            await attacker.FinishAsync(
+                InteractiveSessionService.NewRequestId()
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+
+        attacker.Set(ContinuationCookie, victim.Get(ContinuationCookie));
+        await ErrorAsync(
+            await attacker.FinishAsync(
+                InteractiveSessionService.NewRequestId()
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        // The victim still finishes.
+        Assert.Equal(
+            "signedIn",
+            (
+                await LoginHost.ValueAsync(
+                    await victim.FinishAsync(
+                        InteractiveSessionService.NewRequestId()
+                    )
+                )
+            )
+                .GetProperty("status")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task ACredentialChangeBetweenCallbackAndFinishEndsTheLogin()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+
+        await h.Host.SeedAsync();
+
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task AProductCompletionRegisteredFirstKeepsWorking()
+    {
+        await using Harness h = await Harness.StartAsync(productFirst: true);
+
+        OidcBrowserStart start = await h.Oidc.BeginAsync();
+        using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
+            start,
+            await h.Oidc.AuthorizeAsync(start)
+        );
+
+        Assert.True(
+            callback.StatusCode == HttpStatusCode.Redirect,
+            h.Oidc.Failure
+        );
+        Assert.Single(h.Oidc.Completion.Logins);
+        Assert.DoesNotContain(callback.Headers.GetValues("Set-Cookie"), value =>
+            value.StartsWith(ContinuationCookie + "=", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task AProductContextOrADisabledMethodIsRejectedAtTheCallback()
+    {
+        await using Harness h = await Harness.StartAsync();
+        // The fixture's own begin route makes a product context.
+        OidcBrowserStart start = await h.Oidc.BeginAsync();
+        using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
+            start,
+            await h.Oidc.AuthorizeAsync(start)
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, callback.StatusCode);
+
+        await using Harness off = await Harness.StartAsync(identity: options =>
+            options.LoginMethods = LoginMethods.Password
+        );
+        OidcBrowser browser = await off.BrowserAsync();
+        using HttpResponseMessage begin = await browser.PostAsync(
+            "/foundation/start",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, begin.StatusCode);
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.MethodUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task OidcLoginChecksItsPortsAtStartAndMapTime()
+    {
+        LoginHost prepared = await LoginHost.PrepareAsync();
+        await using (prepared)
+        {
+            WebApplicationBuilder builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            prepared.AddServices(builder.Services);
+            builder.Services.AddFoundationIdentityOidcLogin();
+            await using WebApplication app = builder.Build();
+            Assert.Contains(
+                "ILoginProviderLinks",
+                Assert
+                    .Throws<InvalidOperationException>(() =>
+                        app.MapFoundationLogin()
+                    )
+                    .Message
+            );
+            // Every failing start validator is reported.
+            Exception start = await Assert.ThrowsAnyAsync<Exception>(() =>
+                app.StartAsync()
+            );
+            Assert.Contains("ILoginProviderLinks", start.Message);
+        }
+        WebApplicationBuilder bare = WebApplication.CreateBuilder();
+        bare.WebHost.UseTestServer();
+        bare.Services.AddFoundationIdentityOidcLogin();
+        await using WebApplication without = bare.Build();
+        Exception identity = await Assert.ThrowsAnyAsync<Exception>(() =>
+            without.StartAsync()
+        );
+        Assert.Contains("AddFoundationIdentity", identity.Message);
+    }
+
+    private static async Task<JsonElement> ErrorAsync(
+        HttpResponseMessage response,
+        HttpStatusCode status,
+        string code
+    )
+    {
+        using (response)
+        {
+            JsonElement error = await LoginHost.ErrorAsync(response, status);
+            Assert.Equal(code, error.GetProperty("code").GetString());
+            return error;
+        }
+    }
+
+    // A LoginHost's services inside the OIDC fixture's product app.
+    private sealed class Harness : IAsyncDisposable
+    {
+        public LoginHost Host { get; private set; } = null!;
+        public OidcFixture Oidc { get; private set; } = null!;
+        public OidcLinks Links { get; private set; } = null!;
+
+        public static async Task<Harness> StartAsync(
+            OidcProviderProfile profile = OidcProviderProfile.Google,
+            IPostLoginHook? hook = null,
+            bool productFirst = false,
+            Action<FoundationIdentityOptions>? identity = null
+        )
+        {
+            Harness harness = new();
+            try
+            {
+                harness.Host = await LoginHost.PrepareAsync(
+                    identity: options =>
+                    {
+                        options.LoginMethods |= LoginMethods.ExternalProvider;
+                        identity?.Invoke(options);
+                    },
+                    services: services =>
+                    {
+                        if (hook is not null)
+                        {
+                            services.AddSingleton(hook);
+                        }
+                    }
+                );
+                harness.Links = new(harness.Host.F.Subject);
+                await harness.StartOidcAsync(profile, productFirst);
+                return harness;
+            }
+            catch
+            {
+                await harness.DisposeAsync();
+                throw;
+            }
+        }
+
+        public async Task<OidcBrowser> BrowserAsync()
+        {
+            var browser = new OidcBrowser(
+                Oidc.Browser,
+                Oidc.Provider.PublicOrigin.GetLeftPart(UriPartial.Authority)
+            );
+            await browser.BeginAsync();
+            return browser;
+        }
+
+        // Begin (an XHR with the CSRF token), the provider, and the callback
+        // with only the provider's cookies.
+        public async Task<HttpResponseMessage> SignInAtProviderAsync(
+            OidcBrowser browser
+        )
+        {
+            using HttpResponseMessage begin = await browser.PostAsync(
+                "/foundation/start",
+                new { },
+                record: false
+            );
+            Assert.True(
+                begin.StatusCode == HttpStatusCode.Redirect,
+                await begin.Content.ReadAsStringAsync()
+            );
+            var start = new OidcBrowserStart(
+                begin.Headers.Location!,
+                string.Join(
+                    "; ",
+                    begin
+                        .Headers.GetValues("Set-Cookie")
+                        .Select(value => value.Split(';')[0])
+                )
+            );
+            HttpResponseMessage callback = await Oidc.CallbackAsync(
+                start,
+                await Oidc.AuthorizeAsync(start)
+            );
+            browser.Record(callback);
+            return callback;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Oidc is not null)
+            {
+                await Oidc.DisposeAsync();
+            }
+            if (Host is not null)
+            {
+                await Host.DisposeAsync();
+            }
+        }
+
+        private async Task StartOidcAsync(
+            OidcProviderProfile profile,
+            bool productFirst
+        )
+        {
+            LoginHost host = Host;
+            OidcLinks links = Links;
+            Oidc = await OidcFixture.StartAsync(
+                profile,
+                services: (fixture, services) =>
+                {
+                    host.AddServices(services);
+                    // One clock for the provider handler and Foundation.
+                    services.AddSingleton<TimeProvider>(fixture.Clock);
+                    services.Configure<SessionHttpOptions>(options =>
+                        options.BrowserOrigins = [
+                            LoginHost.Origin,
+                            fixture.Provider.PublicOrigin.GetLeftPart(
+                                UriPartial.Authority
+                            ),
+                        ]
+                    );
+                    services.AddSingleton<ILoginProviderLinks>(links);
+                    if (productFirst)
+                    {
+                        services.AddSingleton<IOidcLoginCompletion>(
+                            fixture.Completion
+                        );
+                    }
+                    services.AddFoundationIdentityOidcLogin();
+                },
+                map: (fixture, app) =>
+                {
+                    app.UseCors();
+                    app.UseAuthorization();
+                    app.MapFoundationSessions();
+                    app.MapFoundationIdentity();
+                    app.MapFoundationLogin();
+                    // The product's begin route.
+                    app.MapPost(
+                        "/foundation/start",
+                        async (HttpContext http, OidcLoginBridge bridge) =>
+                        {
+                            OidcLoginContext context;
+                            try
+                            {
+                                context = FoundationOidcLogin.CreateContext(
+                                    http,
+                                    "/done"
+                                );
+                            }
+                            catch (StrongAuthenticationException)
+                            {
+                                http.Response.StatusCode =
+                                    StatusCodes.Status403Forbidden;
+                                return;
+                            }
+                            await bridge.BeginAsync(
+                                http,
+                                fixture.Provider,
+                                context
+                            );
+                        }
+                    );
+                }
+            );
+        }
+    }
+
+    // A browser on the product origin: the session context, its cookies and
+    // the CSRF token.
+    private sealed class OidcBrowser(HttpClient http, string origin)
+    {
+        private readonly Dictionary<string, string> _cookies = new(
+            StringComparer.Ordinal
+        );
+        private string _csrf = "";
+
+        public async Task BeginAsync()
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                "/auth/session/browser/context"
+            );
+            request.Headers.Add("Origin", origin);
+            using HttpResponseMessage response = await http.SendAsync(request);
+            Record(response);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            _csrf = json.RootElement.GetProperty("csrfToken").GetString()!;
+        }
+
+        public Dictionary<string, string> Save() => new(_cookies);
+
+        public void Restore(Dictionary<string, string> saved)
+        {
+            _cookies.Clear();
+            foreach ((string name, string value) in saved)
+            {
+                _cookies[name] = value;
+            }
+        }
+
+        public string Get(string name) => _cookies[name];
+
+        public void Set(string name, string value) => _cookies[name] = value;
+
+        public Task<HttpResponseMessage> FinishAsync(string requestId) =>
+            PostAsync(
+                "/auth/identity/login/browser/oidc/complete",
+                new { requestId }
+            );
+
+        public async Task<HttpResponseMessage> PostAsync(
+            string path,
+            object body,
+            bool record = true
+        )
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = JsonContent.Create(body),
+            };
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add(SessionHttpTransport.CsrfHeader, _csrf);
+            if (_cookies.Count > 0)
+            {
+                request.Headers.Add(
+                    "Cookie",
+                    string.Join(
+                        "; ",
+                        _cookies.Select(value => value.Key + "=" + value.Value)
+                    )
+                );
+            }
+            HttpResponseMessage response = await http.SendAsync(request);
+            if (record)
+            {
+                Record(response);
+            }
+            return response;
+        }
+
+        public void Record(HttpResponseMessage response)
+        {
+            if (
+                !response.Headers.TryGetValues(
+                    "Set-Cookie",
+                    out IEnumerable<string>? values
+                )
+            )
+            {
+                return;
+            }
+            foreach (string value in values)
+            {
+                string[] pair = value.Split(';')[0].Split('=', 2);
+                // Only the session cookies; the provider's stay with the
+                // fixture's callback.
+                if (
+                    !pair[0]
+                        .StartsWith(
+                            "__Host-foundation-",
+                            StringComparison.Ordinal
+                        )
+                )
+                {
+                    continue;
+                }
+                if (pair[1].Length == 0)
+                {
+                    _cookies.Remove(pair[0]);
+                }
+                else
+                {
+                    _cookies[pair[0]] = pair[1];
+                }
+            }
+        }
+    }
+
+    private sealed class OidcLinks(AuthenticationSubject subject)
+        : ILoginProviderLinks
+    {
+        public AccountResolution? Resolution { get; set; } =
+            new(subject, AccountResolutionStatus.Active);
+
+        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ImmutableArray<string>>(["test-provider"]);
+
+        public Task<AccountResolution?> ResolveAsync(
+            OidcExternalIdentity identity,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Resolution);
+    }
+}

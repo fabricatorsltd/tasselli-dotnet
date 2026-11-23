@@ -1,5 +1,345 @@
 # Changelog
 
+## 0.26.0 (unreleased)
+
+- Schema: generate and apply the 0.26.0 migration before deploying 0.26.0. The
+  changes are additive and nullable, and 0.25 nodes ignore them, so the
+  migration can run while 0.25 nodes still serve; without it 0.26.0 fails at
+  the first query that materializes an account or a session.
+  `authentication_accounts` gains `PasswordChangeRequiredUtcTicks`;
+  `one_time_intents` gains `Login` (email login links only, cleared at
+  consumption); `interactive_sessions` gains `ContextKey`, `Persistent`,
+  `ActorAccountKey`, `ActorSessionId`, `ActorSecurityVersion` and
+  `ActorSessionVersion` and the index `(ActorAccountKey, RevokedUtcTicks)`; the new table
+  `authentication_login_continuations` is mapped by
+  `LoginContinuationConfiguration`.
+- Remove `FoundationAssuranceOptions.LegacyStepUpHeader`. Only `StepUpHeader`
+  (`X-Fabricators-Step-Up` by default) is read and sent in CORS preflights; a
+  request that carries only `X-Identity-Step-Up` is treated as carrying no
+  proof. Hosts that set the property stop compiling, and assemblies compiled
+  against 0.25 that set it throw `MissingMethodException`. Move clients to
+  `X-Fabricators-Step-Up` before taking 0.26.0.
+- `StrongAuthenticationException.ClientError` maps
+  `Authentication.ReauthenticationRequired` (401), `Authentication.InvalidProof`
+  (400) and `Authentication.Conflict` (409), and the new codes
+  `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
+  and `Authentication.LastLoginMethod` (409). An exception that escaped with one
+  of the first three to `UseFoundationExceptionHandler` now answers a 4xx
+  `ResultEnvelope` instead of 500. Add `AccountBlockedError`, registered for
+  serialization by `AddFoundationPasswords` and `AddFoundationIdentity`.
+- Add `ILoginProviderLinks` and mark `IExternalAccountLinks` obsolete (removed
+  in 0.28). `AuthenticationStateService` lists the linked providers from
+  `ILoginProviderLinks` when it is registered and from `IExternalAccountLinks`
+  otherwise, resolved per request; hosts that register only the old port keep
+  their `/state` output. The 0.25 constructor stays and the container uses the
+  new one.
+- Add `IIdentityPolicyProvider`: the password policy and the MFA policy are
+  resolved per check, once per subject per request scope, from the product's
+  provider. `AddFoundationPasswords` and `AddFoundationIdentityPolicy` register
+  `OptionsIdentityPolicyProvider` unless the host registered its own, which
+  then replaces the options entirely; the default reads `IOptionsMonitor`, so
+  configuration-bound options apply on reload. Add `PasswordPolicyChecker`, the
+  optional `IPasswordCandidateCheck` ports (run in registration order after the
+  declarative policy), `FoundationMfaOptions.AllowedFactors` (only an allowed
+  factor kind counts for compliance) and the `PasswordCredentialOptions`
+  members `MinimumLengthWithSecondFactor`, `MinimumCharacterClasses`,
+  `Enforcement` and `ChangeSessionLifetime`. `AuthenticationPolicyEvaluator`
+  gains a constructor that takes the provider, `MfaPolicyAsync` and pure
+  `Evaluate` and `EvaluateTenant` overloads that take an `MfaPolicy`; the 0.25
+  overloads evaluate the default provider's policy. An invalid policy throws
+  `InvalidOperationException`; a password write fails closed when the provider
+  or a candidate check throws.
+- Behavior change: subjects with an allowed second factor may set and reset
+  passwords from 8 characters (`MinimumLengthWithSecondFactor`, effective value
+  at most `MinimumLength`); password-only subjects keep 12. Set
+  `MinimumLengthWithSecondFactor = MinimumLength` to keep the 0.25 rule.
+- Behavior change: password length counts Unicode scalar values, not UTF-16
+  units, so a password that reaches the minimum only through astral-plane
+  characters can be rejected at set or reset. Login is unaffected.
+- Behavior change: `PasswordResetService.CompleteAsync` checks the policy of the
+  link's subject after the token matched and before the link is spent. A link
+  that does not match now answers `Invalid` before any policy is resolved, where
+  0.25 answered `PolicyRejected` for a bad token with a short password; this
+  stops probing the policy with made-up tokens.
+- Behavior change: a proof or factor enrollment commit that loses the account
+  version race only to another completion, session start or factor-usage write
+  is retried (while each retry follows another committed write, at most 32
+  attempts within 5 seconds, then `Authentication.Conflict`), with the consumed
+  TOTP step, recovery code or passkey counter checked again on the fresh
+  account. Two simultaneous correct logins of one subject, including the first
+  logins of a subject without an account row, now both succeed. A race with a
+  security write (security, session or credential version moved) is never
+  retried and mints no proof; a challenge spent concurrently answers
+  `Authentication.InvalidProof`.
+- Add known but blocked accounts: `IAuthenticationAccountResolver` gains the
+  default member `ResolveLoginAsync`, returning `AccountResolution`, and
+  `PasswordLoginStatus.Blocked` with `PasswordLoginResult.BlockedReason` and
+  `HasSecondFactor`. A blocked account takes the same reads and the same single
+  verification as any other; a wrong password answers `Failed`, and only a
+  correct one answers `Blocked`, with no proof and no rehash, the login-name
+  attempt given back and an `Authentication.LoginBlocked` audit row. With
+  `HasSecondFactor` set, never reveal the block to the client until every factor
+  succeeded. `ILoginProviderLinks` gains the default member `ResolveAsync` for
+  Foundation OIDC login. Upgrade note: `IPasswordCredentialStore` gains the
+  default member `RecordLoginBlockedAsync`, which writes nothing, so a
+  third-party store writes no `Authentication.LoginBlocked` row until it
+  implements it.
+- Add the post-login hook: `IPostLoginHook`, `PostLoginContext` and the scoped
+  `LoginFlowScope`, which Foundation login flows fill and a host that calls
+  `LoginWithInformationAsync` itself may fill. `InteractiveSessionService`
+  gains a constructor that takes the hooks and the scope; the 0.25 constructor
+  stays, `AddInteractiveSessions` registers `LoginFlowScope` and the container
+  uses the new constructor. Hooks run in registration order after each new
+  session and never on a replayed request (`SessionGrant.Replayed`, which is
+  never stored and is not part of the grant's equality). A failing hook,
+  including one cancelled after the session committed, is counted on
+  `fabricators.post_login.failures` and the login succeeds. Upgrade note: at
+  most once per session relies on the session store setting `Replayed` in its
+  replay branch, as the EF store does; with a third-party store written against
+  0.25 hooks run again on a replayed login, so make them idempotent by
+  `Session.Id`.
+- Add transient logins: `SessionLoginOptions` and a `LoginWithInformationAsync`
+  overload that takes it, `SessionStart.Persistent`, `SessionState.Persistent`
+  and `InteractiveSessionOptions.TransientAbsoluteLifetime` (12 hours, at least
+  1 minute; the effective value is at most `AbsoluteLifetime`). A transient
+  session is capped through `SessionStart.AbsoluteLifetime`, whether or not
+  the store keeps the flag, and its browser cookies are written without
+  `Expires` on login and on every refresh. `/auth/session/{profile}/login`
+  accepts an optional `persistent` member; omitted, nothing changes. Use
+  transient logins only once every node runs 0.26.0: a 0.25 refresh writes
+  persistent cookies.
+- Add `PasswordPolicyEnforcement.RequireChangeAtLogin` enforcement. A correct
+  password login re-checks the password against the subject's policy and
+  records the result on the account through the new
+  `IPasswordCredentialStore.MarkComplianceAsync`, conditioned on the credential
+  version read before the hash, so the rehash of the same login does not skip
+  it and a concurrent set wins. A failing provider, candidate check or store
+  lets the login through (`fabricators.password_login.recheck_failures`); a
+  store without the member is counted on
+  `fabricators.password_login.compliance_unsupported`.
+  `FoundationSessionPrincipalSource` then restricts the subject's sessions
+  with the new `SessionRestrictionKind.PasswordChangeRequired` for
+  `ChangeSessionLifetime`, after the product restriction and `SetupRequired`.
+  Add `PasswordCredentialService.ChangePasswordAsync` (current password under
+  the reauthentication limits, an `Authentication.PasswordChanged` audit row)
+  with `FactorChangeSessionEffect.RevokeOthers`, `PasswordWrite.KeepSessionId`,
+  `PasswordWrite.SelfService` and `IPasswordCredentialStore.SupportsRevokeOthers`:
+  the EF store revokes the subject's other sessions in the write transaction;
+  options, authority policies, `SetPasswordAsync` and `ImportAsync` reject
+  `RevokeOthers`. A set, reset or changing import clears the marker, and
+  `AuthenticationFactorSummary` and `AuthenticationFactorState` gain
+  `PasswordChangeRequired`. The password reauthentication and factor listing
+  and enrollment routes also admit `PasswordChangeRequired` sessions, and an
+  enrollment lifts a stored `SetupRequired` or `PasswordChangeRequired`
+  restriction only once no restriction applies. The default stays `OnChange`,
+  which writes no marker and produces no new kind. Rollout: enable
+  `RequireChangeAtLogin` only once every node runs 0.26.0. A 0.25 node rejects
+  sessions with the new kind as invalid, and a password set or reset on a 0.25
+  node does not clear the marker, so 0.26 nodes keep restricting that subject's
+  sessions, OIDC and passkey logins included, until a 0.26 node writes the
+  password or the next password login re-checks it.
+- Add the login continuation: `LoginEpoch`, `LoginContinuation`,
+  `ILoginContinuationStore` with `EfLoginContinuationStore`
+  (`AddFoundationLoginContinuationStore`, also called by
+  `AddFoundationPasswordStore`) and the scoped `LoginFlowService`, registered
+  by `AddFoundationIdentityPolicy` and resolved only by the 0.26 login routes.
+  The account versions read before the primary are checked again at every
+  step and on the reads that stamp a challenge or mint a proof; each
+  continuation allows 5 attempts and one consumption; a retry with the same
+  `requestId` after a lost response gets the same session, a second submit of
+  a `requestId` still in progress answers `Authentication.Conflict`, and after
+  a wrong code the same `requestId` may be sent again with the right one.
+  A blocked subject with a second factor gets `Authentication.AccountBlocked`
+  only after the factor succeeded. New `FoundationIdentityOptions` members
+  `ContinuationLifetime` (5 minutes when null, 30 seconds to 15 minutes when
+  set, the effective value at most `StepUpMaximumAge`), `SecondFactorPairLimit`
+  and `SecondFactorSubjectLimits`; a correct second factor gives its subject
+  and pair attempts back. `PasswordLoginResult` gains `Epoch`, and `Succeeded`
+  now also carries `VerifiedAt` and `SecurityVersion`. Purge expired
+  continuations with `ILoginContinuationStore.PurgeAsync` from the pruning job.
+- Add `MapFoundationLogin` and `MapFoundationPasswordRoutes`; `MapFoundationIdentity`
+  still maps only the 0.25 routes. `MapFoundationLogin` maps, per profile,
+  `POST /login/{browser|native}/password` and the second factor routes
+  (`/second-factor/totp`, `/recovery`, `/passkey` and `/passkey/complete`)
+  through `VerifyLoginAsync` and `LoginFlowService`; a signed-in answer is the
+  session grant with a leading `status: "signedIn"`, and a second factor
+  prompt is `status: "secondFactorRequired"` with `continuation`, `methods` and
+  `expiresAt`. `MapFoundationPasswordRoutes` maps `GET /password-policy`
+  (anonymous, `minimumLength`, `maximumLength`, `minimumCharacterClasses`),
+  `POST /password` (change) and, with `ResetEnabled`, `POST
+  /password-reset/{profile}/request` (202) and `/complete`. Each call throws
+  `InvalidOperationException` at map time naming the missing registration.
+- Behavior change: `GET /auth/identity/state` gains `password` (`changeRequired` and the
+  `policy` of the subject, omitted without the password services) and
+  `mfa.allowedFactors`. `AuthenticationStateService` takes an optional
+  `PasswordPolicyChecker` in its new constructor.
+- Behavior change: on the Foundation identity routes, a rejected password
+  answers 422 with a `FieldValidationError` (`field` `newPassword`, the reason
+  as `description`, `max` for too long); `StrongAuthenticationException.ClientError`
+  and `UseFoundationExceptionHandler` keep the 0.25 `Error.Validation` body.
+  Enrolling a factor kind outside `Mfa.AllowedFactors` on the identity
+  enrollment routes answers 403 `Authentication.MethodUnavailable`.
+- Add email link login: `EmailLinkLoginService`, `IEmailLinkLoginMailer`,
+  `EmailLoginLink` and `FoundationIdentityOptions.EmailLink` (`Lifetime` 15
+  minutes, 5 minutes to 1 hour; `SameClient` true; `PairLimit`, `LoginLimits`
+  and `NetworkLimit`; `MinimumDuration` 400 ms, 0 to 2 seconds). With an
+  `IEmailLinkLoginMailer` registered, `MapFoundationLogin` maps, per profile,
+  `POST /login/{browser|native}/email-link` (202 for every login, padded to
+  `MinimumDuration`; 429 only for the network limit) and
+  `/email-link/complete`, which signs in or answers the second factor prompt
+  with the link token as `continuation`; every link failure answers 400
+  `Authentication.InvalidProof`. With `SameClient` only the client context that
+  requested the link can redeem it, which blocks login CSRF through mailed
+  links; a mail client that opens another browser gets `InvalidProof`. A
+  password or factor change invalidates outstanding links, and a retry with the
+  same link and `requestId` after a lost response gets the same session.
+  Requires `LoginMethods.EmailLink`, which now fails at map time without a
+  mailer. `PostLoginContext.EmailLinkLogin` carries the login the link was
+  mailed to, kept in the new `OneTimeIntent.Login` until the link is consumed.
+  A link consumed by a concurrent request that has not finished yet answers
+  409 `Authentication.Conflict`; submit again with the same `requestId`.
+- Add OIDC login through Foundation for browsers:
+  `AddFoundationIdentityOidcLogin` registers `FoundationOidcLoginCompletion` as
+  `IOidcLoginCompletion` unless the host registered its own, and
+  `MapFoundationLogin` then maps `POST /login/browser/oidc/complete`. The
+  product's begin route passes `FoundationOidcLogin.CreateContext` (an XHR with
+  `X-Session-CSRF`) to `OidcLoginBridge.BeginAsync`; the callback resolves the
+  identity through `ILoginProviderLinks.ResolveAsync` and sets the
+  `{CookiePrefix}continuation` cookie, bound to the session client from the
+  begin, so Apple's cross-site form POST works without the session cookies.
+  The finish signs in or answers the second factor prompt; a subject that is
+  not linked answers 403 `Authentication.AccountNotLinked`, a blocked one 403
+  `Authentication.AccountBlocked` (after the factor when it has one), and a
+  missing or foreign cookie 400 `Authentication.InvalidProof`. A product
+  completion calls `FoundationOidcLogin.CompleteLoginAsync` for the contexts it
+  does not handle. Start fails without `AddFoundationIdentity`, an
+  `ILoginProviderLinks` or an `ILoginContinuationStore`. Provider `amr` and
+  `acr` never count as local MFA.
+- Add `MapFoundationLoginProviders`: `DELETE /login-providers/{providerId}`
+  unlinks an external provider after a current step-up through
+  `ILoginProviderLinks.UnlinkAsync`. When the subject has no password and no
+  passkey the port must refuse to remove the last link, answered as 409
+  `Authentication.LastLoginMethod`. The call throws at map time without an
+  `ILoginProviderLinks`.
+- Add session assertions for a stateless BFF. The assertion never authorizes
+  an API call: every API request is still authenticated by the opaque access
+  token and the session row and authorized by the product; a BFF uses the
+  assertion for routing, rendering and early rejection only.
+  `AddFoundationSessionAssertions` (opt-in, requires `AddFoundationSessionHttp`)
+  takes 0 to 4 P-256 keys in `SessionAssertionOptions.Keys` (the first signs;
+  an invalid PEM, a non-P-256 key or a bad key id fails start) and issues a
+  compact ES256 JWS (`typ` `foundation-session+jwt`; claims `iss`, `aud`,
+  `sub`, `auth`, `sid`, `iat`, `exp` = the access token expiry, `asr`, `aat`,
+  and when present `rst`, `ctx`, `act`, `prd`) wherever a grant is written:
+  browsers get the `{CookiePrefix}context` cookie (session cookie for a
+  transient login), native grants a `context` member. An assertion over 3,800
+  encoded bytes or a failing `ISessionClaimsSource` issues none, deletes the
+  cookie (native `context` is null) and is counted on
+  `fabricators.session_assertions.skipped`; the login still succeeds. Logout
+  and revoke-all also delete the cookie. `MapFoundationSessionContext` maps
+  `POST /session-context` (`{contextId}`, checked with
+  `ISessionClaimsSource.CanSelectContextAsync`, kept on
+  `interactive_sessions.ContextKey` and re-checked at every refresh),
+  `GET /jwks` (`Cache-Control: public, max-age=300`, never a private member)
+  and `GET /session` (the payload as JSON plus `expiresAt`, the introspection
+  fallback). Rotate keys by adding the new key second, waiting at least the
+  JWKS cache time plus any BFF key cache, moving it first, waiting
+  `AccessLifetime`, then removing the old one. Without the registration every
+  session response keeps its 0.25 body and `Set-Cookie` headers.
+- Add staff impersonation (`FoundationIdentityOptions.Impersonation`, off by
+  default; enable it only once every node runs 0.26.0, because 0.25 nodes
+  ignore the actor columns). `MapFoundationImpersonation` maps
+  `POST /impersonation/{browser|native}` (`{userId, reasonCode, requestId}`)
+  for a staff session with a fresh MultiFactor authentication
+  (`StartFreshness`) whose own MFA policy is met and that the product's
+  `IImpersonationAuthorizer` allows. The grant replaces the caller's
+  credentials, the staff session is revoked in the same transaction
+  (`IInteractiveSessionStore.StartImpersonationAsync`), and the session lives
+  at most `MaximumLifetime`, is never persistent and never counts toward
+  `MaximumSessions`. It stays valid only while the staff account keeps its
+  security and session versions, the staff principal still resolves and the
+  authorizer allows it again at every refresh (a shorter renewed grant caps
+  it); staff revoke-others or revoke-all from any device and any staff
+  password change also end it. Ending or expiry leaves the client signed
+  out. Inside it the target's own MFA setup and password change
+  rules are not applied (`SessionPrincipal.RestrictionIsCredentialSetup`), a
+  product restriction is, tenant MFA is judged on the staff's factors, and
+  step-up, factor management, password reauthentication and change, unlink,
+  `/elevate`, revoke-all, revoke-others, nested starts and OIDC link begins
+  (`OidcLoginPurpose.Link`) answer 409
+  `Impersonation.ActorRefused` (`ImpersonationActions` names the action).
+  Every `RequireFoundationAssurance` gate and
+  `StrongAuthenticationService.RequireCurrentAssuranceAsync` call answers the
+  same 409 inside impersonation unless the endpoint carries the new
+  `AllowImpersonation()`. `AuthenticationActor` gains `Impersonator` and
+  `ImpersonationAllowed`; a host authority that builds actors itself must copy
+  them. `SessionState` gains `Actor` and `ContextId`, `/auth/session/me`, the
+  grants and `/state` gain `actor` in impersonation sessions only, and
+  `PostLoginContext.Actor` and `IdentityPolicyContext.Actor` (tenant MFA
+  check and `/state`) are set. Audit rows
+  `Authentication.ImpersonationStarted` and `Authentication.ImpersonationEnded`
+  are written on both accounts, and every row written inside an impersonation
+  session carries the staff `ActorKey`.
+- Add `PasswordResetService.IssueForSubjectAsync(subject, actorKey,
+  revokeSessions = true)`, a staff-issued password reset for trusted callers
+  (no route; the product decides who may reset whom, including impersonating
+  staff and staff or more privileged targets, and rate-limits its tool). By
+  default it ends every session of the subject through the actor-keyed
+  `InvalidateSubjectAsync`, then issues a link with the purpose
+  `foundation.password-reset.staff.` plus 32 hex characters of the actor key's
+  digest, writes the audit row `Authentication.PasswordResetIssued` with the
+  actor key, and hands the link to `IPasswordResetMailer`. The token never
+  returns to the caller; a mailer exception does. `CompleteAsync` accepts these
+  links and writes `Authentication.PasswordReset` with the issuing actor key.
+  `IPasswordCredentialStore` gains `RecordEventAsync` and
+  `FindResetIssuerAsync`, default members that throw `NotSupportedException`;
+  the EF store implements both. Needs `ResetEnabled`. The current password
+  keeps signing in until the reset completes; for immediate lockout combine it
+  with `PasswordPolicyEnforcement.RequireChangeAtLogin` or revoke the
+  credential in the host. Actor keys `foundation.password-reset` and
+  `foundation.password-reset.staff` are reserved. The EF
+  `InvalidateSubjectAsync` now also writes `Authentication.ImpersonationEnded`
+  for impersonations of the subject it revokes and ends every impersonation
+  the subject started as staff.
+- Add `ISecurityEventObserver`, `SecurityEvent` and `SecurityEventKind`. After
+  a write commits, in the request, Foundation awaits every registered observer
+  in registration order and reports `PasswordSet`, `PasswordReset`,
+  `PasswordChanged`, `PasswordImportedReplace`, `PasswordResetIssued` (staff
+  issue only), `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`,
+  `FactorsReset`, `LoginProviderUnlinked`, `ImpersonationStarted` and
+  `ImpersonationEnded` (logout or revoke of the impersonation session, or
+  an end at refresh or authentication; ends cascaded by the store, such as
+  staff revoke-all or a staff password write, are audit rows only in 0.26). Logins, rehash, an `IfAbsent` import, self-service reset requests,
+  failed writes and impersonation expiry report nothing. An observer exception
+  is swallowed and counted on `fabricators.security_events.failures`
+  (`Fabricators.Authentication` meter); the `authentication_audit` row stays the
+  durable record. Events carry no token, password or code.
+  `StrongAuthenticationService` gains a public constructor that takes
+  `IEnumerable<ISecurityEventObserver>` after the `AuthenticationActorScope`;
+  both 0.25 constructors stay. A host that registers a factory for
+  `StrongAuthenticationService` gets no events.
+- Passkey login and email link login answer known but blocked accounts as
+  password and OIDC login do. `IAuthenticationAccountResolver` gains the
+  default member `ResolveSubjectAsync`, which answers `Active`; override it to
+  report blocked subjects to discoverable passkey login, which answers 403
+  `Authentication.AccountBlocked` only after an assertion that would sign in,
+  with no proof and no session, and otherwise the answer of an active subject.
+  Behavior change for a host whose `ResolveLoginAsync` reports blocked
+  accounts: email link requests now resolve through it and mail blocked
+  accounts as active ones, and the completion answers the block after the link
+  without a second factor, or after the factor with one; with an intent store
+  that keeps no login the completion asks `ResolveSubjectAsync`, so override
+  both. A resolver that overrides only one of `ResolveLoginAsync` and
+  `ResolveSubjectAsync` throws `InvalidOperationException` when Foundation
+  first resolves it; override both or neither. `ResolveSubjectAsync` must name
+  the subject it was asked about, or the sign-in fails with a 500. An email link
+  whose mailed login now resolves to a different account answers
+  `Authentication.InvalidProof`. Both sign-ins write an
+  `Authentication.LoginBlocked` row through the new default member
+  `IStrongAuthenticationStore.RecordLoginBlockedAsync`, which the EF store
+  implements, so no `IPasswordCredentialStore` is needed. A host whose resolver
+  never reports `Blocked` sees no change.
+
 ## 0.25.0 (2026-11-22)
 
 - Add password credentials. `AddFoundationPasswords` registers
@@ -678,7 +1018,7 @@
     `mail_templates` table from `MailTemplateConfiguration`, for hosts that
     adopt those features.
 - Trace context: incoming `traceparent` is dropped by default
-  (`IncomingTraceContext = None`). In the example product-style setup, where a BFF such as
+  (`IncomingTraceContext = None`). In a setup where a BFF such as
   SvelteKit mints its own `traceparent` in front of the API, trust the BFF:
   `Trusted` with `TrustedClientSecret` when the BFF shares an ingress with
   public traffic (keep its header name distinct from `X-Bff-Secret`), or
@@ -812,7 +1152,7 @@
 - Preserve explicit DateTimeOffset response offsets while keeping strict UTC-normalized
   input. Add an explicit UTC-only JSON output policy and document the unchanged UTC-kind
   requirement for DateTime output, including EF-loaded Unspecified values.
-- Keep the consumer pagination parsing, normalization, defaults and HTTP mapping consumer-owned;
+- Keep host pagination parsing, normalization, defaults and HTTP mapping consumer-owned;
   no pagination contract changes or automatic request-zone conversion are introduced.
 
 ## 0.17.0 (2026-11-17)
@@ -865,7 +1205,7 @@
   contracts, endpoint policies, strict optional HTTP query parsing and bounded
   look-ahead result builders with optional long totals. Keep legacy PagedResult
   wire compatibility and the pure Kernel free of EF/ASP.NET dependencies.
-- Document existing confirmation wire contracts versus the consumer's product-owned
+- Document existing confirmation wire contracts versus product-owned
   challenge enforcement, and assess combinable typed-resource confirmation and
   recent authentication without claiming a generic implementation.
 
@@ -1005,7 +1345,7 @@
   own authored guides, compiled public API reference, navigation/search, source
   examples, JSON authoring schema and agent discovery index before any frontend.
 - Use Cloudflare, Stripe and rfw as content/experience references; defer the visual
-  renderer, example product app composition and OpenAPI imports to separate integrations.
+  renderer, app composition and OpenAPI imports to separate integrations.
 - Extend verification with transactional authentication/replay tests, native
   software WebAuthn fixtures and independently installed documentation tooling.
 
@@ -1028,6 +1368,7 @@
 
 - Add `FieldValidationError`, `RetryAfterError`, `LimitExceededError` and `ImpersonationRefusedError` as kernel
   error subtypes, declared on `Error` so they serialize without `ErrorPolymorphism.Register`.
+  Their wire shape matches an existing host's (same members, codes and descriptions).
 - Answer `RetryAfterError` with 429 and a `Retry-After` header from `ToApiResult`.
 - Add `Slug` and `ItalianTaxIds` validators in `Fabricators.Kernel.Validation`: kebab-case slugs, codice fiscale
   shape and check character, partita IVA check digit. Length is checked before a non-backtracking generated regex.

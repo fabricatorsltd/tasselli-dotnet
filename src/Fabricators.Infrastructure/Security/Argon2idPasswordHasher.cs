@@ -7,8 +7,8 @@ using Isopoh.Cryptography.SecureArray;
 namespace Fabricators.Infrastructure.Security;
 
 /// <summary>
-/// Argon2id password hasher, OWASP's first choice, at the parameters the the consumer
-/// backend already runs: m=19456 (19 MiB), t=2, p=1, a 16-byte salt drawn per
+/// Argon2id password hasher, OWASP's first choice, at OWASP's minimum
+/// recommended parameters: m=19456 (19 MiB), t=2, p=1, a 16-byte salt drawn per
 /// call and a 32-byte digest.
 ///
 /// Stored format is the PHC string the Argon2 reference defines, which the
@@ -16,14 +16,14 @@ namespace Fabricators.Infrastructure.Security;
 ///
 ///   $argon2id$v=19$m=19456,t=2,p=1$&lt;base64 salt&gt;$&lt;base64 hash&gt;
 ///
-/// The parameters are part of the stored value on purpose. the consumer's own format is
-/// <c>base64(salt):base64(hash)</c>, which records nothing about how the digest
+/// The parameters are part of the stored value on purpose. A format such as
+/// <c>base64(salt):base64(hash)</c> records nothing about how the digest
 /// was produced, and that makes
 /// <see cref="PasswordVerification.SuccessRehashNeeded"/> undecidable: a verifier
 /// cannot tell a digest made under today's cost from one made under a weaker cost
 /// it is supposed to replace, so cost can never be raised on a running system
 /// without a reset mail. Recording them turns that into a comparison. The two
-/// formats do not interoperate, so a product carrying the consumer's stored hashes needs a
+/// formats do not interoperate, so a product carrying such stored hashes needs a
 /// legacy verification branch before it can adopt this one.
 /// </summary>
 public sealed class Argon2idPasswordHasher : IPasswordHasher

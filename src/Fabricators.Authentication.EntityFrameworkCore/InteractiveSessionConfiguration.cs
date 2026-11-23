@@ -38,6 +38,13 @@ public sealed class InteractiveSessionConfiguration(string? schema = null)
             value.RevokedUtcTicks,
         });
         builder.HasIndex(value => value.AbsoluteExpiresUtcTicks);
+        builder.Property(value => value.ContextKey).HasMaxLength(128);
+        builder.Property(value => value.ActorAccountKey).HasMaxLength(64);
+        builder.HasIndex(value => new
+        {
+            value.ActorAccountKey,
+            value.RevokedUtcTicks,
+        });
         builder
             .Property(value => value.ProtectedLoginInformation)
             .HasMaxLength(16384);

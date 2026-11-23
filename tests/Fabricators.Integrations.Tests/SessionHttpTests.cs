@@ -760,6 +760,9 @@ public sealed partial class SessionHttpTests
         );
         public string Csrf { get; set; } = "";
 
+        public string? CookieValue(string name) =>
+            _cookies.GetValueOrDefault(name);
+
         public async Task BeginAsync()
         {
             using HttpResponseMessage response = await SendAsync(

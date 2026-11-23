@@ -76,10 +76,6 @@ internal sealed class IdentityCorsPolicyProvider(
         yield return SessionHttpTransport.CsrfHeader;
         yield return SessionHttpTransport.BindingHeader;
         yield return options.StepUpHeader;
-        if (options.LegacyStepUpHeader is { } legacy)
-        {
-            yield return legacy;
-        }
     }
 }
 

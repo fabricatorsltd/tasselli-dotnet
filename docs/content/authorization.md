@@ -85,7 +85,7 @@ grants. Explicit scheme selection remains the host's responsibility.
 Workers can construct `PermissionCatalog` and `PermissionChecker` directly and
 pass a server-verified `PermissionActor`, exact ID and `PermissionResource`.
 The checker validates bounded keys but cannot establish their provenance.
-Resource `Kind`, `Id` and optional `Scope` are opaque product keys, not an example product
+Resource `Kind`, `Id` and optional `Scope` are opaque product keys, not a
 tenant model. A product must not silently ignore resource scope or actor kind.
 
 ## Several modules, one host
@@ -161,11 +161,33 @@ app.MapPost("/account/factors/setup", BeginSetup)
 - `AcceptFoundationStepUp()` redeems a proof sent in the header without
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
-- `AllowRestrictedSession(kinds)` admits restricted sessions as before.
+- `AllowRestrictedSession(kinds)` admits restricted sessions as before. Since
+  0.26.0 a kind can be `PasswordChangeRequired`, produced by
+  `RequireChangeAtLogin`; an endpoint that lists no kinds admits it too, and a
+  product endpoint that does not opt in answers 403
+  `Authentication.SessionRestricted`.
+- `AllowImpersonation()` lets the endpoint's assurance gate run inside a
+  [staff impersonation session](doc:strong-authentication#impersonate-a-user-as-staff).
+  Without it, every assurance gate on the endpoint answers 409
+  `Impersonation.ActorRefused` (action `foundation.step-up`) in that session,
+  because the staff member's fresh MultiFactor authentication would otherwise
+  satisfy a step-up gate such as a payout change as the target. This covers the
+  wrapper and a handler that calls `RequireCurrentAssuranceAsync` itself. The
+  gate then compares the staff member's copied authentication, and still
+  accepts no step-up proof. Endpoints with no assurance requirement stay your
+  decision: read `SessionIdentity.Session.Actor`, which is null outside
+  impersonation.
 - Several assurance entries on one endpoint, for example on a group and on the
   endpoint, fold into one requirement: the strictest level, the shortest age,
   and elevation only when every entry allows it. The proof is still redeemed
   once.
+
+The step-up header is `FoundationAssuranceOptions.StepUpHeader`. Since 0.26.0
+it is the only name: the 0.25.0 `LegacyStepUpHeader` option is removed, and a
+request that carries only `X-Identity-Step-Up` counts as carrying no proof, so an
+endpoint with a requirement answers 401 `Authentication.StepUpRequired` and an
+accept-only endpoint runs without the overlay. A host that set the old option
+stops compiling; move its clients to `X-Fabricators-Step-Up` first.
 
 The proof is redeemed after the authorization middleware admitted the request,
 so a permission denial or a restricted session never spends it. Both
@@ -186,6 +208,10 @@ its body: the session routes still answer the flat `{ "code": ..., "traceId": ..
 shape, and API-key and MCP endpoints keep their challenges. The assurance
 wrapper writes its own denials as a `ResultEnvelope` on every endpoint, or with
 `FoundationAssuranceOptions.WriteDenial` when the host sets it.
+
+In an impersonation session the wrapper also answers 409 `Impersonation.ActorRefused`
+as a `ResultEnvelope`, and the service-level check throws the same error, which
+`UseFoundationExceptionHandler` answers as a 409 envelope.
 
 Tenant MFA is not an endpoint requirement: Foundation enforces it only where
 the product calls `RequireFoundationTenantMfaAsync`, usually in tenant
@@ -252,6 +278,16 @@ This change hides default Development timings until a host opts in.
 Hiding diagnostic headers does not remove observable network response times or
 prove password verification constant-time. Credential verification, enumeration
 controls and rate limits remain independent authentication requirements.
+
+## Existing permission binding
+
+A host that already persists a diagnostics grant, such as
+`example.diagnostics.read`, does not rename it in place or invalidate
+sessions. Its adapter can explicitly map Foundation's operation
+`foundation.diagnostics.read` to that existing product grant while preserving
+the current environment, session assurance and identity checks. This is a
+consumer binding, not a Foundation legacy fallback. The host's deployment CLI,
+catalog and audit remain product-owned; adoption is a separate increment.
 
 ## Acceptance
 

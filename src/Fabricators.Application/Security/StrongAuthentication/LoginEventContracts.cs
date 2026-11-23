@@ -1,0 +1,136 @@
+using System.Text.Json;
+using Fabricators.Application.Security.OpenIdConnect;
+
+namespace Fabricators.Application.Security.StrongAuthentication;
+
+/// <summary>A new session and how its login was made, for IPostLoginHook.</summary>
+public sealed record PostLoginContext(SessionState Session, LoginMethods Method)
+{
+    /// <summary>True when a second factor completed this login.</summary>
+    public bool SecondFactor { get; init; }
+
+    /// <summary>ExternalProvider logins: the identity the provider proved.</summary>
+    public OidcExternalIdentity? ExternalIdentity { get; init; }
+
+    /// <summary>EmailLink logins: the login the link was sent to.</summary>
+    public string? EmailLinkLogin { get; init; }
+
+    /// <summary>
+    /// Client input from the login request. Untrusted: verify anything in it
+    /// (an invite code against the subject's verified email) before acting on it.
+    /// </summary>
+    public JsonElement? ProductContext { get; init; }
+
+    /// <summary>Impersonation start: the staff subject.</summary>
+    public AuthenticationSubject? Actor { get; init; }
+
+    public override string ToString() => "[post-login context]";
+}
+
+/// <summary>
+/// Runs after every new session (all methods), never on a replayed request.
+/// Best effort and at most once per session: an exception is counted and does
+/// not fail the login. At most once holds only with a session store that sets
+/// SessionGrant.Replayed when it answers a retried login from its receipt (the
+/// EF store does); with a store written against 0.25 the hook runs again on a
+/// replay. Make it idempotent by Session.Id; put durable work in an outbox
+/// write.
+/// </summary>
+public interface IPostLoginHook
+{
+    Task OnLoginAsync(
+        PostLoginContext context,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>
+/// Scoped carrier of how the current login was made. Foundation flows fill it;
+/// a host that calls LoginWithInformationAsync itself may fill it first. Values
+/// apply to the next session start in this scope only.
+/// </summary>
+public sealed class LoginFlowScope
+{
+    public LoginMethods Method { get; private set; }
+
+    public bool SecondFactor { get; private set; }
+
+    public OidcExternalIdentity? ExternalIdentity { get; private set; }
+
+    public string? EmailLinkLogin { get; private set; }
+
+    public JsonElement? ProductContext { get; private set; }
+
+    public void Set(
+        LoginMethods method,
+        bool secondFactor = false,
+        OidcExternalIdentity? externalIdentity = null,
+        string? emailLinkLogin = null,
+        JsonElement? productContext = null
+    )
+    {
+        Method = method;
+        SecondFactor = secondFactor;
+        ExternalIdentity = externalIdentity;
+        EmailLinkLogin = emailLinkLogin;
+        ProductContext = productContext;
+    }
+
+    internal void Clear() => Set(LoginMethods.None);
+}
+
+/// <summary>What a SecurityEvent reports. Logins are not events (that is IPostLoginHook).</summary>
+public enum SecurityEventKind
+{
+    PasswordSet,
+    PasswordReset,
+    PasswordChanged,
+    PasswordImportedReplace,
+
+    /// <summary>Staff issue only, never self-service requests.</summary>
+    PasswordResetIssued,
+
+    FactorEnrolled,
+    FactorRemoved,
+    RecoveryCodesRegenerated,
+    FactorsReset,
+    LoginProviderUnlinked,
+    ImpersonationStarted,
+
+    /// <summary>
+    /// The impersonation session's own logout or revoke, and a refresh or
+    /// authentication that ends it (staff deactivated, authorizer refusal).
+    /// Cascade ends written by the store (staff revoke-all or revoke-others,
+    /// staff password writes, InvalidateSubjectAsync, the target revoking all
+    /// or other sessions) are audit rows only in 0.26.
+    /// </summary>
+    ImpersonationEnded,
+}
+
+/// <summary>A security-relevant write that committed. Carries no token, password or code.</summary>
+public sealed record SecurityEvent(
+    SecurityEventKind Kind,
+    AuthenticationSubject Subject,
+    DateTimeOffset OccurredAt
+)
+{
+    public string? ActorKey { get; init; }
+
+    public AuthenticationSubject? Actor { get; init; }
+
+    /// <summary>Factor events.</summary>
+    public StrongAuthenticationMethods Method { get; init; }
+}
+
+/// <summary>
+/// After the write committed, in the request, awaited; at most once.
+/// Exceptions are counted and swallowed. The authentication_audit row written
+/// in the same transaction is the durable record.
+/// </summary>
+public interface ISecurityEventObserver
+{
+    Task OnEventAsync(
+        SecurityEvent securityEvent,
+        CancellationToken cancellationToken
+    );
+}

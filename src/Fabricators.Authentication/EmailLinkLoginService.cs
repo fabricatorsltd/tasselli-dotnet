@@ -1,0 +1,392 @@
+using System.Diagnostics.Metrics;
+using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Passwords;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.Common;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication;
+
+/// <summary>
+/// Scoped. Email login links over one-time intents, a Primary login method:
+/// MFA applies after the link as after a password. A request answers the
+/// same, and takes at least EmailLink.MinimumDuration, whether the login is
+/// active, blocked or unknown; only the network limit is reported. A blocked
+/// account is told so only after the link and any second factor succeeded.
+/// A link is single use,
+/// bound to the credential version at issue and, with EmailLink.SameClient,
+/// to the requesting client context. Requires LoginMethods.EmailLink.
+/// </summary>
+public sealed class EmailLinkLoginService
+{
+    private const string Purpose = "foundation.email-link";
+
+    // The Authentication package has no logging dependency; operators read
+    // these through the "Fabricators.Authentication" meter.
+    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+
+    private static readonly Counter<long> DeliveryFailures =
+        Telemetry.CreateCounter<long>(
+            "fabricators.email_link.delivery_failures",
+            description: "Email link requests whose link could not be issued or handed to the mailer."
+        );
+
+    private static readonly Histogram<double> Overruns =
+        Telemetry.CreateHistogram<double>(
+            "fabricators.email_link.overruns",
+            "ms",
+            "Email link requests that took longer than EmailLink.MinimumDuration, by duration."
+        );
+
+    private readonly IAuthenticationAttemptLimiter _limiter;
+    private readonly IAuthenticationAccountResolver _resolver;
+    private readonly IStrongAuthenticationStore _accounts;
+    private readonly OneTimeIntentService _intents;
+    private readonly IEmailLinkLoginMailer _mailer;
+    private readonly ISessionPrincipalSource _principals;
+    private readonly LoginFlowService _flow;
+    private readonly FoundationIdentityOptions _identity;
+    private readonly StrongAuthenticationOptions _strong;
+    private readonly string _applicationId;
+    private readonly TimeProvider _clock;
+
+    internal EmailLinkLoginService(
+        IAuthenticationAttemptLimiter limiter,
+        IAuthenticationAccountResolver resolver,
+        IStrongAuthenticationStore accounts,
+        OneTimeIntentService intents,
+        IEmailLinkLoginMailer mailer,
+        ISessionPrincipalSource principals,
+        LoginFlowService flow,
+        IOptions<FoundationIdentityOptions> identity,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<InteractiveSessionOptions> sessions,
+        TimeProvider clock
+    )
+    {
+        _limiter = limiter;
+        _resolver = AccountResolverCheck.Require(resolver);
+        _accounts = accounts;
+        _intents = intents;
+        _mailer = mailer;
+        _principals = principals;
+        _flow = flow;
+        _identity = identity.Value.IsValid()
+            ? identity.Value
+            : throw new OptionsValidationException(
+                nameof(FoundationIdentityOptions),
+                typeof(FoundationIdentityOptions),
+                ["Invalid Foundation identity configuration."]
+            );
+        _strong = strong.Value;
+        _applicationId = sessions.Value.ApplicationId;
+        _clock = clock;
+    }
+
+    /// <summary>
+    /// Sends a login link when the login resolves to a subject, active or
+    /// blocked, through IEmailLinkLoginMailer. Unknown and throttled logins
+    /// and delivery failures end silently and take as long. A full network
+    /// limit throws Authentication.AttemptsExceeded with RetryAfterSeconds.
+    /// </summary>
+    public async Task RequestAsync(
+        string login,
+        SessionClient client,
+        string? networkPartition,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        AuthenticationRules.Text(client.Binding, 256);
+        RequireEnabled();
+        FoundationEmailLinkOptions options = _identity.EmailLink;
+        long started = _clock.GetTimestamp();
+        string? normalized = PasswordCredentialService.Login(login);
+        if (normalized is not null)
+        {
+            DateTimeOffset now = _clock.GetUtcNow();
+            string? network = PasswordCredentialService.Network(
+                networkPartition
+            );
+            if (network is not null)
+            {
+                Result networkAdmitted = await _limiter.TryAcquireAsync(
+                    [
+                        PasswordCredentialService.Key(
+                            "email-link.network",
+                            AuthenticationRules.Hash(network),
+                            options.NetworkLimit
+                        ),
+                    ],
+                    now,
+                    ct
+                );
+                if (networkAdmitted.IsFailure)
+                {
+                    throw new StrongAuthenticationException(
+                        "Authentication.AttemptsExceeded"
+                    )
+                    {
+                        RetryAfterSeconds =
+                            PasswordCredentialService.RetryAfter(
+                                networkAdmitted.Error
+                            ),
+                    };
+                }
+            }
+            string partition = AuthenticationRules.Hash(
+                normalized.ToUpperInvariant()
+            );
+            List<ActionLimitKey> keys =
+            [
+                .. options.LoginLimits.Select(limit =>
+                    PasswordCredentialService.Key(
+                        "email-link.login",
+                        partition,
+                        limit
+                    )
+                ),
+            ];
+            if (network is not null)
+            {
+                keys.Add(
+                    PasswordCredentialService.Key(
+                        "email-link.pair",
+                        AuthenticationRules.Hash(partition + "\0" + network),
+                        options.PairLimit
+                    )
+                );
+            }
+            Result admitted = await _limiter.TryAcquireAsync(keys, now, ct);
+            if (admitted.IsSuccess)
+            {
+                await DeliverAsync(normalized, client, ct);
+            }
+        }
+        TimeSpan elapsed = _clock.GetElapsedTime(started);
+        if (elapsed < options.MinimumDuration)
+        {
+            await Task.Delay(options.MinimumDuration - elapsed, _clock, ct);
+        }
+        else if (options.MinimumDuration > TimeSpan.Zero)
+        {
+            Overruns.Record(elapsed.TotalMilliseconds);
+        }
+    }
+
+    /// <summary>
+    /// Redeems a login link from the client context in start, then continues
+    /// as LoginFlowService.StartAsync: signed in, or SecondFactorRequired with
+    /// the link token itself as the continuation. A retry with the same link
+    /// and requestId after a lost response gets the same session. Every link
+    /// failure, another client context included, throws
+    /// Authentication.InvalidProof. A blocked account answers
+    /// Authentication.AccountBlocked after the link without a second factor,
+    /// and only after the factor with one.
+    /// </summary>
+    public async Task<LoginStep> CompleteAsync(
+        string token,
+        LoginStart start,
+        CancellationToken ct = default
+    )
+    {
+        LoginFlowService.CheckStart(start);
+        RequireEnabled();
+        string purpose = PurposeFor(start.Client);
+        // The subject is read only for a matching token, so a guessed token
+        // learns nothing about any account.
+        OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
+            token,
+            purpose,
+            ct
+        );
+        if (pending.Status == OneTimeIntentStatus.AlreadyUsed)
+        {
+            // The continuation of this link: a retry after a lost response,
+            // or the second-factor prompt again. Its own token and binding
+            // checks apply.
+            return await _flow.FinishAsync(token, start, ct);
+        }
+        if (
+            pending.Intent is not { } found
+            || found.Subject.Authority != _strong.Authority
+        )
+        {
+            throw InvalidProof();
+        }
+        AuthenticationAccount account = await _accounts.ReadAsync(
+            found.Subject,
+            ct
+        ) ?? AuthenticationRules.Empty(found.Subject);
+        var epoch = new LoginEpoch(
+            account.SecurityVersion,
+            account.SessionVersion,
+            account.CredentialVersion
+        );
+        // A password or factor change since the link was issued moved the
+        // credential version, so the link no longer redeems.
+        OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
+            token,
+            purpose,
+            epoch.CredentialVersion,
+            ct
+        );
+        if (redemption.Status == OneTimeIntentStatus.AlreadyUsed)
+        {
+            // A concurrent call with this link consumed it after our read.
+            // Until it stored its continuation, the same link is in flight:
+            // the client submits again with the same requestId.
+            try
+            {
+                return await _flow.FinishAsync(token, start, ct);
+            }
+            catch (StrongAuthenticationException error)
+                when (error.Code == "Authentication.InvalidProof")
+            {
+                throw new StrongAuthenticationException(
+                    "Authentication.Conflict"
+                );
+            }
+        }
+        if (
+            redemption.Status != OneTimeIntentStatus.Redeemed
+            || redemption.Intent is not { } intent
+            || intent.Subject != found.Subject
+            || !OneTimeIntentService.TryParse(
+                token,
+                out Guid id,
+                out string secret
+            )
+        )
+        {
+            throw InvalidProof();
+        }
+        // Resolved as the request was, now that the mailbox is proven. The
+        // block is told after any second factor (LoginFlowService).
+        AccountResolution? resolution;
+        if (found.Login is { } mailed)
+        {
+            resolution = await _resolver.ResolveLoginAsync(mailed, ct);
+            // The mailed login now names another account: the link no
+            // longer proves this one.
+            if (resolution is not null && resolution.Subject != intent.Subject)
+            {
+                throw InvalidProof();
+            }
+        }
+        else
+        {
+            resolution = await _resolver.ResolveSubjectAsync(
+                intent.Subject,
+                ct
+            );
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (
+            resolution is not null
+            && PasswordCredentialService.Blocked(resolution, intent.Subject)
+        )
+        {
+            await _accounts.RecordLoginBlockedAsync(
+                _strong.Authority,
+                intent.Subject,
+                now,
+                ct
+            );
+        }
+        else
+        {
+            resolution = null;
+            if (
+                await _principals.ResolveAsync(
+                    intent.Subject,
+                    _applicationId,
+                    ct
+                )
+                is null
+            )
+            {
+                throw InvalidProof();
+            }
+        }
+        return await _flow.StartAsync(
+            intent.Subject,
+            LoginMethods.EmailLink,
+            now,
+            epoch,
+            start,
+            resolution,
+            null,
+            // Read before the consumption cleared it.
+            found.Login,
+            null,
+            ct,
+            (id, secret)
+        );
+    }
+
+    // Every failure after the limits is swallowed: an exception only on the
+    // known-login path would tell the caller the login exists.
+    private async Task DeliverAsync(
+        string login,
+        SessionClient client,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            // A blocked account gets its link as an active one does, so
+            // neither the answer nor the mail tells them apart.
+            AuthenticationSubject? subject = (
+                await _resolver.ResolveLoginAsync(login, ct)
+            )?.Subject;
+            if (subject is null || subject.Authority != _strong.Authority)
+            {
+                return;
+            }
+            long version = (
+                await _accounts.ReadAsync(subject, ct)
+                ?? AuthenticationRules.Empty(subject)
+            ).CredentialVersion;
+            IssuedOneTimeIntent issued = await _intents.IssueAsync(
+                PurposeFor(client),
+                subject,
+                version,
+                _identity.EmailLink.Lifetime,
+                login,
+                ct
+            );
+            await _mailer.SendAsync(
+                new(subject, login, issued.Token, issued.ExpiresAt),
+                ct
+            );
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            DeliveryFailures.Add(1);
+        }
+    }
+
+    // With SameClient only the requesting client context redeems the link:
+    // 62 characters, within the 64-character purpose rule.
+    private string PurposeFor(SessionClient client) =>
+        _identity.EmailLink.SameClient
+            ? Purpose + "." + AuthenticationRules.Hash(client.Binding)[..40]
+            : Purpose;
+
+    private void RequireEnabled()
+    {
+        if (
+            (_identity.LoginMethods & LoginMethods.EmailLink) == 0
+            || (_strong.Methods & StrongAuthenticationMethods.Primary) == 0
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
+    }
+
+    private static StrongAuthenticationException InvalidProof() =>
+        new("Authentication.InvalidProof");
+}
