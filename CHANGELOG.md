@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.27.0 (unreleased)
+
+- Add `IAccountDisplayNameSource` and `AccountDisplayNames`, one optional port
+  that names an account in authenticators. Passkey registration uses `Name` and
+  `DisplayName` for the WebAuthn user entity (the user handle stays the subject
+  key); the TOTP enrollment URI uses `Name` as the account part of its
+  `otpauth://` label, percent-encoded, and falls back to `UserId` for a name
+  holding `:`. Both names are trimmed, normalized to NFC and replaced by their
+  defaults when empty, over 64 UTF-8 bytes or holding control, format,
+  private-use, unassigned or lone surrogate characters. Foundation resolves the
+  source from the request scope, including on the identity routes; a hand-built
+  `StrongAuthenticationService` takes it through a new constructor overload.
+  Without a registration, or with a null result, passkey options and the TOTP
+  URI are unchanged. Add `NativePasskeyOptions.RelyingPartyName` for the
+  relying-party name shown at passkey registration.
+- An OIDC login whose identity no account is linked to answers 403
+  `Authentication.AccountNotLinked` with a single-use `registration` handle and
+  `registrationExpiresAt` (`AccountNotLinkedError`). The product redeems it once
+  with `FoundationOidcRegistration.RedeemAsync` from the same client context,
+  creates and links the account, then calls `ContinueLoginAsync`, and
+  `/login/browser/oidc/complete` starts the session.
+  `FoundationIdentityOptions.OidcRegistrationLifetime` defaults to 10 minutes
+  (1 to 30) and never runs past `StepUpMaximumAge` after the provider login.
+  Foundation never links by email. No schema change: handles are stored as
+  login continuations under one placeholder account row
+  (`foundation.oidc-registration`).
+- `PasswordResetLink` gains `Issuer` and `Context`, init-only, so one
+  `IPasswordResetMailer` can tell a self-service reset from a staff-issued one
+  and receive product data for the mail. `PasswordResetIssuer.SelfService` is
+  the default; a link from `IssueForSubjectAsync` carries an issuer of kind
+  `PasswordResetIssuerKind.Staff` with the actor key. New overloads
+  `RequestAsync(login, networkPartition, context)` and
+  `IssueForSubjectAsync(subject, actorKey, revokeSessions, context)` pass an
+  optional `IReadOnlyDictionary<string, string>` to the mailer only: it is never
+  stored, never put in the link or token, never audited and never logged. At
+  most 16 entries, keys 1 to 64 characters, values 0 to 256 and never null
+  (`PasswordResetLink.MaximumContext*`); beyond that the call throws
+  `ArgumentException` before the login is looked up or any session ends. Values
+  are not filtered, so a mailer that puts one in a mail header must encode it.
+  The reset request route passes no context. The 0.26 signatures and the
+  positional constructor stay.
+- Report the impersonations a store ends in a cascade: `ImpersonationEnded` is
+  now emitted after the commit, once per ended impersonation session (target as
+  `Subject`, staff as `Actor`). This covers staff revoke-all and revoke-others,
+  the target revoking it (by id, all or others), a staff password set, change,
+  reset or replacing import with any session effect, a target self-service
+  change that signs out other sessions, a staff reset issued with
+  `revokeSessions`, and the new `InteractiveSessionService.InvalidateSubjectAsync`.
+  Add `EndedImpersonation`, `PasswordWriteReport`, and the default members
+  `IInteractiveSessionStore.RevokeSessionReportingAsync`,
+  `RevokeOtherSessionsReportingAsync`, `InvalidateSubjectReportingAsync` and
+  `IPasswordCredentialStore.WriteReportingAsync`. Their defaults call the 0.26
+  member and report nothing, so third-party stores keep writing audit rows
+  without events. A host that calls the store's `InvalidateSubjectAsync`
+  directly gets no event; call the service method instead. The EF password write
+  with `RevokeOthers` now also writes `Authentication.ImpersonationEnded` rows
+  for the impersonations of the subject it revokes.
+- `EfLoginContinuationStore.PurgeAsync` deletes expired continuations in
+  batches of 500 rows, each its own statement, instead of one statement for the
+  whole backlog; it returns the total and stops between batches on
+  cancellation. Set the size from 1 to 1000 with `PurgeBatchSize` or
+  `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)`.
+
 ## 0.26.0 (2026-11-23)
 
 - Schema: generate and apply the 0.26.0 migration before deploying 0.26.0. The

@@ -235,7 +235,13 @@ login method is `ExternalProvider` and `VerifiedAt` stays the time the provider
 login was validated.
 
 - The handle is single use: `RedeemAsync` consumes it whatever the product does
-  next, and a failed registration starts again with a new provider login.
+  next, and a failed registration starts again with a new provider login. The
+  redeemed registration lives only in that request, so redeem, create, link and
+  `ContinueLoginAsync` belong in one product route; a multi-step sign-up form
+  collects its fields before it posts the handle.
+- Both calls throw `StrongAuthenticationException`; the 400 and 403 answers
+  above come from `UseFoundationExceptionHandler`. Without it the route answers
+  500.
   `ContinueLoginAsync` runs once per redeemed registration and resolves the
   identity again through `ILoginProviderLinks`; when it is still not linked it
   answers 403 `Authentication.AccountNotLinked` without a new handle.

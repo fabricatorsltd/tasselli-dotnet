@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.27.0 (non rilasciata)
+
+- Aggiunti `IAccountDisplayNameSource` e `AccountDisplayNames`, un'unica porta
+  facoltativa che dà un nome all'account negli autenticatori. La registrazione
+  di una passkey usa `Name` e `DisplayName` per l'entità utente WebAuthn (lo user
+  handle resta la chiave del soggetto); l'URI di attivazione TOTP usa `Name` come
+  parte account dell'etichetta `otpauth://`, con codifica percentuale, e torna
+  allo `UserId` per un nome che contiene `:`. Entrambi i nomi vengono ripuliti
+  dagli spazi, normalizzati in NFC e sostituiti dai valori predefiniti quando
+  sono vuoti, superano 64 byte UTF-8 o contengono caratteri di controllo, di
+  formato, a uso privato, non assegnati o surrogati isolati. Foundation risolve
+  la sorgente dallo scope della richiesta, anche sulle route di identità; uno
+  `StrongAuthenticationService` costruito a mano la riceve tramite un nuovo
+  overload del costruttore. Senza registrazione, o con un risultato null, le
+  opzioni delle passkey e l'URI TOTP non cambiano. Aggiunta
+  `NativePasskeyOptions.RelyingPartyName` per il nome della relying party
+  mostrato alla registrazione di una passkey.
+- Un login OIDC la cui identità non è collegata a nessun account risponde 403
+  `Authentication.AccountNotLinked` con un handle `registration` monouso e
+  `registrationExpiresAt` (`AccountNotLinkedError`). Il prodotto lo riscatta una
+  sola volta con `FoundationOidcRegistration.RedeemAsync` dallo stesso contesto
+  client, crea e collega l'account, poi chiama `ContinueLoginAsync`, e
+  `/login/browser/oidc/complete` avvia la sessione.
+  `FoundationIdentityOptions.OidcRegistrationLifetime` vale 10 minuti per
+  default (da 1 a 30) e non supera mai `StepUpMaximumAge` dopo il login presso il
+  provider. Foundation non collega mai per email. Nessuna modifica di schema: gli
+  handle sono salvati come continuazioni di login sotto un'unica riga account
+  segnaposto (`foundation.oidc-registration`).
+- `PasswordResetLink` acquisisce `Issuer` e `Context`, init-only, così un unico
+  `IPasswordResetMailer` distingue un reset self-service da uno emesso dallo
+  staff e riceve dati di prodotto per la mail. `PasswordResetIssuer.SelfService`
+  è il valore predefinito; un link da `IssueForSubjectAsync` porta un emittente
+  di tipo `PasswordResetIssuerKind.Staff` con la chiave dell'attore. I nuovi
+  overload `RequestAsync(login, networkPartition, context)` e
+  `IssueForSubjectAsync(subject, actorKey, revokeSessions, context)` passano un
+  `IReadOnlyDictionary<string, string>` facoltativo solo al mailer: non viene
+  mai salvato, mai inserito nel link o nel token, mai scritto nell'audit e mai
+  registrato nei log. Al massimo 16 voci, chiavi da 1 a 64 caratteri, valori da
+  0 a 256 e mai null (`PasswordResetLink.MaximumContext*`); oltre questi limiti
+  la chiamata genera `ArgumentException` prima che il login venga cercato o che
+  termini qualsiasi sessione. I valori non vengono filtrati, quindi un mailer che
+  ne inserisce uno in un header della mail deve codificarlo. La route di
+  richiesta del reset non passa alcun contesto. Le firme della 0.26 e il
+  costruttore posizionale restano.
+- Le impersonificazioni che uno store termina a cascata vengono riportate:
+  `ImpersonationEnded` viene ora emesso dopo il commit, una volta per ogni
+  sessione di impersonificazione terminata (destinatario come `Subject`, staff
+  come `Actor`). Questo copre revoke-all e revoke-others dello staff, la revoca
+  da parte del destinatario (per id, tutte o le altre), un'impostazione, un
+  cambio, un reset o un'importazione sostitutiva della password dello staff con
+  qualsiasi effetto sulle sessioni, un cambio self-service del destinatario che
+  chiude le altre sessioni, un reset dello staff emesso con `revokeSessions` e il
+  nuovo `InteractiveSessionService.InvalidateSubjectAsync`. Aggiunti
+  `EndedImpersonation`, `PasswordWriteReport` e i membri predefiniti
+  `IInteractiveSessionStore.RevokeSessionReportingAsync`,
+  `RevokeOtherSessionsReportingAsync`, `InvalidateSubjectReportingAsync` e
+  `IPasswordCredentialStore.WriteReportingAsync`. Le loro implementazioni
+  predefinite chiamano il membro della 0.26 e non riportano nulla, quindi gli
+  store di terze parti continuano a scrivere righe di audit senza eventi. Un host
+  che chiama direttamente `InvalidateSubjectAsync` dello store non ottiene
+  eventi; deve chiamare il metodo del servizio. La scrittura della password EF
+  con `RevokeOthers` ora scrive anche righe `Authentication.ImpersonationEnded`
+  per le impersonificazioni del soggetto che revoca.
+- `EfLoginContinuationStore.PurgeAsync` elimina le continuazioni scadute a
+  blocchi di 500 righe, ognuno con una propria istruzione, invece di un'unica
+  istruzione per tutto l'arretrato; restituisce il totale e si ferma tra un
+  blocco e l'altro in caso di annullamento. Imposta la dimensione da 1 a 1000
+  con `PurgeBatchSize` o `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)`.
+
 ## 0.26.0 (2026-11-23)
 
 - Schema: genera e applica la migrazione 0.26.0 prima di distribuire 0.26.0. Le
