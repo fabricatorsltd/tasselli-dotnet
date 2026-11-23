@@ -528,7 +528,7 @@ Available since **0.26.0**. `MapFoundationPasswordRoutes()` needs
 
 | Method and path | Who | Value |
 | --- | --- | --- |
-| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses}` |
+| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` (the last since 0.27.0) |
 | POST `/password` | session; admits SetupRequired, EnrollmentOnly and PasswordChangeRequired | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |

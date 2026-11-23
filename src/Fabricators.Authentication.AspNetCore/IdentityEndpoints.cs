@@ -285,12 +285,16 @@ public static partial class IdentityEndpoints
                 null,
                 http.RequestAborted
             );
+            PasswordPolicy withFactor = await policies.SecondFactorPolicyAsync(
+                http.RequestAborted
+            );
             return Ok(
                 new
                 {
                     policy.MinimumLength,
                     policy.MaximumLength,
                     policy.MinimumCharacterClasses,
+                    MinimumLengthWithSecondFactor = withFactor.MinimumLength,
                 }
             );
         });

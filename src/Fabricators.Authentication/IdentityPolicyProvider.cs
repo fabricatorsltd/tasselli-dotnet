@@ -135,6 +135,8 @@ public sealed class PasswordPolicyChecker
 
     private (PasswordPolicy Policy, IdentityPolicyContext Context)? _anonymous;
 
+    private PasswordPolicy? _anonymousWithFactors;
+
     internal PasswordPolicyChecker(
         IIdentityPolicyProvider provider,
         IStrongAuthenticationStore accounts,
@@ -180,6 +182,22 @@ public sealed class PasswordPolicyChecker
         }
         return result;
     }
+
+    // The anonymous policy as a subject with every second factor enrolled
+    // would get it: the minimum length the password-policy route reports
+    // beside the plain one.
+    internal async Task<PasswordPolicy> SecondFactorPolicyAsync(
+        CancellationToken ct
+    ) =>
+        _anonymousWithFactors ??= IdentityPolicyRules.Check(
+            await _provider.GetPasswordPolicyAsync(
+                new(_applicationId)
+                {
+                    EnrolledFactors = IdentityPolicyRules.Factors,
+                },
+                ct
+            )
+        );
 
     /// <summary>CheckAsync that throws PasswordPolicyException for a refused candidate.</summary>
     internal async Task RequireAsync(

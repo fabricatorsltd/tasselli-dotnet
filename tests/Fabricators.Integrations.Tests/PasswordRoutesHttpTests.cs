@@ -339,6 +339,10 @@ public sealed class PasswordRoutesHttpTests
         );
         JsonElement value = await LoginHost.ValueAsync(policy);
         Assert.Equal(12, value.GetProperty("minimumLength").GetInt32());
+        Assert.Equal(
+            8,
+            value.GetProperty("minimumLengthWithSecondFactor").GetInt32()
+        );
         Assert.Equal(128, value.GetProperty("maximumLength").GetInt32());
         Assert.Equal(
             0,

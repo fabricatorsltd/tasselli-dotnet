@@ -1729,7 +1729,12 @@ public sealed partial class SessionHttpTests
         Assert.Contains("Origin", Header(response, "Vary"));
         JsonElement value = await ValueAsync(response);
         Assert.Equal(
-            ["maximumLength", "minimumCharacterClasses", "minimumLength"],
+            [
+                "maximumLength",
+                "minimumCharacterClasses",
+                "minimumLength",
+                "minimumLengthWithSecondFactor",
+            ],
             value
                 .EnumerateObject()
                 .Select(member => member.Name)
@@ -1740,6 +1745,42 @@ public sealed partial class SessionHttpTests
         Assert.Equal(
             0,
             value.GetProperty("minimumCharacterClasses").GetInt32()
+        );
+        Assert.Equal(
+            8,
+            value.GetProperty("minimumLengthWithSecondFactor").GetInt32()
+        );
+    }
+
+    [Theory]
+    [InlineData(10, 10)]
+    [InlineData(16, 12)]
+    public async Task PasswordPolicyRouteReportsTheMinimumWithASecondFactor(
+        int configured,
+        int reported
+    )
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(
+            host,
+            Admitted(host),
+            options =>
+            {
+                options.Password.MinimumLengthWithSecondFactor = configured;
+                options.Mfa.AllowedFactors =
+                    StrongAuthenticationMethods.Passkey;
+            },
+            map: app => app.MapFoundationPasswordRoutes()
+        );
+
+        JsonElement value = await ValueAsync(
+            await host.SendAsync(Identity + "/password-policy")
+        );
+
+        Assert.Equal(12, value.GetProperty("minimumLength").GetInt32());
+        Assert.Equal(
+            reported,
+            value.GetProperty("minimumLengthWithSecondFactor").GetInt32()
         );
     }
 

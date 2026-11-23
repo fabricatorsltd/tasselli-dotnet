@@ -499,7 +499,14 @@ alzarla oltre il valore predefinito 0 contraddice quell'indicazione.
 
 `GET /auth/identity/password-policy` (anonima, da `MapFoundationPasswordRoutes`)
 restituisce `minimumLength`, `maximumLength` e `minimumCharacterClasses` per
-nessun soggetto, quindi con i valori predefiniti riporta 12. Un modulo con
+nessun soggetto, quindi con i valori predefiniti riporta 12. Dalla 0.27.0
+restituisce anche `minimumLengthWithSecondFactor`: il minimo che la policy dà a
+un soggetto con ogni secondo fattore registrato, cioè
+`MinimumLengthWithSecondFactor` limitato a `MinimumLength` con le opzioni (8 per
+impostazione predefinita), oppure la risposta del tuo `IIdentityPolicyProvider`
+per un contesto anonimo con `EnrolledFactors` impostato a TOTP e passkey. Un
+modulo di registrazione mostra `minimumLength`; un modulo che sa che l'utente ha
+un fattore può mostrare quello più basso. Un modulo con
 accesso effettuato legge la policy del soggetto da `/state`
 (`password.policy`). Una password rifiutata risponde 422
 `Authentication.PasswordPolicy` come `FieldValidationError` sulle route di

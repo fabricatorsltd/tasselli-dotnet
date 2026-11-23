@@ -465,7 +465,13 @@ its default of 0 contradicts that guidance.
 
 `GET /auth/identity/password-policy` (anonymous, from `MapFoundationPasswordRoutes`)
 returns `minimumLength`, `maximumLength` and `minimumCharacterClasses` for no
-subject, so with the defaults it reports 12. A signed-in form reads the
+subject, so with the defaults it reports 12. Since 0.27.0 it also returns
+`minimumLengthWithSecondFactor`: the minimum the policy gives a subject with
+every second factor enrolled, `MinimumLengthWithSecondFactor` capped at
+`MinimumLength` with the options (8 by default) or the answer of your
+`IIdentityPolicyProvider` for an anonymous context with `EnrolledFactors` set to
+TOTP and passkey. A sign-up form shows `minimumLength`; a form that knows the
+user has a factor can show the lower one. A signed-in form reads the
 subject's own policy from `/state` (`password.policy`). A rejected password
 answers 422 `Authentication.PasswordPolicy` as a `FieldValidationError` on the
 Foundation routes: `field` is `newPassword`, `description` gives the reason
