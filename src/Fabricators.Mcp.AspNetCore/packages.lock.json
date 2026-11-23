@@ -33,7 +33,7 @@
       "fabricators.mcp": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Mcp.Contracts": "[0.26.0, )",
+          "Fabricators.Mcp.Contracts": "[0.27.0, )",
           "ModelContextProtocol": "[2.4.0, )"
         }
       },

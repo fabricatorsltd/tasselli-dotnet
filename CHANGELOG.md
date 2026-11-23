@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.27.0 (unreleased)
+## 0.27.0 (2026-11-23)
 
 - Schema: generate a migration before deploying 0.27.0 only if you map the new
   audit tables; each table is behind its own opt-in mapping and hosts that map

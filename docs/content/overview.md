@@ -21,16 +21,21 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.26.0**. It adds, each opt-in, a runtime password and
-MFA policy from a product provider, [login routes](doc:identity-http) for
-passwords, the second factor, email links and browser OIDC over a server-side
-login continuation, [password](doc:passwords) change, reset and staff-issued
-reset, known but blocked accounts, transient logins, a post-login hook, a
-security event observer, [signed session assertions](doc:bff-authentication)
-for a stateless BFF and [staff impersonation](doc:strong-authentication). It
-removes `LegacyStepUpHeader`, and the schema migration must be applied before
-0.26.0 is deployed; read
-[upgrade from 0.25.0](doc:identity-http#upgrade-from-0250) first.
+This bundle describes **0.27.0**. It adds, each opt-in, an
+[operation audit trail](doc:audit-trail) with a hash chain, signed checkpoints,
+offline verification and export, an [access context](doc:access-context) and
+access chain for authentication events, account names in authenticators, an
+OIDC registration handle for unlinked identities, issuer and context on
+password reset links, `ImpersonationEnded` events for store cascades and
+revocation of outstanding one-time intents. A migration is needed only for the
+audit tables a host maps.
+Version 0.26.0 added a runtime password and MFA policy,
+[login routes](doc:identity-http) over a server-side login continuation,
+[password](doc:passwords) change, reset and staff-issued reset, known but
+blocked accounts, [signed session assertions](doc:bff-authentication) and
+[staff impersonation](doc:strong-authentication); its migration must be applied
+before 0.26.0 is deployed, see
+[upgrade from 0.25.0](doc:identity-http#upgrade-from-0250).
 Version 0.25.0 added opt-in password credentials with protected Argon2id
 storage, a Foundation MFA policy with identity routes for factors, step-up,
 password reauthentication and discoverable passkey login, and

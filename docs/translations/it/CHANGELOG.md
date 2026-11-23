@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.27.0 (non rilasciata)
+## 0.27.0 (2026-11-23)
 
 - Schema: genera una migrazione prima di distribuire 0.27.0 solo se mappi le
   nuove tabelle di audit; ogni tabella ha una propria mappatura da attivare e

@@ -1,7 +1,20 @@
 # Foundation capability status
 
-Updated 2026-11-23. Release version: **0.26.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-23. Release version: **0.27.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.27.0** adds, each opt-in, an operation audit trail for FDA 21 CFR
+Part 11 section 11.10(e) (`Fabricators.Auditing`,
+`Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore`),
+an access context and access chain for authentication events, account names in
+authenticators, an OIDC registration handle for unlinked identities, issuer and
+context on password reset links, `ImpersonationEnded` events for store
+cascades, a batched continuation purge, revocation of outstanding one-time
+intents and a `Blocked` status on reset completion. A migration is needed only
+for the audit tables a host maps. See [audit trail](content/audit-trail.md).
+The SDK-only suites pass **2193 tests**; 2 attack tests remain skipped as
+recorded open findings. The 69 PostgreSQL cases, 12 of them new, pass against a
+local PostgreSQL 16, and a live SQL Server remains unverified.
 
 Version **0.26.0** finishes
 the identity surface. It adds, each opt-in: a runtime password and MFA policy

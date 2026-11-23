@@ -4,6 +4,15 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Extracted from a product backend and owned as an internal product so consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.27.0** adds, each opt-in, an operation audit trail for FDA 21 CFR
+Part 11 section 11.10(e) with a hash chain, signed checkpoints, offline
+verification and export, an access context and access chain for
+authentication events, account names in authenticators, an OIDC registration
+handle for unlinked identities, issuer and context on password reset links,
+`ImpersonationEnded` events for store cascades and revocation of outstanding
+one-time intents. A schema migration is needed only for the audit tables a host
+maps; see [the audit trail guide](docs/content/audit-trail.md).
+
 Version **0.26.0** adds, each opt-in, a runtime password and MFA policy from a
 product provider, password, second factor, email-link and browser OIDC login
 routes over a server-side login continuation, password change and reset routes,
@@ -226,7 +235,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.26.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.27.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared
