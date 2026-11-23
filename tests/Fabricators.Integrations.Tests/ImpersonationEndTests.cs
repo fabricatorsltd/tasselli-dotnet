@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
@@ -233,6 +234,22 @@ public sealed partial class ImpersonationTests
         });
     }
 
+    [Fact]
+    public Task AnExpiredImpersonationEndsWithoutAReportOnSqlite() =>
+        ExpiredImpersonationAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task AnExpiredImpersonationEndsWithoutAReportOnPostgres() =>
+        ExpiredImpersonationAsync(true);
+
+    [Fact]
+    public Task AnUndecryptableImpersonationDoesNotRollBackTheCascadeOnSqlite() =>
+        UndecryptableImpersonationAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task AnUndecryptableImpersonationDoesNotRollBackTheCascadeOnPostgres() =>
+        UndecryptableImpersonationAsync(true);
+
     private static async Task PasswordChangeAsync(bool postgres)
     {
         await using var f = new PasswordFixture(postgres);
@@ -287,6 +304,143 @@ public sealed partial class ImpersonationTests
         AssertEnded(staff, f.Subject, started, report);
         Assert.Null(await ReadAsync(f, started, client));
         Assert.Equal(4, await EndedAsync(f, staffKey));
+    }
+
+    private static async Task ExpiredImpersonationAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        EfStrongAuthenticationStore<StrongAuthenticationTests.AuthenticationContext> store =
+            f.Base.Store;
+        SessionClient client = f.NewClient();
+
+        // Staff revoke-all past the one-hour impersonation lifetime revokes
+        // and audits it but reports nothing.
+        SessionGrant staff = await LoginAsync(f, Staff, 10);
+        SessionGrant started = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
+            CancellationToken.None
+        );
+        SessionGrant other = await LoginAsync(f, Staff, 10);
+        DateTimeOffset later = f.Base.Clock.GetUtcNow().AddHours(2);
+        Assert.Empty(
+            await store.RevokeSessionReportingAsync(
+                other.Session,
+                other.Session.Id,
+                later,
+                true,
+                CancellationToken.None
+            )
+        );
+        Assert.Equal(
+            later.UtcTicks,
+            (await SessionRowAsync(f, started.Session.Id)).RevokedUtcTicks
+        );
+        Assert.Equal(2, await EndedAsync(f));
+
+        // A subject invalidation through the service raises no event.
+        var sink = new SecurityEventSink();
+        InteractiveSessionService sessions = Service(f, store, sink);
+        staff = await LoginAsync(f, Staff, 10);
+        started = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
+            CancellationToken.None
+        );
+        f.Base.Clock.Advance(TimeSpan.FromHours(2));
+        await sessions.InvalidateSubjectAsync(Staff, Guid.NewGuid());
+        Assert.NotNull(
+            (await SessionRowAsync(f, started.Session.Id)).RevokedUtcTicks
+        );
+        Assert.Equal(4, await EndedAsync(f));
+        Assert.Empty(sink.Of(SecurityEventKind.ImpersonationEnded));
+    }
+
+    private static async Task UndecryptableImpersonationAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        EfStrongAuthenticationStore<StrongAuthenticationTests.AuthenticationContext> store =
+            f.Base.Store;
+        SessionClient client = f.NewClient();
+        SessionGrant staff = await LoginAsync(f, Staff, 10);
+        SessionGrant sealedAway = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
+            CancellationToken.None
+        );
+        staff = await LoginAsync(f, Staff, 10);
+        SessionGrant started = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
+            CancellationToken.None
+        );
+        SessionGrant other = await LoginAsync(f, Staff, 10);
+
+        // A tampered payload, as a row sealed with a lost key reads.
+        InteractiveSessionRecord row = await SessionRowAsync(
+            f,
+            sealedAway.Session.Id
+        );
+        string payload = row.ProtectedAuthentication;
+        int middle = payload.Length / 2;
+        string tampered =
+            payload[..middle]
+            + (payload[middle] == 'A' ? 'B' : 'A')
+            + payload[(middle + 1)..];
+        await using (
+            StrongAuthenticationTests.AuthenticationContext context =
+                f.Base.Factory.CreateDbContext()
+        )
+        {
+            await context
+                .Set<InteractiveSessionRecord>()
+                .Where(value => value.Id == row.Id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        value => value.ProtectedAuthentication,
+                        tampered
+                    )
+                );
+        }
+        await Assert.ThrowsAsync<CryptographicException>(() =>
+            ReadAsync(f, sealedAway)
+        );
+
+        // The staff invalidation still commits: only the readable
+        // impersonation is reported, every row is revoked and audited.
+        DateTimeOffset now = f.Base.Clock.GetUtcNow();
+        AssertEnded(
+            f,
+            started,
+            await store.InvalidateSubjectReportingAsync(
+                Staff,
+                Guid.NewGuid(),
+                now,
+                null,
+                CancellationToken.None
+            )
+        );
+        Assert.Equal(
+            now.UtcTicks,
+            (await SessionRowAsync(f, sealedAway.Session.Id)).RevokedUtcTicks
+        );
+        Assert.Equal(
+            now.UtcTicks,
+            (await SessionRowAsync(f, other.Session.Id)).RevokedUtcTicks
+        );
+        Assert.Null(await ReadAsync(f, other));
+        Assert.Equal(4, await EndedAsync(f));
+    }
+
+    private static async Task<InteractiveSessionRecord> SessionRowAsync(
+        SessionFixture f,
+        Guid id
+    )
+    {
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        return await context
+            .Set<InteractiveSessionRecord>()
+            .AsNoTracking()
+            .SingleAsync(value => value.Id == id);
     }
 
     private static void AssertEnded(

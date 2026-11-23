@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
@@ -1276,7 +1277,26 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     staffKey
                 )
             );
-            StoredAuthentication stored = ReadStored(row);
+            // An impersonation that had already expired ended silently, as
+            // expiry does; only a live one is reported.
+            if (
+                row.AbsoluteExpiresUtcTicks <= now.UtcTicks
+                || row.RefreshExpiresUtcTicks <= now.UtcTicks
+            )
+            {
+                continue;
+            }
+            StoredAuthentication stored;
+            try
+            {
+                stored = ReadStored(row);
+            }
+            catch (CryptographicException)
+            {
+                // A row sealed with a lost key is still revoked and audited;
+                // failing here would roll back the whole cascade.
+                continue;
+            }
             ended.Add(
                 new(stored.Actor!, stored.Subject, row.Id)
                 {
