@@ -120,3 +120,25 @@ public interface IPasskeyVerifier
         CancellationToken cancellationToken
     );
 }
+
+/// <summary>Names an authenticator shows for a new passkey. Untrusted: each is trimmed and replaced by its default when empty, over 64 UTF-8 bytes, or holding control, format, private-use, unassigned or lone surrogate characters.</summary>
+public sealed record PasskeyUserEntityNames(string Name, string DisplayName)
+{
+    public override string ToString() => "[passkey user entity names]";
+}
+
+/// <summary>
+/// Optional product names for the WebAuthn user entity at passkey
+/// registration, resolved per request. Without a registration, or with a null
+/// result, the name is the subject's UserId and the display name "Account".
+/// The user handle stays the Foundation subject key. Unlike
+/// IIdentityPolicyProvider, an invalid name falls back to its default; an
+/// exception propagates.
+/// </summary>
+public interface IPasskeyUserEntitySource
+{
+    ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    );
+}

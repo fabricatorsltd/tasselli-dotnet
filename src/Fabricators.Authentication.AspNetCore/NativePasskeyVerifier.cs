@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -29,18 +30,24 @@ public sealed class NativePasskeyVerifier(
         );
         using UserManager<PasskeyUser> manager = Manager(readStore);
         PasskeyHandler<PasskeyUser> handler = Handler(manager);
+        PasskeyUserEntityNames? names = await DescribeAsync(
+            account,
+            cancellationToken
+        );
         PasskeyCreationOptionsResult result =
             await handler.MakeCreationOptionsAsync(
                 new PasskeyUserEntity
                 {
                     Id = AuthenticationRules.SubjectKey(account.Subject),
-                    Name = account.Subject.UserId,
-                    DisplayName = "Account",
+                    Name = PasskeyEntityText.Clean(names?.Name)
+                        ?? account.Subject.UserId,
+                    DisplayName = PasskeyEntityText.Clean(names?.DisplayName)
+                        ?? "Account",
                 },
                 Context()
             );
         return new(
-            result.CreationOptionsJson,
+            WithRelyingPartyName(result.CreationOptionsJson),
             result.AttestationState ?? throw Invalid()
         );
     }
@@ -139,6 +146,48 @@ public sealed class NativePasskeyVerifier(
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new(result.User.Account, FromNative(result.Passkey));
+    }
+
+    private async ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    )
+    {
+        IPasskeyUserEntitySource? source =
+            services.GetService<IPasskeyUserEntitySource>();
+        if (source is null)
+        {
+            return null;
+        }
+        PasskeyUserEntityNames? names = await source.DescribeAsync(
+            account,
+            cancellationToken
+        );
+        cancellationToken.ThrowIfCancellationRequested();
+        return names;
+    }
+
+    // The native handler names the relying party after its RP ID. rp.name is
+    // display text only: it is neither in clientDataJSON nor in the RP ID hash,
+    // so replacing it leaves attestation verification unchanged.
+    private string WithRelyingPartyName(string creationOptionsJson)
+    {
+        string? name = PasskeyEntityText.Clean(options.Value.RelyingPartyName);
+        if (name is null)
+        {
+            return creationOptionsJson;
+        }
+        if (
+            JsonNode.Parse(creationOptionsJson) is not JsonObject root
+            || root["rp"] is not JsonObject relyingParty
+        )
+        {
+            throw new InvalidOperationException(
+                "The WebAuthn creation options carry no relying party."
+            );
+        }
+        relyingParty["name"] = name;
+        return root.ToJsonString();
     }
 
     private HttpContext Context() =>

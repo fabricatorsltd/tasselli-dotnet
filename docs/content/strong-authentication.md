@@ -516,6 +516,55 @@ lives in the nullable column `interactive_sessions.Persistent`, and null reads a
 persistent. Use transient logins only once every node runs 0.26.0: a 0.25 refresh
 writes persistent cookies.
 
+## Name the passkey account
+
+Available since **0.27.0**. At passkey registration the native verifier sends a
+WebAuthn user entity whose name is the subject's `UserId` and whose display name
+is `Account`, so the authenticator lists an opaque value. Register an
+`IPasskeyUserEntitySource` to supply the names the authenticator shows, such as
+the sign-in email and the person's name:
+
+```csharp
+public sealed class DirectoryPasskeyNames(IUserDirectory directory)
+    : IPasskeyUserEntitySource
+{
+    public async ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    )
+    {
+        UserProfile? user = await directory.FindAsync(
+            account.Subject.UserId,
+            cancellationToken
+        );
+        return user is null ? null : new(user.Email, user.FullName);
+    }
+}
+
+services.AddScoped<IPasskeyUserEntitySource, DirectoryPasskeyNames>();
+services.AddNativePasskeys(options =>
+{
+    options.RelyingPartyId = "example.com";
+    options.Origins = ["https://app.example.com"];
+    options.RelyingPartyName = "Example";
+});
+```
+
+The verifier resolves the source from the request scope at each registration.
+Without a registration, or with a null result, nothing changes. The user handle
+stays the Foundation subject key and never carries product data. Foundation
+treats both names as untrusted: it trims each one and replaces it with its
+default when it is empty, longer than 64 UTF-8 bytes (the length every
+authenticator must store), or holds control, format (bidi overrides, zero-width
+characters), private-use, unassigned or lone surrogate characters. Unlike
+`IIdentityPolicyProvider`, an invalid name does not throw; an exception from the
+source propagates. Names apply to new registrations only: authenticators keep
+what they stored for existing passkeys.
+
+`NativePasskeyOptions.RelyingPartyName` sets the relying-party name shown at
+registration. Null, the default, keeps the RP ID as today; a value that breaks
+the same rules fails options validation at startup.
+
 ## React to logins and security events
 
 Available since **0.26.0**. Two ports let a product react without joining

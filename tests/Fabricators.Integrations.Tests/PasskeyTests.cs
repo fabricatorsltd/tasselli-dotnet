@@ -215,9 +215,227 @@ public sealed class PasskeyTests
         );
     }
 
+    [Fact]
+    public async Task RegistrationKeepsTheDefaultNamesWithoutAnEntitySource()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services =
+            new ServiceCollection().BuildServiceProvider();
+        using JsonDocument options = await RegistrationOptionsAsync(
+            Verifier(fixture, services),
+            fixture
+        );
+        JsonElement user = options.RootElement.GetProperty("user");
+        Assert.Equal("user-1", user.GetProperty("name").GetString());
+        Assert.Equal("Account", user.GetProperty("displayName").GetString());
+        Assert.Equal(
+            "example.test",
+            options
+                .RootElement.GetProperty("rp")
+                .GetProperty("name")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task RegistrationKeepsTheDefaultNamesForANullDescription()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = EntitySource(null);
+        using JsonDocument options = await RegistrationOptionsAsync(
+            Verifier(fixture, services),
+            fixture
+        );
+        JsonElement user = options.RootElement.GetProperty("user");
+        Assert.Equal("user-1", user.GetProperty("name").GetString());
+        Assert.Equal("Account", user.GetProperty("displayName").GetString());
+    }
+
+    [Fact]
+    public async Task RegistrationUsesProductNamesAndKeepsTheSubjectHandle()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = EntitySource(
+            new("  ada@example.test ", "Ada Lovelace")
+        );
+        NativePasskeyVerifier verifier = Verifier(
+            fixture,
+            services,
+            "Example Product"
+        );
+        AuthenticationAccount account = AuthenticationRules.Empty(
+            fixture.Subject
+        );
+        PasskeyOptions options = await verifier.CreateRegistrationAsync(
+            account,
+            default
+        );
+        using (var document = JsonDocument.Parse(options.PublicKeyJson))
+        {
+            JsonElement root = document.RootElement;
+            JsonElement user = root.GetProperty("user");
+            Assert.Equal(
+                "ada@example.test",
+                user.GetProperty("name").GetString()
+            );
+            Assert.Equal(
+                "Ada Lovelace",
+                user.GetProperty("displayName").GetString()
+            );
+            Assert.Equal(
+                WebEncoders.Base64UrlEncode(
+                    Encoding.UTF8.GetBytes(
+                        AuthenticationRules.SubjectKey(fixture.Subject)
+                    )
+                ),
+                user.GetProperty("id").GetString()
+            );
+            JsonElement relyingParty = root.GetProperty("rp");
+            Assert.Equal(
+                "Example Product",
+                relyingParty.GetProperty("name").GetString()
+            );
+            Assert.Equal(
+                "example.test",
+                relyingParty.GetProperty("id").GetString()
+            );
+        }
+        using var device = new SoftwareAuthenticator();
+        PasskeyCredential credential = await verifier.VerifyRegistrationAsync(
+            account,
+            options.State,
+            device.Register(options.PublicKeyJson),
+            default
+        );
+        Assert.True(credential.IsUserVerified);
+    }
+
+    [Theory]
+    [InlineData("blank")]
+    [InlineData("control")]
+    [InlineData("bidi")]
+    [InlineData("zero-width")]
+    [InlineData("private-use")]
+    [InlineData("surrogate")]
+    [InlineData("line-separator")]
+    [InlineData("ascii-65-bytes")]
+    [InlineData("utf8-65-bytes")]
+    public async Task RegistrationFallsBackPerFieldOnInvalidProductNames(
+        string kind
+    )
+    {
+        string invalid = InvalidName(kind);
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider nameInvalid = EntitySource(
+            new(invalid, "Ada Lovelace")
+        );
+        using (
+            JsonDocument options = await RegistrationOptionsAsync(
+                Verifier(fixture, nameInvalid),
+                fixture
+            )
+        )
+        {
+            JsonElement user = options.RootElement.GetProperty("user");
+            Assert.Equal("user-1", user.GetProperty("name").GetString());
+            Assert.Equal(
+                "Ada Lovelace",
+                user.GetProperty("displayName").GetString()
+            );
+        }
+        using ServiceProvider displayInvalid = EntitySource(
+            new("ada@example.test", invalid)
+        );
+        using (
+            JsonDocument options = await RegistrationOptionsAsync(
+                Verifier(fixture, displayInvalid),
+                fixture
+            )
+        )
+        {
+            JsonElement user = options.RootElement.GetProperty("user");
+            Assert.Equal(
+                "ada@example.test",
+                user.GetProperty("name").GetString()
+            );
+            Assert.Equal(
+                "Account",
+                user.GetProperty("displayName").GetString()
+            );
+        }
+    }
+
+    [Fact]
+    public async Task RegistrationAcceptsSixtyFourUtf8Bytes()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        string name = new('\u00E8', 32);
+        using ServiceProvider services = EntitySource(new(name, name));
+        using JsonDocument options = await RegistrationOptionsAsync(
+            Verifier(fixture, services),
+            fixture
+        );
+        JsonElement user = options.RootElement.GetProperty("user");
+        Assert.Equal(name, user.GetProperty("name").GetString());
+        Assert.Equal(name, user.GetProperty("displayName").GetString());
+    }
+
+    [Fact]
+    public async Task EntitySourceExceptionsPropagate()
+    {
+        await using var fixture =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddSingleton<IPasskeyUserEntitySource>(new FailingEntitySource())
+            .BuildServiceProvider();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Verifier(fixture, services)
+                .CreateRegistrationAsync(
+                    AuthenticationRules.Empty(fixture.Subject),
+                    default
+                )
+        );
+    }
+
+    [Theory]
+    [InlineData("blank")]
+    [InlineData("bidi")]
+    [InlineData("ascii-65-bytes")]
+    public void RelyingPartyNameMustBeDisplayText(string kind)
+    {
+        Assert.False(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = "example.test",
+                Origins = ["https://login.example.test"],
+                RelyingPartyName = InvalidName(kind),
+            }.IsValid()
+        );
+        Assert.True(
+            new NativePasskeyOptions
+            {
+                RelyingPartyId = "example.test",
+                Origins = ["https://login.example.test"],
+                RelyingPartyName = "Example Product",
+            }.IsValid()
+        );
+    }
+
     internal static NativePasskeyVerifier Verifier(
         StrongAuthenticationTests.AuthenticationFixture fixture,
-        IServiceProvider services
+        IServiceProvider services,
+        string? relyingPartyName = null
     ) =>
         new(
             fixture.Store,
@@ -226,11 +444,49 @@ public sealed class PasskeyTests
                 {
                     RelyingPartyId = "example.test",
                     Origins = ["https://login.example.test"],
+                    RelyingPartyName = relyingPartyName,
                 }
             ),
             new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
             services
         );
+
+    private static string InvalidName(string kind) =>
+        kind switch
+        {
+            "blank" => "   ",
+            "control" => "ada\u0007",
+            "bidi" => "ada\u202Eevil",
+            "zero-width" => "ada\u200Bevil",
+            "private-use" => "\uE000ada",
+            "surrogate" => "ada" + (char)0xD800,
+            "line-separator" => "ada\u2028evil",
+            "ascii-65-bytes" => new string('a', 65),
+            "utf8-65-bytes" => new string('\u00E8', 32) + "x",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+    private static async Task<JsonDocument> RegistrationOptionsAsync(
+        NativePasskeyVerifier verifier,
+        StrongAuthenticationTests.AuthenticationFixture fixture
+    ) =>
+        JsonDocument.Parse(
+            (
+                await verifier.CreateRegistrationAsync(
+                    AuthenticationRules.Empty(fixture.Subject),
+                    default
+                )
+            ).PublicKeyJson
+        );
+
+    private static ServiceProvider EntitySource(
+        PasskeyUserEntityNames? names
+    ) =>
+        new ServiceCollection()
+            .AddSingleton<IPasskeyUserEntitySource>(
+                new FixedEntitySource(names)
+            )
+            .BuildServiceProvider();
 
     // Test-only software authenticator. Production verification uses the native
     // ASP.NET handler; this fixture does not claim physical-device interoperability.
@@ -416,5 +672,22 @@ public sealed class PasskeyTests
                 (byte)(0xa0 | values.Length),
                 .. values.SelectMany(pair => pair.Key.Concat(pair.Value)),
             ];
+    }
+
+    private sealed class FixedEntitySource(PasskeyUserEntityNames? names)
+        : IPasskeyUserEntitySource
+    {
+        public ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+            AuthenticationAccount account,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(names);
+    }
+
+    private sealed class FailingEntitySource : IPasskeyUserEntitySource
+    {
+        public ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+            AuthenticationAccount account,
+            CancellationToken cancellationToken
+        ) => throw new InvalidOperationException("directory unavailable");
     }
 }

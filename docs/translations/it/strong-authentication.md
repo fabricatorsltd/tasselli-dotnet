@@ -577,6 +577,58 @@ nullable `interactive_sessions.Persistent`, e null viene letto come persistente.
 Usa i login transitori solo quando ogni nodo esegue la 0.26.0: un rinnovo di un
 nodo 0.25 scrive cookie persistenti.
 
+## Dai un nome all'account della passkey
+
+Disponibile dalla **0.27.0**. Alla registrazione di una passkey il verificatore
+nativo invia un'entità utente WebAuthn con nome uguale allo `UserId` del
+soggetto e nome visualizzato `Account`, quindi l'autenticatore mostra un valore
+opaco. Registra un `IPasskeyUserEntitySource` per fornire i nomi che
+l'autenticatore mostra, come l'email di accesso e il nome della persona:
+
+```csharp
+public sealed class DirectoryPasskeyNames(IUserDirectory directory)
+    : IPasskeyUserEntitySource
+{
+    public async ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        AuthenticationAccount account,
+        CancellationToken cancellationToken
+    )
+    {
+        UserProfile? user = await directory.FindAsync(
+            account.Subject.UserId,
+            cancellationToken
+        );
+        return user is null ? null : new(user.Email, user.FullName);
+    }
+}
+
+services.AddScoped<IPasskeyUserEntitySource, DirectoryPasskeyNames>();
+services.AddNativePasskeys(options =>
+{
+    options.RelyingPartyId = "example.com";
+    options.Origins = ["https://app.example.com"];
+    options.RelyingPartyName = "Example";
+});
+```
+
+Il verificatore risolve la sorgente dallo scope della richiesta a ogni
+registrazione. Senza registrazione, o con un risultato null, non cambia nulla.
+Lo user handle resta la chiave del soggetto di Foundation e non contiene mai dati
+del prodotto. Foundation tratta entrambi i nomi come non attendibili: rimuove gli
+spazi iniziali e finali e sostituisce ciascuno con il suo valore predefinito
+quando è vuoto, supera 64 byte UTF-8 (la lunghezza che ogni autenticatore deve
+memorizzare) o contiene caratteri di controllo, di formato (override bidi,
+caratteri a larghezza zero), a uso privato, non assegnati o surrogati isolati. A
+differenza di `IIdentityPolicyProvider`, un nome non valido non genera eccezioni;
+un'eccezione della sorgente si propaga. I nomi valgono solo per le nuove
+registrazioni: gli autenticatori conservano quanto hanno memorizzato per le
+passkey esistenti.
+
+`NativePasskeyOptions.RelyingPartyName` imposta il nome della relying party
+mostrato alla registrazione. Null, il valore predefinito, mantiene l'RP ID come
+oggi; un valore che viola le stesse regole fa fallire la validazione delle
+opzioni all'avvio.
+
 ## Reagisci ai login e agli eventi di sicurezza
 
 Disponibile dalla **0.26.0**. Due porte permettono a un prodotto di reagire senza
