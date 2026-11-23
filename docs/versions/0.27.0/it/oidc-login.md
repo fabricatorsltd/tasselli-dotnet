@@ -178,7 +178,8 @@ Il flusso ha tre passaggi:
    `ILoginProviderLinks.ResolveAsync`, che mappa provider, emittente e subject a
    un soggetto e non si basa mai sull'email. Per un soggetto collegato legge le
    versioni dell'account e salva una continuazione di login; per un soggetto non
-   collegato registra `notLinked`. Poi scrive il cookie
+   collegato registra `notLinked` e, dalla **0.27.0**, salva l'identità convalidata
+dietro un handle di registrazione (vedi sotto). Poi scrive il cookie
    `__Host-foundation-continuation` (`HttpOnly`, `Secure`, `SameSite=Lax`, 5
    minuti) sigillato con l'hash dell'associazione, e il bridge reindirizza al
    percorso di ritorno. Sulla form POST cross-site di Apple impostare il cookie è
@@ -190,8 +191,8 @@ Il flusso ha tre passaggi:
    risposta di accesso riuscito, oppure la richiesta del secondo fattore con il
    token di continuazione, dopo la quale il client usa le
    [route del secondo fattore](/dotnet-foundation/0.27.0/en/identity-http#map-the-login-routes).
-   Un soggetto non collegato risponde 403 `Authentication.AccountNotLinked`, uno
-   bloccato 403 `Authentication.AccountBlocked` (dopo il fattore, se il soggetto
+   Un soggetto non collegato risponde 403 `Authentication.AccountNotLinked`
+   con un handle di registrazione, uno bloccato 403 `Authentication.AccountBlocked` (dopo il fattore, se il soggetto
    ne ha uno), e un cookie mancante, scaduto o estraneo 400
    `Authentication.InvalidProof`. Le versioni dell'account vengono ricontrollate
    alla conclusione, quindi una reimpostazione tra callback e conclusione termina
@@ -203,13 +204,95 @@ Il flusso ha tre passaggi:
 `ILoginProviderLinks` sostituisce `IExternalAccountLinks`, che è obsoleto e
 viene rimosso nella 0.28. `ListLinkedProvidersAsync` mantiene il vecchio
 contratto. `ResolveAsync` restituisce un `AccountResolution` (null se non
-collegato, `Blocked` con un motivo per un collegamento bloccato) e può creare
-l'account al primo login, perché la registrazione degli account non fa parte
-della 0.26.0. `UnlinkAsync` serve la
+collegato, `Blocked` con un motivo per un collegamento bloccato) e può ancora
+creare l'account al primo login; dalla 0.27.0 il prodotto può invece registrare
+l'account tramite l'handle descritto sotto. `UnlinkAsync` serve la
 [route di scollegamento](/dotnet-foundation/0.27.0/en/identity-http#unlink-a-login-provider). I
 consumatori di Foundation risolvono prima la nuova porta e ricadono sulla vecchia
 al momento della richiesta, quindi un host che registra solo
 `IExternalAccountLinks` mantiene l'output di `/state` e continua ad avviarsi.
+
+### Registra un'identità non collegata
+
+Dalla **0.27.0**, quando `ResolveAsync` restituisce null, la callback salva lato
+server l'identità convalidata (provider, emittente, subject, `email` ed
+`email_verified` esattamente come li ha dichiarati il provider, i claim
+facoltativi di nome e immagine, l'applicazione e l'associazione al client) e la
+route di conclusione risponde:
+
+```json
+{
+  "isSuccess": false,
+  "error": {
+    "code": "Authentication.AccountNotLinked",
+    "description": "The external account is not linked.",
+    "registration": "<handle>",
+    "registrationExpiresAt": "2026-11-23T10:10:00+00:00"
+  }
+}
+```
+
+
+L'errore è un `AccountNotLinkedError`; `AddFoundationIdentity` e
+`AddFoundationIdentityOidcLogin` lo registrano per la serializzazione. La SPA
+propone di creare un account e invia l'handle a una route del prodotto, dallo
+stesso browser:
+
+```csharp
+app.MapPost("/account/register-external", async (
+    HttpContext http, RegisterExternalInput input, AccountService accounts) =>
+{
+    // Consumes the handle: 400 Authentication.InvalidProof when unknown,
+    // spent, expired, or issued to another client context or application.
+    RedeemedOidcRegistration registration =
+        await FoundationOidcRegistration.RedeemAsync(http, input.Handle);
+    OidcExternalIdentity identity = registration.Identity;
+
+    // Product rules: terms, invitations, uniqueness. Trust the email only when
+    // identity.EmailVerified is true, and never attach the identity to an
+    // existing account because the email matches.
+    AuthenticationSubject subject = await accounts.CreateAsync(identity, input);
+    await accounts.LinkAsync(subject, identity); // ResolveAsync now finds it
+
+    // Records the login for the finish route; Foundation starts the session.
+    await FoundationOidcRegistration.ContinueLoginAsync(http, registration);
+    return Results.NoContent();
+});
+```
+
+
+Entrambe le chiamate leggono il client della sessione come `CreateContext`,
+quindi la route è una POST JSON con `X-Session-CSRF`. Dopo la sua risposta la SPA
+invia a `/auth/identity/login/browser/oidc/complete` esattamente come dopo una
+callback e ottiene la sessione, la richiesta del secondo fattore oppure
+`Authentication.AccountBlocked`; il metodo di login è `ExternalProvider` e
+`VerifiedAt` resta l'ora in cui è stato convalidato il login del provider.
+
+- L'handle è monouso: `RedeemAsync` lo consuma qualunque cosa faccia poi il
+  prodotto, e una registrazione fallita riparte con un nuovo login del provider.
+  La registrazione riscattata vive solo in quella richiesta, quindi riscatto,
+  creazione, collegamento e `ContinueLoginAsync` appartengono a un'unica route
+  del prodotto; un modulo di registrazione in più passaggi raccoglie i campi
+  prima di inviare l'handle.
+- Entrambe le chiamate generano `StrongAuthenticationException`; le risposte 400
+  e 403 descritte sopra arrivano da `UseFoundationExceptionHandler`. Senza di
+  esso la route risponde 500.
+  `ContinueLoginAsync` viene eseguito una volta per registrazione riscattata e
+  risolve di nuovo l'identità tramite `ILoginProviderLinks`; se è ancora non
+  collegata risponde 403 `Authentication.AccountNotLinked` senza un nuovo handle.
+- L'handle vive per `FoundationIdentityOptions.OidcRegistrationLifetime` (10
+  minuti per impostazione predefinita, da 1 a 30 minuti) e mai oltre
+  `StepUpMaximumAge` dopo il login del provider, perché la conclusione controlla
+  l'età del login rispetto a quel valore: conta il tempo che l'utente passa sul
+  modulo di registrazione e sul secondo fattore. È composto da 256 bit casuali e
+  viene salvato solo il suo hash; un altro contesto client ottiene
+  `Authentication.InvalidProof` e non lo consuma.
+- Le righe stanno in `authentication_login_continuations` sotto un'unica riga di
+  account segnaposto (autorità `foundation.oidc-registration`), quindi non c'è
+  modifica dello schema. `ILoginContinuationStore.PurgeAsync` rimuove quelle
+  scadute insieme alle altre continuazioni.
+- Foundation non collega mai per email e non esegue alcun hook del prodotto
+  durante il login.
 
 `VerifiedAt` è l'ora della convalida di Foundation, non l'`auth_time` del
 provider, e `amr` e `acr` del provider non contano mai come MFA locale. L'avvio

@@ -116,13 +116,13 @@ usati, per esempio quando un account viene bloccato, quando il suo indirizzo
 email cambia o quando un link più recente li sostituisce:
 
 ```csharp
-// Ogni link non consumato del soggetto, qualunque sia lo scopo.
+// Every unconsumed link of the subject, whatever its purpose.
 int revoked = await intents.RevokeForSubjectAsync(subject);
 
-// Solo i link di reimpostazione self-service e dello staff.
+// Self-service and staff reset links only.
 await intents.RevokeForSubjectAsync(subject, PasswordResetService.Purpose);
 
-// Un solo link, con l'ID di IssuedOneTimeIntent.Id.
+// One link, by the ID from IssuedOneTimeIntent.Id.
 bool done = await intents.RevokeAsync(issued.Id);
 ```
 

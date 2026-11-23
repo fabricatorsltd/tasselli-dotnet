@@ -751,8 +751,8 @@ converte in minuscolo i nomi senza virgolette. I test di Foundation non
 eseguono questo script, quindi rivedilo prima su una copia:
 
 ```sql
--- Assegna una password ai ruoli LOGIN, oppure concedi audit_app e audit_sealer
--- ai tuoi utenti di login esistenti.
+-- Give the LOGIN roles a password, or grant audit_app and audit_sealer to your
+-- existing login users instead.
 CREATE ROLE audit_app LOGIN;
 CREATE ROLE audit_sealer LOGIN;
 
