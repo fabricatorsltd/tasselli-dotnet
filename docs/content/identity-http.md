@@ -430,6 +430,9 @@ would allow unlimited code guesses per password.
 - **Purge.** Expired continuations are not deleted for you. Call
   `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)` from
   the pruning job you already run for [one-time intents](doc:one-time-intents).
+  The EF store deletes a backlog in batches of 500 rows, each its own
+  statement; pass a batch size from 1 to 1000 to
+  `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)` to change it.
 
 ### Read the login answers
 

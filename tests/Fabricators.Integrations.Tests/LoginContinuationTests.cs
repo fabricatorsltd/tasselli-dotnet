@@ -34,6 +34,34 @@ public sealed class LoginContinuationTests
         OidcRegistrationAsync(true);
 
     [Fact]
+    public Task PurgeDeletesABacklogInBatchesOnSqlite() =>
+        PurgeInBatchesAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PurgeDeletesABacklogInBatchesOnPostgres() =>
+        PurgeInBatchesAsync(true);
+
+    [Fact]
+    public async Task PurgeBatchSizeIsBounded()
+    {
+        await using var f = new PasswordFixture();
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new EfLoginContinuationStore<PasswordContext>(
+                f.Factory,
+                f.StateProtector
+            )
+            {
+                PurgeBatchSize = 0,
+            }
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new ServiceCollection().AddFoundationLoginContinuationStore<PasswordContext>(
+                1001
+            )
+        );
+    }
+
+    [Fact]
     public async Task PrimaryOnlyPasswordLoginSignsInWithOneProof()
     {
         await using PasswordFixture f = await FixtureAsync();
@@ -1032,6 +1060,67 @@ public sealed class LoginContinuationTests
         await AssertInvalidProofAsync(() =>
             h.Flow.RedeemRegistrationAsync(second, client, default)
         );
+    }
+
+    private static async Task PurgeInBatchesAsync(bool postgres)
+    {
+        await using var f = new PasswordFixture(postgres);
+        await f.InitializeAsync();
+        var store = new EfLoginContinuationStore<PasswordContext>(
+            f.Factory,
+            f.StateProtector
+        )
+        {
+            PurgeBatchSize = 2,
+        };
+        DateTimeOffset now = f.Clock.GetUtcNow();
+        for (int i = 0; i < 5; i++)
+        {
+            await store.CreateAsync(Continuation(f.Subject, now), default);
+        }
+        var receipts = new Guid[2];
+        for (int i = 0; i < receipts.Length; i++)
+        {
+            LoginContinuation held = Continuation(f.Subject, now);
+            await store.CreateAsync(held, default);
+            Assert.NotNull(
+                await store.TryReserveAttemptAsync(
+                    held.Id,
+                    0,
+                    "challenge-1",
+                    null,
+                    now,
+                    5,
+                    default
+                )
+            );
+            Assert.True(
+                await store.TryConsumeAsync(
+                    held.Id,
+                    "challenge-1",
+                    new string('b', 64),
+                    "proof-value",
+                    now.AddMinutes(20),
+                    now,
+                    default
+                )
+            );
+            receipts[i] = held.Id;
+        }
+
+        Assert.Equal(5, await store.PurgeAsync(now.AddMinutes(10), default));
+
+        foreach (Guid id in receipts)
+        {
+            Assert.NotNull(await store.FindAsync(id, default));
+        }
+        await using PasswordContext context = f.Factory.CreateDbContext();
+        Assert.Equal(
+            2,
+            await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+        Assert.Equal(0, await store.PurgeAsync(now.AddMinutes(10), default));
+        Assert.Equal(2, await store.PurgeAsync(now.AddMinutes(30), default));
     }
 
     private static LoginContinuation Continuation(

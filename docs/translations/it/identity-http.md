@@ -469,6 +469,9 @@ password.
   Chiama `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)`
   dal job di pulizia che già esegui per gli
   [intenti monouso](doc:one-time-intents).
+  Lo store EF elimina un arretrato a blocchi di 500 righe, ognuno con una
+  propria istruzione; passa una dimensione del blocco da 1 a 1000 a
+  `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)` per cambiarla.
 
 ### Leggi le risposte del login
 

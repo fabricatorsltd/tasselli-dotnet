@@ -20,6 +20,16 @@ public sealed class EfLoginContinuationStore<TContext>(
 ) : ILoginContinuationStore
     where TContext : DbContext
 {
+    /// <summary>Rows each purge statement deletes at most, 1 to 1000; 500 by default.</summary>
+    public int PurgeBatchSize
+    {
+        get;
+        init =>
+            field = value is >= 1 and <= 1000
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(PurgeBatchSize));
+    } = 500;
+
     public async Task CreateAsync(
         LoginContinuation continuation,
         CancellationToken cancellationToken
@@ -318,16 +328,18 @@ public sealed class EfLoginContinuationStore<TContext>(
             );
     }
 
+    /// <summary>Deletes in batches of PurgeBatchSize, oldest expiry first, each batch its own statement; cancellation stops between batches and keeps the batches already deleted.</summary>
     public async Task<int> PurgeAsync(
         DateTimeOffset expiredBefore,
         CancellationToken cancellationToken
     )
     {
         long ticks = expiredBefore.UtcTicks;
+        int batchSize = PurgeBatchSize;
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        return await context
+        IQueryable<LoginContinuationRecord> purgeable = context
             .Set<LoginContinuationRecord>()
             .Where(row =>
                 row.ExpiresUtcTicks < ticks
@@ -335,8 +347,29 @@ public sealed class EfLoginContinuationStore<TContext>(
                     row.ReceiptUntilUtcTicks == null
                     || row.ReceiptUntilUtcTicks < ticks
                 )
-            )
-            .ExecuteDeleteAsync(cancellationToken);
+            );
+        int total = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Guid[] ids = await purgeable
+                .OrderBy(row => row.ExpiresUtcTicks)
+                .ThenBy(row => row.Id)
+                .Select(row => row.Id)
+                .Take(batchSize)
+                .ToArrayAsync(cancellationToken);
+            if (ids.Length == 0)
+            {
+                return total;
+            }
+            total += await purgeable
+                .Where(row => ids.Contains(row.Id))
+                .ExecuteDeleteAsync(cancellationToken);
+            if (ids.Length < batchSize)
+            {
+                return total;
+            }
+        }
     }
 
     private string Protect(Guid id, Payload payload)
@@ -397,6 +430,30 @@ public static class LoginContinuationStoreRegistration
                 provider.GetRequiredService<IDbContextFactory<TContext>>(),
                 provider.GetRequiredService<IAuthenticationStateProtector>()
             )
+        );
+        return services;
+    }
+
+    /// <summary>The same store with PurgeBatchSize set to purgeBatchSize, 1 to 1000.</summary>
+    public static IServiceCollection AddFoundationLoginContinuationStore<TContext>(
+        this IServiceCollection services,
+        int purgeBatchSize
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (purgeBatchSize is < 1 or > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(purgeBatchSize));
+        }
+        services.TryAddScoped<ILoginContinuationStore>(
+            provider => new EfLoginContinuationStore<TContext>(
+                provider.GetRequiredService<IDbContextFactory<TContext>>(),
+                provider.GetRequiredService<IAuthenticationStateProtector>()
+            )
+            {
+                PurgeBatchSize = purgeBatchSize,
+            }
         );
         return services;
     }
