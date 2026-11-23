@@ -16,11 +16,14 @@ public sealed class StaffPasswordResetTests
     [Fact]
     public async Task TheLinkIsAuditedBeforeItIsMailedAndNeverReturned()
     {
-        Assert.Equal(
-            typeof(Task),
+        Assert.All(
             typeof(PasswordResetService)
-                .GetMethod(nameof(PasswordResetService.IssueForSubjectAsync))!
-                .ReturnType
+                .GetMethods()
+                .Where(method =>
+                    method.Name
+                    == nameof(PasswordResetService.IssueForSubjectAsync)
+                ),
+            method => Assert.Equal(typeof(Task), method.ReturnType)
         );
         var mailer = new AuditingMailer();
         await using var r = new ResetFixture(more: services =>
@@ -35,6 +38,9 @@ public sealed class StaffPasswordResetTests
 
         PasswordResetLink link = Assert.Single(mailer.Links);
         Assert.Equal(r.F.Subject, link.Subject);
+        Assert.Equal(PasswordResetIssuerKind.Staff, link.Issuer.Kind);
+        Assert.Equal("staff:42", link.Issuer.ActorKey);
+        Assert.Null(link.Context);
         Assert.Equal(["staff:42"], Assert.Single(mailer.IssuedAtSend));
         await using (PrimitivesContext context = r.Intents.CreateDbContext())
         {
@@ -148,6 +154,139 @@ public sealed class StaffPasswordResetTests
         Assert.Equal(
             ["staff:a", "staff:b"],
             (await ActorsAsync(r.F, Issued)).Order(StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task TheContextReachesOnlyTheMailerBesideTheStaffIssuer()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        var context = new Dictionary<string, string>
+        {
+            ["ticket"] = "context-marker-91c2",
+        };
+
+        await r.Reset.IssueForSubjectAsync(
+            r.F.Subject,
+            "staff:42",
+            context: context
+        );
+        context["ticket"] = "changed after the call";
+        // The 0.26 call shape with a token still binds.
+        await r.Reset.IssueForSubjectAsync(
+            r.F.Subject,
+            "staff:7",
+            false,
+            CancellationToken.None
+        );
+
+        PasswordResetLink[] links = [.. r.Mailer.Links];
+        Assert.Equal(2, links.Length);
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["ticket"] = "context-marker-91c2",
+            },
+            links[0].Context
+        );
+        Assert.Equal("staff:42", links[0].Issuer.ActorKey);
+        Assert.Null(links[1].Context);
+        Assert.Equal("staff:7", links[1].Issuer.ActorKey);
+        Assert.Equal("[password reset issuer]", links[0].Issuer.ToString());
+        string stored = await r.StoredTextAsync();
+        Assert.Contains("staff:42", stored, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "context-marker-91c2",
+            stored,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            PasswordResetStatus.Completed,
+            await r.Reset.CompleteAsync(links[0].Token, NewPassword)
+        );
+        Assert.Equal(["staff:42"], await ActorsAsync(r.F, Completed));
+    }
+
+    [Fact]
+    public async Task AContextBeyondTheLimitsThrowsBeforeAnySessionEnds()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        (SessionGrant grant, SessionClient session) = await SignInAsync(r.F);
+
+        foreach (
+            Dictionary<string, string> context in PasswordResetTests
+                .InvalidContexts()
+                .Cast<object[]>()
+                .Select(row => (Dictionary<string, string>)row[0])
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>("context", () =>
+                r.Reset.IssueForSubjectAsync(
+                    r.F.Subject,
+                    "staff:42",
+                    context: context
+                )
+            );
+        }
+
+        Assert.Equal(0, r.Mailer.Attempts);
+        Assert.Empty(await ActorsAsync(r.F, Issued));
+        await r.F.Sessions.AuthenticateAsync(grant.AccessToken, session);
+        await using PrimitivesContext stored = r.Intents.CreateDbContext();
+        Assert.Equal(0, await stored.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    [Fact]
+    public void TheStaffIssuerNeedsAnActorKey()
+    {
+        Assert.ThrowsAny<ArgumentException>(() =>
+            PasswordResetIssuer.Staff("")
+        );
+        Assert.ThrowsAny<ArgumentException>(() =>
+            PasswordResetIssuer.Staff(null!)
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            new PasswordResetLink(
+                new("cloud", "user-1"),
+                "token",
+                DateTimeOffset.UnixEpoch
+            )
+            {
+                Issuer = null!,
+            }
+        );
+    }
+
+    [Fact]
+    public void The026SignaturesStayForCompiledCallers()
+    {
+        Assert.NotNull(
+            typeof(PasswordResetService).GetMethod(
+                nameof(PasswordResetService.RequestAsync),
+                [typeof(string), typeof(string), typeof(CancellationToken)]
+            )
+        );
+        Assert.NotNull(
+            typeof(PasswordResetService).GetMethod(
+                nameof(PasswordResetService.IssueForSubjectAsync),
+                [
+                    typeof(AuthenticationSubject),
+                    typeof(string),
+                    typeof(bool),
+                    typeof(CancellationToken),
+                ]
+            )
+        );
+        Assert.NotNull(
+            typeof(PasswordResetLink).GetConstructor([
+                typeof(AuthenticationSubject),
+                typeof(string),
+                typeof(DateTimeOffset),
+            ])
         );
     }
 

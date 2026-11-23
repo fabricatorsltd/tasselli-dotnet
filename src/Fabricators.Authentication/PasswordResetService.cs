@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
@@ -122,18 +124,31 @@ public sealed class PasswordResetService
         _observers = [.. observers ?? []];
     }
 
+    /// <summary>The 0.26 method, kept for binary compatibility; see the overload with context.</summary>
+    [OverloadResolutionPriority(-1)]
+    public Task RequestAsync(
+        string login,
+        string? networkPartition,
+        CancellationToken cancellationToken = default
+    ) => RequestAsync(login, networkPartition, null, cancellationToken);
+
     /// <summary>
     /// Sends a reset link when the login resolves, through IPasswordResetMailer.
     /// Unknown, ineligible and throttled logins and delivery failures end
     /// silently and take as long. A full network limit throws
-    /// Authentication.AttemptsExceeded with RetryAfterSeconds.
+    /// Authentication.AttemptsExceeded with RetryAfterSeconds. context reaches
+    /// the mailer as PasswordResetLink.Context and nothing else; it is checked
+    /// first, whether or not the login exists, and throws ArgumentException
+    /// beyond the PasswordResetLink limits.
     /// </summary>
     public async Task RequestAsync(
         string login,
         string? networkPartition,
+        IReadOnlyDictionary<string, string>? context = null,
         CancellationToken cancellationToken = default
     )
     {
+        IReadOnlyDictionary<string, string>? mailContext = Context(context);
         long started = _clock.GetTimestamp();
         string? normalized = PasswordCredentialService.Login(login);
         if (normalized is not null)
@@ -198,7 +213,7 @@ public sealed class PasswordResetService
             );
             if (admitted.IsSuccess)
             {
-                await DeliverAsync(normalized, cancellationToken);
+                await DeliverAsync(normalized, mailContext, cancellationToken);
             }
         }
         TimeSpan elapsed = _clock.GetElapsedTime(started);
@@ -216,6 +231,22 @@ public sealed class PasswordResetService
         }
     }
 
+    /// <summary>The 0.26 method, kept for binary compatibility; see the overload with context.</summary>
+    [OverloadResolutionPriority(-1)]
+    public Task IssueForSubjectAsync(
+        AuthenticationSubject subject,
+        string actorKey,
+        bool revokeSessions = true,
+        CancellationToken cancellationToken = default
+    ) =>
+        IssueForSubjectAsync(
+            subject,
+            actorKey,
+            revokeSessions,
+            null,
+            cancellationToken
+        );
+
     /// <summary>
     /// Trusted: the caller has authorized actorKey to reset this subject's
     /// password; Foundation checks nothing about either. The product decides
@@ -232,16 +263,21 @@ public sealed class PasswordResetService
     /// password keeps signing in until the reset completes; a host that needs
     /// immediate lockout combines this with
     /// PasswordPolicyEnforcement.RequireChangeAtLogin or revokes
-    /// the credential itself.
+    /// the credential itself. context reaches the mailer as
+    /// PasswordResetLink.Context, beside an Issuer of kind Staff with
+    /// actorKey, and nothing else; it is checked before any session ends and
+    /// throws ArgumentException beyond the PasswordResetLink limits.
     /// </summary>
     public async Task IssueForSubjectAsync(
         AuthenticationSubject subject,
         string actorKey,
         bool revokeSessions = true,
+        IReadOnlyDictionary<string, string>? context = null,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(subject);
+        IReadOnlyDictionary<string, string>? mailContext = Context(context);
         AuthenticationRules.ActorKey(actorKey);
         // Reserved for Foundation's own reset rows, so staff stay distinct.
         if (actorKey is ActorKey or StaffActorKey)
@@ -291,7 +327,11 @@ public sealed class PasswordResetService
             cancellationToken
         );
         await _mailer.SendAsync(
-            new(subject, issued.Token, issued.ExpiresAt),
+            new(subject, issued.Token, issued.ExpiresAt)
+            {
+                Issuer = PasswordResetIssuer.Staff(actorKey),
+                Context = mailContext,
+            },
             cancellationToken
         );
         await SecurityEventEmitter.EmitAsync(
@@ -462,6 +502,7 @@ public sealed class PasswordResetService
     // known-login path would tell the caller the login exists.
     private async Task DeliverAsync(
         string login,
+        IReadOnlyDictionary<string, string>? context,
         CancellationToken cancellationToken
     )
     {
@@ -487,7 +528,10 @@ public sealed class PasswordResetService
                 cancellationToken
             );
             await _mailer.SendAsync(
-                new(subject, issued.Token, issued.ExpiresAt),
+                new(subject, issued.Token, issued.ExpiresAt)
+                {
+                    Context = context,
+                },
                 cancellationToken
             );
         }
@@ -495,6 +539,70 @@ public sealed class PasswordResetService
         {
             DeliveryFailures.Add(1);
         }
+    }
+
+    // A read-only copy within the PasswordResetLink limits, so a caller
+    // cannot change it after the check. Values are never echoed.
+    private static ReadOnlyDictionary<string, string>? Context(
+        IReadOnlyDictionary<string, string>? context
+    )
+    {
+        if (context is null)
+        {
+            return null;
+        }
+        if (context.Count > PasswordResetLink.MaximumContextEntries)
+        {
+            throw new ArgumentException(
+                "The reset mail context has more than "
+                    + PasswordResetLink.MaximumContextEntries
+                    + " entries.",
+                nameof(context)
+            );
+        }
+        var copy = new Dictionary<string, string>(
+            context.Count,
+            StringComparer.Ordinal
+        );
+        foreach ((string key, string value) in context)
+        {
+            if (
+                string.IsNullOrEmpty(key)
+                || key.Length > PasswordResetLink.MaximumContextKeyLength
+            )
+            {
+                throw new ArgumentException(
+                    "A reset mail context key is empty or longer than "
+                        + PasswordResetLink.MaximumContextKeyLength
+                        + " characters.",
+                    nameof(context)
+                );
+            }
+            if (
+                value is null
+                || value.Length > PasswordResetLink.MaximumContextValueLength
+            )
+            {
+                throw new ArgumentException(
+                    "A reset mail context value is null or longer than "
+                        + PasswordResetLink.MaximumContextValueLength
+                        + " characters.",
+                    nameof(context)
+                );
+            }
+            // A custom dictionary may enumerate more than its Count.
+            if (
+                !copy.TryAdd(key, value)
+                || copy.Count > PasswordResetLink.MaximumContextEntries
+            )
+            {
+                throw new ArgumentException(
+                    "The reset mail context has duplicate keys or too many entries.",
+                    nameof(context)
+                );
+            }
+        }
+        return copy.AsReadOnly();
     }
 
     private static bool IsResetPurpose(string purpose) =>

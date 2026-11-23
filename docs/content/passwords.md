@@ -620,6 +620,38 @@ The mailer runs inside the padded window, so it must only enqueue, for example
 with the [mail outbox](doc:background-work#persist-before-delivery). The
 product resolves the recipient and builds the link URL. Never log the token.
 
+### Tell the mail who asked and pass product data
+
+Available since **0.27.0**. `PasswordResetLink.Issuer` says who asked for the
+link: `PasswordResetIssuer.SelfService` for `RequestAsync`, or an issuer of
+kind `PasswordResetIssuerKind.Staff` whose `ActorKey` is the actor key passed
+to `IssueForSubjectAsync`, so one mailer can word the two mails differently.
+`PasswordResetLink.Context` carries product data for the mail, such as a brand
+or a locale, when the caller passes it to the overloads
+`RequestAsync(login, networkPartition, context)` and
+`IssueForSubjectAsync(subject, actorKey, revokeSessions, context)`; it is null
+otherwise.
+
+```csharp
+await resets.RequestAsync(
+    login,
+    networkPartition,
+    new Dictionary<string, string> { ["brand"] = "acme", ["locale"] = "it-IT" },
+    cancellationToken);
+```
+
+The context goes to the mailer and nowhere else: it is never stored, never put
+in the link or the token, never written to an audit row or a security event,
+and never logged. The mailer gets a read-only copy, so later changes to the
+caller's dictionary do not reach it. It holds at most 16 entries
+(`PasswordResetLink.MaximumContextEntries`), each key 1 to 64 characters
+(`MaximumContextKeyLength`) and each value 0 to 256 characters, never null
+(`MaximumContextValueLength`). A context beyond these limits throws
+`ArgumentException` before anything else happens: on a request before the
+login is looked up, whether or not it exists, and on a staff reset before any
+session ends. The reset request route passes no context. The 0.26.0 signatures
+stay, so existing callers and compiled binaries keep working.
+
 `CompleteAsync(token, newPassword)` returns a `PasswordResetStatus`:
 `PolicyRejected` before the link is spent when the subject's password policy
 fails, `Invalid`, `Expired` or `AlreadyUsed` for the link, `CredentialChanged`
@@ -669,7 +701,8 @@ of another authority throws `ArgumentException`. It then, in this order:
    `actorKey`;
 3. writes the audit row `Authentication.PasswordResetIssued` with the actor key,
    before the token leaves the service;
-4. hands the link to `IPasswordResetMailer`.
+4. hands the link to `IPasswordResetMailer`, with an `Issuer` of kind `Staff`
+   and the actor key, plus the optional context (since 0.27.0).
 
 The token never returns to the caller, so a staff reset cannot become a staff
 sign-in as the user. A mailer exception does propagate, with the link unusable

@@ -672,6 +672,40 @@ deve solo accodare, per esempio con la
 risolve il destinatario e costruisce l'URL del link. Non registrare mai il token
 nei log.
 
+### Indica alla mail chi l'ha chiesta e passa dati di prodotto
+
+Disponibile dalla **0.27.0**. `PasswordResetLink.Issuer` indica chi ha chiesto
+il link: `PasswordResetIssuer.SelfService` per `RequestAsync`, oppure un
+emittente di tipo `PasswordResetIssuerKind.Staff` il cui `ActorKey` è la chiave
+dell'attore passata a `IssueForSubjectAsync`, così un unico mailer può scrivere
+le due email in modo diverso. `PasswordResetLink.Context` porta dati di
+prodotto per la mail, come un brand o una lingua, quando il chiamante li passa
+agli overload `RequestAsync(login, networkPartition, context)` e
+`IssueForSubjectAsync(subject, actorKey, revokeSessions, context)`; altrimenti
+è null.
+
+```csharp
+await resets.RequestAsync(
+    login,
+    networkPartition,
+    new Dictionary<string, string> { ["brand"] = "acme", ["locale"] = "it-IT" },
+    cancellationToken);
+```
+
+Il contesto arriva al mailer e da nessun'altra parte: non viene mai salvato,
+mai inserito nel link o nel token, mai scritto in una riga di audit o in un
+evento di sicurezza, e mai registrato nei log. Il mailer riceve una copia in
+sola lettura, quindi le modifiche successive al dizionario del chiamante non lo
+raggiungono. Contiene al massimo 16 voci
+(`PasswordResetLink.MaximumContextEntries`), ogni chiave da 1 a 64 caratteri
+(`MaximumContextKeyLength`) e ogni valore da 0 a 256 caratteri, mai null
+(`MaximumContextValueLength`). Un contesto oltre questi limiti genera
+`ArgumentException` prima di ogni altra operazione: in una richiesta prima che
+il login venga cercato, che esista o no, e in un reset dallo staff prima che
+termini qualsiasi sessione. La route di richiesta del reset non passa alcun
+contesto. Le firme della 0.26.0 restano, quindi i chiamanti esistenti e i
+binari già compilati continuano a funzionare.
+
 `CompleteAsync(token, newPassword)` restituisce un `PasswordResetStatus`:
 `PolicyRejected` prima che il link venga consumato quando la policy delle
 password del soggetto fallisce, `Invalid`, `Expired` o `AlreadyUsed` per il
@@ -725,7 +759,8 @@ di un'altra authority genera `ArgumentException`. Poi, in quest'ordine:
    `actorKey`;
 3. scrive la riga di audit `Authentication.PasswordResetIssued` con la chiave
    dell'attore, prima che il token lasci il servizio;
-4. consegna il link all'`IPasswordResetMailer`.
+4. consegna il link all'`IPasswordResetMailer`, con un `Issuer` di tipo `Staff`
+   e la chiave dell'attore, più il contesto facoltativo (dalla 0.27.0).
 
 Il token non torna mai al chiamante, quindi un reset dello staff non può
 diventare un accesso dello staff come utente. Un'eccezione del mailer invece si

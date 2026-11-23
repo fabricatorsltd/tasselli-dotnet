@@ -363,6 +363,45 @@ public sealed record PasswordLoginResult(PasswordLoginStatus Status)
     public override string ToString() => "[password login result]";
 }
 
+/// <summary>Who asked for a reset link.</summary>
+public enum PasswordResetIssuerKind
+{
+    /// <summary>The user, through PasswordResetService.RequestAsync.</summary>
+    SelfService,
+
+    /// <summary>A staff member, through PasswordResetService.IssueForSubjectAsync.</summary>
+    Staff,
+}
+
+/// <summary>Who asked for a reset link: the user, or a staff member with the actor key passed to IssueForSubjectAsync.</summary>
+public sealed record PasswordResetIssuer
+{
+    private PasswordResetIssuer(PasswordResetIssuerKind kind, string? actorKey)
+    {
+        Kind = kind;
+        ActorKey = actorKey;
+    }
+
+    /// <summary>A link the user requested.</summary>
+    public static PasswordResetIssuer SelfService { get; } =
+        new(PasswordResetIssuerKind.SelfService, null);
+
+    /// <summary>SelfService or Staff.</summary>
+    public PasswordResetIssuerKind Kind { get; }
+
+    /// <summary>Staff: the opaque actor key of the staff member. SelfService: null.</summary>
+    public string? ActorKey { get; }
+
+    /// <summary>A link a staff member issued; actorKey is the opaque key passed to IssueForSubjectAsync.</summary>
+    public static PasswordResetIssuer Staff(string actorKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actorKey);
+        return new(PasswordResetIssuerKind.Staff, actorKey);
+    }
+
+    public override string ToString() => "[password reset issuer]";
+}
+
 /// <summary>A reset link for the product to deliver. The token is never stored; only its digest is.</summary>
 public sealed record PasswordResetLink(
     AuthenticationSubject Subject,
@@ -370,6 +409,28 @@ public sealed record PasswordResetLink(
     DateTimeOffset ExpiresAt
 )
 {
+    /// <summary>The most entries a reset mail context may hold.</summary>
+    public const int MaximumContextEntries = 16;
+
+    /// <summary>The longest key of a reset mail context, in UTF-16 code units; keys are 1 to 64 long.</summary>
+    public const int MaximumContextKeyLength = 64;
+
+    /// <summary>The longest value of a reset mail context, in UTF-16 code units; values are 0 to 256 long.</summary>
+    public const int MaximumContextValueLength = 256;
+
+    /// <summary>Who asked for the link. SelfService unless a staff member issued it (since 0.27.0).</summary>
+    public PasswordResetIssuer Issuer
+    {
+        get;
+        init => field = value ?? throw new ArgumentNullException(nameof(value));
+    } = PasswordResetIssuer.SelfService;
+
+    /// <summary>
+    /// Product data for the mail, as the caller of RequestAsync or IssueForSubjectAsync passed it; null when it
+    /// passed none (since 0.27.0). A read-only copy, never stored, never put in the token and never logged.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Context { get; init; }
+
     public override string ToString() => "[password reset link]";
 }
 
@@ -380,6 +441,8 @@ public sealed record PasswordResetLink(
 /// link URL; an exception is swallowed so the caller sees the unknown-login result.
 /// A staff-issued link (PasswordResetService.IssueForSubjectAsync) comes
 /// through the same method; there the exception reaches the staff caller.
+/// PasswordResetLink.Issuer tells the two apart and Context carries the
+/// caller's product data for the mail.
 /// </summary>
 public interface IPasswordResetMailer
 {

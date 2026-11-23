@@ -613,6 +613,160 @@ public sealed class PasswordResetTests
         }
     }
 
+    [Fact]
+    public async Task SelfServiceLinksNameTheirIssuerAndCarryOnlyTheGivenContext()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        var context = new Dictionary<string, string>
+        {
+            ["brand"] = "context-marker-7f3a",
+            ["locale"] = "it-IT",
+        };
+
+        // The 0.26 call shapes still bind and send no context.
+        await r.Reset.RequestAsync("alice@example.com", "203.0.113.20");
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            "203.0.113.21",
+            CancellationToken.None
+        );
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            "203.0.113.22",
+            context
+        );
+        context["brand"] = "changed after the call";
+        context["extra"] = "added after the call";
+
+        PasswordResetLink[] links = [.. r.Mailer.Links];
+        Assert.Equal(3, links.Length);
+        Assert.All(links, link =>
+        {
+            Assert.Same(PasswordResetIssuer.SelfService, link.Issuer);
+            Assert.Equal(PasswordResetIssuerKind.SelfService, link.Issuer.Kind);
+            Assert.Null(link.Issuer.ActorKey);
+        });
+        Assert.Null(links[0].Context);
+        Assert.Null(links[1].Context);
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["brand"] = "context-marker-7f3a",
+                ["locale"] = "it-IT",
+            },
+            links[2].Context
+        );
+        Assert.Equal("[password reset link]", links[2].ToString());
+        string stored = await r.StoredTextAsync();
+        // The scan reads the intent rows, so the marker would show.
+        Assert.Contains(
+            PasswordResetService.Purpose,
+            stored,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            "context-marker-7f3a",
+            stored,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("it-IT", stored, StringComparison.Ordinal);
+        Assert.Equal(
+            PasswordResetStatus.Completed,
+            await r.Reset.CompleteAsync(links[2].Token, NewPassword)
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidContexts), DisableDiscoveryEnumeration = true)]
+    public async Task AContextBeyondTheLimitsThrowsWhetherOrNotTheLoginExists(
+        Dictionary<string, string> context
+    )
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+
+        foreach (
+            string login in new[] { "alice@example.com", "nobody@example.com" }
+        )
+        {
+            await Assert.ThrowsAsync<ArgumentException>(nameof(context), () =>
+                r.Reset.RequestAsync(login, PasswordFixture.Network, context)
+            );
+        }
+        Assert.Equal(0, r.Mailer.Attempts);
+        await using PrimitivesContext stored = r.Intents.CreateDbContext();
+        Assert.Equal(0, await stored.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
+    [Fact]
+    public async Task AContextAtTheLimitsReachesTheMailer()
+    {
+        await using var r = new ResetFixture();
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        var context = Enumerable
+            .Range(0, PasswordResetLink.MaximumContextEntries)
+            .ToDictionary(
+                i =>
+                    i.ToString(
+                        "D2",
+                        System.Globalization.CultureInfo.InvariantCulture
+                    )
+                    + new string(
+                        'k',
+                        PasswordResetLink.MaximumContextKeyLength - 2
+                    ),
+                _ => new string(
+                    'v',
+                    PasswordResetLink.MaximumContextValueLength
+                )
+            );
+        context[context.Keys.First()] = "";
+
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network,
+            context
+        );
+
+        Assert.Equal(context, Assert.Single(r.Mailer.Links).Context);
+    }
+
+    public static TheoryData<Dictionary<string, string>> InvalidContexts() =>
+        [
+            Enumerable
+                .Range(0, PasswordResetLink.MaximumContextEntries + 1)
+                .ToDictionary(
+                    i =>
+                        "key"
+                        + i.ToString(
+                            System.Globalization.CultureInfo.InvariantCulture
+                        ),
+                    _ => "value"
+                ),
+            new() { [""] = "value" },
+            new()
+            {
+                [
+                    new string(
+                        'k',
+                        PasswordResetLink.MaximumContextKeyLength + 1
+                    )
+                ] = "value",
+            },
+            new()
+            {
+                ["key"] = new string(
+                    'v',
+                    PasswordResetLink.MaximumContextValueLength + 1
+                ),
+            },
+            new() { ["key"] = null! },
+        ];
+
     private static async Task<TimeSpan> TimeAsync(Func<Task> action)
     {
         var watch = Stopwatch.StartNew();
@@ -728,6 +882,42 @@ internal sealed class ResetFixture : IAsyncDisposable
     {
         await F.InitializeAsync();
         await Intents.InitializeAsync();
+    }
+
+    // Every scalar of every row both stores hold, for checks that mail
+    // context never reaches storage.
+    public async Task<string> StoredTextAsync()
+    {
+        var text = new System.Text.StringBuilder();
+        await using PasswordContext passwords = F.Factory.CreateDbContext();
+        await using PrimitivesContext intents = Intents.CreateDbContext();
+        foreach (DbContext context in new DbContext[] { passwords, intents })
+        {
+            foreach (
+                Microsoft.EntityFrameworkCore.Metadata.IEntityType type in context
+                    .Model.GetEntityTypes()
+                    .Where(type => !type.HasSharedClrType && !type.IsOwned())
+            )
+            {
+                var rows =
+                    (IQueryable<object>)
+                        typeof(DbContext)
+                            .GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!
+                            .MakeGenericMethod(type.ClrType)
+                            .Invoke(context, null)!;
+                foreach (object row in await rows.ToListAsync())
+                {
+                    foreach (
+                        Microsoft.EntityFrameworkCore.Metadata.IProperty property in type.GetProperties()
+                    )
+                    {
+                        text.Append(property.PropertyInfo?.GetValue(row))
+                            .Append('\n');
+                    }
+                }
+            }
+        }
+        return text.ToString();
     }
 
     public async ValueTask DisposeAsync()
