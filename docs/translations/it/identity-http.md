@@ -245,6 +245,10 @@ risposta WebAuthn, `{password}` per la riautenticazione e `{}` per le route di
 avvio. I corpi sono limitati a 8 KB, e a 72 KB sulle route di completamento
 delle passkey.
 
+Il `provisioningUri` TOTP etichetta l'account con lo `UserId` del soggetto
+oppure, dalla 0.27.0, con il nome fornito da un `IAccountDisplayNameSource`:
+consulta [dai un nome all'account negli autenticatori](doc:strong-authentication#name-the-account-in-authenticators).
+
 Ogni risposta è un `ResultEnvelope` (`isSuccess`, `value`, `error` e, in caso di
 errore, `traceId`) con `Cache-Control: no-store` e `Vary: Origin`. I valori
 enum sono stringhe in camelCase; `error.type` resta numerico. Un 429 contiene

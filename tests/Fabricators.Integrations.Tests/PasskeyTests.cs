@@ -397,7 +397,7 @@ public sealed class PasskeyTests
             new StrongAuthenticationTests.AuthenticationFixture();
         await fixture.InitializeAsync();
         using ServiceProvider services = new ServiceCollection()
-            .AddSingleton<IPasskeyUserEntitySource>(new FailingEntitySource())
+            .AddSingleton<IAccountDisplayNameSource>(new FailingEntitySource())
             .BuildServiceProvider();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Verifier(fixture, services)
@@ -451,7 +451,7 @@ public sealed class PasskeyTests
             services
         );
 
-    private static string InvalidName(string kind) =>
+    internal static string InvalidName(string kind) =>
         kind switch
         {
             "blank" => "   ",
@@ -479,11 +479,9 @@ public sealed class PasskeyTests
             ).PublicKeyJson
         );
 
-    private static ServiceProvider EntitySource(
-        PasskeyUserEntityNames? names
-    ) =>
+    private static ServiceProvider EntitySource(AccountDisplayNames? names) =>
         new ServiceCollection()
-            .AddSingleton<IPasskeyUserEntitySource>(
+            .AddSingleton<IAccountDisplayNameSource>(
                 new FixedEntitySource(names)
             )
             .BuildServiceProvider();
@@ -674,18 +672,18 @@ public sealed class PasskeyTests
             ];
     }
 
-    private sealed class FixedEntitySource(PasskeyUserEntityNames? names)
-        : IPasskeyUserEntitySource
+    internal sealed class FixedEntitySource(AccountDisplayNames? names)
+        : IAccountDisplayNameSource
     {
-        public ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        public ValueTask<AccountDisplayNames?> DescribeAsync(
             AuthenticationAccount account,
             CancellationToken cancellationToken
         ) => ValueTask.FromResult(names);
     }
 
-    private sealed class FailingEntitySource : IPasskeyUserEntitySource
+    internal sealed class FailingEntitySource : IAccountDisplayNameSource
     {
-        public ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+        public ValueTask<AccountDisplayNames?> DescribeAsync(
             AuthenticationAccount account,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException("directory unavailable");

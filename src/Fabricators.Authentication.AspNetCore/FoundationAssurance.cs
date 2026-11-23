@@ -205,6 +205,7 @@ public static class FoundationAssurance
             services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<AuthenticationActorScope>(),
             services.GetServices<ISecurityEventObserver>(),
+            services.GetService<IAccountDisplayNameSource>(),
             passkeys
         );
 

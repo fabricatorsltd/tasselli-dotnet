@@ -1,6 +1,3 @@
-using System.Buffers;
-using System.Globalization;
-using System.Text;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +17,7 @@ public sealed class NativePasskeyOptions
         !string.IsNullOrWhiteSpace(RelyingPartyId)
         && (
             RelyingPartyName is null
-            || PasskeyEntityText.Clean(RelyingPartyName) is not null
+            || AccountDisplayText.Clean(RelyingPartyName) is not null
         )
         && RelyingPartyId.Length <= 253
         && !RelyingPartyId.Any(char.IsControl)
@@ -97,63 +94,4 @@ public sealed class DataProtectionAuthenticationStateProtector(
             "fabricators.strong-authentication.v1",
             purpose
         );
-}
-
-internal static class PasskeyEntityText
-{
-    // WebAuthn authenticators must store at least 64 bytes of a name and may
-    // truncate beyond it, so a longer value is rejected rather than cut.
-    private const int MaximumBytes = 64;
-
-    public static string? Clean(string? value)
-    {
-        string? trimmed = value?.Trim();
-        if (string.IsNullOrEmpty(trimmed) || !TryNormalize(ref trimmed))
-        {
-            return null;
-        }
-        int bytes = 0;
-        for (int index = 0; index < trimmed.Length; )
-        {
-            if (
-                Rune.DecodeFromUtf16(
-                    trimmed.AsSpan(index),
-                    out Rune rune,
-                    out int consumed
-                ) != OperationStatus.Done
-                || Rune.GetUnicodeCategory(rune)
-                    is UnicodeCategory.Control
-                        or UnicodeCategory.Format
-                        or UnicodeCategory.PrivateUse
-                        or UnicodeCategory.Surrogate
-                        or UnicodeCategory.OtherNotAssigned
-                        or UnicodeCategory.LineSeparator
-                        or UnicodeCategory.ParagraphSeparator
-            )
-            {
-                return null;
-            }
-            bytes += rune.Utf8SequenceLength;
-            if (bytes > MaximumBytes)
-            {
-                return null;
-            }
-            index += consumed;
-        }
-        return trimmed;
-    }
-
-    // Normalize throws on a lone surrogate, which is rejected anyway.
-    private static bool TryNormalize(ref string value)
-    {
-        try
-        {
-            value = value.Normalize(NormalizationForm.FormC);
-            return true;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
 }

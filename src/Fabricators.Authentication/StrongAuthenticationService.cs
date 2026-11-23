@@ -35,6 +35,8 @@ public sealed partial class StrongAuthenticationService(
 
     private readonly ISecurityEventObserver[] _observers = [];
 
+    private readonly IAccountDisplayNameSource? _displayNames;
+
     /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
     public StrongAuthenticationService(
         IStrongAuthenticationStore store,
@@ -64,6 +66,30 @@ public sealed partial class StrongAuthenticationService(
     {
         ArgumentNullException.ThrowIfNull(observers);
         _observers = [.. observers];
+    }
+
+    /// <summary>Also labels the TOTP enrollment account with the Name an IAccountDisplayNameSource supplies; null keeps the subject's UserId.</summary>
+    public StrongAuthenticationService(
+        IStrongAuthenticationStore store,
+        IStrongAuthenticationAuthority authority,
+        IOptions<StrongAuthenticationOptions> options,
+        TimeProvider clock,
+        AuthenticationActorScope actorScope,
+        IEnumerable<ISecurityEventObserver> observers,
+        IAccountDisplayNameSource? displayNames,
+        IPasskeyVerifier? passkeys = null
+    )
+        : this(
+            store,
+            authority,
+            options,
+            clock,
+            actorScope,
+            observers,
+            passkeys
+        )
+    {
+        _displayNames = displayNames;
     }
 
     /// <summary>Creates a login proof from a primary identity verified by the trusted host.</summary>
@@ -123,6 +149,16 @@ public sealed partial class StrongAuthenticationService(
         {
             throw Error("Authentication.FactorAlreadyExists");
         }
+        // Resolved before the challenge exists, so a failing source leaves
+        // nothing behind.
+        string account = TotpAccount(
+            await AccountDisplayText.DescribeAsync(
+                _displayNames,
+                context.Account,
+                cancellationToken
+            ),
+            context.Account.Subject
+        );
         string secret = Totp.CreateSecret();
         string state = JsonSerializer.Serialize(
             new TotpSetup(AuthenticationRules.Text(name, 80), secret)
@@ -142,9 +178,7 @@ public sealed partial class StrongAuthenticationService(
             StepUp = Record(context),
         };
         await store.CreateChallengeAsync(challenge, cancellationToken);
-        string label = Uri.EscapeDataString(
-            _options.Issuer + ":" + context.Account.Subject.UserId
-        );
+        string label = Uri.EscapeDataString(_options.Issuer + ":" + account);
         string uri =
             $"otpauth://totp/{label}?secret={secret}&issuer="
             + Uri.EscapeDataString(_options.Issuer)
@@ -1885,6 +1919,17 @@ public sealed partial class StrongAuthenticationService(
     private static AuthenticationSubject RequireSubject(
         AuthenticationActor actor
     ) => actor.Subject ?? throw Error("Authentication.AccessDenied");
+
+    // The Key URI label is "issuer:account", so a ':' in the account would
+    // move the split; such a name falls back like any other invalid one.
+    private static string TotpAccount(
+        AccountDisplayNames? names,
+        AuthenticationSubject subject
+    ) =>
+        AccountDisplayText.Clean(names?.Name) is { } name
+        && !name.Contains(':', StringComparison.Ordinal)
+            ? name
+            : subject.UserId;
 
     private IPasskeyVerifier Verifier() =>
         passkeys

@@ -812,6 +812,96 @@ public sealed partial class SessionHttpTests
         }
     }
 
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task DiscoverablePasskeyLoginRunsThePostLoginHookOnce(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        var hook = new EmailLinkLoginTests.RecordingHook();
+        await StartIdentityAsync(host, Admitted(host), more: services =>
+            services.AddSingleton<IPostLoginHook>(hook)
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollPasskeyAsync(
+            await Caller.LoginAsync(host, profile),
+            device
+        );
+        // The enrolling login ran the hook too.
+        int before = hook.Logins.Count;
+
+        if (profile == SessionProfile.Browser)
+        {
+            var browser = new Browser(host);
+            await browser.BeginAsync();
+            JsonElement options = await ValueAsync(
+                await browser.SendAsync(
+                    Identity + "/passkey-login/browser/begin",
+                    new { }
+                )
+            );
+            await ValueAsync(
+                await browser.SendAsync(
+                    Identity + "/passkey-login/browser/complete",
+                    PasskeyLogin(options, device)
+                )
+            );
+        }
+        else
+        {
+            string binding = await host.NativeContextAsync("ios");
+            JsonElement options = await ValueAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/begin",
+                    new { },
+                    binding
+                )
+            );
+            await ValueAsync(
+                await host.SendAsync(
+                    Identity + "/passkey-login/native/complete",
+                    PasskeyLogin(options, device),
+                    binding
+                )
+            );
+        }
+
+        PostLoginContext login = Assert.Single(hook.Logins.Skip(before));
+        Assert.Equal(LoginMethods.Passkey, login.Method);
+        Assert.Equal(profile, login.Session.Profile);
+    }
+
+    [Fact]
+    public async Task TotpEnrollmentRouteNamesTheAccountFromTheSource()
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host), more: services =>
+            services.AddScoped<IAccountDisplayNameSource>(
+                _ => new PasskeyTests.FixedEntitySource(
+                    new("Jos\u00E9 \u00DC", "Jos\u00E9")
+                )
+            )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+
+        Assert.StartsWith(
+            "otpauth://totp/Test%3AJos%C3%A9%20%C3%9C?secret=",
+            totp.GetProperty("provisioningUri").GetString(),
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public async Task PasskeyLoginWithoutUserVerificationIsInsufficientForASubjectWithFactors()
     {

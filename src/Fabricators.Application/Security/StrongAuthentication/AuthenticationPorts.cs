@@ -121,23 +121,25 @@ public interface IPasskeyVerifier
     );
 }
 
-/// <summary>Names an authenticator shows for a new passkey. Untrusted: each is trimmed and replaced by its default when empty, over 64 UTF-8 bytes, or holding control, format, private-use, unassigned or lone surrogate characters.</summary>
-public sealed record PasskeyUserEntityNames(string Name, string DisplayName)
+/// <summary>Names that identify an account to its owner in an authenticator. Untrusted: each is trimmed and replaced by its default when empty, over 64 UTF-8 bytes, or holding control, format, private-use, unassigned or lone surrogate characters.</summary>
+public sealed record AccountDisplayNames(string Name, string DisplayName)
 {
-    public override string ToString() => "[passkey user entity names]";
+    public override string ToString() => "[account display names]";
 }
 
 /// <summary>
-/// Optional product names for the WebAuthn user entity at passkey
-/// registration, resolved per request. Without a registration, or with a null
-/// result, the name is the subject's UserId and the display name "Account".
-/// The user handle stays the Foundation subject key. Unlike
-/// IIdentityPolicyProvider, an invalid name falls back to its default; an
-/// exception propagates.
+/// Optional product names for an account, resolved per request. Passkey
+/// registration uses Name and DisplayName for the WebAuthn user entity; the
+/// TOTP enrollment URI uses Name as the account part of its label. Without a
+/// registration, or with a null result, the passkey name and the TOTP account
+/// are the subject's UserId and the passkey display name is "Account". A TOTP
+/// Name holding ':' also falls back. The passkey user handle stays the
+/// Foundation subject key. Unlike IIdentityPolicyProvider, an invalid name
+/// falls back to its default; an exception propagates.
 /// </summary>
-public interface IPasskeyUserEntitySource
+public interface IAccountDisplayNameSource
 {
-    ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+    ValueTask<AccountDisplayNames?> DescribeAsync(
         AuthenticationAccount account,
         CancellationToken cancellationToken
     );

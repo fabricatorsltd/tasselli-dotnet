@@ -227,6 +227,10 @@ response object, `{password}` for reauthentication and `{}` for the begin
 routes. Bodies are limited to 8 KB, and to 72 KB on the passkey completion
 routes.
 
+The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
+with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
+[name the account in authenticators](doc:strong-authentication#name-the-account-in-authenticators).
+
 Every response is a `ResultEnvelope` (`isSuccess`, `value`, `error`, and
 `traceId` on failures) with `Cache-Control: no-store` and `Vary: Origin`.
 Enum values are camelCase strings; `error.type` stays numeric. A 429 carries

@@ -516,19 +516,20 @@ lives in the nullable column `interactive_sessions.Persistent`, and null reads a
 persistent. Use transient logins only once every node runs 0.26.0: a 0.25 refresh
 writes persistent cookies.
 
-## Name the passkey account
+## Name the account in authenticators
 
 Available since **0.27.0**. At passkey registration the native verifier sends a
 WebAuthn user entity whose name is the subject's `UserId` and whose display name
-is `Account`, so the authenticator lists an opaque value. Register an
-`IPasskeyUserEntitySource` to supply the names the authenticator shows, such as
-the sign-in email and the person's name:
+is `Account`, and the TOTP enrollment URI labels the account with the same
+`UserId`, so authenticators list an opaque value. Register an
+`IAccountDisplayNameSource` to supply the names they show, such as the sign-in
+email and the person's name:
 
 ```csharp
-public sealed class DirectoryPasskeyNames(IUserDirectory directory)
-    : IPasskeyUserEntitySource
+public sealed class DirectoryAccountNames(IUserDirectory directory)
+    : IAccountDisplayNameSource
 {
-    public async ValueTask<PasskeyUserEntityNames?> DescribeAsync(
+    public async ValueTask<AccountDisplayNames?> DescribeAsync(
         AuthenticationAccount account,
         CancellationToken cancellationToken
     )
@@ -541,7 +542,7 @@ public sealed class DirectoryPasskeyNames(IUserDirectory directory)
     }
 }
 
-services.AddScoped<IPasskeyUserEntitySource, DirectoryPasskeyNames>();
+services.AddScoped<IAccountDisplayNameSource, DirectoryAccountNames>();
 services.AddNativePasskeys(options =>
 {
     options.RelyingPartyId = "example.com";
@@ -550,16 +551,27 @@ services.AddNativePasskeys(options =>
 });
 ```
 
-The verifier resolves the source from the request scope at each registration.
-Without a registration, or with a null result, nothing changes. The user handle
-stays the Foundation subject key and never carries product data. Foundation
-treats both names as untrusted: it trims each one and replaces it with its
-default when it is empty, longer than 64 UTF-8 bytes (the length every
-authenticator must store), or holds control, format (bidi overrides, zero-width
-characters), private-use, unassigned or lone surrogate characters. Unlike
-`IIdentityPolicyProvider`, an invalid name does not throw; an exception from the
-source propagates. Names apply to new registrations only: authenticators keep
-what they stored for existing passkeys.
+Passkey registration uses `Name` and `DisplayName` for the user entity. TOTP
+enrollment uses `Name` as the account part of the `otpauth://` label, after
+`StrongAuthenticationOptions.Issuer` and a colon, percent-encoded as the Key URI
+format requires: with the source above and `Issuer = "Example"`, the app lists
+`Example:ada@example.com`. `RelyingPartyName` names passkeys only. A `Name`
+holding `:` would move the issuer split, so TOTP falls back to `UserId` for it.
+
+Foundation resolves the source from the request scope at each passkey
+registration and TOTP enrollment, including on the identity routes. A
+`StrongAuthenticationService` built by hand takes it through the constructor
+overload with an `IAccountDisplayNameSource?` parameter. Without a registration,
+or with a null result, nothing changes. The passkey user handle stays the
+Foundation subject key and never carries product data. Foundation treats both
+names as untrusted: it trims each one, normalizes it to NFC and replaces it with
+its default when it is empty, longer than 64 UTF-8 bytes (the length every
+passkey authenticator must store), or holds control, format (bidi overrides,
+zero-width characters), private-use, unassigned or lone surrogate characters.
+Unlike `IIdentityPolicyProvider`, an invalid name does not throw; an exception
+from the source propagates, before a TOTP enrollment challenge is created.
+Names apply to new registrations and enrollments only: authenticators keep what
+they stored for existing passkeys and TOTP entries.
 
 `NativePasskeyOptions.RelyingPartyName` sets the relying-party name shown at
 registration. Null, the default, keeps the RP ID as today; a value that breaks
