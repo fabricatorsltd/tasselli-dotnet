@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.26.0 (unreleased)
+## 0.26.0 (2026-11-23)
 
 - Schema: generate and apply the 0.26.0 migration before deploying 0.26.0. The
   changes are additive and nullable, and 0.25 nodes ignore them, so the

@@ -4,6 +4,15 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Extracted from a product backend and owned as an internal product so consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.26.0** adds, each opt-in, a runtime password and MFA policy from a
+product provider, password, second factor, email-link and browser OIDC login
+routes over a server-side login continuation, password change and reset routes,
+known but blocked accounts, transient logins, a post-login hook, a security
+event observer, signed session assertions for a stateless BFF, staff
+impersonation and staff-issued password resets. It removes `LegacyStepUpHeader`
+and needs a schema migration before deployment; see "Upgrade from 0.25.0" in
+[the identity routes guide](docs/content/identity-http.md#upgrade-from-0250).
+
 Version **0.25.0** adds opt-in password credentials (protected Argon2id
 storage, enumeration-safe login verification, attempt limits, reauthentication,
 import and a reset service), a Foundation MFA policy with identity routes for
@@ -217,7 +226,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.25.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.26.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared

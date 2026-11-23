@@ -19,16 +19,21 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.25.0**. It adds opt-in
-[password credentials](doc:passwords) with protected Argon2id storage,
-enumeration-safe login verification, attempt limits, reauthentication, import
-and a reset service, a Foundation MFA policy over product facts with
-[identity routes](doc:identity-http) for factors, step-up, password
-reauthentication, discoverable passkey login and the authentication state, and
+This bundle describes **0.26.0**. It adds, each opt-in, a runtime password and
+MFA policy from a product provider, [login routes](doc:identity-http) for
+passwords, the second factor, email links and browser OIDC over a server-side
+login continuation, [password](doc:passwords) change, reset and staff-issued
+reset, known but blocked accounts, transient logins, a post-login hook, a
+security event observer, [signed session assertions](doc:bff-authentication)
+for a stateless BFF and [staff impersonation](doc:strong-authentication). It
+removes `LegacyStepUpHeader`, and the schema migration must be applied before
+0.26.0 is deployed; read
+[upgrade from 0.25.0](doc:identity-http#upgrade-from-0250) first.
+Version 0.25.0 added opt-in password credentials with protected Argon2id
+storage, a Foundation MFA policy with identity routes for factors, step-up,
+password reauthentication and discoverable passkey login, and
 [endpoint assurance](doc:authorization#combine-permission-and-assurance) with
-the `X-Fabricators-Step-Up` header and opt-in `ResultEnvelope` denials. A host
-that adopts none of it keeps its schema and wire output; adopting passwords adds
-the `authentication_passwords` table.
+opt-in `ResultEnvelope` denials.
 Version 0.24.0 added session elevation, a durable
 [mail outbox](doc:background-work#persist-before-delivery) with a delivery log
 and redacted previews, and [mail template](doc:mail-templates) layouts.

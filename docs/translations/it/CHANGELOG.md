@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.26.0 (non rilasciata)
+## 0.26.0 (2026-11-23)
 
 - Schema: genera e applica la migrazione 0.26.0 prima di distribuire 0.26.0. Le
   modifiche sono additive e nullable e i nodi 0.25 le ignorano, quindi la
