@@ -68,6 +68,32 @@
   istruzione per tutto l'arretrato; restituisce il totale e si ferma tra un
   blocco e l'altro in caso di annullamento. Imposta la dimensione da 1 a 1000
   con `PurgeBatchSize` o `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)`.
+- Il completamento di un reset della password interroga
+  `IAuthenticationAccountResolver.ResolveSubjectAsync` dopo aver consumato il
+  link e risponde `PasswordResetStatus.Blocked` per un account bloccato,
+  scrivendo una riga di audit `Authentication.LoginBlocked`, così un link
+  self-service o dello staff emesso prima del blocco e presentato durante il
+  blocco non imposta più una password e resta consumato dopo uno sblocco; un
+  link che nessuno presenta durante il blocco torna valido dopo uno sblocco, a
+  meno che l'host non lo revochi con
+  `OneTimeIntentService.RevokeForSubjectAsync`. La route di reset risponde
+  ancora 400 `Authentication.InvalidProof`. `PasswordResetService` ora rifiuta
+  un resolver che sovrascrive solo uno tra `ResolveLoginAsync` e
+  `ResolveSubjectAsync`.
+- `OneTimeIntentService.RevokeForSubjectAsync(subject, purpose)` e
+  `RevokeAsync(intentId)` eliminano gli intenti aperti non consumati, così non
+  vengono mai riscattati. Uno scopo copre anche gli scopi che iniziano con esso
+  seguito da un punto: `PasswordResetService.Purpose` (ora pubblico) revoca i
+  link di reimpostazione self-service e dello staff, ed
+  `EmailLinkLoginService.Purpose` (ora pubblico) revoca i link di accesso via
+  email. Si appoggiano ai nuovi membri predefiniti di `IOneTimeIntentStore`
+  `RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
+  `NotSupportedException` finché non vengono implementati; lo store EF li
+  implementa entrambi su SQLite, PostgreSQL e SQL Server senza modifiche allo
+  schema.
+- `GET /auth/identity/password-policy` restituisce anche
+  `minimumLengthWithSecondFactor`, la lunghezza minima che la policy dà a un
+  soggetto con un secondo fattore (8 con le opzioni predefinite).
 
 ## 0.26.0 (2026-11-23)
 

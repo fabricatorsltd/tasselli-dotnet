@@ -62,6 +62,29 @@
   whole backlog; it returns the total and stops between batches on
   cancellation. Set the size from 1 to 1000 with `PurgeBatchSize` or
   `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)`.
+- A password reset completion asks
+  `IAuthenticationAccountResolver.ResolveSubjectAsync` after the link is spent
+  and answers `PasswordResetStatus.Blocked` for a blocked account, writing an
+  `Authentication.LoginBlocked` audit row, so a self-service or staff link
+  issued before the block and presented during it no longer sets a password and
+  stays spent after an unblock; a link nobody presents during the block works
+  again after an unblock unless the host revokes it with
+  `OneTimeIntentService.RevokeForSubjectAsync`. The reset route still answers
+  400 `Authentication.InvalidProof`. `PasswordResetService` now refuses a
+  resolver that overrides only one of `ResolveLoginAsync` and
+  `ResolveSubjectAsync`.
+- `OneTimeIntentService.RevokeForSubjectAsync(subject, purpose)` and
+  `RevokeAsync(intentId)` delete outstanding unconsumed intents so they never
+  redeem. A purpose also covers the purposes that start with it and a dot, so
+  `PasswordResetService.Purpose` (now public) revokes self-service and staff
+  reset links and `EmailLinkLoginService.Purpose` (now public) revokes email
+  login links. They are backed by the new `IOneTimeIntentStore` default members
+  `RevokeForSubjectAsync` and `TryRevokeAsync`, which throw
+  `NotSupportedException` until implemented; the EF store implements both on
+  SQLite, PostgreSQL and SQL Server with no schema change.
+- `GET /auth/identity/password-policy` also returns
+  `minimumLengthWithSecondFactor`, the minimum length the policy gives a subject
+  with a second factor (8 with the default options).
 
 ## 0.26.0 (2026-11-23)
 
