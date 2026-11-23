@@ -449,6 +449,41 @@ public sealed class EmailLinkLoginTests
 
     [Theory]
     [MemberData(nameof(Profiles))]
+    public async Task ARevokedLinkIsInvalid(SessionProfile profile)
+    {
+        var mailer = new LinkMailer();
+        var hook = new RecordingHook();
+        await using LoginHost host = await StartAsync(mailer, hook: hook);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await RequestAsync(client, mailer);
+
+        // SameClient (the default) stores a purpose of the family.
+        using (IServiceScope scope = host.App.Services.CreateScope())
+        {
+            Assert.Equal(
+                1,
+                await scope
+                    .ServiceProvider.GetRequiredService<OneTimeIntentService>()
+                    .RevokeForSubjectAsync(
+                        host.F.Subject,
+                        EmailLinkLoginService.Purpose
+                    )
+            );
+        }
+
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Empty(hook.Logins);
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
     public async Task ALinkWhoseLoginNowNamesAnotherAccountIsInvalid(
         SessionProfile profile
     )

@@ -109,6 +109,40 @@ per esempio un modulo di password aperto dal link, chiama
 supporto possono segnalare. `FinishAsync` riesce una sola volta per ogni intento
 consumato.
 
+## Revocare i link aperti
+
+Disponibile dalla **0.27.0**. Revoca i link inviati per email ma non ancora
+usati, per esempio quando un account viene bloccato, quando il suo indirizzo
+email cambia o quando un link più recente li sostituisce:
+
+```csharp
+// Ogni link non consumato del soggetto, qualunque sia lo scopo.
+int revoked = await intents.RevokeForSubjectAsync(subject);
+
+// Solo i link di reimpostazione self-service e dello staff.
+await intents.RevokeForSubjectAsync(subject, PasswordResetService.Purpose);
+
+// Un solo link, con l'ID di IssuedOneTimeIntent.Id.
+bool done = await intents.RevokeAsync(issued.Id);
+```
+
+Uno scopo revoca quello scopo e ogni scopo che inizia con esso seguito da un
+punto: `PasswordResetService.Purpose` copre i link
+`foundation.password-reset.staff.*`, ed `EmailLinkLoginService.Purpose` copre
+gli scopi per client che `EmailLink.SameClient` memorizza. Un intento revocato
+viene eliminato con una sola istruzione, quindi il suo token risponde `Invalid`
+e non può mai essere consumato; un riscatto concorrente lo ha consumato prima, e
+allora resta, oppure non trova nulla. Gli intenti consumati e il loro passaggio
+`FinishAsync` non vengono mai toccati, e `RevokeAsync` risponde false per essi.
+Le chiamate non richiedono modifiche allo schema né migrazioni.
+
+Passano per due membri predefiniti di `IOneTimeIntentStore`,
+`RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
+`NotSupportedException` finché uno store di terze parti non li implementa. Lo
+store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server. Il soggetto
+non è indicizzato: la tabella contiene solo i link non ancora eliminati dalla
+pulizia, quindi l'eliminazione la scorre.
+
 ## Pulizia
 
 Pianifica `IOneTimeIntentStore.PurgeAsync(cutoff)` da un job in background.
@@ -121,15 +155,19 @@ Dalla 0.25.0 `PasswordResetService` emette e riscatta i link di reimpostazione
 tramite questo servizio con lo scopo `foundation.password-reset`, la versione
 delle credenziali dell'autenticazione forte e `ResetLifetime`; consulta
 [reimpostare una password](doc:passwords#reset-a-password). Non emettere
-intenti con questo scopo dal codice del prodotto.
+intenti con questo scopo dal codice del prodotto. Revocali con
+`RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, e i link di
+accesso via email con `EmailLinkLoginService.Purpose`.
 
 ## Cosa resta al prodotto
 
 - Limitazione delle richieste per indirizzo, attore e destinatario; usa un
   [limite di azione](doc:action-limits).
 - Ricerca dell'account, risposte che non rivelano gli account e invio della posta.
-- Revoca dei link aperti quando ne viene emesso uno nuovo. Aumentare la versione
-  delle credenziali li invalida tutti.
+- Decidere quando revocare i link aperti: Foundation non li revoca mai da sola,
+  né quando viene emesso un link nuovo né quando un account viene bloccato.
+  Chiama `RevokeForSubjectAsync`, oppure aumenta la versione delle credenziali,
+  che li invalida tutti.
 - Creazione o restrizione della sessione dopo il riscatto.
 
 Lo store usa solo operazioni EF indipendenti dal provider. Foundation lo esegue

@@ -158,6 +158,38 @@ public sealed partial class OneTimeIntentService(
         CancellationToken cancellationToken = default
     ) => store.TryFinishAsync(intentId, clock.GetUtcNow(), cancellationToken);
 
+    /// <summary>
+    /// Revokes the subject's outstanding links so they never redeem: every
+    /// unconsumed intent of purpose and of the purposes that start with it
+    /// and a dot, or of every purpose when purpose is null. Returns how many.
+    /// Consumed intents and their follow-up are untouched. Needs a store that
+    /// implements IOneTimeIntentStore.RevokeForSubjectAsync; the EF store
+    /// does.
+    /// </summary>
+    public Task<int> RevokeForSubjectAsync(
+        AuthenticationSubject subject,
+        string? purpose = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        if (purpose is not null)
+        {
+            RequirePurpose(purpose);
+        }
+        return store.RevokeForSubjectAsync(subject, purpose, cancellationToken);
+    }
+
+    /// <summary>
+    /// Revokes one link so it never redeems; false when it is unknown or
+    /// already consumed. Needs a store that implements
+    /// IOneTimeIntentStore.TryRevokeAsync; the EF store does.
+    /// </summary>
+    public Task<bool> RevokeAsync(
+        Guid intentId,
+        CancellationToken cancellationToken = default
+    ) => store.TryRevokeAsync(intentId, cancellationToken);
+
     public static bool IsWellFormed(string? token) =>
         TryParse(token, out _, out _);
 

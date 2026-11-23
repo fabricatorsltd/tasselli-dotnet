@@ -32,8 +32,12 @@ public enum PasswordResetStatus
 /// </summary>
 public sealed class PasswordResetService
 {
-    /// <summary>The one-time intent purpose of reset links.</summary>
-    internal const string Purpose = "foundation.password-reset";
+    /// <summary>
+    /// The one-time intent purpose of reset links. Staff-issued links use
+    /// purposes that start with it and a dot, so
+    /// OneTimeIntentService.RevokeForSubjectAsync with it revokes both.
+    /// </summary>
+    public const string Purpose = "foundation.password-reset";
 
     /// <summary>
     /// Staff-issued links: this prefix and the first 32 hex characters of

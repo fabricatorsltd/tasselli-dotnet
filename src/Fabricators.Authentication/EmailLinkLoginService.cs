@@ -19,7 +19,12 @@ namespace Fabricators.Authentication;
 /// </summary>
 public sealed class EmailLinkLoginService
 {
-    private const string Purpose = "foundation.email-link";
+    /// <summary>
+    /// The one-time intent purpose of login links. With EmailLink.SameClient
+    /// a link's purpose starts with it and a dot, so
+    /// OneTimeIntentService.RevokeForSubjectAsync with it revokes both.
+    /// </summary>
+    public const string Purpose = "foundation.email-link";
 
     // The Authentication package has no logging dependency; operators read
     // these through the "Fabricators.Authentication" meter.

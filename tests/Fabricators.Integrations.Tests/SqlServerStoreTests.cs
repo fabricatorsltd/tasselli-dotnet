@@ -135,6 +135,49 @@ public sealed class SqlServerStoreTests
     }
 
     [Fact]
+    public async Task SqlServerIntentRevocationIsOneDeleteWithPlainParameters()
+    {
+        var recorder = new SuppressedCommands();
+        var store = new EfOneTimeIntentStore<SqlServerContext>(
+            new SqlServerFactory(Options(recorder))
+        );
+
+        await store.RevokeForSubjectAsync(
+            new("cloud", "user-1"),
+            "foundation.password-reset",
+            default
+        );
+        await store.RevokeForSubjectAsync(
+            new("cloud", "user-1"),
+            null,
+            default
+        );
+        await store.TryRevokeAsync(Guid.NewGuid(), default);
+
+        Assert.Equal(3, recorder.Commands.Count);
+        Assert.All(recorder.Commands, command =>
+        {
+            Assert.StartsWith("DELETE", command, StringComparison.Ordinal);
+            Assert.Contains(
+                "[security].[one_time_intents]",
+                command,
+                StringComparison.Ordinal
+            );
+            Assert.Contains(
+                "[ConsumedUtcTicks] IS NULL",
+                command,
+                StringComparison.Ordinal
+            );
+            Assert.DoesNotContain(
+                "json",
+                command,
+                StringComparison.OrdinalIgnoreCase
+            );
+        });
+        Assert.Equal([4, 2, 1], recorder.Parameters);
+    }
+
+    [Fact]
     public async Task SqlServerSyncReadsTheAppAndInsertsWithPlainParameters()
     {
         var recorder = new SuppressedCommands();

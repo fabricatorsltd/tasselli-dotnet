@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Text;
+using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.EntityFrameworkCore;
@@ -21,6 +22,33 @@ public sealed class OneTimeIntentTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresConcurrentConsumptionHasExactlyOneWinner() =>
         ConcurrentConsumptionAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteRevocationDeletesOnlyUnconsumedIntentsOfTheFamily() =>
+        RevocationAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresRevocationDeletesOnlyUnconsumedIntentsOfTheFamily() =>
+        RevocationAsync(postgres: true);
+
+    [Fact]
+    public async Task AStoreWithoutRevocationThrowsNotSupported()
+    {
+        var service = new OneTimeIntentService(
+            new StoreWithoutRevocation(),
+            new ManualClock()
+        );
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.RevokeForSubjectAsync(Subject)
+        );
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.RevokeAsync(Guid.NewGuid())
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.RevokeForSubjectAsync(Subject, "Recovery")
+        );
+    }
 
     [Fact]
     public async Task ExpiredIntentIsRejectedAndNotConsumed()
@@ -321,6 +349,115 @@ public sealed class OneTimeIntentTests
         );
     }
 
+    private static async Task RevocationAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        AuthenticationSubject other = new("cloud", "user-2");
+        async Task<string> IssueAsync(
+            string purpose,
+            AuthenticationSubject? subject = null
+        ) =>
+            (
+                await service.IssueAsync(
+                    purpose,
+                    subject ?? Subject,
+                    1,
+                    TimeSpan.FromHours(1)
+                )
+            ).Token;
+        string self = await IssueAsync("foundation.password-reset");
+        string staff = await IssueAsync(
+            "foundation.password-reset.staff.0123456789abcdef"
+        );
+        string consumed = await IssueAsync("foundation.password-reset");
+        OneTimeIntent spent = (
+            await service.ConsumeAsync(consumed, "foundation.password-reset", 1)
+        ).Intent!;
+        // Shares the prefix without the dot.
+        string sibling = await IssueAsync("foundation.password-resets");
+        string pattern = await IssueAsync("a_b");
+        // Would match an unescaped LIKE 'a_b.%'.
+        string nearMiss = await IssueAsync("axb.c");
+        string link = await IssueAsync("foundation.email-link.0123abcd");
+        string others = await IssueAsync("foundation.password-reset", other);
+
+        Assert.Equal(
+            2,
+            await service.RevokeForSubjectAsync(
+                Subject,
+                "foundation.password-reset"
+            )
+        );
+        foreach (
+            (string token, string purpose) in new[]
+            {
+                (self, "foundation.password-reset"),
+                (staff, "foundation.password-reset.staff.0123456789abcdef"),
+            }
+        )
+        {
+            Assert.Equal(
+                OneTimeIntentStatus.Invalid,
+                (await service.ConsumeAsync(token, purpose, 1)).Status
+            );
+        }
+        // A consumed intent keeps its follow-up.
+        Assert.True(await service.FinishAsync(spent.Id));
+        Assert.Equal(1, await service.RevokeForSubjectAsync(Subject, "a_b"));
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (await service.ConsumeAsync(pattern, "a_b", 1)).Status
+        );
+        Assert.Equal(
+            OneTimeIntentStatus.Redeemed,
+            (await service.ConsumeAsync(nearMiss, "axb.c", 1)).Status
+        );
+        // Every purpose: the sibling and the login link, not the consumed
+        // ones nor another subject's.
+        Assert.Equal(2, await service.RevokeForSubjectAsync(Subject));
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (
+                await service.ConsumeAsync(
+                    sibling,
+                    "foundation.password-resets",
+                    1
+                )
+            ).Status
+        );
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (
+                await service.ConsumeAsync(
+                    link,
+                    "foundation.email-link.0123abcd",
+                    1
+                )
+            ).Status
+        );
+        Assert.Equal(0, await service.RevokeForSubjectAsync(Subject));
+
+        // One intent: only while unconsumed.
+        Assert.True(OneTimeIntentService.TryParse(others, out Guid id, out _));
+        Assert.False(await service.RevokeAsync(spent.Id));
+        Assert.True(await service.RevokeAsync(id));
+        Assert.False(await service.RevokeAsync(id));
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (
+                await service.ConsumeAsync(
+                    others,
+                    "foundation.password-reset",
+                    1
+                )
+            ).Status
+        );
+        await using PrimitivesContext db = f.CreateDbContext();
+        Assert.Equal(2, await db.Set<OneTimeIntentRecord>().CountAsync());
+    }
+
     private static (OneTimeIntentService Service, ManualClock Clock) Create(
         PrimitivesFixture fixture
     )
@@ -345,5 +482,38 @@ public sealed class OneTimeIntentTests
             }
         }
         return -1;
+    }
+
+    private sealed class StoreWithoutRevocation : IOneTimeIntentStore
+    {
+        public Task AddAsync(
+            OneTimeIntent intent,
+            CancellationToken cancellationToken
+        ) => Task.CompletedTask;
+
+        public Task<OneTimeIntent?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<OneTimeIntent?>(null);
+
+        public Task<bool> TryConsumeAsync(
+            Guid id,
+            string tokenHash,
+            string purpose,
+            long credentialVersion,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<bool> TryFinishAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(0);
     }
 }

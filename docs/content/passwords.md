@@ -268,7 +268,10 @@ A password reset request uses `FindByLoginAsync`, so a blocked account resolves
 to null there and the request ends silently. Email-link requests, passkey sign-ins and
 email-link redemptions use `ResolveLoginAsync` or `ResolveSubjectAsync`: a
 blocked account is mailed its link as an active one is, and is told it is
-blocked only after the link or passkey and any second factor succeeded. Since
+blocked only after the link or passkey and any second factor succeeded. When
+you block an account, also call `OneTimeIntentService.RevokeForSubjectAsync(subject)`
+(since 0.27.0), so the links mailed before the block do not work again after an
+unblock. Since
 0.27.0 this also holds for a link issued while the account was active and
 redeemed after the block: the redemption spends the link, so a later unblock
 does not revive it.
@@ -731,8 +734,11 @@ lacks `FindResetIssuerAsync`, rather than strand a valid mail.
 default members that throw `NotSupportedException`; the EF store implements both.
 
 The current password keeps signing in until the reset completes, and links
-issued earlier stay valid until a password write. For immediate lockout combine
-the call with `RequireChangeAtLogin` or revoke the credential in your host.
+issued earlier stay valid until a password write. To end them first, call
+`OneTimeIntentService.RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`
+(since 0.27.0; see [revoke outstanding links](doc:one-time-intents#revoke-outstanding-links)).
+For immediate lockout combine the call with `RequireChangeAtLogin` or revoke the
+credential in your host.
 
 ## Audit and telemetry
 

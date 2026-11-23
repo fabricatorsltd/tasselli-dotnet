@@ -106,6 +106,39 @@ completes. A consumed intent without `FinishedAt` is one whose follow-up never
 finished, which audit and support tooling can report. `FinishAsync` succeeds
 once per consumed intent.
 
+## Revoke outstanding links
+
+Available since **0.27.0**. Revoke links that were mailed but not yet used,
+for example when an account is blocked, its email address changes or a newer
+link replaces them:
+
+```csharp
+// Every unconsumed link of the subject, whatever its purpose.
+int revoked = await intents.RevokeForSubjectAsync(subject);
+
+// Self-service and staff reset links only.
+await intents.RevokeForSubjectAsync(subject, PasswordResetService.Purpose);
+
+// One link, by the ID from IssuedOneTimeIntent.Id.
+bool done = await intents.RevokeAsync(issued.Id);
+```
+
+A purpose revokes that purpose and every purpose that starts with it and a dot:
+`PasswordResetService.Purpose` covers the `foundation.password-reset.staff.*`
+links, and `EmailLinkLoginService.Purpose` covers the per-client purposes
+`EmailLink.SameClient` stores. A revoked intent is deleted in one statement, so
+its token answers `Invalid` and can never be consumed; a concurrent redemption
+either consumed it first, and it is kept, or finds nothing. Consumed intents and
+their `FinishAsync` follow-up are never touched, and `RevokeAsync` answers false
+for them. The calls need no schema change and no migration.
+
+They run through two default members of `IOneTimeIntentStore`,
+`RevokeForSubjectAsync` and `TryRevokeAsync`, which throw
+`NotSupportedException` until a third-party store implements them. The EF store
+implements both on SQLite, PostgreSQL and SQL Server. The subject is not
+indexed: the table holds only links that have not been purged, so the delete
+scans it.
+
 ## Clean up
 
 Schedule `IOneTimeIntentStore.PurgeAsync(cutoff)` from a background job. It
@@ -118,15 +151,19 @@ Since 0.25.0 `PasswordResetService` issues and redeems reset links through this
 service with the purpose `foundation.password-reset`, the strong authentication
 credential version and `ResetLifetime`; see
 [reset a password](doc:passwords#reset-a-password). Do not issue intents with
-that purpose from product code.
+that purpose from product code. Revoke them with
+`RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, and email login
+links with `EmailLinkLoginService.Purpose`.
 
 ## What stays product-owned
 
 - Request throttling per address, actor and target; use an
   [action limit](doc:action-limits).
 - Account lookup, enumeration-safe responses and mail delivery.
-- Revoking outstanding links when a newer one is issued. Bumping the
-  credential version invalidates all of them.
+- Deciding when to revoke outstanding links: Foundation never revokes them on
+  its own, not when a newer link is issued nor when an account is blocked. Call
+  `RevokeForSubjectAsync`, or bump the credential version, which invalidates all
+  of them.
 - Session creation or restriction after redemption.
 
 The store uses only provider-neutral EF operations. Foundation runs it against

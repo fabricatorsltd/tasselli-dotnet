@@ -189,6 +189,50 @@ public sealed class EfOneTimeIntentStore<TContext>(
             .ExecuteDeleteAsync(cancellationToken);
     }
 
+    public async Task<int> RevokeForSubjectAsync(
+        AuthenticationSubject subject,
+        string? purpose,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        string authority = subject.Authority;
+        string userId = subject.UserId;
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<OneTimeIntentRecord> rows = context
+            .Set<OneTimeIntentRecord>()
+            .Where(row =>
+                row.Authority == authority
+                && row.UserId == userId
+                && row.ConsumedUtcTicks == null
+            );
+        if (purpose is not null)
+        {
+            string family = purpose + ".";
+            rows = rows.Where(row =>
+                row.Purpose == purpose || row.Purpose.StartsWith(family)
+            );
+        }
+        return await rows.ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task<bool> TryRevokeAsync(
+        Guid id,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        int deleted = await context
+            .Set<OneTimeIntentRecord>()
+            .Where(row => row.Id == id && row.ConsumedUtcTicks == null)
+            .ExecuteDeleteAsync(cancellationToken);
+        return deleted == 1;
+    }
+
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
 }
 

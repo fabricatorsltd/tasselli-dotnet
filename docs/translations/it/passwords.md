@@ -288,7 +288,10 @@ un account bloccato lì viene risolto a null e la richiesta termina in silenzio.
 via email, gli accessi con passkey e il riscatto dei link usano
 `ResolveLoginAsync` o `ResolveSubjectAsync`: un account bloccato riceve il
 link come uno attivo e scopre di essere bloccato solo dopo che il link o la
-passkey e l'eventuale secondo fattore sono riusciti. Dalla 0.27.0 questo vale
+passkey e l'eventuale secondo fattore sono riusciti. Quando blocchi un account,
+chiama anche `OneTimeIntentService.RevokeForSubjectAsync(subject)` (dalla
+0.27.0), così i link inviati prima del blocco non tornano a funzionare dopo uno
+sblocco. Dalla 0.27.0 questo vale
 anche per un link emesso quando l'account era attivo e riscattato dopo il
 blocco: il riscatto consuma il link, quindi uno sblocco successivo non lo
 riattiva.
@@ -795,8 +798,11 @@ lo store EF li implementa entrambi.
 
 La password corrente continua a consentire l'accesso finché il reset non si
 completa, e i link emessi in precedenza restano validi finché una scrittura
-della password non li invalida. Per un blocco immediato combina la chiamata con
-`RequireChangeAtLogin` o revoca la credenziale nel tuo host.
+della password non li invalida. Per chiuderli prima, chiama
+`OneTimeIntentService.RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`
+(dalla 0.27.0; vedi [revocare i link aperti](doc:one-time-intents#revoke-outstanding-links)).
+Per un blocco immediato combina la chiamata con `RequireChangeAtLogin` o revoca
+la credenziale nel tuo host.
 
 ## Audit e telemetria
 

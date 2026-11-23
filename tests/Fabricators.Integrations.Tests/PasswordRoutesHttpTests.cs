@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Fabricators.Integrations.Tests;
@@ -562,6 +563,40 @@ public sealed class PasswordRoutesHttpTests
         Assert.Equal(
             0,
             await host.F.AuditCountAsync("Authentication.PasswordReset")
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task RevokedSelfServiceAndStaffLinksAreInvalidProof(
+        SessionProfile profile
+    )
+    {
+        await using LoginHost host = await LoginHost.StartAsync(reset: true);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string self = await host.LinkAsync(client);
+        using (IServiceScope scope = host.App.Services.CreateScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PasswordResetService>()
+                .IssueForSubjectAsync(host.F.Subject, "staff:42", false);
+            Assert.Equal(
+                2,
+                await scope
+                    .ServiceProvider.GetRequiredService<OneTimeIntentService>()
+                    .RevokeForSubjectAsync(
+                        host.F.Subject,
+                        PasswordResetService.Purpose
+                    )
+            );
+        }
+
+        await AssertInvalidProofAsync(client, self, NewPassword);
+        await AssertInvalidProofAsync(
+            client,
+            host.R.Mailer.Links.Last().Token,
+            NewPassword
         );
     }
 

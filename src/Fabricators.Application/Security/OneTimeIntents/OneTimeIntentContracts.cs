@@ -59,4 +59,28 @@ public interface IOneTimeIntentStore
         DateTimeOffset expiredBefore,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// Deletes the subject's unconsumed intents in one statement and returns
+    /// how many. With purpose, only that purpose and the purposes that start
+    /// with it and a dot; with null, every purpose. Consumed intents are
+    /// kept. The default throws NotSupportedException.
+    /// </summary>
+    Task<int> RevokeForSubjectAsync(
+        AuthenticationSubject subject,
+        string? purpose,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement intent revocation."
+        );
+
+    /// <summary>
+    /// Deletes one intent while it is unconsumed; false when it is unknown or
+    /// already consumed. The default throws NotSupportedException.
+    /// </summary>
+    Task<bool> TryRevokeAsync(Guid id, CancellationToken cancellationToken) =>
+        throw new NotSupportedException(
+            "The store must implement intent revocation."
+        );
 }
