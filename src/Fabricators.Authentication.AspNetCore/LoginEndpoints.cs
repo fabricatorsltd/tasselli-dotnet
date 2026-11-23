@@ -603,8 +603,17 @@ public static partial class IdentityEndpoints
                                 ),
                                 { Status: FoundationOidcLogin.NotLinked } =>
                                     throw new StrongAuthenticationException(
-                                        "Authentication.AccountNotLinked"
-                                    ),
+                                        AccountNotLinkedError.DefaultCode
+                                    )
+                                    {
+                                        MappedError = outcome.Continuation
+                                            is { } handle
+                                            ? new AccountNotLinkedError(
+                                                handle,
+                                                outcome.RegistrationExpiresAt
+                                            )
+                                            : null,
+                                    },
                                 _ => throw new StrongAuthenticationException(
                                     "Authentication.InvalidProof"
                                 ),

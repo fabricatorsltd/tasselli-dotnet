@@ -1,7 +1,10 @@
 using System.Buffers;
+using System.Security.Cryptography;
+using System.Text;
 using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -88,19 +91,41 @@ public static class FoundationOidcLogin
             );
         OidcExternalIdentity identity = login.Identity;
         AccountResolution? resolution = await links.ResolveAsync(identity, ct);
-        DateTimeOffset now = services
-            .GetRequiredService<TimeProvider>()
-            .GetUtcNow();
-        SessionHttpTransport transport =
-            services.GetRequiredService<SessionHttpTransport>();
         if (resolution is null)
         {
-            transport.WriteOidcOutcome(
-                http,
-                new(binding, NotLinked, null, now, now + OutcomeLifetime)
-            );
+            // Never linked by email: the product registers the identity
+            // through the handle the finish route answers, then links it.
+            (string handle, DateTimeOffset expires) = await services
+                .GetRequiredService<LoginFlowService>()
+                .StartRegistrationAsync(identity, binding, ct);
+            DateTimeOffset now = services
+                .GetRequiredService<TimeProvider>()
+                .GetUtcNow();
+            services
+                .GetRequiredService<SessionHttpTransport>()
+                .WriteOidcOutcome(
+                    http,
+                    new(binding, NotLinked, handle, now, now + OutcomeLifetime)
+                    {
+                        RegistrationExpiresAt = expires,
+                    }
+                );
             return;
         }
+        await ContinueAsync(http, binding, identity, resolution, ct);
+    }
+
+    // The linked path of the callback and of a registration: a deferred
+    // continuation bound to the client, finished by the finish route.
+    internal static async Task ContinueAsync(
+        HttpContext http,
+        string binding,
+        OidcExternalIdentity identity,
+        AccountResolution resolution,
+        CancellationToken ct
+    )
+    {
+        IServiceProvider services = http.RequestServices;
         if (
             !Enum.IsDefined(resolution.Status)
             || resolution.Subject.Authority
@@ -136,10 +161,15 @@ public static class FoundationOidcLogin
                 resolution,
                 ct
             );
-        transport.WriteOidcOutcome(
-            http,
-            new(binding, Continuation, token, now, now + OutcomeLifetime)
-        );
+        DateTimeOffset now = services
+            .GetRequiredService<TimeProvider>()
+            .GetUtcNow();
+        services
+            .GetRequiredService<SessionHttpTransport>()
+            .WriteOidcOutcome(
+                http,
+                new(binding, Continuation, token, now, now + OutcomeLifetime)
+            );
     }
 
     internal static void RequireEnabled(IServiceProvider services)
@@ -186,6 +216,123 @@ public static class FoundationOidcLogin
 }
 
 /// <summary>
+/// Registration after a Foundation OIDC login whose identity no account is
+/// linked to. The finish route answers 403 Authentication.AccountNotLinked
+/// with a registration handle (an AccountNotLinkedError). The product's own
+/// CSRF-protected route, called by the same browser, redeems the handle once
+/// with RedeemAsync, creates the account, links the identity so that
+/// ILoginProviderLinks.ResolveAsync finds it, and calls ContinueLoginAsync;
+/// the browser then posts /login/browser/oidc/complete and Foundation starts
+/// the session or asks for the second factor. Foundation never links by
+/// email.
+/// </summary>
+public static class FoundationOidcRegistration
+{
+    /// <summary>
+    /// Consumes the handle and returns the identity the provider asserted. A
+    /// handle that is unknown, already redeemed, expired, or issued to another
+    /// client context or application throws Authentication.InvalidProof; a
+    /// handle tried from another client context stays redeemable by its own.
+    /// </summary>
+    public static async Task<RedeemedOidcRegistration> RedeemAsync(
+        HttpContext http,
+        string handle,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        IServiceProvider services = http.RequestServices;
+        SessionClient client = SessionEndpoints.ClientForWrite(
+            http,
+            services.GetRequiredService<SessionHttpTransport>(),
+            SessionProfile.Browser
+        );
+        FoundationOidcLogin.RequireEnabled(services);
+        OidcExternalIdentity identity = await services
+            .GetRequiredService<LoginFlowService>()
+            .RedeemRegistrationAsync(handle, client, ct);
+        return new(identity, AuthenticationRules.Hash(client.Binding));
+    }
+
+    /// <summary>
+    /// After the product linked the identity: resolves it again through
+    /// ILoginProviderLinks and records the login for the finish route, in the
+    /// client context that redeemed the handle. Each registration continues
+    /// once; an identity that is still not linked throws
+    /// Authentication.AccountNotLinked with no new handle.
+    /// </summary>
+    public static async Task ContinueLoginAsync(
+        HttpContext http,
+        RedeemedOidcRegistration registration,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(registration);
+        IServiceProvider services = http.RequestServices;
+        SessionClient client = SessionEndpoints.ClientForWrite(
+            http,
+            services.GetRequiredService<SessionHttpTransport>(),
+            SessionProfile.Browser
+        );
+        FoundationOidcLogin.RequireEnabled(services);
+        string binding = AuthenticationRules.Hash(client.Binding);
+        if (
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(registration.BindingHash),
+                Encoding.ASCII.GetBytes(binding)
+            ) || !registration.TryUse()
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.InvalidProof"
+            );
+        }
+        ILoginProviderLinks links = services.GetService<ILoginProviderLinks>()
+            ?? throw new InvalidOperationException(
+                "Foundation OIDC login needs an ILoginProviderLinks."
+            );
+        AccountResolution resolution = await links.ResolveAsync(
+            registration.Identity,
+            ct
+        )
+            ?? throw new StrongAuthenticationException(
+                AccountNotLinkedError.DefaultCode
+            );
+        await FoundationOidcLogin.ContinueAsync(
+            http,
+            binding,
+            registration.Identity,
+            resolution,
+            ct
+        );
+    }
+}
+
+/// <summary>A redeemed OIDC registration: the identity exactly as the provider asserted it; its email proves nothing unless EmailVerified is true.</summary>
+public sealed class RedeemedOidcRegistration
+{
+    private int _used;
+
+    public OidcExternalIdentity Identity { get; }
+
+    internal string BindingHash { get; }
+
+    internal RedeemedOidcRegistration(
+        OidcExternalIdentity identity,
+        string bindingHash
+    )
+    {
+        Identity = identity;
+        BindingHash = bindingHash;
+    }
+
+    public override string ToString() => "[redeemed OIDC registration]";
+
+    internal bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
+}
+
+/// <summary>
 /// Registered with TryAdd by AddFoundationIdentityOidcLogin: handles the
 /// Login contexts made by FoundationOidcLogin.CreateContext and rejects every
 /// other context (Link and Reauthenticate stay product-owned).
@@ -223,6 +370,7 @@ public static partial class IdentityEndpoints
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        ErrorPolymorphism.Register(typeof(AccountNotLinkedError));
         services.AddHttpContextAccessor();
         services.TryAddScoped<
             IOidcLoginCompletion,

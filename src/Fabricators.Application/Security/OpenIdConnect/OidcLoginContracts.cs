@@ -1,3 +1,5 @@
+using Fabricators.Kernel.Common;
+
 namespace Fabricators.Application.Security.OpenIdConnect;
 
 public enum OidcProviderProfile
@@ -69,6 +71,40 @@ public sealed record OidcExternalIdentity(
     public bool? IsPrivateEmail { get; init; }
 
     public override string ToString() => "[OIDC external identity]";
+}
+
+/// <summary>
+/// An OIDC login whose external identity no account is linked to: a 403
+/// carrying a single-use registration handle the product redeems with
+/// FoundationOidcRegistration.RedeemAsync. Register it with
+/// <c>ErrorPolymorphism.Register</c> (AddFoundationIdentity and
+/// AddFoundationIdentityOidcLogin do).
+/// </summary>
+public sealed record AccountNotLinkedError : Error
+{
+    public const string DefaultCode = "Authentication.AccountNotLinked";
+
+    /// <summary>Single-use registration handle, usable only from the client context that started the login; null when none was issued.</summary>
+    public string? Registration { get; }
+
+    /// <summary>When the registration handle expires; null when none was issued.</summary>
+    public DateTimeOffset? RegistrationExpiresAt { get; }
+
+    public AccountNotLinkedError(
+        string? registration,
+        DateTimeOffset? registrationExpiresAt
+    )
+        : base(
+            DefaultCode,
+            "The external account is not linked.",
+            ErrorType.Forbidden
+        )
+    {
+        Registration = registration;
+        RegistrationExpiresAt = registrationExpiresAt;
+    }
+
+    public override string ToString() => "[account not linked error]";
 }
 
 public sealed record ValidatedOidcLogin(

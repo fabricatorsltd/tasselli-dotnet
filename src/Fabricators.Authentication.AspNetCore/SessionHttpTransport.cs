@@ -605,6 +605,9 @@ public sealed class SessionHttpTransport(
         DateTimeOffset ExpiresAt
     )
     {
+        // NotLinked only: Continuation holds the registration handle.
+        public DateTimeOffset? RegistrationExpiresAt { get; init; }
+
         public override string ToString() => "[OIDC login outcome]";
     }
 

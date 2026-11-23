@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
@@ -23,6 +24,14 @@ public sealed class LoginContinuationTests
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task StoreContractHoldsOnPostgres() => StoreContractAsync(true);
+
+    [Fact]
+    public Task OidcRegistrationRedeemsOnceOnSqlite() =>
+        OidcRegistrationAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task OidcRegistrationRedeemsOnceOnPostgres() =>
+        OidcRegistrationAsync(true);
 
     [Fact]
     public async Task PrimaryOnlyPasswordLoginSignsInWithOneProof()
@@ -929,6 +938,99 @@ public sealed class LoginContinuationTests
         Assert.Equal(
             0,
             await context.Set<LoginContinuationRecord>().CountAsync()
+        );
+    }
+
+    // Registration handles share the continuation table: one placeholder
+    // account row for all of them, one winner among concurrent redeems, and
+    // the login flow never opens a handle as a continuation.
+    private static async Task OidcRegistrationAsync(bool postgres)
+    {
+        await using var f = new PasswordFixture(postgres);
+        await f.InitializeAsync();
+        var h = new Harness(f, configure: options =>
+            options.OidcRegistrationLifetime = TimeSpan.FromMinutes(3)
+        );
+        SessionClient client = PasswordFixture.NewClient();
+        string binding = AuthenticationRules.Hash(client.Binding);
+        var identity = new OidcExternalIdentity(
+            "test-provider",
+            "https://issuer.example.test",
+            "external-subject",
+            "owner@example.test",
+            false,
+            f.Clock.GetUtcNow(),
+            null
+        )
+        {
+            DisplayName = "Owner Example",
+        };
+        (string handle, DateTimeOffset expires) =
+            await h.Flow.StartRegistrationAsync(identity, binding, default);
+        Assert.Equal(f.Clock.GetUtcNow().AddMinutes(3), expires);
+        (string second, _) = await h.Flow.StartRegistrationAsync(
+            identity,
+            binding,
+            default
+        );
+        await using (PasswordContext context = f.Factory.CreateDbContext())
+        {
+            Assert.Equal(
+                1,
+                await context.Set<AuthenticationAccountRecord>().CountAsync()
+            );
+        }
+
+        // Another client context spends nothing; a handle is no
+        // continuation token.
+        await AssertInvalidProofAsync(() =>
+            h.Flow.RedeemRegistrationAsync(
+                handle,
+                PasswordFixture.NewClient(),
+                default
+            )
+        );
+        await AssertInvalidProofAsync(() =>
+            h.Flow.FinishAsync(handle, Start(client))
+        );
+
+        Task<OidcExternalIdentity>[] redeems =
+        [
+            .. Enumerable
+                .Range(0, 10)
+                .Select(_ =>
+                    Task.Run(() =>
+                        h.Flow.RedeemRegistrationAsync(handle, client, default)
+                    )
+                ),
+        ];
+        try
+        {
+            await Task.WhenAll(redeems);
+        }
+        catch (StrongAuthenticationException) { }
+        OidcExternalIdentity redeemed = await Assert.Single(redeems, task =>
+            task.IsCompletedSuccessfully
+        );
+        Assert.Equal(identity, redeemed);
+        Assert.False(redeemed.EmailVerified);
+        Assert.All(redeems.Where(task => !task.IsCompletedSuccessfully), task =>
+            Assert.Equal(
+                "Authentication.InvalidProof",
+                Assert
+                    .IsType<StrongAuthenticationException>(
+                        task.Exception!.InnerException
+                    )
+                    .Code
+            )
+        );
+        await AssertInvalidProofAsync(() =>
+            h.Flow.RedeemRegistrationAsync(handle, client, default)
+        );
+
+        f.Clock.Advance(TimeSpan.FromMinutes(3));
+        await AssertInvalidProofAsync(() =>
+            h.Flow.RedeemRegistrationAsync(second, client, default)
         );
     }
 

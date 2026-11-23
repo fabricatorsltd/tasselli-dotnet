@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.AspNetCore;
@@ -97,7 +98,10 @@ public static partial class IdentityEndpoints
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
-        ErrorPolymorphism.Register(typeof(AccountBlockedError));
+        ErrorPolymorphism.Register(
+            typeof(AccountBlockedError),
+            typeof(AccountNotLinkedError)
+        );
         services.AddFoundationAssurance();
         services.AddFoundationIdentityPolicy(configure);
         if (passwords)

@@ -8,6 +8,7 @@ using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.OpenIdConnect;
+using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -20,6 +21,11 @@ namespace Fabricators.Integrations.Tests;
 public sealed class OidcFoundationLoginTests
 {
     private const string ContinuationCookie = "__Host-foundation-continuation";
+
+    private static readonly JsonSerializerOptions RegisterJson =
+        new JsonSerializerOptions(
+            JsonSerializerDefaults.Web
+        ).AddErrorPolymorphism();
 
     [Theory]
     [InlineData(OidcProviderProfile.Google)]
@@ -179,6 +185,282 @@ public sealed class OidcFoundationLoginTests
             "Authentication.AccountBlocked"
         );
         Assert.Equal("suspended", blocked.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task NotLinkedAnswersAHandleThatRegistersAndSignsInOnce()
+    {
+        var hook = new EmailLinkLoginTests.RecordingHook();
+        await using Harness h = await Harness.StartAsync(hook: hook);
+        h.Oidc.ProfileClaims["name"] = "Owner Example";
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        using HttpResponseMessage notLinked = await browser.FinishAsync(
+            InteractiveSessionService.NewRequestId()
+        );
+        Assert.DoesNotContain(
+            notLinked.Headers.GetValues("Set-Cookie"),
+            value =>
+                value.StartsWith(
+                    "__Host-foundation-access=",
+                    StringComparison.Ordinal
+                )
+        );
+        JsonElement error = await ErrorAsync(
+            notLinked,
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        string handle = error.GetProperty("registration").GetString()!;
+        Assert.Equal(66, handle.Length);
+        Assert.Equal(
+            h.Oidc.Clock.Now + TimeSpan.FromMinutes(10),
+            error.GetProperty("registrationExpiresAt").GetDateTimeOffset()
+        );
+        // Resolved by provider and subject only; nothing was linked by email.
+        OidcExternalIdentity resolved = Assert.Single(h.Links.Resolved);
+        Assert.Equal("external-subject", resolved.Subject);
+        Assert.Empty(hook.Logins);
+
+        // The product registers: the identity exactly as asserted, once.
+        JsonElement registered = await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+        Assert.Equal(
+            "test-provider",
+            registered.GetProperty("providerId").GetString()
+        );
+        Assert.Equal(
+            "external-subject",
+            registered.GetProperty("subject").GetString()
+        );
+        Assert.Equal(
+            "owner@example.test",
+            registered.GetProperty("email").GetString()
+        );
+        Assert.True(registered.GetProperty("emailVerified").GetBoolean());
+        Assert.Equal(
+            "Owner Example",
+            registered.GetProperty("displayName").GetString()
+        );
+        Assert.Empty(hook.Logins);
+        Dictionary<string, string> registeredContext = browser.Save();
+
+        // Foundation starts the session through the ordinary finish route.
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+        Assert.Equal(
+            "user-1",
+            signedIn.GetProperty("session").GetProperty("userId").GetString()
+        );
+        PostLoginContext context = Assert.Single(hook.Logins);
+        Assert.Equal(LoginMethods.ExternalProvider, context.Method);
+        Assert.Equal("external-subject", context.ExternalIdentity!.Subject);
+
+        // A replay of the spent handle, from the same client context, gets
+        // nothing.
+        browser.Restore(registeredContext);
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task AnotherClientContextCannotRedeemOrSpendTheHandle()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser victim = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(victim);
+        OidcBrowser attacker = await h.BrowserAsync();
+        await ErrorAsync(
+            await attacker.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        Assert.Equal(0, h.Links.Registered);
+        // The owner still redeems it.
+        await LoginHost.ValueAsync(
+            await victim.RegisterAsync(handle, link: true)
+        );
+        Assert.Equal(1, h.Links.Registered);
+    }
+
+    [Fact]
+    public async Task AnExpiredHandleIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync(identity: options =>
+            options.OidcRegistrationLifetime = TimeSpan.FromMinutes(2)
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(2);
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        Assert.Equal(0, h.Links.Registered);
+    }
+
+    [Fact]
+    public async Task TheHandleEndsWhenTheLoginIsTooOldToFinish()
+    {
+        await using Harness h = await Harness.StartAsync(identity: options =>
+            options.StepUpMaximumAge = TimeSpan.FromMinutes(5)
+        );
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        DateTimeOffset callback = h.Oidc.Clock.Now;
+        JsonElement error = await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        Assert.Equal(
+            callback + TimeSpan.FromMinutes(5),
+            error.GetProperty("registrationExpiresAt").GetDateTimeOffset()
+        );
+        string handle = error.GetProperty("registration").GetString()!;
+
+        // Just inside the login age, the registration still signs in.
+        h.Oidc.Clock.Now = callback + TimeSpan.FromMinutes(4.5);
+        await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
+        Assert.Equal(
+            "signedIn",
+            (
+                await LoginHost.ValueAsync(
+                    await browser.FinishAsync(
+                        InteractiveSessionService.NewRequestId()
+                    )
+                )
+            )
+                .GetProperty("status")
+                .GetString()
+        );
+
+        // A handle past the login age is refused at the redeem.
+        OidcBrowser late = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        (await h.SignInAtProviderAsync(late)).Dispose();
+        string other = (
+            await ErrorAsync(
+                await late.FinishAsync(
+                    InteractiveSessionService.NewRequestId()
+                ),
+                HttpStatusCode.Forbidden,
+                "Authentication.AccountNotLinked"
+            )
+        )
+            .GetProperty("registration")
+            .GetString()!;
+        h.Oidc.Clock.Now += TimeSpan.FromMinutes(5);
+        await ErrorAsync(
+            await late.RegisterAsync(other, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task AnUnlinkedRegistrationGetsNoSessionAndNoNewHandle()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        // The product did not link: Foundation never falls back to the email.
+        JsonElement error = await ErrorAsync(
+            await browser.RegisterAsync(handle, link: false),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        Assert.False(error.TryGetProperty("registration", out _));
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        // The handle was spent by the first redeem.
+        h.Links.Resolution = new(
+            h.Host.F.Subject,
+            AccountResolutionStatus.Active
+        );
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: true),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Fact]
+    public async Task HandlesAndLoginContinuationsNeverStandInForEachOther()
+    {
+        await using Harness h = await Harness.StartAsync();
+        await h.Host.SeedFactorsAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+        string handle = await h.NotLinkedHandleAsync(browser);
+        foreach (string factor in new[] { "totp", "recovery" })
+        {
+            await ErrorAsync(
+                await browser.PostAsync(
+                    "/auth/identity/login/browser/second-factor/" + factor,
+                    new
+                    {
+                        continuation = handle,
+                        code = "000000",
+                        requestId = InteractiveSessionService.NewRequestId(),
+                    }
+                ),
+                HttpStatusCode.BadRequest,
+                "Authentication.InvalidProof"
+            );
+        }
+        await ErrorAsync(
+            await browser.PostAsync(
+                "/auth/identity/login/browser/second-factor/passkey",
+                new { continuation = handle }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+
+        // A login continuation token does not redeem as a handle.
+        h.Links.Resolution = new(
+            h.Host.F.Subject,
+            AccountResolutionStatus.Active
+        );
+        (await h.SignInAtProviderAsync(browser)).Dispose();
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+        await ErrorAsync(
+            await browser.RegisterAsync(
+                prompt.GetProperty("continuation").GetString()!,
+                link: true
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+        Assert.Equal(0, h.Links.Registered);
+        // The handle itself is still unspent.
+        await LoginHost.ValueAsync(
+            await browser.RegisterAsync(handle, link: true)
+        );
     }
 
     [Fact]
@@ -417,6 +699,19 @@ public sealed class OidcFoundationLoginTests
             return callback;
         }
 
+        public async Task<string> NotLinkedHandleAsync(OidcBrowser browser)
+        {
+            (await SignInAtProviderAsync(browser)).Dispose();
+            JsonElement error = await ErrorAsync(
+                await browser.FinishAsync(
+                    InteractiveSessionService.NewRequestId()
+                ),
+                HttpStatusCode.Forbidden,
+                "Authentication.AccountNotLinked"
+            );
+            return error.GetProperty("registration").GetString()!;
+        }
+
         public async ValueTask DisposeAsync()
         {
             if (Oidc is not null)
@@ -467,6 +762,61 @@ public sealed class OidcFoundationLoginTests
                     app.MapFoundationSessions();
                     app.MapFoundationIdentity();
                     app.MapFoundationLogin();
+                    // The product's registration route: redeem, create and
+                    // link the account (simulated), then let Foundation
+                    // continue the login.
+                    app.MapPost(
+                        "/foundation/register",
+                        async (HttpContext http, RegisterInput input) =>
+                        {
+                            http.Response.Headers.CacheControl = "no-store";
+                            try
+                            {
+                                RedeemedOidcRegistration registration =
+                                    await FoundationOidcRegistration.RedeemAsync(
+                                        http,
+                                        input.Handle
+                                    );
+                                links.Registered++;
+                                if (input.Link)
+                                {
+                                    links.Resolution = new(
+                                        host.F.Subject,
+                                        AccountResolutionStatus.Active
+                                    );
+                                }
+                                await FoundationOidcRegistration.ContinueLoginAsync(
+                                    http,
+                                    registration
+                                );
+                                return Results.Json(
+                                    new ResultEnvelope<OidcExternalIdentity>(
+                                        true,
+                                        registration.Identity,
+                                        null
+                                    ),
+                                    RegisterJson
+                                );
+                            }
+                            catch (StrongAuthenticationException error)
+                            {
+                                Error client = error.ClientError
+                                    ?? Error.Failure(error.Code, error.Code);
+                                return Results.Json(
+                                    new ResultEnvelope<object>(
+                                        false,
+                                        null,
+                                        client
+                                    ),
+                                    RegisterJson,
+                                    statusCode: client.Type
+                                    == ErrorType.Forbidden
+                                        ? StatusCodes.Status403Forbidden
+                                        : StatusCodes.Status400BadRequest
+                                );
+                            }
+                        }
+                    );
                     // The product's begin route.
                     app.MapPost(
                         "/foundation/start",
@@ -537,6 +887,11 @@ public sealed class OidcFoundationLoginTests
         public string Get(string name) => _cookies[name];
 
         public void Set(string name, string value) => _cookies[name] = value;
+
+        public Task<HttpResponseMessage> RegisterAsync(
+            string handle,
+            bool link
+        ) => PostAsync("/foundation/register", new { handle, link });
 
         public Task<HttpResponseMessage> FinishAsync(string requestId) =>
             PostAsync(
@@ -618,6 +973,10 @@ public sealed class OidcFoundationLoginTests
         public AccountResolution? Resolution { get; set; } =
             new(subject, AccountResolutionStatus.Active);
 
+        public List<OidcExternalIdentity> Resolved { get; } = [];
+
+        public int Registered { get; set; }
+
         public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
             AuthenticationSubject subject,
             CancellationToken cancellationToken
@@ -626,6 +985,12 @@ public sealed class OidcFoundationLoginTests
         public Task<AccountResolution?> ResolveAsync(
             OidcExternalIdentity identity,
             CancellationToken cancellationToken
-        ) => Task.FromResult(Resolution);
+        )
+        {
+            Resolved.Add(identity);
+            return Task.FromResult(Resolution);
+        }
     }
+
+    private sealed record RegisterInput(string Handle, bool Link);
 }

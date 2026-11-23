@@ -484,7 +484,7 @@ Ogni route di login risponde con un `ResultEnvelope` e gli stessi codici:
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | tutte | Esci altrove o riavvia |
 | `Authentication.ClientRejected`, `CsrfRejected` | 403 | tutte | Ricarica il contesto |
 | `Authentication.InvalidInput` | 400 | tutte | Correggi la richiesta |
-| `Authentication.AccountNotLinked` | 403 | OIDC | Avvia la registrazione del prodotto |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Avvia la registrazione del prodotto; dalla 0.27.0 il corpo contiene un [handle di registrazione](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 Un provider che restituisce una policy non valida è un errore dell'host e
 risponde 500.

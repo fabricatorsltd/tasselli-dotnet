@@ -445,7 +445,7 @@ Every login route answers with a `ResultEnvelope` and the same codes:
 | `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | all | Sign out elsewhere or restart |
 | `Authentication.ClientRejected`, `CsrfRejected` | 403 | all | Reload the context |
 | `Authentication.InvalidInput` | 400 | all | Fix the request |
-| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; from 0.27.0 the body carries a [registration handle](doc:oidc-login#register-an-identity-that-is-not-linked) |
 
 A provider that returns an invalid policy is a host error and answers 500.
 

@@ -160,6 +160,10 @@ public sealed class FoundationIdentityOptions
     public ImmutableArray<AttemptLimit> SecondFactorSubjectLimits { get; set; } =
     [new(TimeSpan.FromMinutes(15), 10), new(TimeSpan.FromDays(1), 50)];
 
+    /// <summary>Lifetime of the registration handle an OIDC login answers when no account is linked, 1 to 30 minutes; never later than StepUpMaximumAge after the provider login.</summary>
+    public TimeSpan OidcRegistrationLifetime { get; set; } =
+        TimeSpan.FromMinutes(10);
+
     /// <summary>Email login links; used only with LoginMethods.EmailLink.</summary>
     public FoundationEmailLinkOptions EmailLink { get; set; } = new();
 
@@ -229,6 +233,8 @@ public sealed class FoundationIdentityOptions
             || continuation >= TimeSpan.FromSeconds(30)
                 && continuation <= TimeSpan.FromMinutes(15)
         )
+        && OidcRegistrationLifetime >= TimeSpan.FromMinutes(1)
+        && OidcRegistrationLifetime <= TimeSpan.FromMinutes(30)
         && PasswordCredentialOptions.ValidLimit(SecondFactorPairLimit)
         && PasswordCredentialOptions.ValidLimits(SecondFactorSubjectLimits)
         && EmailLink is not null

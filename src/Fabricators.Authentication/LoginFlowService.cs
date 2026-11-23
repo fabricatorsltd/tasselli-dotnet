@@ -65,6 +65,12 @@ public sealed record LoginStep(
 /// </summary>
 public sealed class LoginFlowService
 {
+    // Owns every OIDC registration row; never a product subject.
+    internal static readonly AuthenticationSubject RegistrationSubject = new(
+        "foundation.oidc-registration",
+        "pending"
+    );
+
     private const int MaximumAttempts = 5;
 
     // The Authentication package has no logging dependency; operators read
@@ -78,6 +84,7 @@ public sealed class LoginFlowService
         );
     private const int MaximumProductContextBytes = 4096;
     private const string PrimaryChallenge = "primary";
+    private const string RegistrationChallenge = "registration";
 
     private const StrongAuthenticationMethods SecondFactors =
         StrongAuthenticationMethods.Totp
@@ -556,6 +563,129 @@ public sealed class LoginFlowService
         // the pair key it took stays counted.
         await ReleaseAsync(Keys(current.Subject, null, false), reservedAt);
         return await CompleteAsync(current, challengeId, proof, start, ct);
+    }
+
+    // OIDC callback, no linked account: the validated identity behind a
+    // single-use registration handle bound to the client context. The rows
+    // share the continuation table under one placeholder subject outside
+    // every product authority (one account row for all of them), and the
+    // secret is hashed under its own prefix, so a handle never opens as a
+    // login continuation and a continuation token never redeems as a handle.
+    internal async Task<(
+        string Handle,
+        DateTimeOffset ExpiresAt
+    )> StartRegistrationAsync(
+        OidcExternalIdentity identity,
+        string bindingHash,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        if (
+            bindingHash is not { Length: 64 }
+            || RegistrationSubject.Authority == _strong.Authority
+        )
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        var id = Guid.NewGuid();
+        string secret = AuthenticationRules.Token();
+        // The finish checks the login age against StepUpMaximumAge from the
+        // provider login, so a later handle would only redeem into a 401.
+        DateTimeOffset expires = now + _identity.OidcRegistrationLifetime;
+        if (identity.VerifiedAt + _identity.StepUpMaximumAge < expires)
+        {
+            expires = identity.VerifiedAt + _identity.StepUpMaximumAge;
+        }
+        if (expires <= now)
+        {
+            throw Error("Authentication.InvalidInput");
+        }
+        await Continuations()
+            .CreateAsync(
+                new LoginContinuation(
+                    id,
+                    RegistrationHash(secret),
+                    RegistrationSubject,
+                    _session.ApplicationId,
+                    bindingHash,
+                    LoginMethods.ExternalProvider,
+                    identity.VerifiedAt,
+                    new(0, 0, 0),
+                    StrongAuthenticationMethods.None,
+                    now,
+                    expires
+                )
+                {
+                    ExternalIdentity = identity,
+                },
+                ct
+            );
+        return (
+            Base64Url.EncodeToString(id.ToByteArray()) + "." + secret,
+            expires
+        );
+    }
+
+    // Check order as for continuations (token, binding, application,
+    // unconsumed, unexpired): a caller without the handle or the client
+    // binding spends nothing. One reserve with a limit of one attempt is the
+    // single winner; every failure is InvalidProof.
+    internal async Task<OidcExternalIdentity> RedeemRegistrationAsync(
+        string handle,
+        SessionClient client,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        if (
+            !OneTimeIntentService.TryParse(
+                handle,
+                out Guid id,
+                out string secret
+            )
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        LoginContinuation? current = await Continuations().FindAsync(id, ct);
+        if (
+            current is null
+            || !Same(current.TokenHash, RegistrationHash(secret))
+            || !Same(
+                current.BindingHash,
+                AuthenticationRules.Hash(client.Binding)
+            )
+            || current.ApplicationId != _session.ApplicationId
+            || current.Subject != RegistrationSubject
+            || current.ExternalIdentity is not { } identity
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (
+            current.ConsumedAt is not null
+            || current.ExpiresAt <= now
+            || await Continuations()
+                .TryReserveAttemptAsync(
+                    current.Id,
+                    current.Version,
+                    RegistrationChallenge,
+                    null,
+                    now,
+                    1,
+                    ct
+                )
+                is null
+        )
+        {
+            throw Error("Authentication.InvalidProof");
+        }
+        await Continuations()
+            .DiscardAsync(current.Id, now, CancellationToken.None);
+        return identity;
     }
 
     internal async Task<LoginStep> StartAsync(
@@ -1255,6 +1385,9 @@ public sealed class LoginFlowService
 
     private static string TokenHash(string secret) =>
         AuthenticationRules.Hash("login-continuation:" + secret);
+
+    private static string RegistrationHash(string secret) =>
+        AuthenticationRules.Hash("oidc-registration:" + secret);
 
     private static string RequestHash(string requestId) =>
         AuthenticationRules.Hash("login-request:" + requestId);

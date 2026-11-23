@@ -150,7 +150,8 @@ The flow has three steps:
    `ILoginProviderLinks.ResolveAsync`, which maps provider, issuer and subject to
    a subject and never goes by email. For a linked subject it reads the account
    versions and stores a login continuation; for a subject that is not linked it
-   records `notLinked`. It then writes the `__Host-foundation-continuation` cookie
+   records `notLinked` and, from **0.27.0**, stores the validated identity behind
+   a registration handle (see below). It then writes the `__Host-foundation-continuation` cookie
    (`HttpOnly`, `Secure`, `SameSite=Lax`, 5 minutes) sealed with the binding hash,
    and the bridge redirects to the return path. Setting the cookie on Apple's
    cross-site form POST is allowed, and sending the session cookies on it is not,
@@ -160,8 +161,8 @@ The flow has three steps:
    cookie, checks its binding against the current client and continues: a signed-in
    answer, or the second-factor prompt with the continuation token, after which the
    client uses the [second-factor routes](doc:identity-http#map-the-login-routes).
-   A subject that is not linked answers 403 `Authentication.AccountNotLinked`, a
-   blocked one 403 `Authentication.AccountBlocked` (after the factor when the
+   A subject that is not linked answers 403 `Authentication.AccountNotLinked`
+   with a registration handle, a blocked one 403 `Authentication.AccountBlocked` (after the factor when the
    subject has one), and a missing, expired or foreign cookie 400
    `Authentication.InvalidProof`. The account versions are checked again at the
    finish, so a reset between callback and finish ends the login. Every answer
@@ -172,12 +173,84 @@ The flow has three steps:
 `ILoginProviderLinks` replaces `IExternalAccountLinks`, which is obsolete and
 removed in 0.28. `ListLinkedProvidersAsync` keeps the old contract. `ResolveAsync`
 returns an `AccountResolution` (null when not linked, `Blocked` with a reason for
-a blocked link) and may provision on a first login, because account registration
-is not part of 0.26.0. `UnlinkAsync` serves the
+a blocked link) and may still provision on a first login; from 0.27.0 the
+product can instead register the account through the handle described below.
+`UnlinkAsync` serves the
 [unlink route](doc:identity-http#unlink-a-login-provider). Foundation consumers
 resolve the new port first and fall back to the old one at request time, so a host
 that registers only `IExternalAccountLinks` keeps its `/state` output and keeps
 starting.
+
+### Register an identity that is not linked
+
+From **0.27.0**, when `ResolveAsync` returns null the callback stores the
+validated identity server-side (provider, issuer, subject, `email` and
+`email_verified` exactly as the provider asserted them, the optional name and
+picture claims, the application and the client binding) and the finish route
+answers:
+
+```json
+{
+  "isSuccess": false,
+  "error": {
+    "code": "Authentication.AccountNotLinked",
+    "description": "The external account is not linked.",
+    "registration": "<handle>",
+    "registrationExpiresAt": "2026-11-23T10:10:00+00:00"
+  }
+}
+```
+
+The error is an `AccountNotLinkedError`; `AddFoundationIdentity` and
+`AddFoundationIdentityOidcLogin` register it for serialization. The SPA offers to
+create an account and posts the handle to a product route, from the same browser:
+
+```csharp
+app.MapPost("/account/register-external", async (
+    HttpContext http, RegisterExternalInput input, AccountService accounts) =>
+{
+    // Consumes the handle: 400 Authentication.InvalidProof when unknown,
+    // spent, expired, or issued to another client context or application.
+    RedeemedOidcRegistration registration =
+        await FoundationOidcRegistration.RedeemAsync(http, input.Handle);
+    OidcExternalIdentity identity = registration.Identity;
+
+    // Product rules: terms, invitations, uniqueness. Trust the email only when
+    // identity.EmailVerified is true, and never attach the identity to an
+    // existing account because the email matches.
+    AuthenticationSubject subject = await accounts.CreateAsync(identity, input);
+    await accounts.LinkAsync(subject, identity); // ResolveAsync now finds it
+
+    // Records the login for the finish route; Foundation starts the session.
+    await FoundationOidcRegistration.ContinueLoginAsync(http, registration);
+    return Results.NoContent();
+});
+```
+
+Both calls read the session client like `CreateContext`, so the route is a JSON
+POST with `X-Session-CSRF`. After it answers, the SPA posts to
+`/auth/identity/login/browser/oidc/complete` exactly as after a callback and gets
+the session, the second-factor prompt or `Authentication.AccountBlocked`; the
+login method is `ExternalProvider` and `VerifiedAt` stays the time the provider
+login was validated.
+
+- The handle is single use: `RedeemAsync` consumes it whatever the product does
+  next, and a failed registration starts again with a new provider login.
+  `ContinueLoginAsync` runs once per redeemed registration and resolves the
+  identity again through `ILoginProviderLinks`; when it is still not linked it
+  answers 403 `Authentication.AccountNotLinked` without a new handle.
+- The handle lives for `FoundationIdentityOptions.OidcRegistrationLifetime`
+  (10 minutes by default, 1 to 30 minutes) and never longer than
+  `StepUpMaximumAge` after the provider login, because the finish checks the login
+  age against it: the time the user spends on the sign-up form, and on a second
+  factor, counts. It is 256 bits of randomness and only
+  its hash is stored; another client context gets `Authentication.InvalidProof`
+  and does not spend it.
+- The rows live in `authentication_login_continuations` under one placeholder
+  account row (authority `foundation.oidc-registration`), so there is no schema
+  change. `ILoginContinuationStore.PurgeAsync` removes expired ones with the
+  other continuations.
+- Foundation never links by email and runs no product hook during the login.
 
 `VerifiedAt` is the Foundation validation time, not the provider's `auth_time`,
 and provider `amr` and `acr` never count as local MFA. An OIDC link begin
