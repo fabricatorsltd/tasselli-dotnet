@@ -301,11 +301,19 @@ public sealed class PasswordResetService
                 ?? throw new InvalidOperationException(
                     "Revoking sessions needs a registered IInteractiveSessionStore."
                 );
-            await sessions.InvalidateSubjectAsync(
-                subject,
-                Guid.NewGuid(),
+            IReadOnlyList<EndedImpersonation> ended =
+                await sessions.InvalidateSubjectReportingAsync(
+                    subject,
+                    Guid.NewGuid(),
+                    now,
+                    actorKey,
+                    cancellationToken
+                );
+            // Committed: reported before the link work, which may fail.
+            await SecurityEventEmitter.EmitEndedAsync(
+                _observers,
+                ended,
                 now,
-                actorKey,
                 cancellationToken
             );
         }
@@ -441,7 +449,7 @@ public sealed class PasswordResetService
             {
                 RetryAfterSeconds = 1,
             };
-        PasswordWriteStatus status = await _passwords.WriteAsync(
+        PasswordWriteReport report = await _passwords.WriteReportingAsync(
             new(
                 intent.Subject,
                 PasswordWriteKind.Reset,
@@ -455,7 +463,7 @@ public sealed class PasswordResetService
             },
             cancellationToken
         );
-        if (status != PasswordWriteStatus.Written)
+        if (report.Status != PasswordWriteStatus.Written)
         {
             return PasswordResetStatus.CredentialChanged;
         }
@@ -469,6 +477,12 @@ public sealed class PasswordResetService
             {
                 ActorKey = actor,
             },
+            cancellationToken
+        );
+        await SecurityEventEmitter.EmitEndedAsync(
+            _observers,
+            report.EndedImpersonations,
+            _clock.GetUtcNow(),
             cancellationToken
         );
         await _intents.FinishAsync(intent.Id, cancellationToken);

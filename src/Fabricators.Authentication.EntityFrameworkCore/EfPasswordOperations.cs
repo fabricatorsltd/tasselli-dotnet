@@ -46,6 +46,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     public async Task<PasswordWriteStatus> WriteAsync(
         PasswordWrite write,
         CancellationToken cancellationToken
+    ) => (await WriteReportingAsync(write, cancellationToken)).Status;
+
+    public async Task<PasswordWriteReport> WriteReportingAsync(
+        PasswordWrite write,
+        CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(write);
@@ -81,7 +86,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             // The password row needs its account row; a rehash implies one.
             await EnsureAccountAsync(write, cancellationToken);
         }
-        return await SessionTransactionAsync(
+        return await SessionTransactionAsync<PasswordWriteReport>(
             async context =>
             {
                 AuthenticationAccountRecord row = await LockAccountAsync(
@@ -95,7 +100,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     && expected != account.CredentialVersion
                 )
                 {
-                    return PasswordWriteStatus.Conflict;
+                    return new(PasswordWriteStatus.Conflict, []);
                 }
                 AuthenticationPasswordRecord? password = await context
                     .Set<AuthenticationPasswordRecord>()
@@ -117,7 +122,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             || current != write.ExpectedHash
                         )
                         {
-                            return PasswordWriteStatus.Conflict;
+                            return new(PasswordWriteStatus.Conflict, []);
                         }
                         changesCredential = false;
                         eventCode = "Authentication.PasswordRehashed";
@@ -125,11 +130,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     case PasswordWriteKind.Import:
                         if (current == write.Hash)
                         {
-                            return PasswordWriteStatus.Unchanged;
+                            return new(PasswordWriteStatus.Unchanged, []);
                         }
                         if (current is not null && write.OnlyIfAbsent)
                         {
-                            return PasswordWriteStatus.Present;
+                            return new(PasswordWriteStatus.Present, []);
                         }
                         // Filling an empty slot leaves outstanding proofs,
                         // elevations and reset links valid.
@@ -181,6 +186,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         }
                     );
                 }
+                List<EndedImpersonation> ended = [];
                 if (
                     write.SessionEffect
                     == FactorChangeSessionEffect.RevokeOthers
@@ -190,21 +196,31 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     // session started meanwhile is either revoked or waits.
                     Guid keep = write.KeepSessionId!.Value;
                     long now = write.Now.UtcTicks;
-                    await context
+                    IQueryable<InteractiveSessionRecord> others = context
                         .Set<InteractiveSessionRecord>()
                         .Where(session =>
                             session.AccountKey == key
                             && session.RevokedUtcTicks == null
                             && session.Id != keep
-                        )
-                        .ExecuteUpdateAsync(
-                            update =>
-                                update.SetProperty(
-                                    session => session.RevokedUtcTicks,
-                                    now
-                                ),
-                            cancellationToken
                         );
+                    // Impersonations of this subject end with the rows a
+                    // revoke-others writes.
+                    await EndImpersonationsAsync(
+                        context,
+                        others,
+                        write.Subject.Authority,
+                        write.Now,
+                        ended,
+                        cancellationToken
+                    );
+                    await others.ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                session => session.RevokedUtcTicks,
+                                now
+                            ),
+                        cancellationToken
+                    );
                 }
                 // Whatever the session effect, a new password ends every
                 // impersonation this subject started as staff.
@@ -218,6 +234,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         context,
                         write.Subject,
                         write.Now,
+                        ended,
                         cancellationToken
                     );
                 }
@@ -231,7 +248,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     )
                 );
                 await context.SaveChangesAsync(cancellationToken);
-                return PasswordWriteStatus.Written;
+                return new(PasswordWriteStatus.Written, ended);
             },
             cancellationToken
         );

@@ -98,11 +98,12 @@ public enum SecurityEventKind
     ImpersonationStarted,
 
     /// <summary>
-    /// The impersonation session's own logout or revoke, and a refresh or
-    /// authentication that ends it (staff deactivated, authorizer refusal).
-    /// Cascade ends written by the store (staff revoke-all or revoke-others,
-    /// staff password writes, InvalidateSubjectAsync, the target revoking all
-    /// or other sessions) are audit rows only in 0.26.
+    /// The impersonation session's own logout or revoke, a refresh or
+    /// authentication that ends it (staff deactivated, authorizer refusal),
+    /// and each impersonation a store cascade ended (staff revoke-all or
+    /// revoke-others, staff password writes, a subject invalidation, the
+    /// target revoking it) when the store reports it. Subject is the target,
+    /// Actor the staff subject.
     /// </summary>
     ImpersonationEnded,
 }

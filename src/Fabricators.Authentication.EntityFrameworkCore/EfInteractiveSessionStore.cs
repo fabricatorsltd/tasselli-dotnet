@@ -34,6 +34,23 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             cancellationToken
         );
 
+    public Task<
+        IReadOnlyList<EndedImpersonation>
+    > InvalidateSubjectReportingAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        string? actorKey,
+        CancellationToken cancellationToken
+    ) =>
+        InvalidateAsync(
+            subject,
+            eventId,
+            now,
+            actorKey is null ? null : AuthenticationRules.ActorKey(actorKey),
+            cancellationToken
+        );
+
     public Task<SessionGrant> StartSessionAsync(
         SessionStart request,
         CancellationToken cancellationToken
@@ -518,6 +535,38 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         );
 
     public Task RevokeOtherSessionsAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        RevokeSessionsAsync(
+            initiator,
+            Guid.Empty,
+            now,
+            false,
+            true,
+            cancellationToken
+        );
+
+    public Task<IReadOnlyList<EndedImpersonation>> RevokeSessionReportingAsync(
+        SessionState initiator,
+        Guid targetSessionId,
+        DateTimeOffset now,
+        bool all,
+        CancellationToken cancellationToken
+    ) =>
+        RevokeSessionsAsync(
+            initiator,
+            targetSessionId,
+            now,
+            all,
+            false,
+            cancellationToken
+        );
+
+    public Task<
+        IReadOnlyList<EndedImpersonation>
+    > RevokeOtherSessionsReportingAsync(
         SessionState initiator,
         DateTimeOffset now,
         CancellationToken cancellationToken
@@ -1150,47 +1199,69 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     // Revokes every live impersonation the staff account started and writes
     // ImpersonationEnded on both accounts of each: a staff credential change
     // or revoke-others must not leave an impersonation running.
-    private static async Task EndImpersonationsByAsync(
+    private async Task EndImpersonationsByAsync(
         TContext context,
         AuthenticationSubject staff,
         DateTimeOffset now,
+        List<EndedImpersonation> ended,
         CancellationToken cancellationToken
     )
     {
         string staffKey = AuthenticationRules.SubjectKey(staff);
-        string[] targets = await context
-            .Set<InteractiveSessionRecord>()
-            .Where(value =>
-                value.ActorAccountKey == staffKey
-                && value.RevokedUtcTicks == null
+        await EndImpersonationsAsync(
+            context,
+            context
+                .Set<InteractiveSessionRecord>()
+                .Where(value => value.ActorAccountKey == staffKey),
+            staff.Authority,
+            now,
+            ended,
+            cancellationToken
+        );
+    }
+
+    // Revokes the live impersonation rows among rows one at a time and writes
+    // ImpersonationEnded on both accounts of each. A row another transaction
+    // revoked first is skipped, so each end is audited and reported once.
+    private async Task EndImpersonationsAsync(
+        TContext context,
+        IQueryable<InteractiveSessionRecord> rows,
+        string authority,
+        DateTimeOffset now,
+        List<EndedImpersonation> ended,
+        CancellationToken cancellationToken
+    )
+    {
+        InteractiveSessionRecord[] live = await rows.Where(value =>
+                value.ActorAccountKey != null && value.RevokedUtcTicks == null
             )
-            .Select(value => value.AccountKey)
+            .AsNoTracking()
             .ToArrayAsync(cancellationToken);
-        if (targets.Length == 0)
+        foreach (InteractiveSessionRecord row in live)
         {
-            return;
-        }
-        await context
-            .Set<InteractiveSessionRecord>()
-            .Where(value =>
-                value.ActorAccountKey == staffKey
-                && value.RevokedUtcTicks == null
-            )
-            .ExecuteUpdateAsync(
-                update =>
-                    update.SetProperty(
-                        value => value.RevokedUtcTicks,
-                        now.UtcTicks
-                    ),
-                cancellationToken
-            );
-        foreach (string target in targets)
-        {
+            int changed = await context
+                .Set<InteractiveSessionRecord>()
+                .Where(value =>
+                    value.Id == row.Id && value.RevokedUtcTicks == null
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            value => value.RevokedUtcTicks,
+                            now.UtcTicks
+                        ),
+                    cancellationToken
+                );
+            if (changed == 0)
+            {
+                continue;
+            }
+            string staffKey = row.ActorAccountKey!;
             // Impersonation targets share the staff authority (10.3).
             context.Add(
                 Audit(
-                    staff.Authority,
-                    target,
+                    authority,
+                    row.AccountKey,
                     "Authentication.ImpersonationEnded",
                     now,
                     staffKey
@@ -1198,12 +1269,19 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             );
             context.Add(
                 Audit(
-                    staff.Authority,
+                    authority,
                     staffKey,
                     "Authentication.ImpersonationEnded",
                     now,
                     staffKey
                 )
+            );
+            StoredAuthentication stored = ReadStored(row);
+            ended.Add(
+                new(stored.Actor!, stored.Subject, row.Id)
+                {
+                    ReasonCode = stored.ActorReason,
+                }
             );
         }
     }
@@ -1236,7 +1314,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             && versions.SessionVersion == session.ActorSessionVersion;
     }
 
-    private async Task InvalidateAsync(
+    private async Task<IReadOnlyList<EndedImpersonation>> InvalidateAsync(
         AuthenticationSubject subject,
         Guid eventId,
         DateTimeOffset now,
@@ -1268,7 +1346,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 cancellationToken
             );
         }
-        await SessionTransactionAsync(
+        return await SessionTransactionAsync<IReadOnlyList<EndedImpersonation>>(
             async context =>
             {
                 string key = AuthenticationRules.SubjectKey(subject);
@@ -1295,19 +1373,21 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     {
                         throw InvalidState();
                     }
-                    return true;
+                    return [];
                 }
                 // Impersonations of this subject that end here, audited as
                 // in RevokeSessionsAsync.
-                string[] impersonations = await context
-                    .Set<InteractiveSessionRecord>()
-                    .Where(value =>
-                        value.AccountKey == key
-                        && value.RevokedUtcTicks == null
-                        && value.ActorAccountKey != null
-                    )
-                    .Select(value => value.ActorAccountKey!)
-                    .ToArrayAsync(cancellationToken);
+                List<EndedImpersonation> ended = [];
+                await EndImpersonationsAsync(
+                    context,
+                    context
+                        .Set<InteractiveSessionRecord>()
+                        .Where(value => value.AccountKey == key),
+                    subject.Authority,
+                    now,
+                    ended,
+                    cancellationToken
+                );
                 await context
                     .Set<InteractiveSessionRecord>()
                     .Where(value =>
@@ -1321,32 +1401,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                             ),
                         cancellationToken
                     );
-                foreach (string staff in impersonations)
-                {
-                    context.Add(
-                        Audit(
-                            subject.Authority,
-                            key,
-                            "Authentication.ImpersonationEnded",
-                            now,
-                            staff
-                        )
-                    );
-                    context.Add(
-                        Audit(
-                            subject.Authority,
-                            staff,
-                            "Authentication.ImpersonationEnded",
-                            now,
-                            staff
-                        )
-                    );
-                }
                 // And every impersonation this subject started as staff.
                 await EndImpersonationsByAsync(
                     context,
                     subject,
                     now,
+                    ended,
                     cancellationToken
                 );
                 WriteAccount(
@@ -1367,13 +1427,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 audit.Id = eventId;
                 context.Add(audit);
                 await context.SaveChangesAsync(cancellationToken);
-                return true;
+                return ended;
             },
             cancellationToken
         );
     }
 
-    private Task<bool> RevokeSessionsAsync(
+    private Task<IReadOnlyList<EndedImpersonation>> RevokeSessionsAsync(
         SessionState initiator,
         Guid targetSessionId,
         DateTimeOffset now,
@@ -1381,7 +1441,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         bool others,
         CancellationToken cancellationToken
     ) =>
-        SessionTransactionAsync(
+        SessionTransactionAsync<IReadOnlyList<EndedImpersonation>>(
             async context =>
             {
                 string key = AuthenticationRules.SubjectKey(
@@ -1429,45 +1489,32 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 }
                 // Impersonation sessions of this account that end here, from
                 // inside or from one of the target's own sessions.
-                string[] impersonations = await targets
-                    .Where(value => value.ActorAccountKey != null)
-                    .Select(value => value.ActorAccountKey!)
-                    .ToArrayAsync(cancellationToken);
-                int changed = await targets.ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            value => value.RevokedUtcTicks,
-                            now.UtcTicks
-                        ),
+                List<EndedImpersonation> ended = [];
+                await EndImpersonationsAsync(
+                    context,
+                    targets,
+                    account.Subject.Authority,
+                    now,
+                    ended,
                     cancellationToken
                 );
-                foreach (string staff in impersonations)
-                {
-                    context.Add(
-                        Audit(
-                            account.Subject.Authority,
-                            key,
-                            "Authentication.ImpersonationEnded",
-                            now,
-                            staff
-                        )
+                int changed =
+                    ended.Count
+                    + await targets.ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.RevokedUtcTicks,
+                                now.UtcTicks
+                            ),
+                        cancellationToken
                     );
-                    context.Add(
-                        Audit(
-                            account.Subject.Authority,
-                            staff,
-                            "Authentication.ImpersonationEnded",
-                            now,
-                            staff
-                        )
-                    );
-                }
                 if (all || others)
                 {
                     await EndImpersonationsByAsync(
                         context,
                         account.Subject,
                         now,
+                        ended,
                         cancellationToken
                     );
                     WriteAccount(
@@ -1496,7 +1543,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     );
                     await context.SaveChangesAsync(cancellationToken);
                 }
-                return true;
+                return ended;
             },
             cancellationToken
         );

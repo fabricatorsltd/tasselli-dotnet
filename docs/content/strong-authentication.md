@@ -623,16 +623,34 @@ registration order, at most once:
 | `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | The factor write |
 | `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` returned true |
 | `ImpersonationStarted` | The start commit |
-| `ImpersonationEnded` | The impersonation's own logout or revoke, and an end at refresh or authentication (staff deactivated, authorizer refusal) |
+| `ImpersonationEnded` | The impersonation's own logout or revoke, an end at refresh or authentication (staff deactivated, authorizer refusal), and each impersonation a store cascade ended (since 0.27.0) |
 
 `SecurityEvent` carries the kind, the subject, the time, the `ActorKey` or
 `Actor` and, for factor events, the `Method`. It never carries a token,
 password or code. Logins (use the hook), a rehash, an `IfAbsent` import,
 self-service reset requests, failed writes and an impersonation that merely
-expires emit nothing. In 0.26.0 the ends that a store cascades, such as a staff
-revoke-all or a staff password write ending the staff member's impersonations,
-write `Authentication.ImpersonationEnded` audit rows but emit no event; 0.27.0
-is to report them. An observer exception is swallowed and counted on
+expires emit nothing.
+
+Since 0.27.0 the impersonations that a store ends in a cascade are reported
+too, one `ImpersonationEnded` per ended session after the commit, with the
+target as `Subject` and the staff member as `Actor`: staff revoke-all and
+revoke-others, the target revoking it, all or other sessions, a password set,
+change, reset or replacing import of the staff member (any session effect), a
+self-service password change of the target that signs out other sessions, a
+staff reset issued with `revokeSessions`, and
+`InteractiveSessionService.InvalidateSubjectAsync`. The store reports them
+through `IInteractiveSessionStore.RevokeSessionReportingAsync`,
+`RevokeOtherSessionsReportingAsync`, `InvalidateSubjectReportingAsync` and
+`IPasswordCredentialStore.WriteReportingAsync`, each returning
+`EndedImpersonation` (staff, target, session id, start reason code) values for
+the rows it revoked in its transaction. The EF store implements them; a
+repeated revoke or a replayed event id ends and reports nothing. Their default
+implementations call the 0.26 member and return none, so a third-party store
+keeps the 0.26 behaviour: audit rows, no event. A host that calls the store's
+`InvalidateSubjectAsync` directly gets no event; it calls the service method
+for one. An impersonation that ends because the target's credentials were
+reset with `RevokeAll` (its security version changed, no row is revoked) still
+emits nothing. An observer exception is swallowed and counted on
 `fabricators.security_events.failures`; the `authentication_audit` row written in
 the same transaction stays the durable record. `SecondFactorLimitReached` is not
 in 0.26.0.
@@ -733,7 +751,9 @@ staff principal, the authorizer refusing at refresh, the target revoking it or
 a reset of the target's credentials with `RevokeAll`. The staff member signing
 out one other device does not end it. A logout, a refresh refusal, a store
 cascade or an `InvalidateSubjectAsync` writes `Authentication.ImpersonationEnded`
-on both accounts; expiry writes none.
+on both accounts and, from 0.27.0, emits the `ImpersonationEnded` event (see the
+security events above); expiry, a staff factor reset and a target reset with
+`RevokeAll` end it through the account versions, with neither row nor event.
 
 Inside the session these operations answer 409 `Impersonation.ActorRefused`,
 and the error names the action from `ImpersonationActions`:

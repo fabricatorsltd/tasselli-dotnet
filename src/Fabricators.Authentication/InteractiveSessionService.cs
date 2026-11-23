@@ -536,13 +536,15 @@ public sealed partial class InteractiveSessionService(
         }
         identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, false, all, cancellationToken);
-        await store.RevokeSessionAsync(
-            identity.Session,
-            target ?? identity.Session.Id,
-            clock.GetUtcNow(),
-            all,
-            cancellationToken
-        );
+        IReadOnlyList<EndedImpersonation> ended =
+            await store.RevokeSessionReportingAsync(
+                identity.Session,
+                target ?? identity.Session.Id,
+                clock.GetUtcNow(),
+                all,
+                cancellationToken
+            );
+        await EmitEndedAsync(ended, cancellationToken);
     }
 
     public async Task RevokeOtherSessionsAsync(
@@ -564,11 +566,39 @@ public sealed partial class InteractiveSessionService(
         }
         identity.RequireUnrestricted();
         await RequireRevocationAsync(identity, true, false, cancellationToken);
-        await store.RevokeOtherSessionsAsync(
-            identity.Session,
-            clock.GetUtcNow(),
-            cancellationToken
-        );
+        IReadOnlyList<EndedImpersonation> ended =
+            await store.RevokeOtherSessionsReportingAsync(
+                identity.Session,
+                clock.GetUtcNow(),
+                cancellationToken
+            );
+        await EmitEndedAsync(ended, cancellationToken);
+    }
+
+    /// <summary>
+    /// Trusted directory/security-event hook, never bound to anonymous input:
+    /// IInteractiveSessionStore.InvalidateSubjectReportingAsync, then one
+    /// ImpersonationEnded event per impersonation it ended. actorKey, when
+    /// set, is recorded as the audit actor key. A replayed eventId changes
+    /// and reports nothing.
+    /// </summary>
+    public async Task InvalidateSubjectAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        string? actorKey = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        IReadOnlyList<EndedImpersonation> ended =
+            await store.InvalidateSubjectReportingAsync(
+                subject,
+                eventId,
+                clock.GetUtcNow(),
+                actorKey,
+                cancellationToken
+            );
+        await EmitEndedAsync(ended, cancellationToken);
     }
 
     /// <summary>
@@ -802,6 +832,17 @@ public sealed partial class InteractiveSessionService(
                 },
                 cancellationToken
             );
+
+    private Task EmitEndedAsync(
+        IReadOnlyList<EndedImpersonation> ended,
+        CancellationToken cancellationToken
+    ) =>
+        SecurityEventEmitter.EmitEndedAsync(
+            _observers,
+            ended,
+            clock.GetUtcNow(),
+            cancellationToken
+        );
 
     private async Task RequireRevocationAsync(
         SessionIdentity identity,

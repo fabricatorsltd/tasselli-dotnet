@@ -690,17 +690,37 @@ richiesta, nell'ordine di registrazione, al massimo una volta:
 | `FactorEnrolled`, `FactorRemoved`, `RecoveryCodesRegenerated`, `FactorsReset` | La scrittura del fattore |
 | `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` ha restituito true |
 | `ImpersonationStarted` | Il commit dell'avvio |
-| `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, e una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) |
+| `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) e ogni impersonificazione terminata da una cascata dello store (dalla 0.27.0) |
 
 `SecurityEvent` contiene il tipo, il soggetto, l'ora, `ActorKey` o `Actor` e, per
 gli eventi sui fattori, il `Method`. Non contiene mai un token, una password o un
 codice. I login (usa l'hook), un ricalcolo, un'importazione `IfAbsent`, le
 richieste di reset self-service, le scritture fallite e un'impersonificazione che
-semplicemente scade non emettono nulla. Nella 0.26.0 le fini a cascata gestite da
-uno store, come un revoke-all dello staff o una scrittura della password dello
-staff che termina le impersonificazioni del membro dello staff, scrivono righe di
-audit `Authentication.ImpersonationEnded` ma non emettono eventi; la 0.27.0
-dovrebbe riportarle. Un'eccezione dell'osservatore viene ignorata e contata su
+semplicemente scade non emettono nulla.
+
+Dalla 0.27.0 vengono riportate anche le impersonificazioni che uno store termina
+a cascata, un `ImpersonationEnded` per ogni sessione terminata dopo il commit,
+con il destinatario come `Subject` e il membro dello staff come `Actor`:
+revoke-all e revoke-others dello staff, la revoca da parte del destinatario
+(della sessione, di tutte o delle altre), un'impostazione, un cambio, un reset o
+un'importazione sostitutiva della password del membro dello staff (con
+qualsiasi effetto sulle sessioni), un cambio di password self-service del
+destinatario che chiude le altre sessioni, un reset dello staff emesso con
+`revokeSessions` e `InteractiveSessionService.InvalidateSubjectAsync`. Lo store
+le riporta tramite `IInteractiveSessionStore.RevokeSessionReportingAsync`,
+`RevokeOtherSessionsReportingAsync`, `InvalidateSubjectReportingAsync` e
+`IPasswordCredentialStore.WriteReportingAsync`, ciascuno dei quali restituisce
+valori `EndedImpersonation` (staff, destinatario, id della sessione, codice del
+motivo dell'avvio) per le righe revocate nella propria transazione. Lo store EF
+li implementa; una revoca ripetuta o un id di evento rieseguito non termina e
+non riporta nulla. Le implementazioni predefinite chiamano il membro della 0.26
+e non restituiscono nulla, quindi uno store di terze parti mantiene il
+comportamento della 0.26: righe di audit, nessun evento. Un host che chiama
+direttamente `InvalidateSubjectAsync` dello store non ottiene eventi; per
+ottenerne uno chiama il metodo del servizio. Un'impersonificazione che termina
+perché le credenziali del destinatario sono state reimpostate con `RevokeAll`
+(cambia la sua versione di sicurezza, nessuna riga viene revocata) continua a
+non emettere nulla. Un'eccezione dell'osservatore viene ignorata e contata su
 `fabricators.security_events.failures`; la riga di `authentication_audit` scritta
 nella stessa transazione resta la registrazione duratura. `SecondFactorLimitReached`
 non è nella 0.26.0.
@@ -807,7 +827,10 @@ destinatario o un reset delle credenziali del destinatario con `RevokeAll`. Il
 fatto che il membro dello staff esca da un altro dispositivo non la termina. Un
 logout, un rifiuto al rinnovo, una cascata dello store o un
 `InvalidateSubjectAsync` scrivono `Authentication.ImpersonationEnded` su entrambi
-gli account; la scadenza non ne scrive nessuna.
+gli account e, dalla 0.27.0, emettono l'evento `ImpersonationEnded` (vedi gli
+eventi di sicurezza sopra); la scadenza, un reset dei fattori dello staff e un
+reset del destinatario con `RevokeAll` la terminano tramite le versioni
+dell'account, senza riga né evento.
 
 All'interno della sessione queste operazioni rispondono 409
 `Impersonation.ActorRefused`, e l'errore indica l'azione di `ImpersonationActions`:

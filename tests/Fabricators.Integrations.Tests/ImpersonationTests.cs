@@ -1105,7 +1105,7 @@ public sealed partial class SessionHttpTests
 }
 
 // The store contract of StartImpersonationAsync on SQLite and PostgreSQL.
-public sealed class ImpersonationTests
+public sealed partial class ImpersonationTests
 {
     private static readonly AuthenticationSubject Staff = new(
         "cloud",
@@ -1157,12 +1157,25 @@ public sealed class ImpersonationTests
             Start(f, staff.Session, client, NewRequest()),
             CancellationToken.None
         );
-        await store.RevokeOtherSessionsAsync(
-            other.Session,
-            f.Base.Clock.GetUtcNow(),
-            CancellationToken.None
+        AssertEnded(
+            f,
+            started,
+            await store.RevokeOtherSessionsReportingAsync(
+                other.Session,
+                f.Base.Clock.GetUtcNow(),
+                CancellationToken.None
+            )
         );
         Assert.Null(await ReadAsync(f, started));
+        Assert.Equal(2, await EndedAsync(f));
+        // Repeated, it ends and reports nothing.
+        Assert.Empty(
+            await store.RevokeOtherSessionsReportingAsync(
+                other.Session,
+                f.Base.Clock.GetUtcNow(),
+                CancellationToken.None
+            )
+        );
         Assert.Equal(2, await EndedAsync(f));
 
         // The target revokes it from one of its own sessions.
@@ -1172,16 +1185,53 @@ public sealed class ImpersonationTests
             Start(f, staff.Session, client, NewRequest()),
             CancellationToken.None
         );
-        await store.RevokeSessionAsync(
-            own.Session,
-            started.Session.Id,
-            f.Base.Clock.GetUtcNow(),
-            false,
-            CancellationToken.None
+        AssertEnded(
+            f,
+            started,
+            await store.RevokeSessionReportingAsync(
+                own.Session,
+                started.Session.Id,
+                f.Base.Clock.GetUtcNow(),
+                false,
+                CancellationToken.None
+            )
         );
         Assert.Null(await ReadAsync(f, started));
         Assert.NotNull(await ReadAsync(f, own));
         Assert.Equal(4, await EndedAsync(f));
+
+        // Staff revoke-all reports the impersonations the staff started.
+        staff = await LoginAsync(f, Staff, 10);
+        other = await LoginAsync(f, Staff, 10);
+        started = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
+            CancellationToken.None
+        );
+        AssertEnded(
+            f,
+            started,
+            await store.RevokeSessionReportingAsync(
+                other.Session,
+                other.Session.Id,
+                f.Base.Clock.GetUtcNow(),
+                true,
+                CancellationToken.None
+            )
+        );
+        Assert.Equal(6, await EndedAsync(f));
+    }
+
+    private static void AssertEnded(
+        SessionFixture f,
+        SessionGrant started,
+        IReadOnlyList<EndedImpersonation> ended
+    )
+    {
+        EndedImpersonation single = Assert.Single(ended);
+        Assert.Equal(Staff, single.Staff);
+        Assert.Equal(f.Base.Subject, single.Target);
+        Assert.Equal(started.Session.Id, single.SessionId);
+        Assert.Equal("support", single.ReasonCode);
     }
 
     private static async Task SubjectInvalidationAsync(bool postgres)
@@ -1199,12 +1249,16 @@ public sealed class ImpersonationTests
             CancellationToken.None
         );
         var targetEvent = Guid.NewGuid();
-        await store.InvalidateSubjectAsync(
-            f.Base.Subject,
-            targetEvent,
-            f.Base.Clock.GetUtcNow(),
-            "staff:42",
-            CancellationToken.None
+        AssertEnded(
+            f,
+            started,
+            await store.InvalidateSubjectReportingAsync(
+                f.Base.Subject,
+                targetEvent,
+                f.Base.Clock.GetUtcNow(),
+                "staff:42",
+                CancellationToken.None
+            )
         );
         Assert.Null(await ReadAsync(f, started));
         Assert.Equal(2, await EndedAsync(f));
@@ -1215,156 +1269,38 @@ public sealed class ImpersonationTests
             Start(f, staff.Session, client, NewRequest()),
             CancellationToken.None
         );
-        await store.InvalidateSubjectAsync(
-            Staff,
-            Guid.NewGuid(),
-            f.Base.Clock.GetUtcNow(),
-            CancellationToken.None
+        AssertEnded(
+            f,
+            started,
+            await store.InvalidateSubjectReportingAsync(
+                Staff,
+                Guid.NewGuid(),
+                f.Base.Clock.GetUtcNow(),
+                null,
+                CancellationToken.None
+            )
         );
         Assert.Null(await ReadAsync(f, started));
         Assert.Equal(4, await EndedAsync(f));
 
-        // A replayed event id changes nothing.
-        await store.InvalidateSubjectAsync(
-            f.Base.Subject,
-            targetEvent,
-            f.Base.Clock.GetUtcNow(),
-            "staff:42",
+        // A replayed event id changes and reports nothing, even with a live
+        // impersonation of the subject.
+        staff = await LoginAsync(f, Staff, 10);
+        started = await store.StartImpersonationAsync(
+            Start(f, staff.Session, client, NewRequest()),
             CancellationToken.None
         );
+        Assert.Empty(
+            await store.InvalidateSubjectReportingAsync(
+                f.Base.Subject,
+                targetEvent,
+                f.Base.Clock.GetUtcNow(),
+                "staff:42",
+                CancellationToken.None
+            )
+        );
+        Assert.NotNull(await ReadAsync(f, started));
         Assert.Equal(4, await EndedAsync(f));
-    }
-
-    private static async Task PasswordChangeAsync(bool postgres)
-    {
-        await using var f = new PasswordFixture(postgres);
-        await f.InitializeAsync();
-        await f.SeedAsync();
-        AuthenticationSubject staff = new("cloud", "staff-1");
-        string staffKey = AuthenticationRules.SubjectKey(staff);
-        DateTimeOffset now = f.Clock.GetUtcNow();
-        Assert.Equal(
-            PasswordWriteStatus.Written,
-            await f.PasswordStore.WriteAsync(
-                new(staff, PasswordWriteKind.Set, "plain$first", now),
-                CancellationToken.None
-            )
-        );
-        string binding = AuthenticationRules.Token();
-        var staffSession = new SessionState(
-            Guid.NewGuid(),
-            "test-product",
-            SessionProfile.Browser,
-            "browser",
-            AuthenticationRules.Hash(binding),
-            new(
-                staff,
-                StrongAuthenticationMethods.Passkey,
-                AuthenticationAssurance.PhishingResistant,
-                now,
-                0,
-                0
-            ),
-            now,
-            now.AddDays(1),
-            now.AddDays(1),
-            null
-        );
-        await using (PasswordContext context = f.Factory.CreateDbContext())
-        {
-            AuthenticationAccountRecord account = await context
-                .Set<AuthenticationAccountRecord>()
-                .SingleAsync(value => value.Key == staffKey);
-            staffSession = staffSession with
-            {
-                Authentication = staffSession.Authentication with
-                {
-                    SecurityVersion = account.SecurityVersion,
-                    SessionVersion = account.SessionVersion,
-                },
-            };
-            context.Add(
-                new InteractiveSessionRecord
-                {
-                    Id = staffSession.Id,
-                    AccountKey = staffKey,
-                    ApplicationId = "test-product",
-                    ClientId = "browser",
-                    BindingHash = staffSession.BindingHash,
-                    SecurityVersion = account.SecurityVersion,
-                    SessionVersion = account.SessionVersion,
-                    CreatedUtcTicks = now.UtcTicks,
-                    AbsoluteExpiresUtcTicks = now.AddDays(1).UtcTicks,
-                    RefreshExpiresUtcTicks = now.AddDays(1).UtcTicks,
-                }
-            );
-            await context.SaveChangesAsync();
-        }
-        var client = new SessionClient(
-            SessionProfile.Browser,
-            "browser",
-            binding
-        );
-        SessionGrant started = await f.Store.StartImpersonationAsync(
-            new(
-                staffSession,
-                f.Subject,
-                "test-product",
-                client,
-                NewRequest(),
-                new(
-                    AuthenticationRules.Token(),
-                    AuthenticationRules.Token(),
-                    binding
-                ),
-                new(
-                    AuthenticationAssurance.Primary,
-                    StrongAuthenticationMethods.Passkey
-                        | StrongAuthenticationMethods.Primary,
-                    TimeSpan.FromDays(1)
-                ),
-                now,
-                TimeSpan.FromMinutes(5),
-                TimeSpan.FromHours(1),
-                TimeSpan.FromSeconds(30)
-            )
-            {
-                ReasonCode = "support",
-            },
-            CancellationToken.None
-        );
-
-        // A new staff password with sessions preserved still ends it.
-        Assert.Equal(
-            PasswordWriteStatus.Written,
-            await f.PasswordStore.WriteAsync(
-                new(staff, PasswordWriteKind.Set, "plain$second", now),
-                CancellationToken.None
-            )
-        );
-
-        Assert.Null(
-            await f.Store.ReadSessionAsync(
-                AuthenticationRules.Hash(started.AccessToken),
-                false,
-                "test-product",
-                client with
-                {
-                    Binding = started.Binding,
-                },
-                now,
-                CancellationToken.None
-            )
-        );
-        await using PasswordContext read = f.Factory.CreateDbContext();
-        Assert.Equal(
-            2,
-            await read.Set<AuthenticationAuditRecord>()
-                .CountAsync(value =>
-                    value.EventCode == "Authentication.ImpersonationEnded"
-                    && value.ActorKey == staffKey
-                )
-        );
     }
 
     private static string NewRequest() =>

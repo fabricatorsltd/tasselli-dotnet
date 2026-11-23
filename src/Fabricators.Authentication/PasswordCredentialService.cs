@@ -243,7 +243,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         // that switches on SessionEffect never misreads it.
         bool revokeOthers =
             revokeOtherSessions && _passwords.SupportsRevokeOthers;
-        PasswordWriteStatus status = await _passwords.WriteAsync(
+        PasswordWriteReport report = await _passwords.WriteReportingAsync(
             new(subject, PasswordWriteKind.Set, hash, _clock.GetUtcNow())
             {
                 ExpectedCredentialVersion = account.CredentialVersion,
@@ -255,7 +255,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             },
             cancellationToken
         );
-        if (status != PasswordWriteStatus.Written)
+        if (report.Status != PasswordWriteStatus.Written)
         {
             throw Error("Authentication.Conflict");
         }
@@ -265,6 +265,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             null,
             cancellationToken
         );
+        await EmitEndedAsync(report, cancellationToken);
         return revokeOthers;
     }
 
@@ -431,7 +432,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             {
                 RetryAfterSeconds = 1,
             };
-        PasswordWriteStatus status = await _passwords.WriteAsync(
+        PasswordWriteReport report = await _passwords.WriteReportingAsync(
             new(subject, PasswordWriteKind.Set, hash, _clock.GetUtcNow())
             {
                 SessionEffect = sessionEffect,
@@ -439,7 +440,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             },
             cancellationToken
         );
-        if (status != PasswordWriteStatus.Written)
+        if (report.Status != PasswordWriteStatus.Written)
         {
             throw Error("Authentication.Conflict");
         }
@@ -449,6 +450,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             actorKey,
             cancellationToken
         );
+        await EmitEndedAsync(report, cancellationToken);
     }
 
     public async Task<bool> HasPasswordAsync(
@@ -496,7 +498,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             return PasswordImportStatus.UnsupportedHash;
         }
-        PasswordWriteStatus status = await _passwords.WriteAsync(
+        PasswordWriteReport report = await _passwords.WriteReportingAsync(
             new(
                 subject,
                 PasswordWriteKind.Import,
@@ -511,7 +513,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             cancellationToken
         );
         if (
-            status == PasswordWriteStatus.Written
+            report.Status == PasswordWriteStatus.Written
             && mode == PasswordImportMode.Replace
         )
         {
@@ -522,7 +524,8 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 cancellationToken
             );
         }
-        return status switch
+        await EmitEndedAsync(report, cancellationToken);
+        return report.Status switch
         {
             PasswordWriteStatus.Written => PasswordImportStatus.Imported,
             PasswordWriteStatus.Unchanged => PasswordImportStatus.Unchanged,
@@ -961,6 +964,17 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         SecurityEventEmitter.EmitAsync(
             _observers,
             new(kind, subject, _clock.GetUtcNow()) { ActorKey = actorKey },
+            cancellationToken
+        );
+
+    private Task EmitEndedAsync(
+        PasswordWriteReport report,
+        CancellationToken cancellationToken
+    ) =>
+        SecurityEventEmitter.EmitEndedAsync(
+            _observers,
+            report.EndedImpersonations,
+            _clock.GetUtcNow(),
             cancellationToken
         );
 

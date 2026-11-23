@@ -35,4 +35,32 @@ internal static class SecurityEventEmitter
             }
         }
     }
+
+    // One ImpersonationEnded per session a committed store cascade ended.
+    internal static async Task EmitEndedAsync(
+        ISecurityEventObserver[] observers,
+        IReadOnlyList<EndedImpersonation> ended,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (EndedImpersonation impersonation in ended)
+        {
+            await EmitAsync(
+                observers,
+                new(
+                    SecurityEventKind.ImpersonationEnded,
+                    impersonation.Target,
+                    now
+                )
+                {
+                    Actor = impersonation.Staff,
+                    ActorKey = AuthenticationRules.SubjectKey(
+                        impersonation.Staff
+                    ),
+                },
+                cancellationToken
+            );
+        }
+    }
 }

@@ -335,6 +335,44 @@ public interface IInteractiveSessionStore
             "The store must implement actor-keyed subject invalidation."
         );
 
+    /// <summary>
+    /// InvalidateSubjectAsync (the actor-keyed overload when actorKey is not
+    /// null) that returns the impersonation sessions it ended, of the subject
+    /// as target or started by it as staff; none for a replayed eventId. The
+    /// default calls the 0.26 member and returns none.
+    /// </summary>
+    async Task<
+        IReadOnlyList<EndedImpersonation>
+    > InvalidateSubjectReportingAsync(
+        AuthenticationSubject subject,
+        Guid eventId,
+        DateTimeOffset now,
+        string? actorKey,
+        CancellationToken cancellationToken
+    )
+    {
+        if (actorKey is null)
+        {
+            await InvalidateSubjectAsync(
+                subject,
+                eventId,
+                now,
+                cancellationToken
+            );
+        }
+        else
+        {
+            await InvalidateSubjectAsync(
+                subject,
+                eventId,
+                now,
+                actorKey,
+                cancellationToken
+            );
+        }
+        return [];
+    }
+
     Task<SessionGrant> StartSessionAsync(
         SessionStart request,
         CancellationToken cancellationToken
@@ -370,6 +408,47 @@ public interface IInteractiveSessionStore
         throw new NotSupportedException(
             "The store must implement other-session revocation."
         );
+
+    /// <summary>
+    /// RevokeSessionAsync that returns the impersonation sessions it ended:
+    /// the revoked impersonation sessions of the initiator's account and, with
+    /// all, those the account started as staff. The default calls
+    /// RevokeSessionAsync and returns none.
+    /// </summary>
+    async Task<IReadOnlyList<EndedImpersonation>> RevokeSessionReportingAsync(
+        SessionState initiator,
+        Guid targetSessionId,
+        DateTimeOffset now,
+        bool all,
+        CancellationToken cancellationToken
+    )
+    {
+        await RevokeSessionAsync(
+            initiator,
+            targetSessionId,
+            now,
+            all,
+            cancellationToken
+        );
+        return [];
+    }
+
+    /// <summary>
+    /// RevokeOtherSessionsAsync that returns the impersonation sessions it
+    /// ended, of the account as target or started by it as staff. The
+    /// default calls RevokeOtherSessionsAsync and returns none.
+    /// </summary>
+    async Task<
+        IReadOnlyList<EndedImpersonation>
+    > RevokeOtherSessionsReportingAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        await RevokeOtherSessionsAsync(initiator, now, cancellationToken);
+        return [];
+    }
 
     /// <summary>Trusted transition that removes a persisted restriction without extending the session lifetime. False when none was stored.</summary>
     Task<bool> LiftSessionRestrictionAsync(

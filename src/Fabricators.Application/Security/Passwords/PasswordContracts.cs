@@ -87,6 +87,12 @@ public enum PasswordWriteStatus
     Conflict,
 }
 
+/// <summary>A password write status and the impersonation sessions the write ended.</summary>
+public sealed record PasswordWriteReport(
+    PasswordWriteStatus Status,
+    IReadOnlyList<EndedImpersonation> EndedImpersonations
+);
+
 public interface IPasswordCredentialStore
 {
     Task<PasswordCredential?> ReadAsync(
@@ -104,6 +110,17 @@ public interface IPasswordCredentialStore
         PasswordWrite write,
         CancellationToken cancellationToken
     );
+
+    /// <summary>
+    /// WriteAsync that also returns the impersonation sessions the write
+    /// ended in its transaction: those the subject started as staff and, with
+    /// RevokeOthers, those of the subject as target. The default calls
+    /// WriteAsync and returns none.
+    /// </summary>
+    async Task<PasswordWriteReport> WriteReportingAsync(
+        PasswordWrite write,
+        CancellationToken cancellationToken
+    ) => new(await WriteAsync(write, cancellationToken), []);
 
     /// <summary>True when WriteAsync handles FactorChangeSessionEffect.RevokeOthers inside its transaction.</summary>
     bool SupportsRevokeOthers => false;

@@ -34,6 +34,17 @@ public interface IImpersonationAuthorizer
     );
 }
 
+/// <summary>An impersonation session a store revoked in a cascade (staff revoke-all or revoke-others, a password write, a subject invalidation, a revocation by the target), reported once after the commit.</summary>
+public sealed record EndedImpersonation(
+    AuthenticationSubject Staff,
+    AuthenticationSubject Target,
+    Guid SessionId
+)
+{
+    /// <summary>The product reason code given at start.</summary>
+    public string? ReasonCode { get; init; }
+}
+
 /// <summary>The staff subject of an impersonation session and the staff session it replaced (revoked at start).</summary>
 public sealed record SessionActor(AuthenticationSubject Subject, Guid SessionId)
 {
