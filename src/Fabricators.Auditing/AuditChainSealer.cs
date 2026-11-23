@@ -1,0 +1,341 @@
+using System.Collections.Concurrent;
+using Fabricators.Application.Auditing;
+
+namespace Fabricators.Auditing;
+
+public sealed class AuditSealerSettings
+{
+    public int BatchSize { get; set; } = 500;
+
+    public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>A checkpoint after this many sealed entries...</summary>
+    public long CheckpointEvery { get; set; } = 10_000;
+
+    /// <summary>...or after this interval when at least one entry was sealed since the last one.</summary>
+    public TimeSpan CheckpointInterval { get; set; } = TimeSpan.FromHours(1);
+
+    public bool IsValid() =>
+        BatchSize is >= 1 and <= 5000
+        && LeaseDuration >= TimeSpan.FromSeconds(1)
+        && CheckpointEvery >= 1
+        && CheckpointInterval > TimeSpan.Zero;
+}
+
+/// <summary>
+/// Seals one chain of any IAuditChainSource: lease, read pending in
+/// commit-visible order, recompute each content hash, link, commit with the
+/// head CAS, then checkpoint when due. The last checkpoint's signature is
+/// checked against the signer's keys and the verification keys, so a signer
+/// that lists only its current key still continues a chain signed before a
+/// rotation.
+/// </summary>
+public sealed class AuditChainSealer(
+    AuditSealerSettings settings,
+    IAuditCheckpointSigner? signer,
+    IEnumerable<IAuditCheckpointAnchor> anchors,
+    TimeProvider clock,
+    IEnumerable<AuditPublicKey>? verificationKeys = null
+)
+{
+    private readonly IAuditCheckpointAnchor[] _anchors = [.. anchors];
+    private readonly AuditPublicKey[] _verificationKeys =
+    [
+        .. verificationKeys ?? [],
+    ];
+
+    // Chains whose head was refused, with the time of the next attempt: a
+    // refused chain is not rescanned on every pass.
+    private readonly ConcurrentDictionary<string, long> _refused = new(
+        StringComparer.Ordinal
+    );
+
+    /// <summary>
+    /// Seals batches until the chain has no pending entry or the lease is
+    /// lost. Returns the number of entries sealed.
+    /// </summary>
+    public async Task<long> SealAsync(
+        IAuditChainSource source,
+        string chainId,
+        string owner,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        long total = 0;
+        try
+        {
+            while (true)
+            {
+                long now = clock.GetUtcNow().UtcTicks;
+                AuditChainHead? head = await source.TryLeaseAsync(
+                    chainId,
+                    owner,
+                    now,
+                    now + settings.LeaseDuration.Ticks,
+                    cancellationToken
+                );
+                if (head is null)
+                {
+                    return total;
+                }
+                IReadOnlyList<AuditChainCandidate> batch =
+                    await source.ReadPendingAsync(
+                        chainId,
+                        settings.BatchSize,
+                        cancellationToken
+                    );
+                if (batch.Count > 0)
+                {
+                    List<AuditSeal> seals = Link(head, batch, now);
+                    if (
+                        !await source.CommitAsync(
+                            head,
+                            owner,
+                            seals,
+                            cancellationToken
+                        )
+                    )
+                    {
+                        return total;
+                    }
+                    total += seals.Count;
+                    AuditMetrics.ContentMismatches.Add(
+                        seals.Count(seal =>
+                            seal.Status == AuditSealStatus.ContentMismatch
+                        )
+                    );
+                    foreach (AuditChainCandidate item in batch)
+                    {
+                        AuditMetrics.SealLag.Record(
+                            TimeSpan
+                                .FromTicks(
+                                    Math.Max(0, now - item.RecordedUtcTicks)
+                                )
+                                .TotalSeconds
+                        );
+                    }
+                }
+                await CheckpointAsync(source, chainId, cancellationToken);
+                if (batch.Count < settings.BatchSize)
+                {
+                    return total;
+                }
+            }
+        }
+        finally
+        {
+            await source.ReleaseAsync(chainId, owner, CancellationToken.None);
+        }
+    }
+
+    /// <summary>Signs a checkpoint at the head when due; returns it, or null.</summary>
+    public async Task<AuditCheckpoint?> CheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (signer is null)
+        {
+            return null;
+        }
+        AuditChainHead? head = await source.ReadHeadAsync(
+            chainId,
+            cancellationToken
+        );
+        if (head is null || head.Sequence == 0)
+        {
+            return null;
+        }
+        AuditCheckpoint? last = await source.LastCheckpointAsync(
+            chainId,
+            cancellationToken
+        );
+        long now = clock.GetUtcNow().UtcTicks;
+        long since = head.Sequence - (last?.Sequence ?? 0);
+        bool due =
+            since >= settings.CheckpointEvery
+            || since > 0
+                && now - (last?.CreatedUtcTicks ?? 0)
+                    >= settings.CheckpointInterval.Ticks;
+        if (
+            !due
+            || _refused.TryGetValue(chainId, out long retry) && now < retry
+        )
+        {
+            return null;
+        }
+        // A key signs only inside its validity, or verification would
+        // reject the checkpoint; with none valid the checkpoint waits.
+        if (
+            signer.SigningKeyId(new DateTimeOffset(now, TimeSpan.Zero))
+            is not { } keyId
+        )
+        {
+            AuditMetrics.CheckpointsSkipped.Add(1);
+            return null;
+        }
+        // Never sign a head that does not follow from the last signed
+        // checkpoint: a chain rewritten after it stays unsigned and is
+        // reported, instead of being signed as if it were history.
+        if (!await FollowsAsync(source, head, last, cancellationToken))
+        {
+            AuditMetrics.CheckpointsRefused.Add(1);
+            _refused[chainId] = now + settings.CheckpointInterval.Ticks;
+            return null;
+        }
+        _refused.TryRemove(chainId, out _);
+        byte[] payload = AuditHashes.CheckpointPayload(
+            chainId,
+            head.Sequence,
+            head.ChainHash,
+            now,
+            keyId,
+            signer.Algorithm
+        );
+        byte[] signature = await signer.SignAsync(
+            keyId,
+            payload,
+            cancellationToken
+        );
+        var checkpoint = new AuditCheckpoint(
+            Guid.CreateVersion7(),
+            chainId,
+            head.Sequence,
+            head.ChainHash,
+            now,
+            keyId,
+            signer.Algorithm,
+            AuditChainVerifier.Encode(signature)
+        );
+        if (!await source.AddCheckpointAsync(checkpoint, cancellationToken))
+        {
+            return null;
+        }
+        foreach (IAuditCheckpointAnchor anchor in _anchors)
+        {
+            try
+            {
+                string? receipt = await anchor.AnchorAsync(
+                    checkpoint,
+                    cancellationToken
+                );
+                if (receipt is not null)
+                {
+                    await source.SetCheckpointReceiptAsync(
+                        checkpoint.Id,
+                        receipt,
+                        cancellationToken
+                    );
+                    checkpoint = checkpoint with { ExternalReceipt = receipt };
+                }
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    || !cancellationToken.IsCancellationRequested
+                )
+            {
+                // The checkpoint stands; the anchor is retried by nothing and
+                // the failure is counted for an alert.
+                AuditMetrics.ObserverFailures.Add(1);
+            }
+        }
+        return checkpoint;
+    }
+
+    private async Task<bool> FollowsAsync(
+        IAuditChainSource source,
+        AuditChainHead head,
+        AuditCheckpoint? last,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            last is not null
+            && (
+                last.Sequence > head.Sequence
+                || !AuditChainVerifier.SignatureValid(
+                    last,
+                    [.. signer!.PublicKeys, .. _verificationKeys]
+                )
+            )
+        )
+        {
+            return false;
+        }
+        string previous = last?.ChainHash ?? AuditHashes.Genesis(head.ChainId);
+        long expected = (last?.Sequence ?? 0) + 1;
+        await foreach (
+            AuditChainItem item in source.ReadSealedAsync(
+                head.ChainId,
+                expected,
+                head.Sequence,
+                cancellationToken
+            )
+        )
+        {
+            AuditSeal seal = item.Seal;
+            if (
+                seal.Sequence != expected
+                || seal.PreviousHash != previous
+                || item.RecomputedContentHash != seal.ContentHash
+                || !AuditHashes.IsHash(seal.ContentHash)
+                || AuditHashes.Link(
+                    head.ChainId,
+                    seal.Sequence,
+                    previous,
+                    seal.ContentHash,
+                    seal.Status
+                ) != seal.ChainHash
+            )
+            {
+                return false;
+            }
+            previous = seal.ChainHash;
+            expected++;
+        }
+        return expected == head.Sequence + 1 && previous == head.ChainHash;
+    }
+
+    private static List<AuditSeal> Link(
+        AuditChainHead head,
+        IReadOnlyList<AuditChainCandidate> batch,
+        long now
+    )
+    {
+        var seals = new List<AuditSeal>(batch.Count);
+        string previous = head.ChainHash;
+        long sequence = head.Sequence;
+        foreach (AuditChainCandidate item in batch)
+        {
+            sequence++;
+            AuditSealStatus status =
+                item.StoredContentHash == item.RecomputedContentHash
+                    ? AuditSealStatus.Sealed
+                    : AuditSealStatus.ContentMismatch;
+            string chainHash = AuditHashes.Link(
+                head.ChainId,
+                sequence,
+                previous,
+                item.RecomputedContentHash,
+                status
+            );
+            seals.Add(
+                new AuditSeal(
+                    item.EntryId,
+                    head.ChainId,
+                    sequence,
+                    previous,
+                    item.RecomputedContentHash,
+                    chainHash,
+                    status,
+                    now
+                )
+            );
+            previous = chainHash;
+        }
+        return seals;
+    }
+}

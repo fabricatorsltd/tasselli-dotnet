@@ -23,6 +23,7 @@ only in the integration layer that actually needs it.
 | --- | --- | --- |
 | Strong authentication and local sessions | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
 | Google/Apple/Microsoft sign-in | `Fabricators.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
+| Operation audit trail (since 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Reference](doc:api.fabricators.auditing) |
 | Protected persisted secrets | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
 | Cache without EF | `Fabricators.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
 | Structured logs and OTLP | `Fabricators.Observability` | [Observability](doc:observability) |

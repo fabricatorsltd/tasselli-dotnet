@@ -567,6 +567,46 @@ public sealed class OidcFoundationLoginTests
     }
 
     [Fact]
+    public async Task ProviderIdentitiesFoundationRefusesAreAudited()
+    {
+        await using Harness h = await Harness.StartAsync();
+        OidcBrowser browser = await h.BrowserAsync();
+        h.Links.Resolution = null;
+
+        string handle = await h.NotLinkedHandleAsync(browser);
+        Assert.Equal(
+            1,
+            await h.Host.F.AuditCountAsync(
+                "Authentication.ExternalLoginRejected"
+            )
+        );
+        await ErrorAsync(
+            await browser.RegisterAsync(handle, link: false),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+        Assert.Equal(
+            2,
+            await h.Host.F.AuditCountAsync(
+                "Authentication.ExternalLoginRejected"
+            )
+        );
+        // A context Foundation did not make is refused at the callback.
+        OidcBrowserStart start = await h.Oidc.BeginAsync();
+        using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
+            start,
+            await h.Oidc.AuthorizeAsync(start)
+        );
+        Assert.Equal(HttpStatusCode.Unauthorized, callback.StatusCode);
+        Assert.Equal(
+            3,
+            await h.Host.F.AuditCountAsync(
+                "Authentication.ExternalLoginRejected"
+            )
+        );
+    }
+
+    [Fact]
     public async Task OidcLoginChecksItsPortsAtStartAndMapTime()
     {
         LoginHost prepared = await LoginHost.PrepareAsync();

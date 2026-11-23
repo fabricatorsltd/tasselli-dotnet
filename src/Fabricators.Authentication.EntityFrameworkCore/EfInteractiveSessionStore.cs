@@ -276,13 +276,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         Completions = account.Completions.Remove(completion),
                     }
                 );
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         account.Subject.Authority,
                         key,
                         "Authentication.SessionCreated",
                         request.Now
-                    )
+                    ),
+                    state.Id,
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return grant;
@@ -392,14 +395,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     }
                     session.RevokedUtcTicks = request.Now.UtcTicks;
                     token.ProtectedResponse = null;
-                    context.Add(
+                    await AddAuditAsync(
+                        context,
                         Audit(
                             account.Subject.Authority,
                             key,
                             "Authentication.SessionReplayRevoked",
                             request.Now,
                             session.ActorAccountKey
-                        )
+                        ),
+                        session.Id,
+                        cancellationToken: cancellationToken
                     );
                     await context.SaveChangesAsync(cancellationToken);
                     // Commit the revocation before the service reports rejection.
@@ -445,14 +451,17 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     grant
                 );
                 AddTokens(context, grant, request.Now);
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         account.Subject.Authority,
                         key,
                         "Authentication.SessionRefreshed",
                         request.Now,
                         session.ActorAccountKey
-                    )
+                    ),
+                    session.Id,
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return grant;
@@ -698,7 +707,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         current.Actor
                     )
                 );
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         account.Subject.Authority,
                         key,
@@ -707,7 +717,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         actorKey is null
                             ? family.ActorAccountKey
                             : AuthenticationRules.ActorKey(actorKey)
-                    )
+                    ),
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return true;
@@ -852,13 +863,15 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         current.Actor
                     )
                 );
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         account.Subject.Authority,
                         key,
                         "Authentication.SessionElevated",
                         request.Now
-                    )
+                    ),
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return current with { Elevation = elevation };
@@ -1102,23 +1115,27 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 // Its cookies are replaced in this response, so it must not
                 // keep counting toward the staff member's session cap.
                 replaced.RevokedUtcTicks = request.Now.UtcTicks;
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         account.Subject.Authority,
                         key,
                         "Authentication.ImpersonationStarted",
                         request.Now,
                         staffKey
-                    )
+                    ),
+                    cancellationToken: cancellationToken
                 );
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         staff.Authentication.Subject.Authority,
                         staffKey,
                         "Authentication.ImpersonationStarted",
                         request.Now,
                         staffKey
-                    )
+                    ),
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return grant;
@@ -1181,14 +1198,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 if (family.ContextKey != contextId)
                 {
                     family.ContextKey = contextId;
-                    context.Add(
+                    await AddAuditAsync(
+                        context,
                         Audit(
                             account.Subject.Authority,
                             key,
                             "Authentication.SessionContextSelected",
                             now,
                             family.ActorAccountKey
-                        )
+                        ),
+                        cancellationToken: cancellationToken
                     );
                     await context.SaveChangesAsync(cancellationToken);
                 }
@@ -1259,23 +1278,27 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             }
             string staffKey = row.ActorAccountKey!;
             // Impersonation targets share the staff authority (10.3).
-            context.Add(
+            await AddAuditAsync(
+                context,
                 Audit(
                     authority,
                     row.AccountKey,
                     "Authentication.ImpersonationEnded",
                     now,
                     staffKey
-                )
+                ),
+                cancellationToken: cancellationToken
             );
-            context.Add(
+            await AddAuditAsync(
+                context,
                 Audit(
                     authority,
                     staffKey,
                     "Authentication.ImpersonationEnded",
                     now,
                     staffKey
-                )
+                ),
+                cancellationToken: cancellationToken
             );
             // An impersonation that had already expired ended silently, as
             // expiry does; only a live one is reported.
@@ -1445,7 +1468,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     actorKey
                 );
                 audit.Id = eventId;
-                context.Add(audit);
+                await AddAuditAsync(
+                    context,
+                    audit,
+                    cancellationToken: cancellationToken
+                );
                 await context.SaveChangesAsync(cancellationToken);
                 return ended;
             },
@@ -1550,7 +1577,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 }
                 if (changed > 0 || all || others)
                 {
-                    context.Add(
+                    await AddAuditAsync(
+                        context,
                         Audit(
                             account.Subject.Authority,
                             key,
@@ -1559,7 +1587,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                                 : "Authentication.SessionRevoked",
                             now,
                             actor.ActorAccountKey
-                        )
+                        ),
+                        cancellationToken: cancellationToken
                     );
                     await context.SaveChangesAsync(cancellationToken);
                 }
@@ -1587,6 +1616,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     );
                 TResult result = await action(context);
                 await transaction.CommitAsync(cancellationToken);
+                await NotifyAccessAsync(context, cancellationToken);
                 return result;
             });
     }

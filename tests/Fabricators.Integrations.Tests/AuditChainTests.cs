@@ -1,0 +1,1285 @@
+using System.Text;
+using Fabricators.Application.Auditing;
+using Fabricators.Auditing;
+using Fabricators.Auditing.EntityFrameworkCore;
+using Fabricators.Kernel.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class AuditChainTests
+{
+    [Fact]
+    public Task SealedChainVerifiesWithCheckpoints() =>
+        SealedChainVerifies(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresSealedChainVerifiesWithCheckpoints() =>
+        SealedChainVerifies(true);
+
+    [Fact]
+    public Task EveryTamperingIsDetected() => TamperingIsDetected(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresEveryTamperingIsDetected() => TamperingIsDetected(true);
+
+    [Fact]
+    public async Task EditBeforeSealingIsSealedAsContentMismatchAndTheChainContinues()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("a", "b", "c");
+        Guid edited = (await f.EntriesAsync())[1].Id;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditEntryRecord>()
+                .Where(row => row.Id == edited)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.DisplayName, "Mallory")
+                );
+        }
+        Assert.Equal(3, await f.SealAsync());
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            AuditSealRecord seal = await db.Set<AuditSealRecord>()
+                .SingleAsync(row => row.EntryId == edited);
+            AuditEntryRecord entry = await db.Set<AuditEntryRecord>()
+                .SingleAsync(row => row.Id == edited);
+            Assert.Equal(AuditSealStatus.ContentMismatch, seal.Status);
+            Assert.NotEqual(entry.ContentHash, seal.ContentHash);
+            Assert.Equal(entry.ToContent().ComputeHash(), seal.ContentHash);
+        }
+        AuditVerificationReport report = await f.VerifyAsync();
+        AuditVerificationIssue issue = Assert.Single(report.Issues);
+        Assert.Equal(AuditVerificationIssueKind.ContentMismatch, issue.Kind);
+        Assert.Equal(2, issue.Sequence);
+        Assert.Equal(3, report.LastSequence);
+        Assert.Single(ids.Skip(1).Take(1));
+    }
+
+    [Fact]
+    public async Task BogusPendingRowsNeverStallTheSealerAndAreCleanedUp()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a");
+        Assert.Equal(1, await f.SealAsync());
+        await f.AddBatchesAsync("b", "c");
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        long early = AuditFixture.Start.UtcTicks - 1;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Guid moved = entries[1].Id;
+            await db.Set<AuditPendingRecord>()
+                .Where(row => row.EntryId == moved)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ChainId, "Records:other")
+                );
+            db.AddRange(
+                new AuditPendingRecord
+                {
+                    EntryId = Guid.NewGuid(),
+                    ChainId = "Records:default",
+                    RecordedUtcTicks = early,
+                },
+                new AuditPendingRecord
+                {
+                    EntryId = entries[0].Id,
+                    ChainId = "Records:default",
+                    RecordedUtcTicks = early,
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(1, await f.SealAsync());
+        Assert.Equal(0, await f.SealAsync("Records:other"));
+        AuditVerificationReport report = await f.VerifyAsync();
+        AuditFixture.Consistent(report);
+        Assert.Equal(2, report.LastSequence);
+
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        AuditTrailMaintenance<AuditTestContext> maintenance = Maintenance(f);
+        // The commit already dropped the duplicate row of the sealed entry.
+        Assert.Equal(2, await maintenance.CleanupPendingAsync());
+        Assert.Equal(1, await maintenance.RequeueOrphansAsync());
+        Assert.Equal(1, await f.SealAsync());
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Assert.False(await db.Set<AuditPendingRecord>().AnyAsync());
+        }
+        // Signed at the head, by the seal or now: nothing was refused.
+        await f.SignHeadAsync();
+        AuditVerificationReport signed = await f.VerifyAsync();
+        Assert.True(signed.IsValid, string.Join(",", signed.Issues));
+        Assert.Equal(0, signed.UnsignedTail);
+    }
+
+    [Fact]
+    public async Task LateCommittedEntryWithAnEarlierTimeIsSealedOnceAfterwards()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("later");
+        Assert.Equal(1, await f.SealAsync());
+        f.Clock.Advance(TimeSpan.FromSeconds(-30));
+        await f.AddBatchesAsync("earlier");
+        Assert.Equal(1, await f.SealAsync());
+        Assert.Equal(0, await f.SealAsync());
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Assert.Equal(
+                [1L, 2L],
+                await db.Set<AuditSealRecord>()
+                    .OrderBy(row => row.Sequence)
+                    .Select(row => row.Sequence)
+                    .ToListAsync()
+            );
+        }
+        AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresLongTransactionCommittingAfterLaterOnesIsSealedOnce()
+    {
+        await using var f = new AuditFixture(postgres: true);
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext slow = f.CreateDbContext();
+            await using IDbContextTransaction transaction =
+                await slow.Database.BeginTransactionAsync();
+            slow.Add(new AuditBatch { Name = "slow" });
+            await slow.SaveChangesAsync();
+            f.Clock.Advance(TimeSpan.FromSeconds(1));
+            await f.AddBatchesAsync("fast-1", "fast-2");
+            Assert.Equal(2, await f.SealAsync());
+            await transaction.CommitAsync();
+        }
+        Assert.Equal(1, await f.SealAsync());
+        await f.SignHeadAsync();
+        AuditVerificationReport report = await f.VerifyAsync();
+        Assert.True(report.IsValid, string.Join(",", report.Issues));
+        Assert.Equal(3, report.EntriesChecked);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresRacingSealersKeepTheChainDense()
+    {
+        await using var f = new AuditFixture(
+            postgres: true,
+            checkpointEvery: 7
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync([
+            .. Enumerable.Range(0, 60).Select(i => "b" + i),
+        ]);
+        var settings = new AuditSealerSettings
+        {
+            BatchSize = 5,
+            CheckpointEvery = 7,
+        };
+        long[] sealedCounts = await Task.WhenAll(
+            Enumerable
+                .Range(0, 4)
+                .Select(i =>
+                    Task.Run(async () =>
+                    {
+                        long total = 0;
+                        var sealer = new AuditChainSealer(
+                            settings,
+                            f.Signer,
+                            [],
+                            f.Clock
+                        );
+                        var source = new EfRecordsChainSource<AuditTestContext>(
+                            f
+                        );
+                        for (int pass = 0; pass < 40; pass++)
+                        {
+                            total += await sealer.SealAsync(
+                                source,
+                                "Records:default",
+                                "owner-" + i,
+                                CancellationToken.None
+                            );
+                        }
+                        return total;
+                    })
+                )
+        );
+        while (await f.SealAsync() > 0) { }
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            List<long> sequences = await db.Set<AuditSealRecord>()
+                .OrderBy(row => row.Sequence)
+                .Select(row => row.Sequence)
+                .ToListAsync();
+            Assert.Equal(
+                Enumerable.Range(1, 60).Select(i => (long)i),
+                sequences
+            );
+            Assert.False(await db.Set<AuditPendingRecord>().AnyAsync());
+        }
+        Assert.True(sealedCounts.Sum() <= 60);
+        await f.SignHeadAsync();
+        AuditVerificationReport report = await f.VerifyAsync();
+        Assert.True(report.IsValid, string.Join(",", report.Issues));
+        Assert.True(report.CheckpointsVerified >= 1);
+    }
+
+    [Fact]
+    public async Task OrphanedEntriesAreCountedAndRequeued()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Guid first = (await f.EntriesAsync())[0].Id;
+            await db.Set<AuditPendingRecord>()
+                .Where(row => row.EntryId == first)
+                .ExecuteDeleteAsync();
+        }
+        Assert.Equal(1, await f.SealAsync());
+        AuditTrailMaintenance<AuditTestContext> maintenance = Maintenance(f);
+        Assert.Equal(0, await maintenance.CountOrphansAsync(default));
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(1, await maintenance.CountOrphansAsync(default));
+        Assert.Equal(1, await maintenance.RequeueOrphansAsync());
+        Assert.Equal(1, await f.SealAsync());
+        Assert.Equal(0, await maintenance.CountOrphansAsync(default));
+        Assert.True((await f.VerifyAsync()).IsValid);
+    }
+
+    [Fact]
+    public async Task AnchorReceiptsAreStoredOnceOnTheCheckpoint()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c");
+        var anchor = new RecordingAnchor();
+        await f.Sealer([anchor])
+            .SealAsync(f.Source, "Records:default", "sealer-a", default);
+        AuditCheckpoint checkpoint = Assert.Single(anchor.Anchored);
+        Assert.Equal(3, checkpoint.Sequence);
+        Assert.Equal(
+            "receipt:" + checkpoint.Id,
+            (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )!.ExternalReceipt
+        );
+    }
+
+    [Fact]
+    public async Task IdleChainGetsItsIntervalCheckpoint()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(f.Clock);
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
+        services.AddFoundationAuditSealer<AuditTestContext>(options =>
+            options.Signing = new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        AuditSealer sealer = provider.GetRequiredService<AuditSealer>();
+        await f.AddBatchesAsync("a", "b", "c");
+        Assert.Equal(3, await sealer.SealPendingAsync());
+        await f.AddBatchesAsync("d");
+        Assert.Equal(1, await sealer.SealPendingAsync());
+        Assert.Equal(
+            3,
+            (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )!.Sequence
+        );
+        f.Clock.Advance(TimeSpan.FromHours(2));
+        Assert.Equal(0, await sealer.SealPendingAsync());
+        Assert.Equal(
+            4,
+            (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )!.Sequence
+        );
+    }
+
+    [Fact]
+    public async Task RegisteredServicesSealExportAndVerifyTogether()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using var signing = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256
+        );
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(f.Clock);
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
+        services.AddFoundationAuditTrail<AuditTestContext>();
+        services.AddFoundationAuditSealer<AuditTestContext>(
+            options =>
+                options.Signing = new AuditCheckpointSigningOptions
+                {
+                    Keys = [new("k1", signing.ExportECPrivateKeyPem())],
+                },
+            provider =>
+                provider.GetRequiredService<
+                    IDbContextFactory<AuditTestContext>
+                >()
+        );
+        services.AddFoundationAuditExport();
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+        Assert.Single(
+            provider.GetServices<IHostedService>().OfType<AuditSealer>()
+        );
+        Assert.False(
+            provider
+                .GetRequiredService<
+                    AuditSealerContextFactory<AuditTestContext>
+                >()
+                .Shared
+        );
+        await f.AddBatchesAsync("a", "b", "c", "d");
+        Assert.Equal(
+            4,
+            await provider.GetRequiredService<AuditSealer>().SealPendingAsync()
+        );
+        using var bundle = new MemoryStream();
+        await provider
+            .GetRequiredService<IAuditExporter>()
+            .ExportAsync(
+                bundle,
+                new AuditExportRequest(
+                    "Records:default",
+                    AuditExportFormat.JsonLines
+                ),
+                default
+            );
+        bundle.Position = 0;
+        AuditVerificationReport report = await provider
+            .GetRequiredService<AuditChainVerifier>()
+            .VerifyBundleAsync(
+                bundle,
+                provider.GetRequiredService<AuditVerificationKeys>().Keys
+            );
+        Assert.True(report.IsValid);
+        Assert.Equal(1, report.CheckpointsVerified);
+
+        // A node that exports without sealing publishes the configured keys.
+        var exportOnly = new ServiceCollection();
+        exportOnly.AddSingleton<TimeProvider>(f.Clock);
+        exportOnly.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
+        exportOnly.AddFoundationAuditTrail<AuditTestContext>();
+        exportOnly.AddFoundationAuditExport(options =>
+            options.PublicKeys = [
+                new(
+                    "k1",
+                    "ES256",
+                    Convert.ToBase64String(signing.ExportSubjectPublicKeyInfo())
+                ),
+            ]
+        );
+        await using ServiceProvider reader = exportOnly.BuildServiceProvider(
+            validateScopes: true
+        );
+        using var copy = new MemoryStream();
+        await reader
+            .GetRequiredService<IAuditExporter>()
+            .ExportAsync(
+                copy,
+                new AuditExportRequest(
+                    "Records:default",
+                    AuditExportFormat.JsonLines
+                ),
+                default
+            );
+        copy.Position = 0;
+        AuditVerificationReport offline = await reader
+            .GetRequiredService<AuditChainVerifier>()
+            .VerifyBundleAsync(
+                copy,
+                reader.GetRequiredService<AuditVerificationKeys>().Keys
+            );
+        Assert.True(offline.IsValid);
+
+        // With the bundle's own keys only, it proves consistency, not origin.
+        copy.Position = 0;
+        AuditVerificationIssue unauthenticated = Assert.Single(
+            (
+                await reader
+                    .GetRequiredService<AuditChainVerifier>()
+                    .VerifyBundleAsync(copy)
+            ).Issues
+        );
+        Assert.Equal(
+            AuditVerificationIssueKind.Unauthenticated,
+            unauthenticated.Kind
+        );
+        Assert.Equal(1, offline.CheckpointsVerified);
+    }
+
+    [Fact]
+    public async Task ExportBundleVerifiesOfflineAndKeepsThePayloadExact()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(
+                new AuditBatch
+                {
+                    Name = "Zoë \U0001F600 \"q\"",
+                    Note = "secret-note",
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+        await f.AddBatchesAsync("b", "c", "d");
+        Assert.Equal(4, await f.SealAsync());
+        var recorder = new RecordingInspections();
+        var exporter = new AuditExporter(
+            [f.Source],
+            [recorder],
+            f.Clock,
+            f.Signer,
+            protector: AuditFixture.Protector
+        );
+
+        using var bundle = new MemoryStream();
+        AuditExportResult result = await exporter.ExportAsync(
+            bundle,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            )
+            {
+                IncludeProtectedValues = true,
+                ExporterSubject = "inspector-1",
+            },
+            default
+        );
+        Assert.Equal(4, result.Entries);
+        AuditInspection inspection = Assert.Single(recorder.Recorded);
+        Assert.Equal(AuditInspection.Exported, inspection.EventCode);
+        Assert.True(inspection.IncludesProtectedValues);
+        string text = Encoding.UTF8.GetString(bundle.ToArray());
+        Assert.Contains(
+            "\"revealed\":{\"Note\":{\"new\":\"secret-note\"}}",
+            text,
+            StringComparison.Ordinal
+        );
+        Assert.EndsWith("\n", text, StringComparison.Ordinal);
+
+        var verifier = new AuditChainVerifier([]);
+        bundle.Position = 0;
+        AuditVerificationReport report = await verifier.VerifyBundleAsync(
+            bundle,
+            f.Signer.PublicKeys
+        );
+        // Entry 4 lies after the last checkpoint (3): consistent, but no
+        // trusted signature covers it.
+        AuditVerificationIssue tail = Assert.Single(report.Issues);
+        Assert.Equal(AuditVerificationIssueKind.Unauthenticated, tail.Kind);
+        Assert.Equal(4, tail.Sequence);
+        Assert.Equal(4, report.EntriesChecked);
+        Assert.Equal(1, report.CheckpointsVerified);
+        using var signed = new MemoryStream();
+        await exporter.ExportAsync(
+            signed,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            )
+            {
+                ToSequence = 3,
+            },
+            default
+        );
+        signed.Position = 0;
+        Assert.True(
+            (
+                await verifier.VerifyBundleAsync(signed, f.Signer.PublicKeys)
+            ).IsValid
+        );
+
+        string[] lines = text.Split('\n');
+        lines[2] = lines[2]
+            .Replace(
+                "\"displayName\":\"Ada Staff\"",
+                "\"displayName\":\"Ada Stuff\"",
+                StringComparison.Ordinal
+            );
+        string tampered = string.Join('\n', lines);
+        Assert.NotEqual(text, tampered);
+        using var forged = new MemoryStream(Encoding.UTF8.GetBytes(tampered));
+        AuditVerificationReport broken = await verifier.VerifyBundleAsync(
+            forged,
+            f.Signer.PublicKeys
+        );
+        Assert.Contains(broken.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.ContentAltered
+            && issue.Sequence == 2
+        );
+
+        using var part = new MemoryStream();
+        await exporter.ExportAsync(
+            part,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            )
+            {
+                FromSequence = 4,
+            },
+            default
+        );
+        part.Position = 0;
+        Assert.Equal(
+            [AuditVerificationIssueKind.Unauthenticated],
+            (
+                await verifier.VerifyBundleAsync(part, f.Signer.PublicKeys)
+            ).Issues.Select(issue => issue.Kind)
+        );
+    }
+
+    [Fact]
+    public async Task CsvRendersThePresentationZoneAndKeepsUtc()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b");
+        await f.SealAsync();
+        var exporter = new AuditExporter(
+            [f.Source],
+            [],
+            f.Clock,
+            f.Signer,
+            zone: new ZonedClock(
+                f.Clock,
+                TimeZoneInfo.FindSystemTimeZoneById("Europe/Rome")
+            )
+        );
+        using var csv = new MemoryStream();
+        await exporter.ExportAsync(
+            csv,
+            new AuditExportRequest("Records:default", AuditExportFormat.Csv),
+            default
+        );
+        string[] lines = Encoding
+            .UTF8.GetString(csv.ToArray())
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.StartsWith(
+            "sequence,status,entry_id,recorded_utc,recorded_local,time_zone",
+            lines[0],
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "2026-11-23T09:00:00.0000000+00:00,2026-11-23 10:00:00 +01:00,Europe/Rome,Created,batch",
+            lines[1],
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public void SqlServerDdlMapsTheAuditTables()
+    {
+        using var context = new AuditSqlServerContext();
+        string sql = SqlServerDdl(context);
+        Assert.Contains(
+            "CREATE TABLE [audit].[audit_entries]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[Payload] nvarchar(max) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[ChainId] nvarchar(160) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[ContentHash] nvarchar(64) NOT NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE TABLE [audit].[audit_seals]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE UNIQUE INDEX [IX_audit_seals_ChainId_Sequence] ON [audit].[audit_seals] ([ChainId], [Sequence]);",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE UNIQUE INDEX [IX_audit_checkpoints_ChainId_Sequence] ON [audit].[audit_checkpoints] ([ChainId], [Sequence]);",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "REFERENCES [audit].[audit_entries] ([Id]) ON DELETE NO ACTION",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "CREATE TABLE [audit].[audit_chain_heads]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "[ExternalReceipt] nvarchar(max) NULL",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("WHERE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("DEFAULT", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASignerThatListsOnlyItsCurrentKeyContinuesWithTheVerificationKeys()
+    {
+        await using AuditFixture f = await SealedAsync(false, 3);
+        await f.AddBatchesAsync("b3", "b4", "b5");
+        using var current = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k2", AuditFixture.Pem())],
+            }
+        );
+
+        // The last checkpoint was signed with k1, which this signer does not
+        // list: without the verification keys the head is refused.
+        Assert.Equal(
+            3,
+            await new AuditChainSealer(
+                new AuditSealerSettings { CheckpointEvery = 10 },
+                current,
+                [],
+                f.Clock
+            ).SealAsync(f.Source, "Records:default", "sealer-a", default)
+        );
+        Assert.Null(
+            await new AuditChainSealer(
+                new AuditSealerSettings { CheckpointEvery = 1 },
+                current,
+                [],
+                f.Clock
+            ).CheckpointAsync(f.Source, "Records:default", default)
+        );
+        AuditCheckpoint? signed = await new AuditChainSealer(
+            new AuditSealerSettings { CheckpointEvery = 1 },
+            current,
+            [],
+            f.Clock,
+            f.Signer.PublicKeys
+        ).CheckpointAsync(f.Source, "Records:default", default);
+        Assert.Equal("k2", signed?.KeyId);
+        Assert.Equal(6, signed?.Sequence);
+    }
+
+    [Fact]
+    public async Task DeletedCheckpointsLeaveTheTailUnauthenticatedAndTheSealerRefusesAForgedHead()
+    {
+        // Edit entry 5, recompute from there and delete the checkpoint at 6:
+        // the database alone cannot tell, so the tail is reported unsigned.
+        await using (AuditFixture f = await SealedAsync(false, 6))
+        {
+            await RewriteFromAsync(f, 5);
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                await db.Set<AuditCheckpointRecord>()
+                    .Where(row => row.Sequence > 3)
+                    .ExecuteDeleteAsync();
+            }
+            AuditVerificationReport report = await f.VerifyAsync();
+            Assert.False(report.IsValid);
+            Assert.Equal(
+                [AuditVerificationIssueKind.Unauthenticated],
+                report.Issues.Select(issue => issue.Kind)
+            );
+            Assert.Equal(3, report.UnsignedTail);
+        }
+
+        // Edit entry 2 and recompute everything: the surviving checkpoint at
+        // 3 no longer links, so the sealer refuses to sign the forged head.
+        await using (AuditFixture f = await SealedAsync(false, 6))
+        {
+            await RewriteFromAsync(f, 2);
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                await db.Set<AuditCheckpointRecord>()
+                    .Where(row => row.Sequence > 3)
+                    .ExecuteDeleteAsync();
+            }
+            long refused = 0;
+            using (
+                var listener = new System.Diagnostics.Metrics.MeterListener()
+            )
+            {
+                listener.InstrumentPublished = (instrument, meter) =>
+                {
+                    if (
+                        instrument.Meter.Name == "Fabricators.Auditing"
+                        && instrument.Name
+                            == "fabricators.audit.checkpoints_refused"
+                    )
+                    {
+                        meter.EnableMeasurementEvents(instrument);
+                    }
+                };
+                listener.SetMeasurementEventCallback<long>(
+                    (_, value, _, _) => Interlocked.Add(ref refused, value)
+                );
+                listener.Start();
+                Assert.Null(
+                    await f.Sealer()
+                        .CheckpointAsync(f.Source, "Records:default", default)
+                );
+            }
+            Assert.True(refused >= 1);
+
+            // A refused chain is not rescanned on every pass, only after the
+            // checkpoint interval.
+            var counting = new ScanCountingSource(f.Source);
+            AuditChainSealer sealer = f.Sealer();
+            Assert.Null(
+                await sealer.CheckpointAsync(
+                    counting,
+                    "Records:default",
+                    default
+                )
+            );
+            Assert.Equal(1, counting.Scans);
+            Assert.Null(
+                await sealer.CheckpointAsync(
+                    counting,
+                    "Records:default",
+                    default
+                )
+            );
+            Assert.Equal(1, counting.Scans);
+            f.Clock.Advance(f.Settings.CheckpointInterval);
+            Assert.Null(
+                await sealer.CheckpointAsync(
+                    counting,
+                    "Records:default",
+                    default
+                )
+            );
+            Assert.Equal(2, counting.Scans);
+            Assert.Equal(
+                3,
+                (
+                    await f.Source.LastCheckpointAsync(
+                        "Records:default",
+                        default
+                    )
+                )!.Sequence
+            );
+            Assert.Contains((await f.VerifyAsync()).Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.CheckpointMismatch
+                && issue.Sequence == 3
+            );
+        }
+    }
+
+    private static async Task SealedChainVerifies(bool postgres)
+    {
+        await using var f = new AuditFixture(postgres);
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f", "g");
+        Assert.Equal(7, await f.SealAsync());
+        AuditVerificationReport report = await f.VerifyAsync();
+        // Entry 7 is after the last checkpoint: consistent, not authenticated.
+        AuditVerificationIssue issue = Assert.Single(report.Issues);
+        Assert.Equal(AuditVerificationIssueKind.Unauthenticated, issue.Kind);
+        Assert.Equal(7, issue.Sequence);
+        Assert.Equal(7, report.LastSequence);
+        Assert.Equal(1, report.UnsignedTail);
+        Assert.Equal(2, report.CheckpointsVerified);
+        await using AuditTestContext db = f.CreateDbContext();
+        Assert.False(await db.Set<AuditPendingRecord>().AnyAsync());
+        AuditChainHeadRecord head = await db.Set<AuditChainHeadRecord>()
+            .SingleAsync();
+        Assert.Equal(7, head.Sequence);
+        Assert.Null(head.LeaseOwner);
+        foreach (
+            AuditEntryRecord entry in await db.Set<AuditEntryRecord>()
+                .ToListAsync()
+        )
+        {
+            Assert.Equal(entry.ContentHash, entry.ToContent().ComputeHash());
+        }
+    }
+
+    private static async Task TamperingIsDetected(bool postgres)
+    {
+        // Edit after sealing.
+        await using (AuditFixture f = await SealedAsync(postgres, 6))
+        {
+            Guid id = await IdAtAsync(f, 2);
+            await using AuditTestContext db = f.CreateDbContext();
+            await db.Set<AuditEntryRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ReasonText, "edited")
+                );
+            AuditVerificationReport report = await f.VerifyAsync();
+            Assert.Contains(report.Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.ContentAltered
+                && issue.Sequence == 2
+            );
+            Assert.Equal(2, report.FirstBreak);
+        }
+
+        // Delete a sealed entry with its seal.
+        await using (AuditFixture f = await SealedAsync(postgres, 6))
+        {
+            Guid id = await IdAtAsync(f, 2);
+            await using AuditTestContext db = f.CreateDbContext();
+            await db.Set<AuditSealRecord>()
+                .Where(row => row.EntryId == id)
+                .ExecuteDeleteAsync();
+            await db.Set<AuditEntryRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteDeleteAsync();
+            AuditVerificationReport report = await f.VerifyAsync();
+            Assert.Contains(report.Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.SequenceGap
+                && issue.Sequence == 2
+            );
+            Assert.Contains(report.Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.ChainBroken
+                && issue.Sequence == 3
+            );
+        }
+
+        // Insert into the sealed past: shift the last seal and forge one before it.
+        await using (AuditFixture f = await SealedAsync(postgres, 6))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await db.Set<AuditSealRecord>()
+                .Where(row => row.Sequence == 6)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Sequence, 7L)
+                );
+            AuditSealRecord five = await db.Set<AuditSealRecord>()
+                .SingleAsync(row => row.Sequence == 5);
+            AuditEntryRecord template = await db.Set<AuditEntryRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == five.EntryId);
+            template.Id = Guid.NewGuid();
+            template.EntityKey = "[\"forged\"]";
+            template.ContentHash = template.ToContent().ComputeHash();
+            db.Add(template);
+            db.Add(
+                new AuditSealRecord
+                {
+                    EntryId = template.Id,
+                    ChainId = five.ChainId,
+                    Sequence = 6,
+                    PreviousHash = five.ChainHash,
+                    ContentHash = template.ContentHash,
+                    ChainHash = AuditHashes.Link(
+                        five.ChainId,
+                        6,
+                        five.ChainHash,
+                        template.ContentHash,
+                        AuditSealStatus.Sealed
+                    ),
+                    Status = AuditSealStatus.Sealed,
+                    SealedUtcTicks = five.SealedUtcTicks,
+                }
+            );
+            await db.SaveChangesAsync();
+            AuditVerificationReport report = await f.VerifyAsync();
+            Assert.Contains(report.Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.ChainBroken
+                && issue.Sequence == 7
+            );
+            Assert.Contains(report.Issues, issue =>
+                issue.Kind == AuditVerificationIssueKind.CheckpointMismatch
+                && issue.Sequence == 6
+            );
+        }
+
+        // Recompute the whole chain after an edit: only the signed checkpoints catch it.
+        await using (AuditFixture f = await SealedAsync(postgres, 6))
+        {
+            Guid id = await IdAtAsync(f, 2);
+            await using AuditTestContext db = f.CreateDbContext();
+            await db.Set<AuditEntryRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ReasonText, "rewritten")
+                );
+            List<AuditSealRecord> seals = await db.Set<AuditSealRecord>()
+                .OrderBy(row => row.Sequence)
+                .ToListAsync();
+            Dictionary<Guid, AuditEntryRecord> entries =
+                await db.Set<AuditEntryRecord>()
+                    .ToDictionaryAsync(row => row.Id);
+            string previous = AuditHashes.Genesis("Records:default");
+            foreach (AuditSealRecord seal in seals)
+            {
+                AuditEntryRecord entry = entries[seal.EntryId];
+                entry.ContentHash = entry.ToContent().ComputeHash();
+                seal.PreviousHash = previous;
+                seal.ContentHash = entry.ContentHash;
+                seal.ChainHash = AuditHashes.Link(
+                    seal.ChainId,
+                    seal.Sequence,
+                    previous,
+                    seal.ContentHash,
+                    seal.Status
+                );
+                previous = seal.ChainHash;
+            }
+            await db.SaveChangesAsync();
+            await db.Set<AuditChainHeadRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.ChainHash, previous)
+                );
+            AuditVerificationReport report = await f.VerifyAsync();
+            Assert.DoesNotContain(report.Issues, issue =>
+                issue.Kind
+                    is AuditVerificationIssueKind.ContentAltered
+                        or AuditVerificationIssueKind.ChainBroken
+            );
+            Assert.Equal(
+                [
+                    AuditVerificationIssueKind.CheckpointMismatch,
+                    AuditVerificationIssueKind.CheckpointMismatch,
+                    AuditVerificationIssueKind.Unauthenticated,
+                ],
+                report.Issues.Select(issue => issue.Kind)
+            );
+            Assert.Equal(3, report.FirstBreak);
+        }
+
+        // Truncate the tail with its checkpoint and head: an anchored checkpoint catches it.
+        await using (AuditFixture f = await SealedAsync(postgres, 6))
+        {
+            AuditCheckpoint anchored = (
+                await f.Source.LastCheckpointAsync("Records:default", default)
+            )!;
+            await using AuditTestContext db = f.CreateDbContext();
+            List<Guid> tail = await db.Set<AuditSealRecord>()
+                .Where(row => row.Sequence > 4)
+                .Select(row => row.EntryId)
+                .ToListAsync();
+            await db.Set<AuditSealRecord>()
+                .Where(row => row.Sequence > 4)
+                .ExecuteDeleteAsync();
+            await db.Set<AuditEntryRecord>()
+                .Where(row => tail.Contains(row.Id))
+                .ExecuteDeleteAsync();
+            await db.Set<AuditCheckpointRecord>()
+                .Where(row => row.Sequence > 4)
+                .ExecuteDeleteAsync();
+            AuditSealRecord four = await db.Set<AuditSealRecord>()
+                .SingleAsync(row => row.Sequence == 4);
+            await db.Set<AuditChainHeadRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.Sequence, 4L)
+                        .SetProperty(row => row.ChainHash, four.ChainHash)
+                );
+            // Without the anchor the shortened chain is consistent, but its
+            // new tail is not signed and is reported as such.
+            Assert.Equal(
+                [AuditVerificationIssueKind.Unauthenticated],
+                (await f.VerifyAsync()).Issues.Select(issue => issue.Kind)
+            );
+            AuditVerificationReport report = await f.VerifyAsync(
+                trusted: [anchored]
+            );
+            Assert.Equal(
+                [
+                    new AuditVerificationIssue(
+                        AuditVerificationIssueKind.Truncated,
+                        6
+                    ),
+                    new AuditVerificationIssue(
+                        AuditVerificationIssueKind.Unauthenticated,
+                        4
+                    ),
+                ],
+                [.. report.Issues]
+            );
+        }
+    }
+
+    // Rewrites the entry at the sequence and recomputes the seals and the head
+    // from there on, as someone with write access to the database could.
+    private static async Task RewriteFromAsync(AuditFixture f, long from)
+    {
+        Guid id = await IdAtAsync(f, from);
+        await using AuditTestContext db = f.CreateDbContext();
+        await db.Set<AuditEntryRecord>()
+            .Where(row => row.Id == id)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.ReasonText, "rewritten")
+            );
+        List<AuditSealRecord> seals = await db.Set<AuditSealRecord>()
+            .OrderBy(row => row.Sequence)
+            .ToListAsync();
+        Dictionary<Guid, AuditEntryRecord> entries =
+            await db.Set<AuditEntryRecord>().ToDictionaryAsync(row => row.Id);
+        string previous = AuditHashes.Genesis("Records:default");
+        foreach (AuditSealRecord seal in seals)
+        {
+            if (seal.Sequence >= from)
+            {
+                AuditEntryRecord entry = entries[seal.EntryId];
+                entry.ContentHash = entry.ToContent().ComputeHash();
+                seal.PreviousHash = previous;
+                seal.ContentHash = entry.ContentHash;
+                seal.ChainHash = AuditHashes.Link(
+                    seal.ChainId,
+                    seal.Sequence,
+                    previous,
+                    seal.ContentHash,
+                    seal.Status
+                );
+            }
+            previous = seal.ChainHash;
+        }
+        await db.SaveChangesAsync();
+        await db.Set<AuditChainHeadRecord>()
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.ChainHash, previous)
+            );
+    }
+
+    private static async Task<AuditFixture> SealedAsync(
+        bool postgres,
+        int count
+    )
+    {
+        var f = new AuditFixture(postgres);
+        await f.InitializeAsync();
+        await f.AddBatchesAsync([
+            .. Enumerable.Range(0, count).Select(i => "b" + i),
+        ]);
+        Assert.Equal(count, await f.SealAsync());
+        Assert.True((await f.VerifyAsync()).IsValid);
+        return f;
+    }
+
+    private static async Task<Guid> IdAtAsync(AuditFixture f, long sequence)
+    {
+        await using AuditTestContext db = f.CreateDbContext();
+        return await db.Set<AuditSealRecord>()
+            .Where(row => row.Sequence == sequence)
+            .Select(row => row.EntryId)
+            .SingleAsync();
+    }
+
+    private static AuditTrailMaintenance<AuditTestContext> Maintenance(
+        AuditFixture f
+    ) =>
+        new(
+            new AuditSealerContextFactory<AuditTestContext>(f, true),
+            f,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditSealerOptions()
+            ),
+            f.Clock,
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<AuditTrailMaintenance<AuditTestContext>>
+                .Instance
+        );
+
+    private static string SqlServerDdl(DbContext context)
+    {
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        return string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+    }
+
+    // Counts the reads of sealed entries, the cost of a refused checkpoint.
+    private sealed class ScanCountingSource(IAuditChainSource inner)
+        : IAuditChainSource
+    {
+        public int Scans { get; private set; }
+
+        public AuditStream Stream => inner.Stream;
+
+        public Task<IReadOnlyList<string>> ListPendingChainsAsync(
+            int limit,
+            CancellationToken cancellationToken
+        ) => inner.ListPendingChainsAsync(limit, cancellationToken);
+
+        public Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
+            int limit,
+            CancellationToken cancellationToken
+        ) => inner.ListUncheckpointedChainsAsync(limit, cancellationToken);
+
+        public Task<AuditChainHead?> TryLeaseAsync(
+            string chainId,
+            string owner,
+            long nowUtcTicks,
+            long leaseUntilUtcTicks,
+            CancellationToken cancellationToken
+        ) =>
+            inner.TryLeaseAsync(
+                chainId,
+                owner,
+                nowUtcTicks,
+                leaseUntilUtcTicks,
+                cancellationToken
+            );
+
+        public Task ReleaseAsync(
+            string chainId,
+            string owner,
+            CancellationToken cancellationToken
+        ) => inner.ReleaseAsync(chainId, owner, cancellationToken);
+
+        public Task<IReadOnlyList<AuditChainCandidate>> ReadPendingAsync(
+            string chainId,
+            int batchSize,
+            CancellationToken cancellationToken
+        ) => inner.ReadPendingAsync(chainId, batchSize, cancellationToken);
+
+        public Task<bool> CommitAsync(
+            AuditChainHead lease,
+            string owner,
+            IReadOnlyList<AuditSeal> seals,
+            CancellationToken cancellationToken
+        ) => inner.CommitAsync(lease, owner, seals, cancellationToken);
+
+        public Task<AuditChainHead?> ReadHeadAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.ReadHeadAsync(chainId, cancellationToken);
+
+        public Task<AuditCheckpoint?> LastCheckpointAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.LastCheckpointAsync(chainId, cancellationToken);
+
+        public Task<bool> AddCheckpointAsync(
+            AuditCheckpoint checkpoint,
+            CancellationToken cancellationToken
+        ) => inner.AddCheckpointAsync(checkpoint, cancellationToken);
+
+        public Task SetCheckpointReceiptAsync(
+            Guid checkpointId,
+            string receipt,
+            CancellationToken cancellationToken
+        ) =>
+            inner.SetCheckpointReceiptAsync(
+                checkpointId,
+                receipt,
+                cancellationToken
+            );
+
+        public IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+            string chainId,
+            long fromSequence,
+            long toSequence,
+            CancellationToken cancellationToken
+        )
+        {
+            Scans++;
+            return inner.ReadSealedAsync(
+                chainId,
+                fromSequence,
+                toSequence,
+                cancellationToken
+            );
+        }
+
+        public IAsyncEnumerable<AuditCheckpoint> ReadCheckpointsAsync(
+            string chainId,
+            CancellationToken cancellationToken
+        ) => inner.ReadCheckpointsAsync(chainId, cancellationToken);
+
+        public Task<(long From, long To)?> FindSequenceRangeAsync(
+            string chainId,
+            long fromUtcTicks,
+            long toUtcTicks,
+            CancellationToken cancellationToken
+        ) =>
+            inner.FindSequenceRangeAsync(
+                chainId,
+                fromUtcTicks,
+                toUtcTicks,
+                cancellationToken
+            );
+    }
+
+    private sealed class RecordingAnchor : IAuditCheckpointAnchor
+    {
+        public List<AuditCheckpoint> Anchored { get; } = [];
+
+        public ValueTask<string?> AnchorAsync(
+            AuditCheckpoint checkpoint,
+            CancellationToken cancellationToken
+        )
+        {
+            Anchored.Add(checkpoint);
+            return ValueTask.FromResult<string?>("receipt:" + checkpoint.Id);
+        }
+    }
+
+    private sealed class RecordingInspections : IAuditInspectionRecorder
+    {
+        public List<AuditInspection> Recorded { get; } = [];
+
+        public ValueTask RecordAsync(
+            AuditInspection inspection,
+            CancellationToken cancellationToken
+        )
+        {
+            Recorded.Add(inspection);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class AuditSqlServerContext : DbContext
+    {
+        protected override void OnConfiguring(
+            DbContextOptionsBuilder optionsBuilder
+        ) =>
+            optionsBuilder.UseSqlServer(
+                "Server=unused;Database=unused;Trusted_Connection=True;TrustServerCertificate=True"
+            );
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyFoundationAuditTables("audit");
+    }
+}

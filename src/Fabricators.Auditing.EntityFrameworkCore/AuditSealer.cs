@@ -1,0 +1,362 @@
+using Fabricators.Application.Auditing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Auditing.EntityFrameworkCore;
+
+public sealed class AuditSealerOptions
+{
+    public int BatchSize { get; set; } = 500;
+
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    public long CheckpointEvery { get; set; } = 10_000;
+
+    public TimeSpan CheckpointInterval { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>Orphan check and pending cleanup cadence.</summary>
+    public TimeSpan MaintenanceInterval { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>An entry older than this with neither seal nor pending row is an orphan.</summary>
+    public TimeSpan OrphanAge { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>How far back the orphan check looks.</summary>
+    public TimeSpan OrphanWindow { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>Chains sealed per pass.</summary>
+    public int ChainsPerPass { get; set; } = 100;
+
+    /// <summary>PEM keys for the default signer; unused when the host registers an IAuditCheckpointSigner.</summary>
+    public AuditCheckpointSigningOptions Signing { get; set; } = new();
+
+    public bool IsValid() =>
+        Settings().IsValid()
+        && PollInterval >= TimeSpan.FromMilliseconds(10)
+        && MaintenanceInterval >= TimeSpan.FromMinutes(1)
+        && OrphanAge >= TimeSpan.FromMinutes(1)
+        && OrphanWindow > OrphanAge
+        && ChainsPerPass is >= 1 and <= 10_000
+        && Signing is not null;
+
+    internal AuditSealerSettings Settings() =>
+        new()
+        {
+            BatchSize = BatchSize,
+            LeaseDuration = LeaseDuration,
+            CheckpointEvery = CheckpointEvery,
+            CheckpointInterval = CheckpointInterval,
+        };
+}
+
+/// <summary>The sealer's own context factory (sealer database principal) and whether it fell back to the application one.</summary>
+public sealed class AuditSealerContextFactory<TContext>(
+    IDbContextFactory<TContext> factory,
+    bool shared
+)
+    where TContext : DbContext
+{
+    public IDbContextFactory<TContext> Factory { get; } = factory;
+
+    public bool Shared { get; } = shared;
+}
+
+/// <summary>
+/// Hosted sealer: seals every registered target chain by chain, writes
+/// checkpoints when due and runs the maintenance checks. Hosts with their own
+/// scheduler call SealPendingAsync or SealAsync instead.
+/// </summary>
+public sealed class AuditSealer(
+    IEnumerable<AuditSealingTarget> targets,
+    IEnumerable<IAuditMaintenance> maintenance,
+    IOptions<AuditSealerOptions> options,
+    IAuditCheckpointSigner signer,
+    IEnumerable<IAuditCheckpointAnchor> anchors,
+    TimeProvider clock,
+    ILogger<AuditSealer> logger,
+    AuditVerificationKeys? keys = null
+) : BackgroundService
+{
+    private readonly AuditSealingTarget[] _targets = [.. targets];
+    private readonly IAuditMaintenance[] _maintenance = [.. maintenance];
+    private readonly AuditChainSealer _sealer = new(
+        options.Value.Settings(),
+        signer,
+        anchors,
+        clock,
+        keys?.Keys
+    );
+
+    /// <summary>Unique per sealer instance; the lease owner.</summary>
+    public string Owner { get; } =
+        Environment.MachineName[..Math.Min(64, Environment.MachineName.Length)]
+        + ":"
+        + Guid.NewGuid().ToString("N");
+
+    /// <summary>Seals every chain with pending entries in every target; returns entries sealed.</summary>
+    public async Task<long> SealPendingAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        long total = 0;
+        foreach (AuditSealingTarget target in _targets)
+        {
+            foreach (
+                string chain in await target.Source.ListPendingChainsAsync(
+                    options.Value.ChainsPerPass,
+                    cancellationToken
+                )
+            )
+            {
+                total += await _sealer.SealAsync(
+                    target.Source,
+                    chain,
+                    Owner,
+                    cancellationToken
+                );
+            }
+
+            // A chain that went quiet still gets its interval checkpoint, so
+            // its last entries do not stay unsigned.
+            foreach (
+                string chain in await target.Source.ListUncheckpointedChainsAsync(
+                    options.Value.ChainsPerPass,
+                    cancellationToken
+                )
+            )
+            {
+                await _sealer.CheckpointAsync(
+                    target.Source,
+                    chain,
+                    cancellationToken
+                );
+            }
+        }
+        return total;
+    }
+
+    /// <summary>Seals one chain of the given source (database per tenant: one source per tenant factory).</summary>
+    public Task<long> SealAsync(
+        IAuditChainSource source,
+        string chainId,
+        CancellationToken cancellationToken = default
+    ) => _sealer.SealAsync(source, chainId, Owner, cancellationToken);
+
+    /// <summary>Seals one Records chain through the given context factory.</summary>
+    public Task<long> SealAsync<TContext>(
+        IDbContextFactory<TContext> factory,
+        string chainId,
+        CancellationToken cancellationToken = default
+    )
+        where TContext : DbContext =>
+        SealAsync(
+            new EfRecordsChainSource<TContext>(factory),
+            chainId,
+            cancellationToken
+        );
+
+    /// <summary>Writes a checkpoint for the chain when one is due.</summary>
+    public Task<AuditCheckpoint?> CheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        CancellationToken cancellationToken = default
+    ) => _sealer.CheckpointAsync(source, chainId, cancellationToken);
+
+    public async Task MaintainAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        foreach (IAuditMaintenance item in _maintenance)
+        {
+            await item.MaintainAsync(cancellationToken);
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        AuditSealerOptions settings = options.Value;
+        long maintenance =
+            clock.GetUtcNow().UtcTicks + settings.OrphanAge.Ticks;
+        using PeriodicTimer timer = new(settings.PollInterval, clock);
+        try
+        {
+            do
+            {
+                try
+                {
+                    await SealPendingAsync(stoppingToken);
+                    if (clock.GetUtcNow().UtcTicks >= maintenance)
+                    {
+                        maintenance =
+                            clock.GetUtcNow().UtcTicks
+                            + settings.MaintenanceInterval.Ticks;
+                        await MaintainAsync(stoppingToken);
+                    }
+                }
+                catch (Exception error)
+                    when (error is not OperationCanceledException
+                        || !stoppingToken.IsCancellationRequested
+                    )
+                {
+                    logger.LogError(
+                        "Audit sealing failed with {ErrorType}.",
+                        error.GetType().Name
+                    );
+                }
+            } while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException)
+            when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal host shutdown.
+        }
+    }
+}
+
+/// <summary>
+/// Orphan detection, requeue and cleanup of rejected pending rows for the
+/// Records stream. The cleanup runs on the sealer factory; the requeue on the
+/// application factory, whose principal holds INSERT on audit_pending.
+/// </summary>
+public sealed class AuditTrailMaintenance<TContext>(
+    AuditSealerContextFactory<TContext> sealer,
+    IDbContextFactory<TContext> application,
+    IOptions<AuditSealerOptions> options,
+    TimeProvider clock,
+    ILogger<AuditTrailMaintenance<TContext>> logger
+) : IAuditMaintenance
+    where TContext : DbContext
+{
+    private const int PageSize = 500;
+
+    public async Task MaintainAsync(CancellationToken cancellationToken)
+    {
+        long orphans = await CountOrphansAsync(cancellationToken);
+        if (orphans > 0)
+        {
+            AuditMetrics.OrphanEntries.Add(orphans);
+            logger.LogWarning(
+                "{Count} audit entries have neither a seal nor a pending row.",
+                orphans
+            );
+        }
+        int rejected = await CleanupPendingAsync(cancellationToken);
+        if (rejected > 0)
+        {
+            AuditMetrics.PendingRejected.Add(rejected);
+            logger.LogWarning(
+                "{Count} audit pending rows matched no entry and were removed.",
+                rejected
+            );
+        }
+    }
+
+    public async Task<long> CountOrphansAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await application.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await Orphans(context).LongCountAsync(cancellationToken);
+    }
+
+    /// <summary>Re-inserts pending rows for orphaned entries; returns how many.</summary>
+    public async Task<long> RequeueOrphansAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        long total = 0;
+        while (true)
+        {
+            await using TContext context =
+                await application.CreateDbContextAsync(cancellationToken);
+            List<AuditPendingRecord> page = await Orphans(context)
+                .OrderBy(entry => entry.RecordedUtcTicks)
+                .Take(PageSize)
+                .Select(entry => new AuditPendingRecord
+                {
+                    EntryId = entry.Id,
+                    ChainId = entry.ChainId,
+                    RecordedUtcTicks = entry.RecordedUtcTicks,
+                })
+                .ToListAsync(cancellationToken);
+            if (page.Count == 0)
+            {
+                return total;
+            }
+            context.AddRange(page);
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                total += page.Count;
+            }
+            catch (DbUpdateException)
+            {
+                // A concurrent requeue or seal won the race; the next pass
+                // reads the orphans again.
+                if (page.Count == 1)
+                {
+                    return total;
+                }
+            }
+            if (page.Count < PageSize)
+            {
+                return total;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deletes pending rows recorded within OrphanWindow and older than
+    /// OrphanAge that point to no entry of their chain, or to an entry
+    /// already sealed; returns how many.
+    /// </summary>
+    public async Task<int> CleanupPendingAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        long after = now - options.Value.OrphanWindow.Ticks;
+        long before = now - options.Value.OrphanAge.Ticks;
+        await using TContext context =
+            await sealer.Factory.CreateDbContextAsync(cancellationToken);
+        IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
+        IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
+        return await context
+            .Set<AuditPendingRecord>()
+            .Where(pending =>
+                pending.RecordedUtcTicks >= after
+                && pending.RecordedUtcTicks < before
+                && (
+                    !entries.Any(entry =>
+                        entry.Id == pending.EntryId
+                        && entry.ChainId == pending.ChainId
+                    ) || seals.Any(seal => seal.EntryId == pending.EntryId)
+                )
+            )
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    private IQueryable<AuditEntryRecord> Orphans(TContext context)
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        long from = now - options.Value.OrphanWindow.Ticks;
+        long to = now - options.Value.OrphanAge.Ticks;
+        IQueryable<AuditPendingRecord> pending =
+            context.Set<AuditPendingRecord>();
+        IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
+        return context
+            .Set<AuditEntryRecord>()
+            .AsNoTracking()
+            .Where(entry =>
+                entry.RecordedUtcTicks >= from
+                && entry.RecordedUtcTicks < to
+                && !pending.Any(row => row.EntryId == entry.Id)
+                && !seals.Any(seal => seal.EntryId == entry.Id)
+            );
+    }
+}

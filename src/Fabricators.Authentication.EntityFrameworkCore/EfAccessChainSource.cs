@@ -1,0 +1,1039 @@
+using System.Runtime.CompilerServices;
+using Fabricators.Application.Auditing;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Auditing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Authentication.EntityFrameworkCore;
+
+/// <summary>
+/// The Access stream over authentication_audit, authentication_audit_chain
+/// and the access seal tables of TContext. Every write is a conditional
+/// statement or a unique insert, so several sealers can share the tables;
+/// contexts come from the given factory, which for the sealer should connect
+/// as the sealer database principal.
+/// </summary>
+public sealed class EfAccessChainSource<TContext>(
+    IDbContextFactory<TContext> factory
+) : IAuditChainSource
+    where TContext : DbContext
+{
+    private const int PageSize = 500;
+
+    public AuditStream Stream => AuditStream.Access;
+
+    public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        // Oldest backlog first, so busy partitions cannot starve the rest.
+        return await context
+            .Set<AccessPendingRecord>()
+            .GroupBy(row => row.ChainId)
+            .Select(group => new
+            {
+                ChainId = group.Key,
+                Oldest = group.Min(row => row.OccurredUtcTicks),
+            })
+            .OrderBy(row => row.Oldest)
+            .ThenBy(row => row.ChainId)
+            .Select(row => row.ChainId)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AccessCheckpointRecord> checkpoints =
+            context.Set<AccessCheckpointRecord>();
+        return await context
+            .Set<AccessChainHeadRecord>()
+            .Where(head =>
+                head.Sequence > 0
+                && !checkpoints.Any(checkpoint =>
+                    checkpoint.ChainId == head.ChainId
+                    && checkpoint.Sequence >= head.Sequence
+                )
+            )
+            // Chains never checkpointed first, then the longest waiting.
+            .Select(head => new
+            {
+                head.ChainId,
+                Last = checkpoints
+                    .Where(checkpoint => checkpoint.ChainId == head.ChainId)
+                    .Max(checkpoint => (long?)checkpoint.CreatedUtcTicks),
+            })
+            .OrderBy(row => row.Last.HasValue)
+            .ThenBy(row => row.Last)
+            .ThenBy(row => row.ChainId)
+            .Select(row => row.ChainId)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<AuditChainHead?> TryLeaseAsync(
+        string chainId,
+        string owner,
+        long nowUtcTicks,
+        long leaseUntilUtcTicks,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        DbSet<AccessChainHeadRecord> heads =
+            context.Set<AccessChainHeadRecord>();
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            // Autocommit CAS: a free, expired or own lease is taken and the
+            // version moves, so a commit planned under an older lease fails.
+            int taken = await heads
+                .Where(head =>
+                    head.ChainId == chainId
+                    && (
+                        head.LeaseOwner == null
+                        || head.LeaseOwner == owner
+                        || head.LeaseUntilUtcTicks == null
+                        || head.LeaseUntilUtcTicks <= nowUtcTicks
+                    )
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(head => head.LeaseOwner, owner)
+                            .SetProperty(
+                                head => head.LeaseUntilUtcTicks,
+                                leaseUntilUtcTicks
+                            )
+                            .SetProperty(
+                                head => head.Version,
+                                head => head.Version + 1
+                            ),
+                    cancellationToken
+                );
+            if (taken == 1)
+            {
+                return await ReadHeadAsync(context, chainId, cancellationToken);
+            }
+            if (
+                await heads.AnyAsync(
+                    head => head.ChainId == chainId,
+                    cancellationToken
+                )
+            )
+            {
+                return null;
+            }
+            context.Add(
+                new AccessChainHeadRecord
+                {
+                    ChainId = chainId,
+                    Sequence = 0,
+                    ChainHash = AuditHashes.Genesis(chainId),
+                    Version = 0,
+                }
+            );
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                // Another sealer created the head first; take the lease
+                // through the CAS like any other.
+            }
+            context.ChangeTracker.Clear();
+        }
+        return null;
+    }
+
+    public async Task ReleaseAsync(
+        string chainId,
+        string owner,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await context
+            .Set<AccessChainHeadRecord>()
+            .Where(head => head.ChainId == chainId && head.LeaseOwner == owner)
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(head => head.LeaseOwner, (string?)null)
+                        .SetProperty(
+                            head => head.LeaseUntilUtcTicks,
+                            (long?)null
+                        )
+                        .SetProperty(
+                            head => head.Version,
+                            head => head.Version + 1
+                        ),
+                cancellationToken
+            );
+    }
+
+    public async Task<IReadOnlyList<AuditChainCandidate>> ReadPendingAsync(
+        string chainId,
+        int batchSize,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+
+        // Inner joins with a matching chain: a pending row pointing to a
+        // missing event, another chain or a sealed event never enters a batch.
+        var rows = await context
+            .Set<AccessPendingRecord>()
+            .Where(pending => pending.ChainId == chainId)
+            .Join(
+                context.Set<AuthenticationAuditChainRecord>(),
+                pending => pending.AuditId,
+                chain => chain.AuditId,
+                (pending, chain) => new { pending, chain }
+            )
+            .Join(
+                context.Set<AuthenticationAuditRecord>(),
+                row => row.pending.AuditId,
+                audit => audit.Id,
+                (row, audit) =>
+                    new
+                    {
+                        row.pending,
+                        row.chain,
+                        audit,
+                    }
+            )
+            .Where(row =>
+                row.chain.ChainId == row.pending.ChainId
+                && !seals.Any(seal => seal.AuditId == row.pending.AuditId)
+            )
+            .OrderBy(row => row.pending.OccurredUtcTicks)
+            .ThenBy(row => row.pending.AuditId)
+            .Select(row => new { row.chain, row.audit })
+            .Take(batchSize)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
+            await InspectionsAsync(
+                context,
+                [.. rows.Select(row => row.audit.Id)],
+                cancellationToken
+            );
+        return
+        [
+            .. rows.Select(row => new AuditChainCandidate(
+                row.audit.Id,
+                row.audit.OccurredUtcTicks,
+                row.chain.ContentHash,
+                Recompute(
+                    row.audit,
+                    row.chain,
+                    inspections.GetValueOrDefault(row.audit.Id)
+                )
+            )),
+        ];
+    }
+
+    public async Task<bool> CommitAsync(
+        AuditChainHead lease,
+        string owner,
+        IReadOnlyList<AuditSeal> seals,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        ArgumentNullException.ThrowIfNull(seals);
+        if (seals.Count == 0)
+        {
+            return true;
+        }
+        AuditSeal last = seals[^1];
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            context.ChangeTracker.Clear();
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            int moved = await context
+                .Set<AccessChainHeadRecord>()
+                .Where(head =>
+                    head.ChainId == lease.ChainId
+                    && head.Version == lease.Version
+                    && head.Sequence == lease.Sequence
+                    && head.LeaseOwner == owner
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(head => head.Sequence, last.Sequence)
+                            .SetProperty(head => head.ChainHash, last.ChainHash)
+                            .SetProperty(
+                                head => head.Version,
+                                head => head.Version + 1
+                            ),
+                    cancellationToken
+                );
+            if (moved != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+            context.AddRange(
+                seals.Select(seal => new AccessSealRecord
+                {
+                    AuditId = seal.EntryId,
+                    ChainId = seal.ChainId,
+                    Sequence = seal.Sequence,
+                    PreviousHash = seal.PreviousHash,
+                    ContentHash = seal.ContentHash,
+                    ChainHash = seal.ChainHash,
+                    Status = seal.Status,
+                    SealedUtcTicks = seal.SealedUtcTicks,
+                })
+            );
+            await context.SaveChangesAsync(cancellationToken);
+            IQueryable<AccessSealRecord> sealedRows =
+                context.Set<AccessSealRecord>();
+            string chainId = lease.ChainId;
+            await context
+                .Set<AccessPendingRecord>()
+                .Where(pending =>
+                    pending.ChainId == chainId
+                    && sealedRows.Any(seal => seal.AuditId == pending.AuditId)
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        });
+    }
+
+    public async Task<AuditChainHead?> ReadHeadAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await ReadHeadAsync(context, chainId, cancellationToken);
+    }
+
+    public async Task<AuditCheckpoint?> LastCheckpointAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        AccessCheckpointRecord? row = await context
+            .Set<AccessCheckpointRecord>()
+            .AsNoTracking()
+            .Where(checkpoint => checkpoint.ChainId == chainId)
+            .OrderByDescending(checkpoint => checkpoint.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        return row?.ToCheckpoint();
+    }
+
+    public async Task<bool> AddCheckpointAsync(
+        AuditCheckpoint checkpoint,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(
+            new AccessCheckpointRecord
+            {
+                Id = checkpoint.Id,
+                ChainId = checkpoint.ChainId,
+                Sequence = checkpoint.Sequence,
+                ChainHash = checkpoint.ChainHash,
+                CreatedUtcTicks = checkpoint.CreatedUtcTicks,
+                KeyId = checkpoint.KeyId,
+                Algorithm = checkpoint.Algorithm,
+                Signature = checkpoint.Signature,
+            }
+        );
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            context.ChangeTracker.Clear();
+            if (
+                await context
+                    .Set<AccessCheckpointRecord>()
+                    .AnyAsync(
+                        row =>
+                            row.ChainId == checkpoint.ChainId
+                            && row.Sequence == checkpoint.Sequence,
+                        cancellationToken
+                    )
+            )
+            {
+                return false;
+            }
+            throw;
+        }
+    }
+
+    public async Task SetCheckpointReceiptAsync(
+        Guid checkpointId,
+        string receipt,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentException.ThrowIfNullOrEmpty(receipt);
+        if (receipt.Length > 16384 || !AuditCanonicalWriter.IsValid(receipt))
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await context
+            .Set<AccessCheckpointRecord>()
+            .Where(row => row.Id == checkpointId && row.ExternalReceipt == null)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.ExternalReceipt, receipt),
+                cancellationToken
+            );
+    }
+
+    public async IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        long next = Math.Max(1, fromSequence);
+        while (next <= toSequence)
+        {
+            long start = next;
+            var page = await context
+                .Set<AccessSealRecord>()
+                .AsNoTracking()
+                .Where(seal =>
+                    seal.ChainId == chainId
+                    && seal.Sequence >= start
+                    && seal.Sequence <= toSequence
+                )
+                .OrderBy(seal => seal.Sequence)
+                .Take(PageSize)
+                .GroupJoin(
+                    context
+                        .Set<AuthenticationAuditChainRecord>()
+                        .AsNoTracking(),
+                    seal => seal.AuditId,
+                    chain => chain.AuditId,
+                    (seal, chains) => new { seal, chains }
+                )
+                .SelectMany(
+                    row => row.chains.DefaultIfEmpty(),
+                    (row, chain) => new { row.seal, chain }
+                )
+                .GroupJoin(
+                    context.Set<AuthenticationAuditRecord>().AsNoTracking(),
+                    row => row.seal.AuditId,
+                    audit => audit.Id,
+                    (row, audits) =>
+                        new
+                        {
+                            row.seal,
+                            row.chain,
+                            audits,
+                        }
+                )
+                .SelectMany(
+                    row => row.audits.DefaultIfEmpty(),
+                    (row, audit) =>
+                        new
+                        {
+                            row.seal,
+                            row.chain,
+                            audit,
+                        }
+                )
+                .OrderBy(row => row.seal.Sequence)
+                .ToListAsync(cancellationToken);
+            Dictionary<Guid, AuthenticationAuditInspectionRecord> inspections =
+                await InspectionsAsync(
+                    context,
+                    [.. page.Select(row => row.seal.AuditId)],
+                    cancellationToken
+                );
+            foreach (var row in page)
+            {
+                AuditSeal seal = row.seal.ToSeal();
+                AuthenticationAuditInspectionRecord? inspection =
+                    inspections.GetValueOrDefault(row.seal.AuditId);
+                if (row.audit is null || row.chain is null)
+                {
+                    yield return new AuditChainItem(seal);
+                    continue;
+                }
+                yield return new AuditChainItem(seal)
+                {
+                    StoredContentHash = row.chain.ContentHash,
+                    RecomputedContentHash = Recompute(
+                        row.audit,
+                        row.chain,
+                        inspection
+                    ),
+                    RecordedUtcTicks = row.audit.OccurredUtcTicks,
+                    Content = Content(row.audit, row.chain, inspection)
+                        .ToJson(row.chain.ContentHash),
+                };
+            }
+            if (page.Count < PageSize)
+            {
+                yield break;
+            }
+            next = page[^1].seal.Sequence + 1;
+        }
+    }
+
+    public async IAsyncEnumerable<AuditCheckpoint> ReadCheckpointsAsync(
+        string chainId,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        long next = 0;
+        while (true)
+        {
+            long start = next;
+            List<AccessCheckpointRecord> page = await context
+                .Set<AccessCheckpointRecord>()
+                .AsNoTracking()
+                .Where(row => row.ChainId == chainId && row.Sequence >= start)
+                .OrderBy(row => row.Sequence)
+                .Take(PageSize)
+                .ToListAsync(cancellationToken);
+            foreach (AccessCheckpointRecord row in page)
+            {
+                yield return row.ToCheckpoint();
+            }
+            if (page.Count < PageSize)
+            {
+                yield break;
+            }
+            next = page[^1].Sequence + 1;
+        }
+    }
+
+    public async Task<(long From, long To)?> FindSequenceRangeAsync(
+        string chainId,
+        long fromUtcTicks,
+        long toUtcTicks,
+        CancellationToken cancellationToken
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        IQueryable<long> sequences = context
+            .Set<AccessSealRecord>()
+            .Where(seal => seal.ChainId == chainId)
+            .Join(
+                context
+                    .Set<AuthenticationAuditChainRecord>()
+                    .Where(chain =>
+                        chain.ChainId == chainId
+                        && chain.OccurredUtcTicks >= fromUtcTicks
+                        && chain.OccurredUtcTicks < toUtcTicks
+                    ),
+                seal => seal.AuditId,
+                chain => chain.AuditId,
+                (seal, chain) => seal.Sequence
+            );
+        long[] first = await sequences
+            .OrderBy(sequence => sequence)
+            .Take(1)
+            .ToArrayAsync(cancellationToken);
+        if (first.Length == 0)
+        {
+            return null;
+        }
+        long last = await sequences
+            .OrderByDescending(sequence => sequence)
+            .FirstAsync(cancellationToken);
+        return (first[0], last);
+    }
+
+    internal static AccessAuditContent Content(
+        AuthenticationAuditRecord audit,
+        AuthenticationAuditChainRecord chain,
+        AuthenticationAuditInspectionRecord? inspection = null
+    ) =>
+        new(
+            audit.Id,
+            chain.ChainId,
+            audit.OccurredUtcTicks,
+            audit.AuthorityHash,
+            audit.AccountKey,
+            audit.EventCode,
+            audit.ActorKey,
+            chain.SessionId,
+            chain.Commitment
+        )
+        {
+            Inspection = inspection is null
+                ? null
+                : EfStrongAuthenticationStore<TContext>.InspectionDetails(
+                    inspection
+                ),
+        };
+
+    // A row whose values no longer encode (a NUL or a non-hex commitment
+    // written by hand) cannot match any sealed hash.
+    internal static string Recompute(
+        AuthenticationAuditRecord audit,
+        AuthenticationAuditChainRecord chain,
+        AuthenticationAuditInspectionRecord? inspection = null
+    )
+    {
+        try
+        {
+            return Content(audit, chain, inspection).ComputeHash();
+        }
+        catch (AuditException)
+        {
+            return new string('0', 64);
+        }
+    }
+
+    // Inspection details are part of an inspection event's content; a
+    // deleted or edited details row changes the recomputed hash.
+    private static async Task<
+        Dictionary<Guid, AuthenticationAuditInspectionRecord>
+    > InspectionsAsync(
+        TContext context,
+        Guid[] ids,
+        CancellationToken cancellationToken
+    ) =>
+        ids.Length == 0
+        || context.Model.FindEntityType(
+            typeof(AuthenticationAuditInspectionRecord)
+        )
+            is null
+            ? []
+            : await context
+                .Set<AuthenticationAuditInspectionRecord>()
+                .AsNoTracking()
+                .Where(row => ids.Contains(row.AuditId))
+                .ToDictionaryAsync(row => row.AuditId, cancellationToken);
+
+    private static async Task<AuditChainHead?> ReadHeadAsync(
+        TContext context,
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        AccessChainHeadRecord? head = await context
+            .Set<AccessChainHeadRecord>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                row => row.ChainId == chainId,
+                cancellationToken
+            );
+        return head is null
+            ? null
+            : new AuditChainHead(
+                head.ChainId,
+                head.Sequence,
+                head.ChainHash,
+                head.Version
+            );
+    }
+}
+
+/// <summary>The access sealer's own context factory (sealer database principal).</summary>
+public sealed class AccessChainSealerContextFactory<TContext>(
+    IDbContextFactory<TContext> factory
+)
+    where TContext : DbContext
+{
+    public IDbContextFactory<TContext> Factory { get; } =
+        factory ?? throw new ArgumentNullException(nameof(factory));
+}
+
+/// <summary>
+/// Operator steps and the periodic checks of the access chain, the access
+/// counterpart of the Records maintenance: orphan count and requeue under
+/// the application principal, pending cleanup under the sealer principal,
+/// on the same fabricators.audit metrics. The hosted sealer runs
+/// MaintainAsync at its maintenance interval.
+/// </summary>
+public sealed class AccessChainMaintenance<TContext>(
+    IDbContextFactory<TContext> factory,
+    IAuthenticationStateProtector protector,
+    IOptions<AccessChainOptions> options,
+    TimeProvider clock,
+    IAccessContextAccessor? accessContext = null,
+    IOptions<AccessContextOptions>? accessContextOptions = null,
+    IAuditPartitionResolver? partitionResolver = null,
+    AccessChainSealerContextFactory<TContext>? sealer = null,
+    IServiceScopeFactory? scopes = null
+) : IAuditMaintenance
+    where TContext : DbContext
+{
+    private const int PageSize = 500;
+
+    /// <summary>Counts orphans and removes rejected pending rows; both are counted on the audit meter.</summary>
+    public async Task MaintainAsync(CancellationToken cancellationToken)
+    {
+        long orphans = await CountOrphansAsync(cancellationToken);
+        if (orphans > 0)
+        {
+            AuditMetrics.OrphanEntries.Add(orphans);
+        }
+        int rejected = await CleanupPendingAsync(cancellationToken);
+        if (rejected > 0)
+        {
+            AuditMetrics.PendingRejected.Add(rejected);
+        }
+    }
+
+    /// <summary>
+    /// Chained events (a chain row exists) recorded between now minus
+    /// OrphanWindow and now minus OrphanAge with neither a seal nor a pending
+    /// row. Unchained events are the backfill's, not orphans.
+    /// </summary>
+    public async Task<long> CountOrphansAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        return await Orphans(context).LongCountAsync(cancellationToken);
+    }
+
+    /// <summary>Re-inserts pending rows for orphaned events; returns how many.</summary>
+    public async Task<long> RequeueOrphansAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        long total = 0;
+        while (true)
+        {
+            await using TContext context = await factory.CreateDbContextAsync(
+                cancellationToken
+            );
+            List<AccessPendingRecord> page = await Orphans(context)
+                .OrderBy(chain => chain.OccurredUtcTicks)
+                .Take(PageSize)
+                .Select(chain => new AccessPendingRecord
+                {
+                    AuditId = chain.AuditId,
+                    ChainId = chain.ChainId,
+                    OccurredUtcTicks = chain.OccurredUtcTicks,
+                })
+                .ToListAsync(cancellationToken);
+            if (page.Count == 0)
+            {
+                return total;
+            }
+            context.AddRange(page);
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                total += page.Count;
+            }
+            catch (DbUpdateException)
+            {
+                // A concurrent requeue or seal won the race; the next pass
+                // reads the orphans again.
+                if (page.Count == 1)
+                {
+                    return total;
+                }
+            }
+            if (page.Count < PageSize)
+            {
+                return total;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deletes pending rows recorded between now minus OrphanWindow and now
+    /// minus OrphanAge that match no chained event of their chain, or whose
+    /// event is already sealed; returns how many.
+    /// </summary>
+    public async Task<int> CleanupPendingAsync(
+        CancellationToken cancellationToken = default
+    )
+    {
+        (long from, long to) = Window();
+        await using TContext context = await (
+            sealer?.Factory ?? factory
+        ).CreateDbContextAsync(cancellationToken);
+        IQueryable<AuthenticationAuditChainRecord> chains =
+            context.Set<AuthenticationAuditChainRecord>();
+        IQueryable<AuthenticationAuditRecord> audits =
+            context.Set<AuthenticationAuditRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        return await context
+            .Set<AccessPendingRecord>()
+            .Where(pending =>
+                pending.OccurredUtcTicks >= from
+                && pending.OccurredUtcTicks < to
+                && (
+                    !chains.Any(chain =>
+                        chain.AuditId == pending.AuditId
+                        && chain.ChainId == pending.ChainId
+                    )
+                    || !audits.Any(audit => audit.Id == pending.AuditId)
+                    || seals.Any(seal => seal.AuditId == pending.AuditId)
+                )
+            )
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// One-time step after the chain is enabled on every node: chains the
+    /// authentication_audit rows written before, older than now minus
+    /// AccessChainOptions.BackfillMargin and than before when given, oldest
+    /// first, skipping rows chained meanwhile, and records the run as an
+    /// Audit.AccessChainBackfilled event chained after them. Reads
+    /// authentication_audit by time without an index of its own: run it
+    /// off-peak. Returns the count and the time range chained.
+    /// </summary>
+    public async Task<AccessChainBackfillResult> BackfillAccessChainAsync(
+        DateTimeOffset? before = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        await using AsyncServiceScope? scope = scopes?.CreateAsyncScope();
+        return await Store(scope)
+            .BackfillAccessChainAsync(before, cancellationToken);
+    }
+
+    // Observers may be scoped: they come from a scope per run.
+    private EfStrongAuthenticationStore<TContext> Store(
+        AsyncServiceScope? scope
+    ) =>
+        new(
+            factory,
+            protector,
+            accessContext,
+            accessContextOptions,
+            scope?.ServiceProvider.GetServices<IAccessContextObserver>(),
+            clock,
+            partitionResolver,
+            options
+        );
+
+    private (long From, long To) Window()
+    {
+        long now = clock.GetUtcNow().UtcTicks;
+        return (
+            now - options.Value.OrphanWindow.Ticks,
+            now - options.Value.OrphanAge.Ticks
+        );
+    }
+
+    private IQueryable<AuthenticationAuditChainRecord> Orphans(TContext context)
+    {
+        (long from, long to) = Window();
+        IQueryable<AccessPendingRecord> pending =
+            context.Set<AccessPendingRecord>();
+        IQueryable<AccessSealRecord> seals = context.Set<AccessSealRecord>();
+        return context
+            .Set<AuthenticationAuditChainRecord>()
+            .AsNoTracking()
+            .Where(chain =>
+                chain.OccurredUtcTicks >= from
+                && chain.OccurredUtcTicks < to
+                && !pending.Any(row => row.AuditId == chain.AuditId)
+                && !seals.Any(seal => seal.AuditId == chain.AuditId)
+            );
+    }
+}
+
+/// <summary>Writes Audit.Exported and Audit.Verified events into authentication_audit.</summary>
+public sealed class EfAuditInspectionRecorder<TContext>(
+    IDbContextFactory<TContext> factory,
+    IAuthenticationStateProtector protector,
+    TimeProvider? clock = null,
+    IAccessContextAccessor? accessContext = null,
+    IOptions<AccessContextOptions>? accessContextOptions = null,
+    IAuditPartitionResolver? partitionResolver = null,
+    IOptions<AccessChainOptions>? accessChainOptions = null,
+    IServiceScopeFactory? scopes = null
+) : IAuditInspectionRecorder
+    where TContext : DbContext
+{
+    public async ValueTask RecordAsync(
+        AuditInspection inspection,
+        CancellationToken cancellationToken
+    )
+    {
+        // Observers may be scoped: they come from a scope per event.
+        await using AsyncServiceScope? scope = scopes?.CreateAsyncScope();
+        await new EfStrongAuthenticationStore<TContext>(
+            factory,
+            protector,
+            accessContext,
+            accessContextOptions,
+            scope?.ServiceProvider.GetServices<IAccessContextObserver>(),
+            clock,
+            partitionResolver,
+            accessChainOptions
+        ).RecordInspectionAsync(inspection, cancellationToken);
+    }
+}
+
+public static class AccessChainRegistration
+{
+    /// <summary>
+    /// Plugs the access stream into the audit sealer (AddFoundationAuditSealer,
+    /// checked at start) and into export and verification, and registers
+    /// AccessChainMaintenance and the inspection recorder. TContext must apply
+    /// ApplyFoundationAccessChainTables; once mapped, the stores chain every
+    /// event in the same SaveChanges with or without this call.
+    /// sealerContextFactory should connect as the sealer database principal;
+    /// without it the application factory is used.
+    /// </summary>
+    public static IServiceCollection AddFoundationAccessChain<TContext>(
+        this IServiceCollection services,
+        Action<AccessChainOptions>? configure = null,
+        Func<
+            IServiceProvider,
+            IDbContextFactory<TContext>
+        >? sealerContextFactory = null
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<AccessChainOptions>()
+            .Configure(configure ?? (_ => { }))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid access chain configuration."
+            )
+            .Validate<IServiceProviderIsService>(
+                (_, registered) =>
+                    registered.IsService(typeof(IAuditCheckpointSigner)),
+                "Call AddFoundationAuditSealer with AddFoundationAccessChain."
+            )
+            .Validate<IDbContextFactory<TContext>>(
+                (_, factory) => ChainTablesMapped(factory),
+                "Apply ApplyFoundationAccessChainTables (with AuthenticationAuditConfiguration) to the context."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IAuditChainSource,
+                EfAccessChainSource<TContext>
+            >()
+        );
+        services.TryAddSingleton(
+            provider => new AccessChainSealerContextFactory<TContext>(
+                sealerContextFactory?.Invoke(provider)
+                    ?? provider.GetRequiredService<
+                        IDbContextFactory<TContext>
+                    >()
+            )
+        );
+        services.AddSingleton(provider => new AuditSealingTarget(
+            new EfAccessChainSource<TContext>(
+                provider
+                    .GetRequiredService<
+                        AccessChainSealerContextFactory<TContext>
+                    >()
+                    .Factory
+            )
+        ));
+        services.TryAddSingleton<AccessChainMaintenance<TContext>>();
+        services.AddSingleton<IAuditMaintenance>(provider =>
+            provider.GetRequiredService<AccessChainMaintenance<TContext>>()
+        );
+        services.AddFoundationAuditInspectionRecorder<TContext>();
+        return services;
+    }
+
+    /// <summary>
+    /// Records every audit export and verification as an authentication_audit
+    /// event (Audit.Exported, Audit.Verified) through TContext, with the
+    /// inspected chain, range and format when TContext applies
+    /// AuthenticationAuditInspectionConfiguration. Needs a singleton
+    /// IDbContextFactory of TContext. Called by AddFoundationAccessChain;
+    /// hosts that export without the access chain call it themselves
+    /// (MapFoundationAuditExport refuses to map without a recorder).
+    /// Idempotent.
+    /// </summary>
+    public static IServiceCollection AddFoundationAuditInspectionRecorder<TContext>(
+        this IServiceCollection services
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IAuditInspectionRecorder,
+                EfAuditInspectionRecorder<TContext>
+            >()
+        );
+        return services;
+    }
+
+    // Reads the model only; no connection is opened.
+    private static bool ChainTablesMapped<TContext>(
+        IDbContextFactory<TContext> factory
+    )
+        where TContext : DbContext
+    {
+        using TContext context = factory.CreateDbContext();
+        return new[]
+        {
+            typeof(AuthenticationAuditRecord),
+            typeof(AuthenticationAuditChainRecord),
+            typeof(AccessPendingRecord),
+            typeof(AccessSealRecord),
+            typeof(AccessChainHeadRecord),
+            typeof(AccessCheckpointRecord),
+        }.All(type => context.Model.FindEntityType(type) is not null);
+    }
+}

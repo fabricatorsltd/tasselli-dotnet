@@ -11,6 +11,8 @@ your customer directory, tenant membership, database migrations or frontend.
 - Package access: [configure NuGet and run a cache consumer](doc:getting-started).
 - Identity: [choose browser, native or machine authentication](doc:authentication-paths).
 - Outgoing email: [configure SMTP, Microsoft 365 or Google Workspace](doc:mail-setup).
+- Security reviewer: [record where sign-ins come from](doc:access-context).
+- Compliance reviewer: [keep a tamper-evident audit trail](doc:audit-trail).
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
 - Operator: [configure logs and request measurements](doc:observability).

@@ -21,5 +21,8 @@ public sealed record ClientReportedLocation(
     bool ConsentReported
 )
 {
+    /// <summary>The product's consent record id or version, at most 128 characters; Foundation stores no consent records.</summary>
+    public string? ConsentReference { get; init; }
+
     public override string ToString() => "[client-reported location]";
 }

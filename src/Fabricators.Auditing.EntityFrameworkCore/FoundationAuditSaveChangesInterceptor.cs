@@ -1,0 +1,940 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Fabricators.Application.Auditing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
+
+namespace Fabricators.Auditing.EntityFrameworkCore;
+
+/// <summary>
+/// Writes one audit entry and one pending row per changed audited record in
+/// the same SaveChanges, so the change and its entry commit or roll back
+/// together. Any refusal throws before anything is written.
+/// </summary>
+public sealed class FoundationAuditSaveChangesInterceptor
+    : SaveChangesInterceptor
+{
+    private static readonly JsonSerializerOptions Json = new(
+        JsonSerializerDefaults.General
+    );
+
+    private readonly ConditionalWeakTable<DbContext, SaveState> _states = [];
+    private readonly AuditEntryWriter _writer;
+
+    internal FoundationAuditSaveChangesInterceptor(AuditEntryWriter writer)
+    {
+        _writer = writer;
+    }
+
+    public override InterceptionResult<int> SavingChanges(
+        DbContextEventData eventData,
+        InterceptionResult<int> result
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is { } context)
+        {
+            // The synchronous save blocks on actor and partition sources that
+            // are not complete; the async save is the recommended path.
+            CaptureAsync(context, true, CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+        }
+        return result;
+    }
+
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+        DbContextEventData eventData,
+        InterceptionResult<int> result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is { } context)
+        {
+            await CaptureAsync(context, false, cancellationToken);
+        }
+        return result;
+    }
+
+    public override int SavedChanges(
+        SaveChangesCompletedEventData eventData,
+        int result
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is { } context)
+        {
+            MarkSaved(context);
+            CompleteAsync(context, true, CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+        }
+        return result;
+    }
+
+    public override async ValueTask<int> SavedChangesAsync(
+        SaveChangesCompletedEventData eventData,
+        int result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is { } context)
+        {
+            MarkSaved(context);
+            await CompleteAsync(context, false, cancellationToken);
+        }
+        return result;
+    }
+
+    public override void SaveChangesFailed(DbContextErrorEventData eventData)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+    }
+
+    public override Task SaveChangesFailedAsync(
+        DbContextErrorEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+        return Task.CompletedTask;
+    }
+
+    // EF reports a concurrency failure here instead of SaveChangesFailed.
+    public override InterceptionResult ThrowingConcurrencyException(
+        ConcurrencyExceptionEventData eventData,
+        InterceptionResult result
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+        return result;
+    }
+
+    public override ValueTask<InterceptionResult> ThrowingConcurrencyExceptionAsync(
+        ConcurrencyExceptionEventData eventData,
+        InterceptionResult result,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+        return ValueTask.FromResult(result);
+    }
+
+    public override void SaveChangesCanceled(DbContextEventData eventData)
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+    }
+
+    public override Task SaveChangesCanceledAsync(
+        DbContextEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(eventData);
+        Abandon(eventData.Context);
+        return Task.CompletedTask;
+    }
+
+    private async Task CaptureAsync(
+        DbContext context,
+        bool sync,
+        CancellationToken cancellationToken
+    )
+    {
+        SaveState state = _states.GetOrCreateValue(context);
+        if (state.Nested)
+        {
+            return;
+        }
+        Detach(context, state);
+        state.Deferred.Clear();
+        state.Candidates.Clear();
+        var model = AuditModel.For(context.Model, _writer.Options);
+        if (!model.HasAuditedTypes)
+        {
+            return;
+        }
+
+        // EF detects changes only after this interceptor ran, so a
+        // snapshot-tracked change would otherwise still read Unchanged. With
+        // automatic detection off, the tracker state is exactly what EF
+        // writes, and detecting here would save changes the product left out.
+        if (context.ChangeTracker.AutoDetectChangesEnabled)
+        {
+            context.ChangeTracker.DetectChanges();
+        }
+        List<Root> roots = Roots(context, model);
+        if (roots.Count == 0)
+        {
+            return;
+        }
+        // Entities whose every value this save writes, or that were known
+        // already: inserts, updates of known entities, and updates with every
+        // property modified (Update). Attached entities this save does not
+        // write, and partial updates of unknown ones, stay unknown: their
+        // unwritten values are still the ones the caller attached.
+        foreach (Root root in roots)
+        {
+            foreach (
+                EntityEntry entry in root
+                    .Owned.Select(item => item.Entry)
+                    .Prepend(root.Entry)
+            )
+            {
+                if (
+                    entry.State == EntityState.Added
+                    || entry.State == EntityState.Modified
+                        && (
+                            AuditLoadTracker.IsKnown(context, entry.Entity)
+                            || Complete(entry)
+                        )
+                )
+                {
+                    state.Candidates.Add(entry.Entity);
+                }
+            }
+        }
+        var transaction = Guid.CreateVersion7();
+        long now = _writer.Now();
+        AuditActor? actor = null;
+        var rows = new List<object>();
+        var deferred = new List<Deferred>();
+        foreach (Root root in roots)
+        {
+            EntityEntry entry = root.Entry;
+            bool ownedChanged = root.Owned.Any(item =>
+                item.Entry.State
+                    is EntityState.Added
+                        or EntityState.Modified
+                        or EntityState.Deleted
+            );
+            AuditAction? action = entry.State switch
+            {
+                EntityState.Added => AuditAction.Created,
+                EntityState.Deleted => AuditAction.Deleted,
+                EntityState.Modified => AuditAction.Modified,
+                EntityState.Unchanged when ownedChanged => AuditAction.Modified,
+                _ => null,
+            };
+            if (action is null)
+            {
+                continue;
+            }
+            if (action is AuditAction.Modified or AuditAction.Deleted)
+            {
+                await ReloadDisconnectedAsync(root, sync, cancellationToken);
+            }
+            actor ??= await _writer.ActorAsync(cancellationToken);
+            AuditReason? reason = _writer.Scope.CurrentReason;
+            if (
+                reason is null
+                && (
+                    root.Settings.Reason == AuditReasonRequirement.Always
+                    || root.Settings.Reason
+                        == AuditReasonRequirement.OnModifyAndDelete
+                        && action != AuditAction.Created
+                )
+            )
+            {
+                throw new AuditException(AuditErrorCodes.ReasonRequired);
+            }
+            bool original = action == AuditAction.Deleted;
+            string partition = await _writer.PartitionAsync(
+                actor,
+                Request(root, actor, Values(entry, original)),
+                cancellationToken
+            );
+            if (action == AuditAction.Modified)
+            {
+                string before = AuditChains.RequirePartition(
+                    await _writer.ResolveAsync(
+                        Request(root, actor, Values(entry, true)),
+                        cancellationToken
+                    )
+                );
+                if (before != partition)
+                {
+                    throw new AuditException(AuditErrorCodes.PartitionChanged);
+                }
+            }
+            string? authority = _writer.Scope.Current?.Authority;
+            if (
+                action == AuditAction.Created
+                && entry
+                    .Metadata.FindPrimaryKey()!
+                    .Properties.Any(key => entry.Property(key).IsTemporary)
+            )
+            {
+                // The key is known only after the insert: the entry is
+                // written by a second SaveChanges in the same transaction.
+                if (context.Database.CurrentTransaction is null)
+                {
+                    throw new AuditException(
+                        AuditErrorCodes.TransactionRequired
+                    );
+                }
+                deferred.Add(
+                    new Deferred(root, partition, actor, reason, authority)
+                );
+                continue;
+            }
+            (AuditEntryRecord row, AuditPendingRecord pending) = _writer.Create(
+                transaction,
+                now,
+                partition,
+                actor,
+                action.Value,
+                root.Settings.EntityType,
+                Key(entry),
+                reason,
+                authority,
+                null,
+                Fields(root, false)
+            );
+            rows.Add(row);
+            rows.Add(pending);
+        }
+        foreach (object row in rows)
+        {
+            context.Add(row);
+        }
+        state.Added.AddRange(rows);
+        state.Deferred.AddRange(deferred);
+        state.TransactionId = transaction;
+        state.RecordedUtcTicks = now;
+    }
+
+    private async Task CompleteAsync(
+        DbContext context,
+        bool sync,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!_states.TryGetValue(context, out SaveState? state) || state.Nested)
+        {
+            return;
+        }
+        // The rows stay listed: under SaveChanges(false) they are still
+        // Added, and a retry after a failed commit must drop them first.
+        AuditMetrics.Entries.Add(state.Added.Count / 2);
+        if (state.Deferred.Count == 0)
+        {
+            return;
+        }
+        if (
+            state.Deferred.Any(item =>
+                item.Root.Entry.State == EntityState.Added
+            )
+        )
+        {
+            state.Deferred.Clear();
+            throw new InvalidOperationException(
+                "Audited records with store-generated keys need SaveChanges with acceptAllChangesOnSuccess; the entry save would insert them again."
+            );
+        }
+        var rows = new List<object>();
+        foreach (Deferred item in state.Deferred)
+        {
+            (AuditEntryRecord row, AuditPendingRecord pending) = _writer.Create(
+                state.TransactionId,
+                state.RecordedUtcTicks,
+                item.Partition,
+                item.Actor,
+                AuditAction.Created,
+                item.Root.Settings.EntityType,
+                Key(item.Root.Entry),
+                item.Reason,
+                item.Authority,
+                null,
+                Fields(item.Root, true)
+            );
+            rows.Add(row);
+            rows.Add(pending);
+        }
+        state.Deferred.Clear();
+        foreach (object row in rows)
+        {
+            context.Add(row);
+        }
+        state.Nested = true;
+        try
+        {
+            if (sync)
+            {
+#pragma warning disable CA1849 // The synchronous save must stay synchronous.
+                context.SaveChanges();
+#pragma warning restore CA1849
+            }
+            else
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            AuditMetrics.Entries.Add(rows.Count / 2);
+        }
+        catch
+        {
+            foreach (object row in rows)
+            {
+                context.Entry(row).State = EntityState.Detached;
+            }
+            throw;
+        }
+        finally
+        {
+            state.Nested = false;
+        }
+    }
+
+    // Failed or canceled saves drop the rows this save added, so a retry on
+    // the same context writes exactly one entry per change.
+    private void Abandon(DbContext? context)
+    {
+        if (
+            context is not null
+            && _states.TryGetValue(context, out SaveState? state)
+            && !state.Nested
+        )
+        {
+            Detach(context, state);
+            state.Deferred.Clear();
+            state.Candidates.Clear();
+        }
+    }
+
+    private static void Detach(DbContext context, SaveState state)
+    {
+        foreach (object row in state.Added)
+        {
+            EntityEntry entry = context.Entry(row);
+            if (entry.State == EntityState.Added)
+            {
+                entry.State = EntityState.Detached;
+            }
+        }
+        state.Added.Clear();
+    }
+
+    // An entity attached with Update or Attach has original values equal to
+    // its current ones, so its old values would be wrong.
+    private async Task ReloadDisconnectedAsync(
+        Root root,
+        bool sync,
+        CancellationToken cancellationToken
+    )
+    {
+        IEnumerable<EntityEntry> entries =
+        [
+            root.Entry,
+            .. root.Owned.Select(item => item.Entry),
+        ];
+        foreach (EntityEntry entry in entries)
+        {
+            // Loaded by a tracking query or saved by this context: the
+            // original values are the database's, unless Update marked
+            // properties modified with unchanged values. A delete records
+            // every old value and resolves its partition from them, so an
+            // unknown deleted entity (a stub removed, or attached then
+            // removed) is reloaded too.
+            bool known = AuditLoadTracker.IsKnown(entry.Context, entry.Entity);
+            bool deleted = entry.State == EntityState.Deleted;
+            if (
+                deleted
+                    ? known
+                    : entry.State != EntityState.Modified
+                        || known && !Disconnected(entry)
+            )
+            {
+                continue;
+            }
+            // A removed stub does not carry its owned values, and the
+            // database read below covers the owner's own columns only: its
+            // owned values would be missing, so it is refused.
+            if (
+                _writer.Options.DisconnectedUpdates
+                    == AuditDisconnectedUpdates.Refuse
+                || deleted && entry == root.Entry && MissingOwned(entry)
+            )
+            {
+                throw new AuditException(AuditErrorCodes.DisconnectedUpdate);
+            }
+#pragma warning disable CA1849 // The synchronous save must stay synchronous.
+            PropertyValues stored = (
+                sync
+                    ? entry.GetDatabaseValues()
+                    : await entry.GetDatabaseValuesAsync(cancellationToken)
+            ) ?? throw new AuditException(AuditErrorCodes.DisconnectedUpdate);
+#pragma warning restore CA1849
+
+            // Only the properties this save writes get database originals, so
+            // an unmodified property of a stub stays unwritten instead of
+            // becoming a change. The product's concurrency token keeps its
+            // original value, so a row changed since the product (or this
+            // read) saw it fails the save.
+            foreach (IProperty property in entry.Metadata.GetProperties())
+            {
+                if (
+                    !property.IsConcurrencyToken
+                    && (deleted || entry.Property(property.Name).IsModified)
+                )
+                {
+                    entry.OriginalValues[property] = stored[property];
+                }
+            }
+            ReloadComplex(entry.ComplexProperties, stored, deleted);
+        }
+    }
+
+    private static bool MissingOwned(EntityEntry entry) =>
+        entry.Navigations.Any(navigation =>
+            navigation.Metadata is INavigation owned
+            && owned.ForeignKey.IsOwnership
+            && !owned.IsOnDependent
+            && (
+                navigation.CurrentValue is null
+                || navigation.CurrentValue
+                    is System.Collections.IEnumerable items
+                    && !items.Cast<object>().Any()
+            )
+        );
+
+    // Complex type properties (and nested ones) take their originals from
+    // the same database read.
+    private static void ReloadComplex(
+        IEnumerable<ComplexPropertyEntry> complexes,
+        PropertyValues stored,
+        bool deleted
+    )
+    {
+        foreach (ComplexPropertyEntry complex in complexes)
+        {
+            foreach (PropertyEntry property in complex.Properties)
+            {
+                if (
+                    !property.Metadata.IsConcurrencyToken
+                    && (deleted || property.IsModified)
+                )
+                {
+                    property.OriginalValue = stored[property.Metadata];
+                }
+            }
+            ReloadComplex(complex.ComplexProperties, stored, deleted);
+        }
+    }
+
+    // After a successful save the candidates' values are the database's,
+    // once the transaction around the save commits (AuditLoadTracker).
+    private void MarkSaved(DbContext context)
+    {
+        if (!_states.TryGetValue(context, out SaveState? state) || state.Nested)
+        {
+            return;
+        }
+        AuditLoadTracker.RememberSaved(
+            context,
+            state.Candidates.Where(entity =>
+                context.Entry(entity).State != EntityState.Detached
+            )
+        );
+        state.Candidates.Clear();
+    }
+
+    private static bool Complete(EntityEntry entry) =>
+        entry.Properties.All(property =>
+            property.IsModified || property.Metadata.IsPrimaryKey()
+        ) && entry.ComplexProperties.All(ComplexComplete);
+
+    private static bool ComplexComplete(ComplexPropertyEntry entry) =>
+        entry.Properties.All(property => property.IsModified)
+        && entry.ComplexProperties.All(ComplexComplete);
+
+    // Decided per property: a modified property whose original value equals
+    // its current one was attached, not loaded, so its old value is unknown.
+    // A concurrency token the product set on purpose does not hide that.
+    private static bool Disconnected(EntityEntry entry) =>
+        entry.Properties.Any(Unknown)
+        || entry.ComplexProperties.Any(ComplexDisconnected);
+
+    private static bool ComplexDisconnected(ComplexPropertyEntry entry) =>
+        entry.Properties.Any(Unknown)
+        || entry.ComplexProperties.Any(ComplexDisconnected);
+
+    private static bool Unknown(PropertyEntry property) =>
+        property.IsModified
+        && !property.Metadata.IsConcurrencyToken
+        && !property.Metadata.IsPrimaryKey()
+        && property
+            .Metadata.GetValueComparer()
+            .Equals(property.OriginalValue, property.CurrentValue);
+
+    private static bool Differs(PropertyEntry property) =>
+        property.IsModified
+        && !property
+            .Metadata.GetValueComparer()
+            .Equals(property.OriginalValue, property.CurrentValue);
+
+    private static List<Root> Roots(DbContext context, AuditModel model)
+    {
+        List<EntityEntry> all = [.. context.ChangeTracker.Entries()];
+        var byKey = new Dictionary<(IEntityType, string), EntityEntry>();
+        foreach (EntityEntry entry in all)
+        {
+            if (entry.Metadata.FindPrimaryKey() is { } primary)
+            {
+                byKey.TryAdd(
+                    (
+                        entry.Metadata.GetRootType(),
+                        Index(
+                            primary.Properties.Select(key =>
+                                entry.Property(key).CurrentValue
+                            )
+                        )
+                    ),
+                    entry
+                );
+            }
+        }
+        var roots = new Dictionary<object, Root>(
+            ReferenceEqualityComparer.Instance
+        );
+        var order = new List<Root>();
+        foreach (EntityEntry entry in all)
+        {
+            EntityEntry owner = entry;
+            string prefix = "";
+            while (owner.Metadata.IsOwned())
+            {
+                IForeignKey ownership = owner.Metadata.FindOwnership()!;
+                string segment = ownership.PrincipalToDependent!.Name;
+                if (!ownership.IsUnique)
+                {
+                    segment +=
+                        "["
+                        + string.Join(
+                            ",",
+                            owner
+                                .Metadata.FindPrimaryKey()!
+                                .Properties.Where(key =>
+                                    !ownership.Properties.Contains(key)
+                                )
+                                .Select(key =>
+                                    Provider(
+                                            key,
+                                            owner.Property(key).CurrentValue
+                                        )
+                                        .GetRawText()
+                                )
+                        )
+                        + "]";
+                }
+                prefix = segment + "." + prefix;
+                string principal = Index(
+                    ownership.Properties.Select(key =>
+                        owner.Property(key).CurrentValue
+                    )
+                );
+                if (
+                    !byKey.TryGetValue(
+                        (
+                            ownership.PrincipalEntityType.GetRootType(),
+                            principal
+                        ),
+                        out EntityEntry? next
+                    )
+                )
+                {
+                    break;
+                }
+                owner = next;
+            }
+            if (
+                owner.Metadata.IsOwned()
+                || model.Settings(owner.Metadata) is not { } settings
+            )
+            {
+                continue;
+            }
+            if (!roots.TryGetValue(owner.Entity, out Root? root))
+            {
+                root = new Root(owner, settings);
+                roots[owner.Entity] = root;
+                order.Add(root);
+            }
+            if (!ReferenceEquals(owner.Entity, entry.Entity))
+            {
+                root.Owned.Add(new OwnedEntry(entry, prefix));
+            }
+        }
+        return order;
+    }
+
+    private static List<AuditPayloadField> Fields(Root root, bool created)
+    {
+        var fields = new List<AuditPayloadField>();
+        AddFields(fields, root.Entry, "", root.Settings, created);
+        foreach (OwnedEntry owned in root.Owned)
+        {
+            AddFields(
+                fields,
+                owned.Entry,
+                owned.Prefix,
+                root.Settings,
+                created
+            );
+        }
+        return fields;
+    }
+
+    private static void AddFields(
+        List<AuditPayloadField> fields,
+        EntityEntry entry,
+        string prefix,
+        AuditedRecordSettings settings,
+        bool created
+    )
+    {
+        EntityState state = created ? EntityState.Added : entry.State;
+        if (
+            state
+            is not (
+                EntityState.Added
+                or EntityState.Modified
+                or EntityState.Deleted
+            )
+        )
+        {
+            return;
+        }
+        bool owned = entry.Metadata.IsOwned();
+        foreach (PropertyEntry property in entry.Properties)
+        {
+            if (owned && property.Metadata.IsPrimaryKey())
+            {
+                continue;
+            }
+            Field(fields, property, prefix, state, settings, created);
+        }
+        foreach (ComplexPropertyEntry complex in entry.ComplexProperties)
+        {
+            AddComplex(fields, complex, prefix, state, settings, created);
+        }
+    }
+
+    private static void AddComplex(
+        List<AuditPayloadField> fields,
+        ComplexPropertyEntry complex,
+        string prefix,
+        EntityState state,
+        AuditedRecordSettings settings,
+        bool created
+    )
+    {
+        string path = prefix + complex.Metadata.Name + ".";
+        foreach (PropertyEntry property in complex.Properties)
+        {
+            Field(fields, property, path, state, settings, created);
+        }
+        foreach (ComplexPropertyEntry nested in complex.ComplexProperties)
+        {
+            AddComplex(fields, nested, path, state, settings, created);
+        }
+    }
+
+    private static void Field(
+        List<AuditPayloadField> fields,
+        PropertyEntry property,
+        string prefix,
+        EntityState state,
+        AuditedRecordSettings settings,
+        bool created
+    )
+    {
+        IProperty metadata = property.Metadata;
+        string name = prefix + metadata.Name;
+        AuditFieldCapture capture = settings.Capture(name);
+        bool excluded = capture == AuditFieldCapture.Excluded;
+        switch (state)
+        {
+            case EntityState.Added
+                when !created
+                    && (
+                        property.IsTemporary
+                        || metadata.ValueGenerated
+                            == ValueGenerated.OnAddOrUpdate
+                    ):
+                fields.Add(
+                    new(name, capture, null, null) { StoreGenerated = true }
+                );
+                break;
+            case EntityState.Added:
+                fields.Add(
+                    new(
+                        name,
+                        capture,
+                        null,
+                        excluded
+                            ? null
+                            : Provider(metadata, property.CurrentValue)
+                    )
+                );
+                break;
+            case EntityState.Deleted:
+                fields.Add(
+                    new(
+                        name,
+                        capture,
+                        excluded
+                            ? null
+                            : Provider(metadata, property.OriginalValue),
+                        null
+                    )
+                );
+                break;
+            case EntityState.Modified
+                when metadata.ValueGenerated.HasFlag(ValueGenerated.OnUpdate)
+                    && !Differs(property):
+                fields.Add(
+                    new(name, capture, null, null) { StoreGenerated = true }
+                );
+                break;
+            case EntityState.Modified when Differs(property):
+                fields.Add(
+                    new(
+                        name,
+                        capture,
+                        excluded
+                            ? null
+                            : Provider(metadata, property.OriginalValue),
+                        excluded
+                            ? null
+                            : Provider(metadata, property.CurrentValue)
+                    )
+                );
+                break;
+            default:
+                break;
+        }
+    }
+
+    // Values go through the property's converter, so the trail records what
+    // the database stores, in invariant JSON.
+    private static JsonElement Provider(
+        IReadOnlyProperty property,
+        object? value
+    )
+    {
+        object? stored =
+            value is not null
+            && ((IProperty)property).GetTypeMapping().Converter is { } converter
+                ? converter.ConvertToProvider(value)
+                : value;
+        if (stored is string text && !AuditCanonicalWriter.IsValid(text))
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        try
+        {
+            return JsonSerializer.SerializeToElement(
+                stored,
+                stored?.GetType() ?? typeof(object),
+                Json
+            );
+        }
+        catch (Exception error)
+            when (error
+                    is NotSupportedException
+                        or ArgumentException
+                        or InvalidOperationException
+            )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+    }
+
+    private static string Key(EntityEntry entry)
+    {
+        string key = Array(
+            entry
+                .Metadata.FindPrimaryKey()!
+                .Properties.Select(property =>
+                    Provider(property, entry.Property(property).CurrentValue)
+                )
+        );
+        return key.Length > 256
+            ? throw new AuditException(AuditErrorCodes.InvalidValue)
+            : key;
+    }
+
+    // Lookup only: the owner's key values as the owned row's FK holds them.
+    private static string Index(IEnumerable<object?> values) =>
+        string.Join(
+            '\u001f',
+            values.Select(value =>
+                Convert.ToString(value, CultureInfo.InvariantCulture)
+            )
+        );
+
+    private static string Array(IEnumerable<JsonElement> values) =>
+        "["
+        + string.Join(",", values.Select(value => value.GetRawText()))
+        + "]";
+
+    private static Dictionary<string, object?> Values(
+        EntityEntry entry,
+        bool original
+    ) =>
+        entry.Properties.ToDictionary(
+            property => property.Metadata.Name,
+            property =>
+                original ? property.OriginalValue : property.CurrentValue,
+            StringComparer.Ordinal
+        );
+
+    private static AuditPartitionRequest Request(
+        Root root,
+        AuditActor actor,
+        Dictionary<string, object?> values
+    ) =>
+        new(AuditStream.Records, actor.SubjectKey)
+        {
+            EntityType = root.Settings.EntityType,
+            Values = values,
+            ActorContextKey = actor.ContextKey,
+        };
+
+    private sealed class SaveState
+    {
+        public List<object> Candidates { get; } = [];
+        public List<object> Added { get; } = [];
+        public List<Deferred> Deferred { get; } = [];
+        public Guid TransactionId { get; set; }
+        public long RecordedUtcTicks { get; set; }
+        public bool Nested { get; set; }
+    }
+
+    private sealed class Root(EntityEntry entry, AuditedRecordSettings settings)
+    {
+        public EntityEntry Entry { get; } = entry;
+        public AuditedRecordSettings Settings { get; } = settings;
+        public List<OwnedEntry> Owned { get; } = [];
+    }
+
+    private sealed record OwnedEntry(EntityEntry Entry, string Prefix);
+
+    private sealed record Deferred(
+        Root Root,
+        string Partition,
+        AuditActor Actor,
+        AuditReason? Reason,
+        string? Authority
+    );
+}

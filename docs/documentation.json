@@ -253,6 +253,40 @@
       ]
     },
     {
+      "id": "access-context",
+      "title": "Record where sign-ins come from",
+      "summary": "Capture IP, user agent and client-reported location of authentication events with consent, precision, retention and erasure.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/access-context.md",
+      "keywords": [
+        "IP address",
+        "user agent",
+        "geolocation",
+        "GDPR",
+        "retention",
+        "recent activity"
+      ]
+    },
+    {
+      "id": "audit-trail",
+      "title": "Keep a tamper-evident audit trail",
+      "summary": "Record who changed which record and why in your own SaveChanges, chain and sign the entries, and export them for inspection.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/audit-trail.md",
+      "keywords": [
+        "audit",
+        "21 CFR Part 11",
+        "hash chain",
+        "checkpoint",
+        "export",
+        "GMP"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
@@ -674,6 +708,18 @@
     {
       "id": "Fabricators.Authentication.EntityFrameworkCore",
       "project": "src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Fabricators.Auditing",
+      "project": "src/Fabricators.Auditing/Fabricators.Auditing.csproj"
+    },
+    {
+      "id": "Fabricators.Auditing.EntityFrameworkCore",
+      "project": "src/Fabricators.Auditing.EntityFrameworkCore/Fabricators.Auditing.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Fabricators.Auditing.AspNetCore",
+      "project": "src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj"
     },
     {
       "id": "Fabricators.Documentation",

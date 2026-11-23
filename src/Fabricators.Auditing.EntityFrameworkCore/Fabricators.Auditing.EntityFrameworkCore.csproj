@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>EF Core operation audit trail: SaveChanges capture, audit tables, sealer, checkpoints and export.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fabricators.Auditing/Fabricators.Auditing.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+</Project>

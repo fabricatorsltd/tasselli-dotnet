@@ -112,7 +112,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     reset.ActorKey
                 );
                 audit.Id = auditId;
-                context.Add(audit);
+                await AddAuditAsync(
+                    context,
+                    audit,
+                    cancellationToken: cancellationToken
+                );
                 await context.SaveChangesAsync(cancellationToken);
                 return true;
             },

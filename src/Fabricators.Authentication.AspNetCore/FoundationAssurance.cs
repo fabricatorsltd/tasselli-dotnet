@@ -32,7 +32,7 @@ public sealed class FoundationAssuranceOptions
 /// fold into the strictest level, the shortest age and elevation only when
 /// every entry allows it.
 /// </summary>
-public sealed class FoundationAssuranceMetadata
+public sealed class FoundationAssuranceMetadata : IAssuranceRequirementMetadata
 {
     public AssuranceRequirement? Requirement { get; }
     public bool AllowElevation { get; }

@@ -30,6 +30,8 @@ public sealed class EfLoginContinuationStore<TContext>(
                 : throw new ArgumentOutOfRangeException(nameof(PurgeBatchSize));
     } = 500;
 
+    internal EfStrongAuthenticationStore<TContext>? Accounts { get; init; }
+
     public async Task CreateAsync(
         LoginContinuation continuation,
         CancellationToken cancellationToken
@@ -54,10 +56,10 @@ public sealed class EfLoginContinuationStore<TContext>(
         // The row needs its account row; OIDC-only and email-link-only hosts
         // may have none yet. A competing insert makes the commit return
         // false, and the row exists either way.
-        var accounts = new EfStrongAuthenticationStore<TContext>(
-            factory,
-            protector
-        );
+        // The registered store, when it is this one, so the initialization
+        // event gets its access context and chain rows like any other.
+        EfStrongAuthenticationStore<TContext> accounts = Accounts
+            ?? new(factory, protector);
         if (
             await accounts.ReadAsync(continuation.Subject, cancellationToken)
             is null
@@ -430,6 +432,11 @@ public static class LoginContinuationStoreRegistration
                 provider.GetRequiredService<IDbContextFactory<TContext>>(),
                 provider.GetRequiredService<IAuthenticationStateProtector>()
             )
+            {
+                Accounts =
+                    provider.GetService<IStrongAuthenticationStore>()
+                    as EfStrongAuthenticationStore<TContext>,
+            }
         );
         return services;
     }
@@ -453,6 +460,9 @@ public static class LoginContinuationStoreRegistration
             )
             {
                 PurgeBatchSize = purgeBatchSize,
+                Accounts =
+                    provider.GetService<IStrongAuthenticationStore>()
+                    as EfStrongAuthenticationStore<TContext>,
             }
         );
         return services;

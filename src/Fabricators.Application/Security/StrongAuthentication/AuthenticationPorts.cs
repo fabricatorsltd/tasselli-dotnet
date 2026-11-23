@@ -76,6 +76,15 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     ) => Task.CompletedTask;
 
+    /// <summary>One audit row for a login whose proof was matched and then refused (Authentication.EmailLinkRejected, Authentication.ExternalLoginRejected); subject is null when no account is known. The default writes nothing.</summary>
+    Task RecordLoginFailureAsync(
+        string authority,
+        AuthenticationSubject? subject,
+        string eventCode,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) => Task.CompletedTask;
+
     /// <summary>Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.</summary>
     Task<bool> ResetFactorsAsync(
         AuthenticationFactorReset reset,

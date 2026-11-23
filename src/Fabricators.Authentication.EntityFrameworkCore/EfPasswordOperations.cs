@@ -238,14 +238,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         cancellationToken
                     );
                 }
-                context.Add(
+                await AddAuditAsync(
+                    context,
                     Audit(
                         write.Subject.Authority,
                         key,
                         eventCode,
                         write.Now,
                         write.ActorKey
-                    )
+                    ),
+                    cancellationToken: cancellationToken
                 );
                 await context.SaveChangesAsync(cancellationToken);
                 return new(PasswordWriteStatus.Written, ended);
@@ -318,10 +320,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        context.Add(
-            Audit(authority, key, "Authentication.PasswordRejected", now)
+        await AddAuditAsync(
+            context,
+            Audit(authority, key, "Authentication.PasswordRejected", now),
+            cancellationToken: cancellationToken
         );
         await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
     }
 
     public async Task RecordLoginBlockedAsync(
@@ -336,8 +341,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        context.Add(Audit(authority, key, "Authentication.LoginBlocked", now));
+        await AddAuditAsync(
+            context,
+            Audit(authority, key, "Authentication.LoginBlocked", now),
+            cancellationToken: cancellationToken
+        );
         await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
     }
 
     public async Task RecordEventAsync(
@@ -357,8 +367,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        context.Add(Audit(subject.Authority, key, eventCode, now, actorKey));
+        await AddAuditAsync(
+            context,
+            Audit(subject.Authority, key, eventCode, now, actorKey),
+            cancellationToken: cancellationToken
+        );
         await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
     }
 
     public async Task<string?> FindResetIssuerAsync(

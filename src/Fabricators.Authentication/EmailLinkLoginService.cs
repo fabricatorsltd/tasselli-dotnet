@@ -264,7 +264,7 @@ public sealed class EmailLinkLoginService
             )
         )
         {
-            throw InvalidProof();
+            throw await RejectedAsync(found.Subject, ct);
         }
         // Resolved as the request was, now that the mailbox is proven. The
         // block is told after any second factor (LoginFlowService).
@@ -276,7 +276,7 @@ public sealed class EmailLinkLoginService
             // longer proves this one.
             if (resolution is not null && resolution.Subject != intent.Subject)
             {
-                throw InvalidProof();
+                throw await RejectedAsync(intent.Subject, ct);
             }
         }
         else
@@ -311,7 +311,7 @@ public sealed class EmailLinkLoginService
                 is null
             )
             {
-                throw InvalidProof();
+                throw await RejectedAsync(intent.Subject, ct);
             }
         }
         return await _flow.StartAsync(
@@ -390,6 +390,23 @@ public sealed class EmailLinkLoginService
                 "Authentication.MethodUnavailable"
             );
         }
+    }
+
+    // Only a link that matched an issued intent is recorded: a guessed
+    // token writes nothing, so failures cannot be used to fill the table.
+    private async Task<StrongAuthenticationException> RejectedAsync(
+        AuthenticationSubject subject,
+        CancellationToken ct
+    )
+    {
+        await _accounts.RecordLoginFailureAsync(
+            _strong.Authority,
+            subject,
+            "Authentication.EmailLinkRejected",
+            _clock.GetUtcNow(),
+            ct
+        );
+        return InvalidProof();
     }
 
     private static StrongAuthenticationException InvalidProof() =>

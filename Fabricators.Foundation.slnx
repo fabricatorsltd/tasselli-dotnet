@@ -13,6 +13,9 @@
     <Project Path="src/Fabricators.Authentication.OpenIdConnect/Fabricators.Authentication.OpenIdConnect.csproj" />
     <Project Path="src/Fabricators.Authentication/Fabricators.Authentication.csproj" />
 
+    <Project Path="src/Fabricators.Auditing/Fabricators.Auditing.csproj" />
+    <Project Path="src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj" />
+    <Project Path="src/Fabricators.Auditing.EntityFrameworkCore/Fabricators.Auditing.EntityFrameworkCore.csproj" />
     <Project Path="src/Fabricators.Authoring/Fabricators.Authoring.csproj" />
     <Project Path="src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj" />
     <Project Path="src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />

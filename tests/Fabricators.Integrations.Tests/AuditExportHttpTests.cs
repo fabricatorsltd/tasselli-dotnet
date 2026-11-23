@@ -1,0 +1,536 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using Fabricators.Application.Auditing;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Auditing;
+using Fabricators.Auditing.AspNetCore;
+using Fabricators.Auditing.EntityFrameworkCore;
+using Fabricators.Authentication;
+using Fabricators.Authentication.AspNetCore;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Kernel.AspNetCore;
+using Fabricators.Kernel.Security.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed partial class SessionHttpTests
+{
+    [Fact]
+    public async Task AuditExportNeedsThePermissionAndAFreshStepUp()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        await StartAuditExportAsync(host, chain);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        const string Export = "/access/export?partition=default";
+
+        using (
+            HttpResponseMessage denied = await caller.SendAsync(
+                "/audit-denied" + Export,
+                null,
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync("/audit" + Export, null),
+                HttpStatusCode.Unauthorized
+            )
+        );
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+
+        using HttpResponseMessage exported = await caller.SendAsync(
+            "/audit" + Export,
+            null,
+            (StepUpHeader, await StepUpAsync(caller))
+        );
+        exported.EnsureSuccessStatusCode();
+        Assert.Equal(
+            "application/x-ndjson",
+            exported.Content.Headers.ContentType?.MediaType
+        );
+        Assert.Contains(
+            "no-store",
+            exported.Headers.CacheControl?.ToString() ?? ""
+        );
+        byte[] body = await exported.Content.ReadAsByteArrayAsync();
+        string[] lines = System
+            .Text.Encoding.UTF8.GetString(body)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using (var manifest = JsonDocument.Parse(lines[^1]))
+        {
+            Assert.Equal(
+                "manifest",
+                manifest.RootElement.GetProperty("type").GetString()
+            );
+            Assert.Equal(
+                "Access:default",
+                manifest.RootElement.GetProperty("chainId").GetString()
+            );
+        }
+        using var bundle = new MemoryStream(body);
+        Assert.True(
+            (
+                await new AuditChainVerifier([]).VerifyBundleAsync(
+                    bundle,
+                    chain.Signer.PublicKeys
+                )
+            ).IsValid
+        );
+
+        // The export is itself an access event of the exporter.
+        await using AccessChainContext db = chain.CreateDbContext();
+        AuthenticationAuditRecord audited =
+            await db.Set<AuthenticationAuditRecord>()
+                .SingleAsync(row => row.EventCode == AuditInspection.Exported);
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(host.State.Base.Subject),
+            audited.AccountKey
+        );
+        AuthenticationAuditInspectionRecord details =
+            await db.Set<AuthenticationAuditInspectionRecord>()
+                .SingleAsync(row => row.AuditId == audited.Id);
+        Assert.Equal("JsonLines", details.Format);
+        Assert.False(details.IncludesProtectedValues);
+    }
+
+    [Fact]
+    public async Task AuditVerifyRouteReportsAndIsAudited()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        await StartAuditExportAsync(host, chain);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+
+        using (
+            HttpResponseMessage report = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new { },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            report.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await report.Content.ReadAsStringAsync()
+            );
+            Assert.True(json.RootElement.GetProperty("isValid").GetBoolean());
+            Assert.Equal(
+                "Access:default",
+                json.RootElement.GetProperty("chainId").GetString()
+            );
+        }
+        Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
+
+        // Access events have no protected values, and partitions are
+        // restricted to [a-z0-9._-].
+        foreach (
+            string path in new[]
+            {
+                "/audit/access/export?partition=default&protected=true",
+                "/audit/access/export?partition=Default",
+                "/audit/other/export?partition=default",
+            }
+        )
+        {
+            using HttpResponseMessage bad = await caller.SendAsync(
+                path,
+                null,
+                (StepUpHeader, await StepUpAsync(caller))
+            );
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        }
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+    }
+
+    [Fact]
+    public async Task AuditRoutesAreScopedPerPartitionByThePermissionBinder()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        await StartAuditExportAsync(host, chain, services =>
+        {
+            services.AddScoped<IPermissionRequestBinder, PartitionBinder>();
+            services.AddScoped<IPermissionAuthorizer, TenantAuthority>();
+        });
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        using (
+            HttpResponseMessage allowed = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new { },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            allowed.EnsureSuccessStatusCode();
+        }
+        foreach (
+            (string path, object? body) in new (string, object?)[]
+            {
+                ("/audit/access/verify?partition=tenant-b", new { }),
+                ("/audit/access/export?partition=tenant-b", null),
+            }
+        )
+        {
+            using HttpResponseMessage denied = await caller.SendAsync(
+                path,
+                body,
+                (StepUpHeader, await StepUpAsync(caller))
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+    }
+
+    [Fact]
+    public async Task AuditVerifyRouteTakesAnchoredCheckpointsAsTrustInput()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        AuditCheckpoint anchored = (
+            await chain.Source.LastCheckpointAsync("Access:default", default)
+        )!;
+        await using var host = new HttpFixture();
+        await StartAuditExportAsync(host, chain);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+
+        // Every checkpoint row is deleted: the database alone proves
+        // consistency only, and verification says so.
+        await using (AccessChainContext db = chain.CreateDbContext())
+        {
+            await db.Set<AccessCheckpointRecord>().ExecuteDeleteAsync();
+        }
+        Assert.Equal(["Unauthenticated"], await IssueKindsAsync(caller, null));
+
+        // A checkpoint for another head, with the original signature, is no
+        // trust input.
+        Assert.Equal(
+            ["CheckpointSignatureInvalid", "Unauthenticated"],
+            await IssueKindsAsync(
+                caller,
+                new
+                {
+                    trustedCheckpoints = new[]
+                    {
+                        anchored with
+                        {
+                            ChainHash = new string('0', 64),
+                        },
+                    },
+                }
+            )
+        );
+
+        // The list is bounded: each checkpoint costs a signature check.
+        using (
+            HttpResponseMessage tooMany = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new
+                {
+                    trustedCheckpoints = Enumerable.Repeat(
+                        anchored,
+                        AuditVerifyInput.MaxTrustedCheckpoints + 1
+                    ),
+                },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        }
+
+        // The anchored copy, kept outside the database, authenticates the
+        // chain up to its sequence.
+        Assert.Empty(
+            await IssueKindsAsync(
+                caller,
+                new { trustedCheckpoints = new[] { anchored } }
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AuditRoutesNameTheStaffMemberOfAnImpersonationSession()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        string staff = AuthenticationRules.SubjectKey(new("cloud", "staff-1"));
+        string target = AuthenticationRules.SubjectKey(host.State.Base.Subject);
+        await StartAuditExportAsync(host, chain, services =>
+            services.AddSingleton<IAuditActorSource>(
+                new FixedActorSource(
+                    new AuditActor(staff, AuditActorKind.User)
+                    {
+                        OnBehalfOfKey = target,
+                    }
+                )
+            )
+        );
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+        using (
+            HttpResponseMessage exported = await caller.SendAsync(
+                "/audit/access/export?partition=default",
+                null,
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            exported.EnsureSuccessStatusCode();
+            string text = await exported.Content.ReadAsStringAsync();
+            Assert.Contains("\"exporterSubject\":\"" + staff + "\"", text);
+            Assert.Contains("\"exporterOnBehalfOf\":\"" + target + "\"", text);
+        }
+        using (
+            HttpResponseMessage verified = await caller.SendAsync(
+                "/audit/access/verify?partition=default",
+                new { },
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            verified.EnsureSuccessStatusCode();
+        }
+        await using AccessChainContext db = chain.CreateDbContext();
+        List<AuthenticationAuditRecord> rows =
+            await db.Set<AuthenticationAuditRecord>()
+                .Where(row =>
+                    row.EventCode == AuditInspection.Exported
+                    || row.EventCode == AuditInspection.Verified
+                )
+                .ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(target, row.AccountKey);
+            Assert.Equal(staff, row.ActorKey);
+        });
+        Assert.All(
+            await db.Set<AuthenticationAuditInspectionRecord>().ToListAsync(),
+            row =>
+            {
+                Assert.Equal(staff, row.PerformedByKey);
+                Assert.Equal(target, row.OnBehalfOfKey);
+            }
+        );
+    }
+
+    [Fact]
+    public async Task AuditExportRoutesNeedAnInspectionRecorder()
+    {
+        await using var host = new HttpFixture();
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync(
+                    services: services => services.AddFoundationAuditExport(),
+                    map: app =>
+                        app.MapFoundationAuditExport(options =>
+                        {
+                            options.ExportPermission = "test.secret.read";
+                            options.VerifyPermission = "test.secret.read";
+                            options.ProtectedValuesPermission =
+                                "test.secret.read";
+                            options.RequireStepUp = routes =>
+                                routes.RequireFoundationAssurance(
+                                    AuthenticationAssurance.Primary,
+                                    TimeSpan.FromMinutes(5)
+                                );
+                        })
+                )
+            );
+        Assert.Contains("IAuditInspectionRecorder", error.Message);
+    }
+
+    [Fact]
+    public async Task AuditRoutesRefuseToRunWithoutAStepUpRequirement()
+    {
+        await using var bare = new HttpFixture();
+        InvalidOperationException missing =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                bare.StartAsync(
+                    services: services => services.AddFoundationAuditExport(),
+                    map: app =>
+                        app.MapFoundationAuditExport(options =>
+                        {
+                            options.ExportPermission = "test.secret.read";
+                            options.VerifyPermission = "test.secret.read";
+                            options.ProtectedValuesPermission =
+                                "test.secret.read";
+                        })
+                )
+            );
+        Assert.Contains("RequireStepUp", missing.Message);
+
+        // A convention that adds no requirement fails every request.
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        await host.StartAsync(
+            services: services =>
+            {
+                services.AddSingleton<IDbContextFactory<AccessChainContext>>(
+                    chain
+                );
+                services.AddSingleton<IAuditChainSource>(chain.Source);
+                services.AddSingleton<IAuditCheckpointSigner>(chain.Signer);
+                services.AddFoundationAuditExport();
+                services.AddFoundationAuditInspectionRecorder<AccessChainContext>();
+            },
+            map: app =>
+                app.MapFoundationAuditExport(options =>
+                {
+                    options.ExportPermission = "test.secret.read";
+                    options.VerifyPermission = "test.secret.read";
+                    options.ProtectedValuesPermission = "test.secret.read";
+                    options.RequireStepUp = _ => { };
+                })
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caller.SendAsync("/audit/access/export?partition=default", null)
+            );
+        Assert.Contains("step-up", error.Message);
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+    }
+
+    private static async Task<
+        AccessChainFixture<AccessChainContext>
+    > SealedChainAsync()
+    {
+        var chain = AccessChainFixture.WithContext();
+        await chain.InitializeAsync();
+        await chain.LoginAsync();
+        await chain.FailAsync();
+        await chain.SealAsync();
+        return chain;
+    }
+
+    private static Task StartAuditExportAsync(
+        HttpFixture host,
+        AccessChainFixture<AccessChainContext> chain,
+        Action<IServiceCollection>? more = null
+    ) =>
+        host.StartAsync(
+            services: services =>
+            {
+                more?.Invoke(services);
+                services.AddFoundationAssurance();
+                services.AddSingleton<IDbContextFactory<AccessChainContext>>(
+                    chain
+                );
+                services.AddSingleton<IAuditChainSource>(chain.Source);
+                services.AddSingleton<IAuditCheckpointSigner>(chain.Signer);
+                services.AddFoundationAuditExport();
+                services.AddFoundationAuditInspectionRecorder<AccessChainContext>();
+            },
+            map: app =>
+            {
+                foreach (
+                    (string prefix, string permission) in new[]
+                    {
+                        ("/audit", "test.secret.read"),
+                        ("/audit-denied", "test.secret.denied"),
+                    }
+                )
+                {
+                    app.MapFoundationAuditExport(options =>
+                    {
+                        options.Prefix = prefix;
+                        options.ExportPermission = permission;
+                        options.VerifyPermission = permission;
+                        options.ProtectedValuesPermission =
+                            "test.secret.denied";
+                        options.RequireStepUp = routes =>
+                            routes.RequireFoundationAssurance(
+                                AuthenticationAssurance.Primary,
+                                TimeSpan.FromMinutes(5)
+                            );
+                    });
+                }
+            }
+        );
+
+    private static async Task<List<string?>> IssueKindsAsync(
+        Caller caller,
+        object? body
+    )
+    {
+        using HttpResponseMessage report = await caller.SendAsync(
+            "/audit/access/verify?partition=default",
+            body ?? new { },
+            (StepUpHeader, await StepUpAsync(caller))
+        );
+        report.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(
+            await report.Content.ReadAsStringAsync()
+        );
+        return
+        [
+            .. json
+                .RootElement.GetProperty("issues")
+                .EnumerateArray()
+                .Select(issue => issue.GetProperty("kind"))
+                .Select(kind =>
+                    kind.ValueKind == JsonValueKind.Number
+                        ? (
+                            (AuditVerificationIssueKind)kind.GetInt32()
+                        ).ToString()
+                        : kind.GetString()
+                ),
+        ];
+    }
+
+    // Binds the partition of the query string as the resource, so the
+    // authorizer decides per partition before the handler runs.
+    private sealed class PartitionBinder : IPermissionRequestBinder
+    {
+        public Task<PermissionBinding?> BindAsync(
+            ClaimsPrincipal principal,
+            object? resource,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult<PermissionBinding?>(
+                new(
+                    new("cloud", "auditor", PermissionActorKind.Human),
+                    resource is HttpContext http
+                        ? new PermissionResource(
+                            "audit-partition",
+                            http.Request.Query["partition"].ToString()
+                        )
+                        : null
+                )
+            );
+    }
+
+    private sealed class TenantAuthority : IPermissionAuthorizer
+    {
+        public Task<bool> IsGrantedAsync(
+            PermissionRequest request,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                request.Permission.Id != "test.secret.denied"
+                    && request.Resource?.Id == "default"
+            );
+    }
+
+    private sealed class FixedActorSource(AuditActor actor) : IAuditActorSource
+    {
+        public ValueTask<AuditActor?> GetCurrentAsync(
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<AuditActor?>(actor);
+    }
+}

@@ -1,0 +1,1328 @@
+using System.Text.Json;
+using Fabricators.Application.Auditing;
+using Fabricators.Auditing;
+using Fabricators.Auditing.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class AuditCaptureTests
+{
+    [Fact]
+    public async Task CreateModifyAndDeleteRecordValuesByCaptureMode()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var batch = new AuditBatch
+        {
+            Name = "B-1",
+            Quantity = 3,
+            Secret = "pin-1234",
+            Note = "confidential",
+            Address = new AuditAddress { City = "Turin", Street = "Via Po" },
+            Lines = [new AuditLine { Sku = "S1", Count = 1 }],
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(batch);
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                AuditBatch row = await db.Set<AuditBatch>().SingleAsync();
+                row.Name = "B-2";
+                row.Address!.City = "Milan";
+                row.Version = Guid.NewGuid();
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Remove(await db.Set<AuditBatch>().SingleAsync());
+                await db.SaveChangesAsync();
+            }
+        }
+
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(
+            [AuditAction.Created, AuditAction.Modified, AuditAction.Deleted],
+            entries.Select(entry => entry.Action)
+        );
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal("batch", entry.EntityType);
+            Assert.Equal("[\"" + batch.Id + "\"]", entry.EntityKey);
+            Assert.Equal("Records:default", entry.ChainId);
+            Assert.Equal("staff-1", entry.PerformedByKey);
+            Assert.Equal("Ada Staff", entry.DisplayName);
+            Assert.Equal(entry.ToContent().ComputeHash(), entry.ContentHash);
+        });
+
+        Dictionary<string, JsonElement> created = Fields(entries[0]);
+        Assert.Equal("B-1", created["Name"].GetProperty("new").GetString());
+        Assert.False(created["Name"].TryGetProperty("old", out _));
+        Assert.Equal(
+            "Turin",
+            created["Address.City"].GetProperty("new").GetString()
+        );
+        Assert.Equal(
+            "S1",
+            created["Lines[\"" + batch.Lines[0].Id + "\"].Sku"]
+                .GetProperty("new")
+                .GetString()
+        );
+        Assert.Equal(
+            "excluded",
+            created["Secret"].GetProperty("capture").GetString()
+        );
+        Assert.False(created["Secret"].TryGetProperty("new", out _));
+        Assert.DoesNotContain(
+            "pin-1234",
+            entries[0].Payload,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(
+            "protected",
+            created["Note"].GetProperty("capture").GetString()
+        );
+        Assert.DoesNotContain(
+            "confidential",
+            entries[0].Payload,
+            StringComparison.Ordinal
+        );
+        JsonElement revealed = AuditPayload.Reveal(
+            entries[0].Payload,
+            AuditFixture.Protector,
+            "default",
+            "batch"
+        );
+        Assert.Equal(
+            "confidential",
+            revealed.GetProperty("Note").GetProperty("new").GetString()
+        );
+
+        Dictionary<string, JsonElement> modified = Fields(entries[1]);
+        Assert.Equal(
+            ["Address.City", "Name", "Version"],
+            modified.Keys.Order(StringComparer.Ordinal)
+        );
+        Assert.Equal("B-1", modified["Name"].GetProperty("old").GetString());
+        Assert.Equal("B-2", modified["Name"].GetProperty("new").GetString());
+        Assert.Equal(
+            "Turin",
+            modified["Address.City"].GetProperty("old").GetString()
+        );
+
+        Dictionary<string, JsonElement> deleted = Fields(entries[2]);
+        Assert.Equal("B-2", deleted["Name"].GetProperty("old").GetString());
+        Assert.Equal(3, deleted["Quantity"].GetProperty("old").GetInt32());
+        Assert.Equal(
+            "Milan",
+            deleted["Address.City"].GetProperty("old").GetString()
+        );
+        Assert.False(deleted["Name"].TryGetProperty("new", out _));
+        Assert.Equal(
+            3,
+            entries.Select(entry => entry.TransactionId).Distinct().Count()
+        );
+    }
+
+    [Fact]
+    public async Task WithoutAutomaticDetectionOnlyDetectedChangesAreSavedAndAudited()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1", "B-2");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.ChangeTracker.AutoDetectChangesEnabled = false;
+            List<AuditBatch> rows = await db.Set<AuditBatch>()
+                .OrderBy(row => row.Name)
+                .ToListAsync();
+            rows[0].Name = "left-out";
+            rows[1].Name = "B-9";
+            db.Entry(rows[1]).DetectChanges();
+            await db.SaveChangesAsync();
+        }
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Assert.Equal(
+                ["B-1", "B-9"],
+                await db.Set<AuditBatch>()
+                    .OrderBy(row => row.Name)
+                    .Select(row => row.Name)
+                    .ToListAsync()
+            );
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(AuditAction.Modified, entries[^1].Action);
+        Assert.Equal(
+            "B-9",
+            Fields(entries[^1])["Name"].GetProperty("new").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task SameContextRetryWithoutAcceptingChangesWritesOneEntry()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(new AuditBatch { Name = "B-1" });
+            await using (
+                IDbContextTransaction attempt =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                await db.SaveChangesAsync(acceptAllChangesOnSuccess: false);
+                await attempt.RollbackAsync();
+            }
+            await using (
+                IDbContextTransaction retry =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                await db.SaveChangesAsync(acceptAllChangesOnSuccess: false);
+                await retry.CommitAsync();
+            }
+            db.ChangeTracker.AcceptAllChanges();
+            db.Add(new AuditNote { Text = "later" });
+            await db.SaveChangesAsync();
+        }
+        Assert.Single(await f.EntriesAsync());
+        await using AuditTestContext check = f.CreateDbContext();
+        Assert.Single(await check.Set<AuditPendingRecord>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task OwnedOnlyChangeGivesTheOwnerAModifiedEntry()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(new AuditBatch { Name = "B-1" });
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                AuditBatch row = await db.Set<AuditBatch>().SingleAsync();
+                row.Lines.Add(new AuditLine { Sku = "S9", Count = 2 });
+                await db.SaveChangesAsync();
+            }
+        }
+        AuditEntryRecord entry = (await f.EntriesAsync())[^1];
+        Assert.Equal(AuditAction.Modified, entry.Action);
+        Assert.Contains(Fields(entry).Keys, name =>
+            name.StartsWith("Lines[", StringComparison.Ordinal)
+            && name.EndsWith("].Sku", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact]
+    public async Task DisconnectedUpdateReloadsOldValuesFromTheDatabase()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("B-1");
+        AuditBatch detached;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            detached = await db.Set<AuditBatch>().AsNoTracking().SingleAsync();
+        }
+        detached.Name = "B-2";
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Update(detached);
+            await db.SaveChangesAsync();
+        }
+        AuditEntryRecord entry = (await f.EntriesAsync())[^1];
+        Dictionary<string, JsonElement> fields = Fields(entry);
+        Assert.Equal("B-1", fields["Name"].GetProperty("old").GetString());
+        Assert.Equal("B-2", fields["Name"].GetProperty("new").GetString());
+        Assert.DoesNotContain("Quantity", fields.Keys);
+        Assert.Equal("[\"" + ids[0] + "\"]", entry.EntityKey);
+    }
+
+    [Fact]
+    public async Task DisconnectedUpdateWithANewConcurrencyTokenStillReloads()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        AuditBatch detached;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            detached = await db.Set<AuditBatch>().AsNoTracking().SingleAsync();
+        }
+        Guid seen = detached.Version;
+        detached.Name = "B-2";
+        detached.Version = Guid.NewGuid();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            // The usual optimistic pattern: the token's original value is the
+            // one the client saw, its current value a new one.
+            db.Update(detached).Property(row => row.Version).OriginalValue =
+                seen;
+            await db.SaveChangesAsync();
+        }
+        Dictionary<string, JsonElement> fields = Fields(
+            (await f.EntriesAsync())[^1]
+        );
+        Assert.Equal("B-1", fields["Name"].GetProperty("old").GetString());
+        Assert.Equal("B-2", fields["Name"].GetProperty("new").GetString());
+        Assert.DoesNotContain("Quantity", fields.Keys);
+    }
+
+    [Fact]
+    public async Task AttachThenModifyReloadsOldValues()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("B-1");
+        Guid version;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            version = (
+                await db.Set<AuditBatch>().AsNoTracking().SingleAsync()
+            ).Version;
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            // A stub: only the key and the token are known, then one change.
+            var stub = new AuditBatch
+            {
+                Id = ids[0],
+                Name = "",
+                Version = version,
+            };
+            db.Attach(stub);
+            stub.Name = "B-2";
+            await db.SaveChangesAsync();
+        }
+        Dictionary<string, JsonElement> fields = Fields(
+            (await f.EntriesAsync())[^1]
+        );
+        Assert.Equal("B-1", fields["Name"].GetProperty("old").GetString());
+        Assert.Equal("B-2", fields["Name"].GetProperty("new").GetString());
+    }
+
+    [Fact]
+    public async Task TrackedQueriesAndSavedEntitiesAreNotDisconnected()
+    {
+        // Refuse fails any entity it would have to reload, so passing saves
+        // prove these are known to come from the database.
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            var batch = new AuditBatch { Name = "B-1" };
+            db.Add(batch);
+            await db.SaveChangesAsync();
+            batch.Name = "B-2";
+            await db.SaveChangesAsync();
+            AuditBatch loaded = await db.Set<AuditBatch>()
+                .SingleAsync(row => row.Id == batch.Id);
+            loaded.Quantity = 5;
+            await db.SaveChangesAsync();
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(
+            "B-1",
+            Fields(entries[1])["Name"].GetProperty("old").GetString()
+        );
+        Assert.Equal(
+            0,
+            Fields(entries[2])["Quantity"].GetProperty("old").GetInt32()
+        );
+    }
+
+    [Fact]
+    public async Task ADetachedThenReattachedEntityIsReloaded()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            db.Entry(batch).State = EntityState.Detached;
+            batch.Name = "offline";
+            db.Attach(batch);
+            batch.Name = "B-2";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("B-1", OldName((await f.EntriesAsync())[^1]));
+    }
+
+    [Fact]
+    public async Task AnAttachedEntityASaveDidNotWriteStaysUnknown()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch stub = await StubAsync(f, ids[0]);
+            db.Attach(stub);
+            db.Add(new AuditBatch { Name = "other" });
+            await db.SaveChangesAsync();
+            stub.Name = "B-2";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("B-1", OldName((await f.EntriesAsync())[^1]));
+    }
+
+    [Fact]
+    public async Task APartialUpdateOfAStubLeavesItUnknown()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        List<Guid> ids = await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch stub = await StubAsync(f, ids[0]);
+            db.Attach(stub);
+            stub.Quantity = 5;
+            await db.SaveChangesAsync();
+            // Name was never written: its tracked value is still the stub's.
+            stub.Name = "B-2";
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("B-1", OldName((await f.EntriesAsync())[^1]));
+    }
+
+    [Fact]
+    public async Task APooledContextForgetsWhatItsPreviousLeaseLoaded()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        PooledDbContextFactory<AuditTestContext> pool = f.PooledFactory();
+        AuditBatch batch;
+        AuditTestContext first;
+        await using (AuditTestContext db = await pool.CreateDbContextAsync())
+        {
+            first = db;
+            batch = await db.Set<AuditBatch>().SingleAsync();
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = await pool.CreateDbContextAsync();
+            Assert.Same(first, db);
+            db.Attach(batch);
+            batch.Name = "B-2";
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task DisconnectedUpdateReloadsComplexTypeProperties()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        AuditSite site = new()
+        {
+            Name = "S-1",
+            Spot = new() { City = "Rome" },
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(site);
+                await db.SaveChangesAsync();
+            }
+            AuditSite detached;
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                detached = await db.Set<AuditSite>()
+                    .AsNoTracking()
+                    .SingleAsync();
+            }
+            detached.Spot.City = "Milan";
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Update(detached);
+                await db.SaveChangesAsync();
+            }
+        }
+        Dictionary<string, JsonElement> fields = Fields(
+            (await f.EntriesAsync())[^1]
+        );
+        Assert.Equal(
+            "Rome",
+            fields["Spot.City"].GetProperty("old").GetString()
+        );
+        Assert.Equal(
+            "Milan",
+            fields["Spot.City"].GetProperty("new").GetString()
+        );
+        Assert.DoesNotContain("Name", fields.Keys);
+    }
+
+    [Fact]
+    public async Task ARolledBackTransactionForgetsWhatItsSavesWrote()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+
+            // Committed: still known.
+            await using (
+                IDbContextTransaction committed =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+                await committed.CommitAsync();
+            }
+            batch.Quantity = 1;
+            await db.SaveChangesAsync();
+
+            // Rolled back: the tracked values are no longer the database's.
+            await using (
+                IDbContextTransaction rolled =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-3";
+                await db.SaveChangesAsync();
+                await rolled.RollbackAsync();
+            }
+            batch.Quantity = 2;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task DeletingAStubReloadsTheOldValuesFromTheDatabase()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        AuditCounter counter = await AddCounterAsync(f);
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Remove(
+                new AuditCounter { Id = counter.Id, Version = counter.Version }
+            );
+            await db.SaveChangesAsync();
+        }
+        AuditEntryRecord entry = (await f.EntriesAsync())[^1];
+        Assert.Equal(AuditAction.Deleted, entry.Action);
+        Dictionary<string, JsonElement> fields = Fields(entry);
+        Assert.Equal("C-1", fields["Name"].GetProperty("old").GetString());
+        Assert.Equal("t2", fields["Tenant"].GetProperty("old").GetString());
+
+        // Attached first, then removed: still reloaded.
+        counter = await AddCounterAsync(f);
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            var stub = new AuditCounter
+            {
+                Id = counter.Id,
+                Version = counter.Version,
+            };
+            db.Attach(stub);
+            db.Remove(stub);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(
+            "C-1",
+            Fields((await f.EntriesAsync())[^1])["Name"]
+                .GetProperty("old")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task DeletingAStubWithoutItsOwnedValuesIsRefused()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var batch = new AuditBatch
+        {
+            Name = "B-1",
+            Address = new AuditAddress { City = "Turin", Street = "Via Po" },
+        };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(batch);
+                await db.SaveChangesAsync();
+            }
+
+            // The stub cannot say what its owned values were.
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Remove(
+                    new AuditBatch { Id = batch.Id, Version = batch.Version }
+                );
+                Assert.Equal(
+                    AuditErrorCodes.DisconnectedUpdate,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+
+            // Loaded with a tracking query, the owner and its owned values are
+            // known and recorded.
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Remove(await db.Set<AuditBatch>().SingleAsync());
+                await db.SaveChangesAsync();
+            }
+        }
+        AuditEntryRecord entry = (await f.EntriesAsync())[^1];
+        Assert.Equal(AuditAction.Deleted, entry.Action);
+        Dictionary<string, JsonElement> fields = Fields(entry);
+        Assert.Equal("B-1", fields["Name"].GetProperty("old").GetString());
+        Assert.Equal(
+            "Turin",
+            fields["Address.City"].GetProperty("old").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task DeletingAStubIsRefusedWhenConfigured()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        AuditCounter counter = await AddCounterAsync(f);
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Remove(
+                new AuditCounter { Id = counter.Id, Version = counter.Version }
+            );
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+
+        // A loaded entity is known and is removed without a reload.
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Remove(await db.Set<AuditCounter>().SingleAsync());
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(AuditAction.Deleted, (await f.EntriesAsync())[^1].Action);
+    }
+
+    [Fact]
+    public async Task DerivedTypesOfAnAuditedRecordAreAudited()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var invoice = new AuditInvoice { Title = "I-1", Amount = 10 };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(invoice);
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                AuditInvoice row = await db.Set<AuditInvoice>().SingleAsync();
+                row.Amount = 12;
+                await db.SaveChangesAsync();
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                // A stub of the derived type is reloaded like any other.
+                db.Remove(
+                    new AuditInvoice
+                    {
+                        Id = invoice.Id,
+                        Version = invoice.Version,
+                    }
+                );
+                await db.SaveChangesAsync();
+            }
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(
+            [AuditAction.Created, AuditAction.Modified, AuditAction.Deleted],
+            entries.Select(entry => entry.Action)
+        );
+        Assert.All(entries, entry =>
+            Assert.Equal("document", entry.EntityType)
+        );
+        Assert.Equal(
+            10,
+            Fields(entries[1])["Amount"].GetProperty("old").GetInt32()
+        );
+        Assert.Equal(
+            "I-1",
+            Fields(entries[2])["Title"].GetProperty("old").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task ATransactionDisposedWithoutCommitForgetsWhatItsSavesWrote()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            await using (
+                IDbContextTransaction abandoned =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+            }
+            // Another transaction committing on the same context does not
+            // make the abandoned save's values known.
+            await using (
+                IDbContextTransaction next =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                await next.CommitAsync();
+            }
+            batch.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AnExternalTransactionCommittingDoesNotPromoteAnAbandonedSave()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+            await using (
+                IDbContextTransaction abandoned =
+                    await db.Database.BeginTransactionAsync()
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+            }
+
+            // A transaction the product opened on the connection and handed
+            // to the context with UseTransaction.
+            System.Data.Common.DbConnection connection =
+                db.Database.GetDbConnection();
+            await db.Database.OpenConnectionAsync();
+            await using (
+                System.Data.Common.DbTransaction external =
+                    await connection.BeginTransactionAsync()
+            )
+            {
+                await using IDbContextTransaction? used =
+                    await db.Database.UseTransactionAsync(external);
+                await used!.CommitAsync();
+            }
+            batch.Quantity = 1;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    // SQLite has no ambient transactions; PostgreSQL enlists by default.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresAmbientTransactionThatDoesNotCompleteForgetsWhatItsSavesWrote()
+    {
+        await using var f = new AuditFixture(true, configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch batch = await db.Set<AuditBatch>().SingleAsync();
+
+            // Completed: still known.
+            using (
+                var completed = new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                batch.Name = "B-2";
+                await db.SaveChangesAsync();
+                completed.Complete();
+            }
+            batch.Quantity = 1;
+            await db.SaveChangesAsync();
+
+            // Not completed: the tracked values are no longer trusted.
+            using (
+                new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                batch.Name = "B-3";
+                await db.SaveChangesAsync();
+            }
+            batch.Quantity = 2;
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task DisconnectedUpdateIsRefusedWhenConfigured()
+    {
+        await using var f = new AuditFixture(configure: options =>
+            options.DisconnectedUpdates = AuditDisconnectedUpdates.Refuse
+        );
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        AuditBatch detached;
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            detached = await db.Set<AuditBatch>().AsNoTracking().SingleAsync();
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Update(detached);
+            Assert.Equal(
+                AuditErrorCodes.DisconnectedUpdate,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ReloadModeRefusesAuditedTypesWithoutAConcurrencyToken()
+    {
+        var services = new ServiceCollection();
+        services.AddFoundationAuditTrail<NoTokenContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "foundation-audit-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        try
+        {
+            await using var db = new NoTokenContext(
+                new DbContextOptionsBuilder<NoTokenContext>()
+                    .UseSqlite("Data Source=" + path + ";Pooling=False")
+                    .UseFoundationAuditTrail(provider)
+                    .Options
+            );
+            await db.Database.EnsureCreatedAsync();
+            db.Add(new NoTokenRecord());
+            InvalidOperationException error =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    db.SaveChangesAsync()
+                );
+            Assert.Contains(
+                "concurrency token",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task StoreGeneratedKeysNeedATransactionAndGetTheirRealKey()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(new AuditCounter { Name = "C-1" });
+                Assert.Equal(
+                    AuditErrorCodes.TransactionRequired,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                Assert.False(await db.Set<AuditCounter>().AnyAsync());
+                await using IDbContextTransaction transaction =
+                    await db.Database.BeginTransactionAsync();
+                var counter = new AuditCounter { Name = "C-1" };
+                db.Add(counter);
+                await db.SaveChangesAsync();
+                await transaction.CommitAsync();
+                AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+                Assert.Equal("[" + counter.Id + "]", entry.EntityKey);
+                Assert.Equal(
+                    counter.Id,
+                    Fields(entry)["Id"].GetProperty("new").GetInt32()
+                );
+                Assert.True(
+                    await db.Set<AuditPendingRecord>()
+                        .AnyAsync(row => row.EntryId == entry.Id)
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RolledBackSaveLeavesNoEntry()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditBatch { Name = "B-1" });
+            await db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+        Assert.Empty(await f.EntriesAsync());
+    }
+
+    [Fact]
+    public async Task RetryAfterAConcurrencyFailureWritesOneEntryPerChange()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("B-1");
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext first = f.CreateDbContext();
+            await using AuditTestContext second = f.CreateDbContext();
+            AuditBatch a = await first.Set<AuditBatch>().SingleAsync();
+            AuditBatch b = await second.Set<AuditBatch>().SingleAsync();
+            a.Name = "from-a";
+            a.Version = Guid.NewGuid();
+            await first.SaveChangesAsync();
+            b.Name = "from-b";
+            b.Version = Guid.NewGuid();
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() =>
+                second.SaveChangesAsync()
+            );
+            Assert.Empty(second.ChangeTracker.Entries<AuditEntryRecord>());
+            Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<AuditBatch> entry =
+                second.Entry(b);
+            entry.OriginalValues.SetValues(
+                (await entry.GetDatabaseValuesAsync())!
+            );
+            await second.SaveChangesAsync();
+        }
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(
+            "from-a",
+            Fields(entries[2])["Name"].GetProperty("old").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task MissingActorAndMissingReasonFailClosed()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            db.Add(new AuditBatch { Name = "B-1" });
+            Assert.Equal(
+                AuditErrorCodes.ActorMissing,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+        }
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using (AuditTestContext db = f.CreateDbContext())
+            {
+                db.Add(new AuditRelease { Title = "R-1" });
+                Assert.Equal(
+                    AuditErrorCodes.ReasonRequired,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+            using (
+                f.Scope.Begin(
+                    new AuditReason("release.approved", "QA sign-off"),
+                    "release.approve"
+                )
+            )
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditRelease { Title = "R-1" });
+                await db.SaveChangesAsync();
+            }
+        }
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Assert.False(await db.Set<AuditBatch>().AnyAsync());
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Equal("release.approved", entry.ReasonCode);
+        Assert.Equal("QA sign-off", entry.ReasonText);
+        Assert.Equal("release.approve", entry.Authority);
+    }
+
+    [Fact]
+    public async Task ImpersonationRecordsTheStaffAsPerformerAndTheTargetAsOnBehalfOf()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        var session = Guid.NewGuid();
+        using (
+            f.Scope.RunAs(
+                AuditFixture.Staff with
+                {
+                    OnBehalfOfKey = "customer-9",
+                    SessionId = session,
+                }
+            )
+        )
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            db.Add(new AuditBatch { Name = "B-1" });
+            await db.SaveChangesAsync();
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Equal("staff-1", entry.PerformedByKey);
+        Assert.Equal("customer-9", entry.OnBehalfOfKey);
+        Assert.Equal(session, entry.SessionId);
+    }
+
+    [Fact]
+    public async Task PartitionsFollowTheRecordAndRefuseContextMismatches()
+    {
+        await using var f = new AuditFixture(tenants: true);
+        await f.InitializeAsync();
+        async Task<string?> SaveAsync(AuditActor actor, string tenant)
+        {
+            using (f.Scope.RunAs(actor))
+            {
+                await using AuditTestContext db = f.CreateDbContext();
+                db.Add(new AuditBatch { Name = "B", Tenant = tenant });
+                try
+                {
+                    await db.SaveChangesAsync();
+                    return null;
+                }
+                catch (AuditException error)
+                {
+                    return error.Code;
+                }
+            }
+        }
+
+        Assert.Null(await SaveAsync(AuditFixture.Staff, "t1"));
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync(AuditFixture.Staff, "t2")
+        );
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync(AuditFixture.Staff with { ContextKey = null }, "t1")
+        );
+        Assert.Null(
+            await SaveAsync(
+                new AuditActor("job:nightly", AuditActorKind.Service),
+                "t2"
+            )
+        );
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync(AuditFixture.Staff, "T2")
+        );
+        using (
+            f.Scope.Begin(authority: "tenants.support", crossPartition: true)
+        )
+        {
+            Assert.Null(await SaveAsync(AuditFixture.Staff, "t3"));
+        }
+
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            AuditBatch moved = await db.Set<AuditBatch>()
+                .FirstAsync(row => row.Tenant == "t1");
+            moved.Tenant = "t2";
+            using (
+                f.Scope.Begin(
+                    authority: "tenants.support",
+                    crossPartition: true
+                )
+            )
+            {
+                Assert.Equal(
+                    AuditErrorCodes.PartitionChanged,
+                    (
+                        await Assert.ThrowsAsync<AuditException>(() =>
+                            db.SaveChangesAsync()
+                        )
+                    ).Code
+                );
+            }
+        }
+
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal(
+            ["Records:t1", "Records:t2", "Records:t3"],
+            entries.Select(entry => entry.ChainId)
+        );
+        Assert.Equal("tenants.support", entries[2].Authority);
+        Assert.Equal(1, await f.SealAsync("Records:t1"));
+        Assert.Equal(1, await f.SealAsync("Records:t2"));
+        await using (AuditTestContext db = f.CreateDbContext())
+        {
+            Assert.All(await db.Set<AuditSealRecord>().ToListAsync(), seal =>
+                Assert.Equal(1, seal.Sequence)
+            );
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitAppendCommitsWithTheNextSave()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await f.Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(
+                    AuditAction.Modified,
+                    "document",
+                    "[\"d-1\"]"
+                )
+                {
+                    Changes =
+                    [
+                        new AuditFieldChange(
+                            "Digest",
+                            JsonSerializer.SerializeToElement("aa"),
+                            JsonSerializer.SerializeToElement("bb"),
+                            AuditFieldCapture.Plain
+                        ),
+                    ],
+                    Reason = new AuditReason("bulk.fix"),
+                },
+                default
+            );
+            Assert.Empty(await f.EntriesAsync());
+            db.Add(new AuditNote { Text = "unaudited" });
+            await db.SaveChangesAsync();
+        }
+        AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
+        Assert.Equal("document", entry.EntityType);
+        Assert.Equal("bulk.fix", entry.ReasonCode);
+        Assert.Equal(
+            "bb",
+            Fields(entry)["Digest"].GetProperty("new").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task RegistrationAttachesTheInterceptorToFactoryContexts()
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(),
+            "foundation-audit-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        var services = new ServiceCollection();
+        services.AddDbContextFactory<AuditTestContext>(options =>
+            options.UseSqlite("Data Source=" + path + ";Pooling=False")
+        );
+        services.AddFoundationAuditTrail<AuditTestContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        try
+        {
+            IDbContextFactory<AuditTestContext> factory =
+                provider.GetRequiredService<
+                    IDbContextFactory<AuditTestContext>
+                >();
+            await using AuditTestContext db =
+                await factory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            using (
+                provider
+                    .GetRequiredService<IAuditScope>()
+                    .RunAs(AuditFixture.Staff)
+            )
+            {
+                db.Add(new AuditBatch { Name = "B-1" });
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(1, await db.Set<AuditEntryRecord>().CountAsync());
+            Assert.Equal(1, await db.Set<AuditPendingRecord>().CountAsync());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    internal static Dictionary<string, JsonElement> Fields(
+        AuditEntryRecord entry
+    )
+    {
+        using var document = JsonDocument.Parse(entry.Payload);
+        return document
+            .RootElement.EnumerateArray()
+            .ToDictionary(
+                field => field.GetProperty("name").GetString()!,
+                field => field.Clone(),
+                StringComparer.Ordinal
+            );
+    }
+
+    private static async Task<AuditCounter> AddCounterAsync(AuditFixture f)
+    {
+        var counter = new AuditCounter { Tenant = "t2", Name = "C-1" };
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(counter);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        return counter;
+    }
+
+    private static async Task<AuditBatch> StubAsync(AuditFixture f, Guid id)
+    {
+        await using AuditTestContext db = f.CreateDbContext();
+        Guid version = await db.Set<AuditBatch>()
+            .Where(row => row.Id == id)
+            .Select(row => row.Version)
+            .SingleAsync();
+        return new AuditBatch
+        {
+            Id = id,
+            Name = "",
+            Version = version,
+        };
+    }
+
+    private static string? OldName(AuditEntryRecord entry) =>
+        Fields(entry)["Name"].GetProperty("old").GetString();
+}
+
+[AuditedRecord]
+internal sealed class NoTokenRecord
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+}
+
+internal sealed class NoTokenContext(DbContextOptions<NoTokenContext> options)
+    : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyFoundationAuditTables();
+        modelBuilder.Entity<NoTokenRecord>().IsAuditedRecord();
+    }
+}

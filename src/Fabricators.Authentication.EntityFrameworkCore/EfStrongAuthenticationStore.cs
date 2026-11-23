@@ -387,17 +387,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                 changed,
                 cancellationToken
             );
-            context.Add(
+            await AddAuditAsync(
+                context,
                 Audit(
                     changed.Subject.Authority,
                     key,
                     commit.EventCode,
                     commit.Now,
                     commit.ActorKey
-                )
+                ),
+                cancellationToken: cancellationToken
             );
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            await NotifyAccessAsync(context, cancellationToken);
             return true;
         }
         catch (DbUpdateException)
@@ -474,7 +477,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             );
         if (changed > 0)
         {
-            context.Add(
+            await AddAuditAsync(
+                context,
                 Audit(
                     challenge.Authority,
                     challenge.Subject is null
@@ -482,11 +486,13 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                         : AuthenticationRules.SubjectKey(challenge.Subject),
                     "Authentication.VerificationRejected",
                     now
-                )
+                ),
+                cancellationToken: cancellationToken
             );
             await context.SaveChangesAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
     }
 
     private async Task SynchronizeIndexAsync(

@@ -735,6 +735,39 @@ public sealed class EmailLinkLoginTests
         }
     }
 
+    [Fact]
+    public async Task AMatchedLinkThatFailsIsAuditedAndAGuessedOneIsNot()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+        string stale = await RequestAsync(client, mailer);
+
+        // The credential version moved after the link was issued.
+        await host.SeedAsync();
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                stale,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        // A guessed token matches no intent and writes nothing.
+        await InvalidProofAsync(
+            await CompleteAsync(
+                client,
+                "not-a-link",
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+
+        Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.EmailLinkRejected")
+        );
+    }
+
     private static Task<LoginHost> StartAsync(
         LinkMailer mailer,
         Action<FoundationIdentityOptions>? identity = null,

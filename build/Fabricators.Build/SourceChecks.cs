@@ -24,6 +24,7 @@ internal static partial class SourceChecks
     ];
     private static readonly string[] PortFolders =
     [
+        "Auditing",
         "Localization",
         "Mailing",
         "Notifications",

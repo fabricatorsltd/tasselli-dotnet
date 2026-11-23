@@ -1,0 +1,336 @@
+using System.Security.Claims;
+using Fabricators.Application.Auditing;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Kernel.AspNetCore;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Fabricators.Auditing.AspNetCore;
+
+/// <summary>Permission names the host defines; none has a default.</summary>
+public sealed class AuditExportRouteOptions
+{
+    public string Prefix { get; set; } = "/audit";
+
+    /// <summary>Required for GET /audit/{stream}/export.</summary>
+    public string ExportPermission { get; set; } = "";
+
+    /// <summary>Required for POST /audit/{stream}/verify.</summary>
+    public string VerifyPermission { get; set; } = "";
+
+    /// <summary>Required in addition to ExportPermission when protected=true.</summary>
+    public string ProtectedValuesPermission { get; set; } = "";
+
+    /// <summary>
+    /// Required: applies the fresh step-up the routes demand, for example
+    /// routes => routes.RequireFoundationAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
+    /// Each request also checks that its endpoint carries an assurance
+    /// requirement (IAssuranceRequirementMetadata) and fails otherwise.
+    /// </summary>
+    public Action<IEndpointConventionBuilder>? RequireStepUp { get; set; }
+}
+
+/// <summary>
+/// Optional body of POST {prefix}/{stream}/verify?partition=. Trusted
+/// checkpoints are copies kept outside the database (anchor receipts,
+/// earlier exports): they bound what deleted checkpoints can hide. At most
+/// MaxTrustedCheckpoints are accepted; more fail with 400.
+/// </summary>
+public sealed record AuditVerifyInput(
+    long? FromSequence = null,
+    long? ToSequence = null,
+    IReadOnlyList<AuditCheckpoint>? TrustedCheckpoints = null
+)
+{
+    /// <summary>Each one costs a signature check.</summary>
+    public const int MaxTrustedCheckpoints = 256;
+}
+
+public static class AuditExportEndpoints
+{
+    /// <summary>
+    /// Maps GET {prefix}/{stream}/export and POST {prefix}/{stream}/verify
+    /// behind the host's permissions; the permission binder sees the request
+    /// (partition in the query) and decides per partition. The
+    /// fresh step-up is mandatory: options.RequireStepUp is applied to the
+    /// group and every request fails unless its endpoint carries an
+    /// assurance requirement. Requires AddFoundationAuditExport and an
+    /// IAuditInspectionRecorder.
+    /// </summary>
+    public static RouteGroupBuilder MapFoundationAuditExport(
+        this IEndpointRouteBuilder endpoints,
+        Action<AuditExportRouteOptions> configure
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new AuditExportRouteOptions();
+        configure(options);
+        foreach (
+            string permission in new[]
+            {
+                options.ExportPermission,
+                options.VerifyPermission,
+                options.ProtectedValuesPermission,
+            }
+        )
+        {
+            if (string.IsNullOrWhiteSpace(permission))
+            {
+                throw new InvalidOperationException(
+                    "MapFoundationAuditExport needs export, verify and protected-values permissions."
+                );
+            }
+        }
+        if (options.RequireStepUp is null)
+        {
+            throw new InvalidOperationException(
+                "MapFoundationAuditExport needs RequireStepUp (for example RequireFoundationAssurance)."
+            );
+        }
+        if (endpoints.ServiceProvider.GetService<IAuditExporter>() is null)
+        {
+            throw new InvalidOperationException(
+                "MapFoundationAuditExport requires AddFoundationAuditExport."
+            );
+        }
+        // Every export and verification is itself an access event (11.3).
+        if (
+            !endpoints
+                .ServiceProvider.GetServices<IAuditInspectionRecorder>()
+                .Any()
+        )
+        {
+            throw new InvalidOperationException(
+                "MapFoundationAuditExport requires an IAuditInspectionRecorder (AddFoundationAuditInspectionRecorder or AddFoundationAccessChain)."
+            );
+        }
+        RouteGroupBuilder group = endpoints.MapGroup(options.Prefix);
+        options.RequireStepUp(group);
+        group.AddEndpointFilter(
+            (context, next) =>
+                context
+                    .HttpContext.GetEndpoint()
+                    ?.Metadata.GetOrderedMetadata<IAssuranceRequirementMetadata>()
+                    .Any(item => item.Requirement is not null) == true
+                    ? next(context)
+                    : throw new InvalidOperationException(
+                        "The audit routes require a step-up assurance requirement."
+                    )
+        );
+        group
+            .MapGet(
+                "/{stream}/export",
+                async (
+                    HttpContext http,
+                    string stream,
+                    string partition,
+                    string? format,
+                    long? from,
+                    long? to,
+                    DateTimeOffset? fromUtc,
+                    DateTimeOffset? toUtc,
+                    bool? @protected
+                ) =>
+                {
+                    if (
+                        ChainId(stream, partition) is not { } chainId
+                        || Format(format) is not { } kind
+                    )
+                    {
+                        return Results.BadRequest();
+                    }
+                    if (@protected == true && stream == "access")
+                    {
+                        // Access events carry no protected values.
+                        return Results.BadRequest();
+                    }
+                    if (
+                        @protected == true
+                        && !(
+                            await http
+                                .RequestServices.GetRequiredService<IAuthorizationService>()
+                                .AuthorizeAsync(
+                                    http.User,
+                                    http,
+                                    new FoundationPermissionRequirement(
+                                        options.ProtectedValuesPermission
+                                    )
+                                )
+                        ).Succeeded
+                    )
+                    {
+                        return Results.Forbid();
+                    }
+                    (string? subject, string? onBehalfOf) =
+                        await InspectorAsync(http);
+                    var request = new AuditExportRequest(chainId, kind)
+                    {
+                        FromSequence = from,
+                        ToSequence = to,
+                        FromUtc = fromUtc,
+                        ToUtc = toUtc,
+                        IncludeProtectedValues = @protected == true,
+                        ExporterSubject = subject,
+                        ExporterOnBehalfOf = onBehalfOf,
+                    };
+                    http.Response.ContentType =
+                        kind == AuditExportFormat.Csv
+                            ? "text/csv; charset=utf-8"
+                            : "application/x-ndjson";
+                    http.Response.Headers.ContentDisposition =
+                        $"attachment; filename=\"audit-{chainId.Replace(':', '-')}.{(kind == AuditExportFormat.Csv ? "csv" : "jsonl")}\"";
+                    http.Response.Headers.CacheControl = "no-store";
+                    await http
+                        .RequestServices.GetRequiredService<IAuditExporter>()
+                        .ExportAsync(
+                            http.Response.Body,
+                            request,
+                            http.RequestAborted
+                        );
+                    return Results.Empty;
+                }
+            )
+            .RequireFoundationPermission(options.ExportPermission);
+        group
+            .MapPost(
+                "/{stream}/verify",
+                async (
+                    HttpContext http,
+                    string stream,
+                    string partition,
+                    AuditVerifyInput? input
+                ) =>
+                {
+                    // The partition is in the query, so the permission
+                    // binder sees it before the handler runs.
+                    if (ChainId(stream, partition) is not { } chainId)
+                    {
+                        return Results.BadRequest();
+                    }
+                    input ??= new AuditVerifyInput();
+                    if (
+                        input.TrustedCheckpoints?.Count
+                        > AuditVerifyInput.MaxTrustedCheckpoints
+                    )
+                    {
+                        return Results.BadRequest();
+                    }
+                    IServiceProvider services = http.RequestServices;
+                    IAuditChainSource? source = services
+                        .GetServices<IAuditChainSource>()
+                        .FirstOrDefault(item =>
+                            chainId.StartsWith(
+                                AuditChains.Name(item.Stream) + ":",
+                                StringComparison.Ordinal
+                            )
+                        );
+                    if (source is null)
+                    {
+                        return Results.NotFound();
+                    }
+                    AuditVerificationKeys keys =
+                        services.GetService<AuditVerificationKeys>()
+                        ?? new AuditVerificationKeys(
+                            [],
+                            services.GetService<IAuditCheckpointSigner>()
+                        );
+                    AuditVerificationReport report = await services
+                        .GetRequiredService<AuditChainVerifier>()
+                        .VerifySourceAsync(
+                            source,
+                            chainId,
+                            keys.Keys,
+                            new AuditVerificationOptions
+                            {
+                                FromSequence = input.FromSequence ?? 1,
+                                ToSequence = input.ToSequence,
+                                TrustedCheckpoints =
+                                [
+                                    .. (
+                                        input.TrustedCheckpoints ?? []
+                                    ).OfType<AuditCheckpoint>(),
+                                ],
+                            },
+                            http.RequestAborted
+                        );
+                    (string? subject, string? onBehalfOf) =
+                        await InspectorAsync(http);
+                    var inspection = new AuditInspection(
+                        AuditInspection.Verified,
+                        chainId,
+                        report.FromSequence,
+                        report.LastSequence
+                    )
+                    {
+                        SubjectKey = subject,
+                        OnBehalfOfKey = onBehalfOf,
+                    };
+                    foreach (
+                        IAuditInspectionRecorder recorder in services.GetServices<IAuditInspectionRecorder>()
+                    )
+                    {
+                        await recorder.RecordAsync(
+                            inspection,
+                            http.RequestAborted
+                        );
+                    }
+                    return Results.Ok(report);
+                }
+            )
+            .RequireFoundationPermission(options.VerifyPermission);
+        return group;
+    }
+
+    private static string? ChainId(string stream, string partition)
+    {
+        AuditStream? parsed = stream switch
+        {
+            "records" => AuditStream.Records,
+            "access" => AuditStream.Access,
+            _ => null,
+        };
+        return parsed is { } value && AuditChains.IsValidPartition(partition)
+            ? AuditChains.ChainId(value, partition)
+            : null;
+    }
+
+    private static AuditExportFormat? Format(string? format) =>
+        format switch
+        {
+            null or "jsonl" => AuditExportFormat.JsonLines,
+            "csv" => AuditExportFormat.Csv,
+            _ => null,
+        };
+
+    // The human present: the registered IAuditActorSource (the Foundation
+    // session actor names the staff member of an impersonation session and
+    // the impersonated subject as on-behalf-of), else the signed-in subject.
+    private static async Task<(
+        string? Subject,
+        string? OnBehalfOf
+    )> InspectorAsync(HttpContext http)
+    {
+        if (
+            http.RequestServices.GetService<IAuditActorSource>() is { } source
+            && await source.GetCurrentAsync(http.RequestAborted)
+                is { Kind: AuditActorKind.User } actor
+        )
+        {
+            return (Key(actor.SubjectKey), Key(actor.OnBehalfOfKey));
+        }
+        return (Subject(http.User), null);
+    }
+
+    private static string? Key(string? value) =>
+        value is { Length: <= 128 } ? value : null;
+
+    private static string? Subject(ClaimsPrincipal user) =>
+        user.FindFirstValue(ClaimTypes.NameIdentifier)
+            is { Length: <= 128 } subject
+            ? subject
+            : null;
+}

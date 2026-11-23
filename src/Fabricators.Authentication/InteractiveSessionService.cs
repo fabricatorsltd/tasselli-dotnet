@@ -705,6 +705,10 @@ public sealed partial class InteractiveSessionService(
             loginInformation,
             clock.GetUtcNow()
         );
+        if (loginInformation is not null)
+        {
+            AccessContextAccessor.AddClientReportedCore(loginInformation);
+        }
         SessionPrincipal principal = await PrincipalAsync(
             subject,
             cancellationToken
@@ -1208,6 +1212,12 @@ public static class SessionRules
                 || location.AccuracyMeters is < 0 or > 100000
                 || location.CapturedAt > now.AddMinutes(5)
                 || location.CapturedAt < now.AddDays(-1)
+                || location.ConsentReference is { } reference
+                    && (
+                        string.IsNullOrWhiteSpace(reference)
+                        || reference.Length > 128
+                        || reference.Any(char.IsControl)
+                    )
             )
         )
         {

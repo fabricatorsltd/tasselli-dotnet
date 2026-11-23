@@ -1,0 +1,209 @@
+using System.Text.Json;
+
+namespace Fabricators.Application.Auditing;
+
+public enum AuditSealStatus
+{
+    Sealed = 1,
+
+    /// <summary>The stored ContentHash differed from the recomputed one; the chain links the recomputed hash.</summary>
+    ContentMismatch = 2,
+}
+
+/// <summary>Head of a chain; Version is the CAS token.</summary>
+public sealed record AuditChainHead(
+    string ChainId,
+    long Sequence,
+    string ChainHash,
+    long Version
+);
+
+/// <summary>An unsealed entry whose pending row matched it (same id and chain).</summary>
+public sealed record AuditChainCandidate(
+    Guid EntryId,
+    long RecordedUtcTicks,
+    string StoredContentHash,
+    string RecomputedContentHash
+);
+
+/// <summary>One sealed position. ContentHash is the hash the sealer recomputed.</summary>
+public sealed record AuditSeal(
+    Guid EntryId,
+    string ChainId,
+    long Sequence,
+    string PreviousHash,
+    string ContentHash,
+    string ChainHash,
+    AuditSealStatus Status,
+    long SealedUtcTicks
+);
+
+/// <summary>Signature is base64url (no padding) over the canonical checkpoint encoding.</summary>
+public sealed record AuditCheckpoint(
+    Guid Id,
+    string ChainId,
+    long Sequence,
+    string ChainHash,
+    long CreatedUtcTicks,
+    string KeyId,
+    string Algorithm,
+    string Signature
+)
+{
+    /// <summary>Receipt of the external anchor, written once after commit.</summary>
+    public string? ExternalReceipt { get; init; }
+}
+
+/// <summary>
+/// A sealed position with its entry. The entry fields are null when the entry
+/// row is missing. Content carries the hashed columns, named as in the export,
+/// so a bundle can be verified without the database.
+/// </summary>
+public sealed record AuditChainItem(AuditSeal Seal)
+{
+    public string? StoredContentHash { get; init; }
+
+    public string? RecomputedContentHash { get; init; }
+
+    public long? RecordedUtcTicks { get; init; }
+
+    public JsonElement? Content { get; init; }
+
+    public override string ToString() => "[audit chain item]";
+}
+
+/// <summary>
+/// One chain stream (operation entries, access events) as the sealer,
+/// verifier and exporter see it. Every write is conditional, so several
+/// sealers can share the tables.
+/// </summary>
+public interface IAuditChainSource
+{
+    AuditStream Stream { get; }
+
+    /// <summary>Chains that have pending rows, at most limit.</summary>
+    Task<IReadOnlyList<string>> ListPendingChainsAsync(
+        int limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Chains whose head is past their last checkpoint, at most limit; interval checkpoints of idle chains.</summary>
+    Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
+        int limit,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Takes or renews the chain lease; null when another owner holds it. Creates the head at genesis.</summary>
+    Task<AuditChainHead?> TryLeaseAsync(
+        string chainId,
+        string owner,
+        long nowUtcTicks,
+        long leaseUntilUtcTicks,
+        CancellationToken cancellationToken
+    );
+
+    Task ReleaseAsync(
+        string chainId,
+        string owner,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Pending rows inner-joined to their entry with the same chain, not yet sealed, by (time, id).</summary>
+    Task<IReadOnlyList<AuditChainCandidate>> ReadPendingAsync(
+        string chainId,
+        int batchSize,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// In one transaction: moves the head from lease to the last seal with the
+    /// lease version as predicate, inserts the seals and deletes their pending
+    /// rows. False when the CAS was lost; nothing is written then.
+    /// </summary>
+    Task<bool> CommitAsync(
+        AuditChainHead lease,
+        string owner,
+        IReadOnlyList<AuditSeal> seals,
+        CancellationToken cancellationToken
+    );
+
+    Task<AuditChainHead?> ReadHeadAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    );
+
+    Task<AuditCheckpoint?> LastCheckpointAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>False when a checkpoint at that sequence already exists.</summary>
+    Task<bool> AddCheckpointAsync(
+        AuditCheckpoint checkpoint,
+        CancellationToken cancellationToken
+    );
+
+    Task SetCheckpointReceiptAsync(
+        Guid checkpointId,
+        string receipt,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Seals with their entries in sequence order, read in pages.</summary>
+    IAsyncEnumerable<AuditChainItem> ReadSealedAsync(
+        string chainId,
+        long fromSequence,
+        long toSequence,
+        CancellationToken cancellationToken
+    );
+
+    IAsyncEnumerable<AuditCheckpoint> ReadCheckpointsAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Lowest and highest sequence of sealed entries recorded in [from, to); null when none.</summary>
+    Task<(long From, long To)?> FindSequenceRangeAsync(
+        string chainId,
+        long fromUtcTicks,
+        long toUtcTicks,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>An export or verification of a chain range (Audit.Exported, Audit.Verified).</summary>
+public sealed record AuditInspection(
+    string EventCode,
+    string ChainId,
+    long FromSequence,
+    long ToSequence
+)
+{
+    public const string Exported = "Audit.Exported";
+    public const string Verified = "Audit.Verified";
+
+    /// <summary>"JsonLines" or "Csv" for exports.</summary>
+    public string? Format { get; init; }
+
+    public bool IncludesProtectedValues { get; init; }
+
+    /// <summary>The human present (the staff member in an impersonation session).</summary>
+    public string? SubjectKey { get; init; }
+
+    /// <summary>Impersonation: the subject whose session was used; never the actor.</summary>
+    public string? OnBehalfOfKey { get; init; }
+
+    public override string ToString() => "[audit inspection]";
+}
+
+/// <summary>
+/// Durably records audit inspections as access events. Called before the
+/// export streams; a failure stops the export.
+/// </summary>
+public interface IAuditInspectionRecorder
+{
+    ValueTask RecordAsync(
+        AuditInspection inspection,
+        CancellationToken cancellationToken
+    );
+}

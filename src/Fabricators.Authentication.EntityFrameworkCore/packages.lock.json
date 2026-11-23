@@ -114,6 +114,12 @@
           "Fabricators.Kernel": "[0.26.0, )"
         }
       },
+      "fabricators.auditing": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Application": "[0.26.0, )"
+        }
+      },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {

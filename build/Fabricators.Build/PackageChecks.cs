@@ -357,6 +357,8 @@ internal static class PackageChecks
                 "Fabricators.Authentication.EntityFrameworkCore",
                 "Fabricators.Documentation",
                 "Fabricators.Security.DataProtection.EntityFrameworkCore",
+                "Fabricators.Auditing.EntityFrameworkCore",
+                "Fabricators.Auditing.AspNetCore",
             ],
             "Host.cs.txt",
             executable: true,

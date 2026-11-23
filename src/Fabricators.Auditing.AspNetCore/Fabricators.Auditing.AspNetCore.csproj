@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Optional ASP.NET Core routes for audit trail export and verification.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Fabricators.Auditing/Fabricators.Auditing.csproj" />
+    <ProjectReference Include="../Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

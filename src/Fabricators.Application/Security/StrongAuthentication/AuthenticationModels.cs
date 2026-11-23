@@ -249,6 +249,16 @@ public sealed record VerifiedAuthentication(
 );
 
 /// <summary>
+/// Endpoint metadata whose Requirement, when set, is enforced before the
+/// handler runs (fresh step-up). Lets packages that cannot reference the
+/// authentication routes check that an endpoint demands a step-up.
+/// </summary>
+public interface IAssuranceRequirementMetadata
+{
+    AssuranceRequirement? Requirement { get; }
+}
+
+/// <summary>
 /// An endpoint's assurance floor, applied on top of the host policy: both
 /// levels must be met and the shorter age wins, so it can only tighten the
 /// policy. Level is Primary, MultiFactor or PhishingResistant; MaximumAge is

@@ -74,6 +74,7 @@ public static class FoundationOidcLogin
             || !BindingHash(login.Intent.Context.ContextId, out string binding)
         )
         {
+            await RecordRejectedAsync(http.RequestServices, ct);
             throw Rejected();
         }
         IServiceProvider services = http.RequestServices;
@@ -83,6 +84,7 @@ public static class FoundationOidcLogin
         }
         catch (StrongAuthenticationException)
         {
+            await RecordRejectedAsync(services, ct);
             throw Rejected();
         }
         ILoginProviderLinks links = services.GetService<ILoginProviderLinks>()
@@ -93,6 +95,9 @@ public static class FoundationOidcLogin
         AccountResolution? resolution = await links.ResolveAsync(identity, ct);
         if (resolution is null)
         {
+            // No session for this identity: recorded as a rejected login,
+            // whether or not the product then registers it.
+            await RecordRejectedAsync(services, ct);
             // Never linked by email: the product registers the identity
             // through the handle the finish route answers, then links it.
             (string handle, DateTimeOffset expires) = await services
@@ -189,6 +194,29 @@ public static class FoundationOidcLogin
         {
             throw new StrongAuthenticationException(
                 "Authentication.MethodUnavailable"
+            );
+        }
+    }
+
+    // One Authentication.ExternalLoginRejected row for a provider identity
+    // the bridge validated and Foundation refused; no account is known.
+    internal static async Task RecordRejectedAsync(
+        IServiceProvider services,
+        CancellationToken ct
+    )
+    {
+        if (
+            services.GetService<IStrongAuthenticationStore>() is { } store
+            && services.GetService<IOptions<StrongAuthenticationOptions>>()
+                is { Value.Authority: { Length: > 0 } authority }
+        )
+        {
+            await store.RecordLoginFailureAsync(
+                authority,
+                null,
+                "Authentication.ExternalLoginRejected",
+                services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                ct
             );
         }
     }
@@ -292,13 +320,17 @@ public static class FoundationOidcRegistration
             ?? throw new InvalidOperationException(
                 "Foundation OIDC login needs an ILoginProviderLinks."
             );
-        AccountResolution resolution = await links.ResolveAsync(
+        AccountResolution? resolution = await links.ResolveAsync(
             registration.Identity,
             ct
-        )
-            ?? throw new StrongAuthenticationException(
+        );
+        if (resolution is null)
+        {
+            await FoundationOidcLogin.RecordRejectedAsync(services, ct);
+            throw new StrongAuthenticationException(
                 AccountNotLinkedError.DefaultCode
             );
+        }
         await FoundationOidcLogin.ContinueAsync(
             http,
             binding,

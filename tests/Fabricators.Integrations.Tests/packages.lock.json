@@ -514,6 +514,26 @@
           "Fabricators.Kernel": "[0.26.0, )"
         }
       },
+      "fabricators.auditing": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Application": "[0.26.0, )"
+        }
+      },
+      "fabricators.auditing.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Auditing": "[0.26.0, )",
+          "Fabricators.Kernel.AspNetCore": "[0.26.0, )"
+        }
+      },
+      "fabricators.auditing.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Auditing": "[0.26.0, )",
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
+        }
+      },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
@@ -530,6 +550,7 @@
       "fabricators.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
+          "Fabricators.Auditing": "[0.26.0, )",
           "Fabricators.Authentication": "[0.26.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
