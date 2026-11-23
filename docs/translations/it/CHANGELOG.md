@@ -2,6 +2,9 @@
 
 ## 0.27.0 (non rilasciata)
 
+- Schema: genera una migrazione prima di distribuire 0.27.0 solo se mappi le
+  nuove tabelle di audit; ogni tabella ha una propria mappatura da attivare e
+  gli host che non mappano nulla non vedono modifiche allo schema.
 - Aggiunti `IAccountDisplayNameSource` e `AccountDisplayNames`, un'unica porta
   facoltativa che dà un nome all'account negli autenticatori. La registrazione
   di una passkey usa `Name` e `DisplayName` per l'entità utente WebAuthn (lo user
@@ -94,6 +97,51 @@
 - `GET /auth/identity/password-policy` restituisce anche
   `minimumLengthWithSecondFactor`, la lunghezza minima che la policy dà a un
   soggetto con un secondo fattore (8 con le opzioni predefinite).
+- Aggiunto un audit trail delle operazioni facoltativo (`Fabricators.Auditing`,
+  `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore`)
+  per la sezione 11.10(e) della FDA 21 CFR Part 11: cattura delle modifiche
+  tramite `SaveChanges` con ricaricamento o rifiuto di aggiornamenti ed
+  eliminazioni di entità scollegate, tipi derivati tracciati con le impostazioni
+  del tipo base, sigillatura differita in una catena di hash, checkpoint firmati
+  ES256 con finestre di validità delle chiavi, verifica offline ed export JSON
+  Lines e CSV. Le firme elettroniche non ne fanno parte.
+- Aggiunto il contesto di accesso: IP, user agent, etichette del client e
+  posizione a precisione ridotta con consenso, su richiesta, sugli eventi di
+  autenticazione, con conservazione, cancellazione e storico per account propri;
+  funziona anche senza l'audit trail. Gli eventi eseguiti dallo staff conservano
+  i dati del client sotto la chiave del membro dello staff.
+- Aggiunta una catena di accesso facoltativa che sigilla gli eventi di
+  `authentication_audit` per partizione, con `BackfillAccessChainAsync` per le
+  righe precedenti (prima di un limite, restituendo l'intervallo) e un'opzione
+  per escludere gli eventi di refresh.
+- Ogni export e ogni verifica dell'audit viene registrato come evento
+  `Audit.Exported` o `Audit.Verified` nella catena di accesso della partizione
+  ispezionata, con il nome della persona presente. Aggiunto
+  `AddFoundationAuditSessionActor`, così le voci di audit indicano la persona
+  presente e il soggetto impersonato.
+- Aggiunte le route di export e verifica dell'audit, che richiedono permessi
+  dell'host per partizione e un requisito di step-up; la verifica riceve la
+  partizione nella query string e accetta fino a 256 checkpoint attendibili
+  (ancorati).
+- La verifica riporta `Unauthenticated` per le voci successive all'ultimo
+  checkpoint verificato, quindi una verifica che va oltre non è valida fino al
+  checkpoint successivo; la cancellazione dei checkpoint si rileva solo rispetto
+  a un'ancora esterna. Il sealer rifiuta una testa che non discende dall'ultimo
+  checkpoint firmato e attende prima di riprovare
+  (`fabricators.audit.checkpoints_refused`,
+  `fabricators.audit.checkpoints_skipped`).
+- I login riconosciuti e poi rifiutati scrivono ora una riga in
+  `authentication_audit` su ogni host, anche senza route o catene di audit
+  mappate: `Authentication.EmailLinkRejected` per i link via email e
+  `Authentication.ExternalLoginRejected` per i login OIDC, compreso ogni primo
+  login di un'identità del provider non collegata. La riga viene scritta prima
+  che l'errore venga restituito, quindi una scrittura fallita emerge come errore
+  del database invece che come errore di login. La cancellazione di un contesto
+  di accesso scrive `Authentication.AccessContextErased`.
+- `ClientReportedLocation.ConsentReference` viene validato quando è impostato
+  (al massimo 128 caratteri, nessun carattere di controllo).
+  `Fabricators.Authentication.EntityFrameworkCore` ora dipende da
+  `Fabricators.Auditing`.
 
 ## 0.26.0 (2026-11-23)
 

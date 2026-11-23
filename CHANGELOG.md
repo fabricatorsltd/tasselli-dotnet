@@ -2,6 +2,9 @@
 
 ## 0.27.0 (unreleased)
 
+- Schema: generate a migration before deploying 0.27.0 only if you map the new
+  audit tables; each table is behind its own opt-in mapping and hosts that map
+  nothing see no schema change.
 - Add `IAccountDisplayNameSource` and `AccountDisplayNames`, one optional port
   that names an account in authenticators. Passkey registration uses `Name` and
   `DisplayName` for the WebAuthn user entity (the user handle stays the subject
@@ -85,6 +88,44 @@
 - `GET /auth/identity/password-policy` also returns
   `minimumLengthWithSecondFactor`, the minimum length the policy gives a subject
   with a second factor (8 with the default options).
+- Add an optional operation audit trail (`Fabricators.Auditing`,
+  `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore`)
+  for FDA 21 CFR Part 11 section 11.10(e): change capture through `SaveChanges`
+  with reload or refusal of detached updates and deletes, derived types audited
+  under their base, deferred hash-chain sealing, ES256-signed checkpoints with
+  key validity windows, offline verification and JSON Lines and CSV export.
+  Electronic signatures are not part of it.
+- Add the access context: opt-in IP, user agent, client labels and consented,
+  precision-reduced location on authentication events, with its own retention,
+  erasure and per-account history; it works without the audit trail.
+  Staff-performed events keep the client data under the staff member's key.
+- Add an optional access chain that seals `authentication_audit` events per
+  partition, with `BackfillAccessChainAsync` for earlier rows (before a cutoff,
+  returning the range) and an option to exclude refresh events.
+- Every audit export and verification is recorded as an `Audit.Exported` or
+  `Audit.Verified` event in the inspected partition's access chain, naming the
+  human present. Add `AddFoundationAuditSessionActor` so audit entries name the
+  human present and the impersonated subject.
+- Add audit export and verification routes that require host permissions per
+  partition and a step-up requirement; verify takes the partition in the query
+  string and accepts up to 256 trusted (anchored) checkpoints.
+- Verification reports `Unauthenticated` for entries after the last verified
+  checkpoint, so a verify that reaches past it is not valid until the next
+  checkpoint; deleting checkpoints is detectable only against an external
+  anchor. The sealer refuses a head that does not follow from the last signed
+  checkpoint and backs off (`fabricators.audit.checkpoints_refused`,
+  `fabricators.audit.checkpoints_skipped`).
+- Matched-then-refused logins now write an `authentication_audit` row on every
+  host, even when no audit route or chain is mapped:
+  `Authentication.EmailLinkRejected` for email links and
+  `Authentication.ExternalLoginRejected` for OIDC logins, including every first
+  login of an unlinked provider identity. The row is written before the error is
+  returned, so a failed write surfaces as a database error instead of the login
+  error. Erasing an access context writes `Authentication.AccessContextErased`.
+- `ClientReportedLocation.ConsentReference` is validated when set (at most 128
+  characters, no control characters).
+  `Fabricators.Authentication.EntityFrameworkCore` now depends on
+  `Fabricators.Auditing`.
 
 ## 0.26.0 (2026-11-23)
 
