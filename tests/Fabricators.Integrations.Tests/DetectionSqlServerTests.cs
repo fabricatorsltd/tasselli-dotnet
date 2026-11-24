@@ -29,7 +29,7 @@ namespace Fabricators.Integrations.Tests;
 // execution suppressed (as SqlServerStoreTests does). A live server is not
 // available, so isolation, locking and the timing of the claim statements are
 // not exercised here; PostgreSQL carries that (DetectionPostgresTests).
-public sealed class DetectionSqlServerTests(ITestOutputHelper output)
+public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
 {
     private const int StatementLimit = 2_100;
 
@@ -517,9 +517,7 @@ public sealed class DetectionSqlServerTests(ITestOutputHelper output)
 
         string[] indexes =
         [
-            .. Regex
-                .Matches(sql, @"CREATE (?:UNIQUE )?INDEX [^\r\n;]+")
-                .Select(match => match.Value),
+            .. IndexPattern().Matches(sql).Select(match => match.Value),
         ];
         string[] expected =
         [
@@ -907,8 +905,7 @@ public sealed class DetectionSqlServerTests(ITestOutputHelper output)
     }
 
     // The declared parameters of a ToQueryString text.
-    private static int Declares(string sql) =>
-        Regex.Count(sql, @"^DECLARE @", RegexOptions.Multiline);
+    private static int Declares(string sql) => DeclarePattern().Count(sql);
 
     private static DataTable Guids(int count)
     {
@@ -922,6 +919,12 @@ public sealed class DetectionSqlServerTests(ITestOutputHelper output)
         }
         return table;
     }
+
+    [GeneratedRegex(@"CREATE (?:UNIQUE )?INDEX [^\r\n;]+")]
+    private static partial Regex IndexPattern();
+
+    [GeneratedRegex("^DECLARE @", RegexOptions.Multiline)]
+    private static partial Regex DeclarePattern();
 }
 
 internal sealed record Statement(string Text, int Parameters)

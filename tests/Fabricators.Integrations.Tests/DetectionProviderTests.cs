@@ -29,7 +29,7 @@ namespace Fabricators.Integrations.Tests;
 // dispatchers load the shared machine and write the process-wide metrics
 // other classes listen to.
 [Collection(DecoyRegistryCollection.Name)]
-public sealed class DetectionProviderTests(ITestOutputHelper output)
+public sealed partial class DetectionProviderTests(ITestOutputHelper output)
 {
     [Fact]
     public void SqliteDdlUsesTheDesignTypes()
@@ -217,12 +217,7 @@ public sealed class DetectionProviderTests(ITestOutputHelper output)
             "WHERE",
             string.Join(
                 "\n",
-                System
-                    .Text.RegularExpressions.Regex.Matches(
-                        sql,
-                        "CREATE (?:UNIQUE )?INDEX [^\\r\\n;]+"
-                    )
-                    .Select(match => match.Value)
+                IndexPattern().Matches(sql).Select(match => match.Value)
             ),
             StringComparison.OrdinalIgnoreCase
         );
@@ -345,6 +340,11 @@ public sealed class DetectionProviderTests(ITestOutputHelper output)
     {
         await ProviderScenarios.SweepChunksAsync(DetectionProvider.Sqlite);
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(
+        "CREATE (?:UNIQUE )?INDEX [^\\r\\n;]+"
+    )]
+    private static partial System.Text.RegularExpressions.Regex IndexPattern();
 }
 
 public enum ProbeKey

@@ -149,7 +149,7 @@ public sealed class HoneypotTests
             trusted: false,
             map: app =>
             {
-                app.MapGet("/{**slug}", () => "spa");
+                app.MapGet("/{**slug}", (string slug) => "spa");
                 app.MapFallback(() => "fallback");
                 app.MapGet("/about", () => "about");
             }
@@ -291,7 +291,7 @@ public sealed class HoneypotTests
             Host.StartAsync(
                 trusted: false,
                 configure: o => o.Paths = ["/.env"],
-                map: app => app.MapGet("/{file}", () => "mapped")
+                map: app => app.MapGet("/{file}", (string file) => "mapped")
             )
         );
     }
@@ -303,7 +303,7 @@ public sealed class HoneypotTests
             Host.StartAsync(
                 trusted: false,
                 configure: o => o.Paths = ["/.env"],
-                map: app => app.MapGet("/.env/{v:int?}", () => "mapped")
+                map: app => app.MapGet("/.env/{v:int?}", (int? v) => "mapped")
             )
         );
     }

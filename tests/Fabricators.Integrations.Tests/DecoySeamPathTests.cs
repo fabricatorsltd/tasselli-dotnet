@@ -20,7 +20,7 @@ namespace Fabricators.Integrations.Tests;
 // than the password step and the session backstop. Each row runs through the
 // real stores and routes with a decoy and without one, and the decoy answer
 // is compared with the answer of the branch it imitates.
-public sealed class DecoySeamPathTests
+public sealed partial class DecoySeamPathTests
 {
     private const string DecoyLogin = "decoy@example.test";
     private const string NewPassword = "a brand new passphrase";
@@ -798,11 +798,11 @@ public sealed class DecoySeamPathTests
             // The trace id is per request.
             return new(
                 response.StatusCode,
-                System.Text.RegularExpressions.Regex.Replace(
-                    await response.Content.ReadAsStringAsync(),
-                    "\"traceId\":\"[0-9a-f]+\"",
-                    "\"traceId\":\"-\""
-                )
+                TraceIdPattern()
+                    .Replace(
+                        await response.Content.ReadAsStringAsync(),
+                        "\"traceId\":\"-\""
+                    )
             );
         }
     }
@@ -1202,4 +1202,7 @@ public sealed class DecoySeamPathTests
             )
         );
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex("\"traceId\":\"[0-9a-f]+\"")]
+    private static partial System.Text.RegularExpressions.Regex TraceIdPattern();
 }
