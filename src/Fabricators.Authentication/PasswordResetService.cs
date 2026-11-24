@@ -264,7 +264,12 @@ public sealed class PasswordResetService
             );
             if (admitted.IsSuccess)
             {
-                await DeliverAsync(normalized, mailContext, cancellationToken);
+                await DeliverAsync(
+                    normalized,
+                    mailContext,
+                    network,
+                    cancellationToken
+                );
             }
         }
         TimeSpan elapsed = _clock.GetElapsedTime(started);
@@ -369,13 +374,18 @@ public sealed class PasswordResetService
             );
         }
         long version = await CredentialVersionAsync(subject, cancellationToken);
-        IssuedOneTimeIntent issued = await _intents.IssueAsync(
-            StaffPurpose(actorKey),
-            subject,
-            version,
-            _options.ResetLifetime,
-            cancellationToken
-        );
+        // A decoy gets no link: the trail below records that staff issued a
+        // reset, and nothing exists that could be redeemed.
+        bool decoy = Decoys.TryMatchSubject(subject, out Guid entryId);
+        IssuedOneTimeIntent? issued = decoy
+            ? null
+            : await _intents.IssueAsync(
+                StaffPurpose(actorKey),
+                subject,
+                version,
+                _options.ResetLifetime,
+                cancellationToken
+            );
         // Before the token leaves the service, so every delivered link has
         // its issuer on record.
         await _passwords.RecordEventAsync(
@@ -385,14 +395,33 @@ public sealed class PasswordResetService
             now,
             cancellationToken
         );
-        await _mailer.SendAsync(
-            new(subject, issued.Token, issued.ExpiresAt)
-            {
-                Issuer = PasswordResetIssuer.Staff(actorKey),
-                Context = mailContext,
-            },
-            cancellationToken
-        );
+        if (issued is not null)
+        {
+            await _mailer.SendAsync(
+                new(subject, issued.Token, issued.ExpiresAt)
+                {
+                    Issuer = PasswordResetIssuer.Staff(actorKey),
+                    Context = mailContext,
+                },
+                cancellationToken
+            );
+        }
+        else
+        {
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.StaffReset,
+                    AuthenticationAttemptOutcome.Requested,
+                    now
+                )
+                {
+                    Subject = subject,
+                    Decoy = true,
+                    DecoyEntryId = entryId,
+                    ActorKey = actorKey,
+                }
+            );
+        }
         await SecurityEventEmitter.EmitAsync(
             _observers,
             new(SecurityEventKind.PasswordResetIssued, subject, now)
@@ -484,6 +513,24 @@ public sealed class PasswordResetService
         }
         if (intent.Subject.Authority != _authority)
         {
+            return PasswordResetStatus.Invalid;
+        }
+        // A link for a decoy exists only when a node without detection mailed
+        // it. Answered as for an unresolvable principal, with no write.
+        if (Decoys.TryMatchSubject(intent.Subject, out Guid decoyEntry))
+        {
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.ResetComplete,
+                    AuthenticationAttemptOutcome.ProofVerified,
+                    _clock.GetUtcNow()
+                )
+                {
+                    Subject = intent.Subject,
+                    Decoy = true,
+                    DecoyEntryId = decoyEntry,
+                }
+            );
             return PasswordResetStatus.Invalid;
         }
         // After the link is spent, so an unblock never revives a link issued
@@ -593,6 +640,7 @@ public sealed class PasswordResetService
     private async Task DeliverAsync(
         string login,
         IReadOnlyDictionary<string, string>? context,
+        string? network,
         CancellationToken cancellationToken
     )
     {
@@ -604,12 +652,25 @@ public sealed class PasswordResetService
             );
             if (subject is null || subject.Authority != _authority)
             {
+                // A decoy login the resolver does not know answers as any
+                // unknown login: nothing is issued or mailed.
+                if (Decoys.TryMatchLogin(login, out Guid unresolved))
+                {
+                    ReportRequest(null, unresolved, network);
+                }
                 return;
             }
             long version = await CredentialVersionAsync(
                 subject,
                 cancellationToken
             );
+            if (Decoys.TryMatchSubject(subject, out Guid entryId))
+            {
+                // The reads above ran as for any subject; the padding
+                // covers the skipped intent and mail.
+                ReportRequest(subject, entryId, network);
+                return;
+            }
             IssuedOneTimeIntent issued = await _intents.IssueAsync(
                 Purpose,
                 subject,
@@ -630,6 +691,26 @@ public sealed class PasswordResetService
             DeliveryFailures.Add(1);
         }
     }
+
+    // Queued by the observer, never awaited: no I/O on the match path.
+    private void ReportRequest(
+        AuthenticationSubject? subject,
+        Guid entryId,
+        string? network
+    ) =>
+        Decoys.Report(
+            new(
+                AuthenticationAttemptMethod.ResetRequest,
+                AuthenticationAttemptOutcome.Requested,
+                _clock.GetUtcNow()
+            )
+            {
+                Subject = subject,
+                Decoy = true,
+                DecoyEntryId = entryId,
+                NetworkPartition = network,
+            }
+        );
 
     // A read-only copy within the PasswordResetLink limits, so a caller
     // cannot change it after the check. Values are never echoed.

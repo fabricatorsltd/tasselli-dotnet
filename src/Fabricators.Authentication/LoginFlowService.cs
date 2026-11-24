@@ -438,6 +438,7 @@ public sealed class LoginFlowService
             return replayed;
         }
         RequireOffered(current, method);
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
         string requestHash = RequestHash(start.RequestId);
         DateTimeOffset now = _clock.GetUtcNow();
         RequireNotInFlight(current, requestHash, now);
@@ -488,6 +489,16 @@ public sealed class LoginFlowService
         {
             // The attempt is spent; the requestId is free again, so the
             // client can resubmit it with the correct code.
+            if (decoy)
+            {
+                ReportDecoy(
+                    AuthenticationAttemptMethod.SecondFactor,
+                    AuthenticationAttemptOutcome.Rejected,
+                    current.Subject,
+                    entryId,
+                    start.NetworkPartition
+                );
+            }
             await Continuations()
                 .TryReleaseRequestAsync(
                     current.Id,
@@ -495,6 +506,30 @@ public sealed class LoginFlowService
                     CancellationToken.None
                 );
             throw;
+        }
+        if (decoy)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                proof is null
+                    ? AuthenticationAttemptOutcome.Rejected
+                    : AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            if (proof is not null)
+            {
+                // A decoy never signs in: a valid code is answered, and
+                // its request released, as a wrong one.
+                await Continuations()
+                    .TryReleaseRequestAsync(
+                        current.Id,
+                        reserved.Version,
+                        CancellationToken.None
+                    );
+                throw Error("Authentication.InvalidProof");
+            }
         }
         await ReleaseAsync(acquired.Released, now);
         // The local challenge, not the re-read row, which a concurrent
@@ -602,6 +637,20 @@ public sealed class LoginFlowService
                     ct
                 )
         );
+        if (Decoys.TryMatchSubject(current.Subject, out Guid entryId))
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                proof is null
+                    ? AuthenticationAttemptOutcome.Rejected
+                    : AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            // A decoy never signs in: the null proof is the refusal path.
+            proof = null;
+        }
         // The begin acquired the attempt at the time it reserved. Only the
         // subject keys are given back: the begin's network is not stored, so
         // the pair key it took stays counted.
@@ -808,26 +857,58 @@ public sealed class LoginFlowService
     )
     {
         AccountResolution? resolution = null;
-        AuthenticationTicket? proof = await proofs.CompletePasskeyLoginAsync(
-            challengeId,
-            credentialJson,
-            async (subject, token) =>
-            {
-                AccountResolution? resolved = _resolver is null
-                    ? null
-                    : await _resolver.ResolveSubjectAsync(subject, token);
-                if (
-                    resolved is null
-                    || !PasswordCredentialService.Blocked(resolved, subject)
-                )
+        AuthenticationSubject? resolvedDecoy = null;
+        Guid decoyEntry = Guid.Empty;
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await proofs.CompletePasskeyLoginAsync(
+                challengeId,
+                credentialJson,
+                async (subject, token) =>
                 {
-                    return null;
-                }
-                resolution = resolved;
-                return await BlockedPolicyAsync(subject, token);
-            },
-            ct
-        );
+                    AccountResolution? resolved = _resolver is null
+                        ? null
+                        : await _resolver.ResolveSubjectAsync(subject, token);
+                    if (Decoys.TryMatchSubject(subject, out Guid matched))
+                    {
+                        resolvedDecoy = subject;
+                        decoyEntry = matched;
+                    }
+                    if (
+                        resolved is null
+                        || !PasswordCredentialService.Blocked(resolved, subject)
+                    )
+                    {
+                        return null;
+                    }
+                    resolution = resolved;
+                    return await BlockedPolicyAsync(subject, token);
+                },
+                ct
+            );
+        }
+        catch (Exception) when (resolvedDecoy is not null)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.Passkey,
+                AuthenticationAttemptOutcome.Rejected,
+                resolvedDecoy,
+                decoyEntry,
+                null
+            );
+            throw;
+        }
+        if (resolvedDecoy is not null)
+        {
+            ReportDecoy(
+                AuthenticationAttemptMethod.Passkey,
+                AuthenticationAttemptOutcome.ProofVerified,
+                resolvedDecoy,
+                decoyEntry,
+                null
+            );
+        }
         if (proof is not null)
         {
             return proof;
@@ -875,6 +956,24 @@ public sealed class LoginFlowService
     // The second factors to ask for; None when the primary is enough. A
     // blocked subject gets the offer an active one with these factors gets,
     // or the block at once when it has no usable factor.
+    // Queued by the observer, never awaited: no I/O on the match path.
+    private void ReportDecoy(
+        AuthenticationAttemptMethod method,
+        AuthenticationAttemptOutcome outcome,
+        AuthenticationSubject subject,
+        Guid entryId,
+        string? networkPartition
+    ) =>
+        Decoys.Report(
+            new(method, outcome, _clock.GetUtcNow())
+            {
+                Subject = subject,
+                Decoy = true,
+                DecoyEntryId = entryId,
+                NetworkPartition = networkPartition,
+            }
+        );
+
     private async Task<StrongAuthenticationMethods> MethodsAsync(
         AuthenticationSubject subject,
         DateTimeOffset verifiedAt,

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
@@ -98,6 +99,28 @@ public static class FoundationOidcLogin
             // No session for this identity: recorded as a rejected login,
             // whether or not the product then registers it.
             await RecordRejectedAsync(services, ct);
+            // A verified email that is a decoy login changes nothing for the
+            // caller: the same handle and outcome as any unlinked identity.
+            DecoyGate gate = Gate(services);
+            if (
+                identity.EmailVerified
+                && PasswordCredentialService.Login(identity.Email)
+                    is { } mailbox
+                && gate.TryMatchLogin(mailbox, out Guid mailEntry)
+            )
+            {
+                gate.Report(
+                    new(
+                        AuthenticationAttemptMethod.ExternalProvider,
+                        AuthenticationAttemptOutcome.Rejected,
+                        services.GetRequiredService<TimeProvider>().GetUtcNow()
+                    )
+                    {
+                        Decoy = true,
+                        DecoyEntryId = mailEntry,
+                    }
+                );
+            }
             // Never linked by email: the product registers the identity
             // through the handle the finish route answers, then links it.
             (string handle, DateTimeOffset expires) = await services
@@ -150,6 +173,27 @@ public static class FoundationOidcLogin
             .GetRequiredService<IStrongAuthenticationStore>()
             .ReadAsync(resolution.Subject, ct)
             ?? AuthenticationRules.Empty(resolution.Subject);
+        // Callback, native and registration all end here. A decoy has no
+        // link, so a resolver that returns one is refused as any rejected
+        // login, with the same row.
+        DecoyGate gate = Gate(services);
+        if (gate.TryMatchSubject(resolution.Subject, out Guid entryId))
+        {
+            gate.Report(
+                new(
+                    AuthenticationAttemptMethod.ExternalProvider,
+                    AuthenticationAttemptOutcome.Rejected,
+                    services.GetRequiredService<TimeProvider>().GetUtcNow()
+                )
+                {
+                    Subject = resolution.Subject,
+                    Decoy = true,
+                    DecoyEntryId = entryId,
+                }
+            );
+            await RecordRejectedAsync(services, ct);
+            throw Rejected();
+        }
         string token = await services
             .GetRequiredService<LoginFlowService>()
             .StartDeferredAsync(
@@ -220,6 +264,10 @@ public static class FoundationOidcLogin
             );
         }
     }
+
+    // The host's gate, or the disabled one when no detection is registered.
+    private static DecoyGate Gate(IServiceProvider services) =>
+        services.GetService<DecoyGate>() ?? DecoyGate.Disabled;
 
     private static bool BindingHash(string contextId, out string binding)
     {

@@ -259,10 +259,34 @@ public sealed class CredentialService(
         {
             throw Denied();
         }
-        CredentialRecord record = await store.FindAsync(
-            secret.Substring(5, 32),
+        string selector = secret.Substring(5, 32);
+        CredentialRecord? found = await store.FindAsync(
+            selector,
             cancellationToken
-        ) ?? throw Denied();
+        );
+        // After the lookup, whatever it returned, and before any validity
+        // check, so an expired or revoked decoy still fires. A decoy never
+        // authenticates, even with a product row and the planted secret.
+        if (Decoys.MatchCredential(selector) is { } decoy)
+        {
+            bool matched = PlantedMatches(decoy, prefix, selector, secret);
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.ApiCredential,
+                    matched
+                        ? AuthenticationAttemptOutcome.ProofVerified
+                        : AuthenticationAttemptOutcome.Rejected,
+                    time.GetUtcNow()
+                )
+                {
+                    Decoy = true,
+                    DecoyEntryId = decoy.Id,
+                    SecretMatched = matched,
+                }
+            );
+            throw Denied();
+        }
+        CredentialRecord record = found ?? throw Denied();
         if (
             record.Kind != kind
             || record.SecretHash.Length != 64
@@ -278,6 +302,29 @@ public sealed class CredentialService(
         }
         ValidateRecord(record, audience, address);
         return record;
+    }
+
+    // The registry holds either the presented value or its secret part.
+    private static bool PlantedMatches(
+        DecoyEntry decoy,
+        string prefix,
+        string selector,
+        string presented
+    )
+    {
+        if (decoy.PlantedSecret is not { Length: > 0 } planted)
+        {
+            return false;
+        }
+        string full = planted.StartsWith(prefix, StringComparison.Ordinal)
+            ? planted
+            : prefix + selector + "." + planted;
+        return CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.ASCII.GetBytes(AuthenticationRules.Hash(full)),
+            System.Text.Encoding.ASCII.GetBytes(
+                AuthenticationRules.Hash(presented)
+            )
+        );
     }
 
     private void ValidateRecord(

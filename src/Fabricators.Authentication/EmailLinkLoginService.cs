@@ -201,7 +201,7 @@ public sealed class EmailLinkLoginService
             Result admitted = await _limiter.TryAcquireAsync(keys, now, ct);
             if (admitted.IsSuccess)
             {
-                await DeliverAsync(normalized, client, ct);
+                await DeliverAsync(normalized, client, network, ct);
             }
         }
         TimeSpan elapsed = _clock.GetElapsedTime(started);
@@ -302,6 +302,24 @@ public sealed class EmailLinkLoginService
         {
             throw await RejectedAsync(found.Subject, ct);
         }
+        if (Decoys.TryMatchSubject(intent.Subject, out Guid decoyEntry))
+        {
+            // No link is issued for a decoy; one that exists came from a
+            // node without detection. Refused as any matched, failed link.
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.EmailLinkComplete,
+                    AuthenticationAttemptOutcome.ProofVerified,
+                    _clock.GetUtcNow()
+                )
+                {
+                    Subject = intent.Subject,
+                    Decoy = true,
+                    DecoyEntryId = decoyEntry,
+                }
+            );
+            throw await RejectedAsync(intent.Subject, ct);
+        }
         // Resolved as the request was, now that the mailbox is proven. The
         // block is told after any second factor (LoginFlowService).
         AccountResolution? resolution;
@@ -371,6 +389,7 @@ public sealed class EmailLinkLoginService
     private async Task DeliverAsync(
         string login,
         SessionClient client,
+        string? network,
         CancellationToken ct
     )
     {
@@ -383,12 +402,25 @@ public sealed class EmailLinkLoginService
             )?.Subject;
             if (subject is null || subject.Authority != _strong.Authority)
             {
+                // A decoy login the resolver does not know answers as any
+                // unknown login: nothing is issued or mailed.
+                if (Decoys.TryMatchLogin(login, out Guid unresolved))
+                {
+                    ReportRequest(null, unresolved, network);
+                }
                 return;
             }
             long version = (
                 await _accounts.ReadAsync(subject, ct)
                 ?? AuthenticationRules.Empty(subject)
             ).CredentialVersion;
+            if (Decoys.TryMatchSubject(subject, out Guid entryId))
+            {
+                // The reads above ran as for any subject; the padding
+                // covers the skipped intent and mail.
+                ReportRequest(subject, entryId, network);
+                return;
+            }
             IssuedOneTimeIntent issued = await _intents.IssueAsync(
                 PurposeFor(client),
                 subject,
@@ -407,6 +439,26 @@ public sealed class EmailLinkLoginService
             DeliveryFailures.Add(1);
         }
     }
+
+    // Queued by the observer, never awaited: no I/O on the match path.
+    private void ReportRequest(
+        AuthenticationSubject? subject,
+        Guid entryId,
+        string? network
+    ) =>
+        Decoys.Report(
+            new(
+                AuthenticationAttemptMethod.EmailLinkRequest,
+                AuthenticationAttemptOutcome.Requested,
+                _clock.GetUtcNow()
+            )
+            {
+                Subject = subject,
+                Decoy = true,
+                DecoyEntryId = entryId,
+                NetworkPartition = network,
+            }
+        );
 
     // With SameClient only the requesting client context redeems the link:
     // 62 characters, within the 64-character purpose rule.
