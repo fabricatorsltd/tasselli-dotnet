@@ -32,13 +32,13 @@ namespace Fabricators.Integrations.Tests;
 // Design section 15: a decoy answers in the time a real account takes. Each
 // test runs one path over Kestrel on loopback and one keep-alive connection
 // (the closest a remote attacker gets), decoy and real arms interleaved in
-// a random order per round, 500 warm-up rounds discarded, then a
-// two-sample Kolmogorov-Smirnov test per decoy arm against its real arm; p
-// below 0.01 fails. The decoy machinery is real (catalog snapshot, observer,
-// signal writer); the writer queue is drained between rounds, so the
-// asynchronous flush is not in the measured path. Opt-in through
-// FOUNDATION_TEST_TIMING=1; FOUNDATION_TEST_TIMING_RUNS overrides the
-// 10,000 rounds per arm.
+// a random order per round, at least 500 warm-up rounds and 3 s discarded,
+// then a two-sample Kolmogorov-Smirnov test per decoy arm against its real
+// arm; p below 0.01 divided by the number of comparisons fails. The decoy
+// machinery is real (catalog snapshot, observer, signal writer); the writer
+// queue is drained between rounds, so the asynchronous flush is not in the
+// measured path. Opt-in through FOUNDATION_TEST_TIMING=1;
+// FOUNDATION_TEST_TIMING_RUNS overrides the 10,000 rounds per arm.
 [Collection(DetectionTimingCollection.Name)]
 [Trait("Category", "Timing")]
 public sealed class DetectionTimingTests(ITestOutputHelper output)
@@ -48,6 +48,10 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     private const string RealPassword = "correct horse battery";
     private const string DecoyPassword = "decoy horse battery 7";
     private const string WrongPassword = "wrong horse battery 99";
+
+    // Warm-up also lasts this long, so tiered compilation has promoted the
+    // decoy branches before anything is measured.
+    private static readonly TimeSpan MinimumWarmUp = TimeSpan.FromSeconds(3);
 
     // Email-link and reset requests are padded; the padding must cover the
     // slower real arm. A rare overrun (a loaded machine) is measured like
@@ -182,7 +186,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     }
 
     [TimingFact(
-        Skip = "Finding (WP-13): over one keep-alive loopback connection a planted decoy credential is denied measurably slower than an unknown selector or a real selector with a wrong secret (10,000 rounds, twice: KS p 1e-31 and 2e-17; medians 73.6, 70.4 and 71.5 us). In process the decoy branch costs about 1 us more even without an observer: PlantedMatches hashes twice (CredentialService.cs:274,312) where the other paths hash once or not at all. Route to WP-5."
+        Skip = "Finding (WP-13, residual): CredentialService now does the same work for an unknown selector, a real selector with a wrong secret and a planted decoy (one hash, one hash compare, one planted compare). With the observer call removed the arms match (KS D 0.008-0.022, p 0.01-0.87). The remaining difference is the mandated observer enqueue of the decoy arm (attempt record, DecoyAttemptObserver, SecuritySignalWriter.TryWrite): about 0.3 us in process and 1.2-1.4 us over one keep-alive connection (medians 51.9 vs 50.4 and 50.7 us, D 0.10-0.12, p 1e-43 to 1e-63). Lowering it means moving work off the request path inside Detection (signal id, Sanitize and the signals counter from TryWrite to Drain); no public contract changes. Route to the design owner."
     )]
     public async Task APlantedCredentialIsDeniedInTheTimeOfAnyDeniedOne()
     {
@@ -269,12 +273,18 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     )
     {
         int runs = Runs;
-        for (int round = 0; round < WarmUp + runs; round++)
+        long started = Stopwatch.GetTimestamp();
+        int warmUp = 0;
+        int measured = 0;
+        for (int round = 0; measured < runs; round++)
         {
             if (round % 200 == 0)
             {
                 await host.BeginAsync();
             }
+            bool record =
+                warmUp >= WarmUp
+                && Stopwatch.GetElapsedTime(started) >= MinimumWarmUp;
             Arm[] order = [.. arms];
             for (int i = order.Length - 1; i > 0; i--)
             {
@@ -283,15 +293,23 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             }
             foreach (Arm arm in order)
             {
-                await host.SendAsync(arm, round >= WarmUp);
+                await host.SendAsync(arm, record);
             }
             host.EndRound();
+            if (record)
+            {
+                measured++;
+            }
+            else
+            {
+                warmUp++;
+            }
         }
 
         var report = new StringBuilder();
         report.AppendLine(
             CultureInfo.InvariantCulture,
-            $"{runs} rounds after {WarmUp} warm-up, {Environment.ProcessorCount} cores, load {Load()}"
+            $"{runs} rounds after {warmUp} warm-up, {Environment.ProcessorCount} cores, load {Load()}"
         );
         foreach (Arm arm in arms)
         {
@@ -302,6 +320,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             report.AppendLine(arm.Summary());
         }
         Assert.Single(arms.SelectMany(arm => arm.Statuses).Distinct());
+        // Bonferroni: the test fails at 0.01 overall, not per comparison.
+        double alpha = 0.01 / comparisons.Length;
         bool failed = false;
         foreach ((Arm decoy, Arm real) in comparisons)
         {
@@ -310,16 +330,16 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                 [.. real.Samples]
             );
             double critical =
-                1.628
+                Math.Sqrt(-Math.Log(alpha / 2) / 2)
                 * Math.Sqrt(
                     (decoy.Samples.Count + real.Samples.Count)
                         / (double)decoy.Samples.Count
                         / real.Samples.Count
                 );
-            failed |= p < 0.01;
+            failed |= p < alpha;
             report.AppendLine(
                 CultureInfo.InvariantCulture,
-                $"KS {decoy.Name} vs {real.Name}: D={d:F4} (critical {critical:F4}) p={p:G4}{(p < 0.01 ? " DIFFERENT" : "")}"
+                $"KS {decoy.Name} vs {real.Name}: D={d:F4} (critical {critical:F4}) p={p:G4} (alpha {alpha:G2}){(p < alpha ? " DIFFERENT" : "")}"
             );
         }
         foreach (string instrument in host.OverrunNames())
