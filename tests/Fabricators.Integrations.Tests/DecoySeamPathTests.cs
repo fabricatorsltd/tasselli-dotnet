@@ -384,7 +384,7 @@ public sealed class DecoySeamPathTests
     // Passkey login.
 
     [Fact]
-    public async Task ADecoyPasskeyIsReportedAndTheAnswerIsUnchanged()
+    public async Task ADecoyPasskeyIsReportedAndEndsInAnInvalidSession()
     {
         var plain = new Detection();
         await using LoginHost baseline = await PasskeyHostAsync(plain);
@@ -410,12 +410,22 @@ public sealed class DecoySeamPathTests
 
         Answer decoy = await PasskeyLoginAsync(host, other);
 
-        // Nothing changes on this path itself; the session backstop ends a
-        // session minted for a decoy.
-        Assert.Equal(known.Status, decoy.Status);
+        // This path answers as before and the session backstop refuses the
+        // session minted for the decoy, as it refuses an unknown proof.
+        Assert.Equal(HttpStatusCode.Unauthorized, decoy.Status);
+        Assert.Contains("Authentication.InvalidSession", decoy.Body);
+        AuthenticationAttempt[] attempts = [.. detection.Attempts.Attempts];
+        Assert.Equal(2, attempts.Length);
         AssertDecoy(
-            Single(detection),
+            attempts[0],
             AuthenticationAttemptMethod.Passkey,
+            AuthenticationAttemptOutcome.ProofVerified,
+            entry,
+            host.F.Subject
+        );
+        AssertDecoy(
+            attempts[1],
+            AuthenticationAttemptMethod.SessionStart,
             AuthenticationAttemptOutcome.ProofVerified,
             entry,
             host.F.Subject
@@ -453,16 +463,14 @@ public sealed class DecoySeamPathTests
             "https://example.test"
         );
         await EnrollAsync(host, other);
-        DecoyEntry entry = detection.Catalog.AddAccount(
-            host.F.Subject,
-            DecoyLogin
-        );
-
         int sessions = await host.F.AuditCountAsync(
             "Authentication.SessionCreated"
         );
+        DecoyEntry? entry = null;
 
-        Answer decoy = await PasskeySecondFactorAsync(host, other, true);
+        Answer decoy = await PasskeySecondFactorAsync(host, other, true, () =>
+            entry = detection.Catalog.AddAccount(host.F.Subject, DecoyLogin)
+        );
 
         Assert.Equal(failed, decoy);
         Assert.Equal(failedCodes, AsRejected(await AuditCodesAsync(host.F)));
@@ -470,20 +478,35 @@ public sealed class DecoySeamPathTests
             Single(detection),
             AuthenticationAttemptMethod.SecondFactor,
             AuthenticationAttemptOutcome.ProofVerified,
-            entry,
+            entry!,
             host.F.Subject
         );
 
         // A rejected assertion for a decoy is reported as well.
-        detection.Attempts.Attempts.Clear();
-        Answer rejected = await PasskeySecondFactorAsync(host, other, false);
+        var rejecting = new Detection();
+        await using LoginHost second = await PasskeyHostAsync(rejecting);
+        using var third = new PasskeyTests.SoftwareAuthenticator(
+            "https://example.test"
+        );
+        await EnrollAsync(second, third);
+        DecoyEntry? rejectedEntry = null;
+        Answer rejected = await PasskeySecondFactorAsync(
+            second,
+            third,
+            false,
+            () =>
+                rejectedEntry = rejecting.Catalog.AddAccount(
+                    second.F.Subject,
+                    DecoyLogin
+                )
+        );
         Assert.Equal(failed, rejected);
         AssertDecoy(
-            Single(detection),
+            Single(rejecting),
             AuthenticationAttemptMethod.SecondFactor,
             AuthenticationAttemptOutcome.Rejected,
-            entry,
-            host.F.Subject
+            rejectedEntry!,
+            second.F.Subject
         );
         Assert.Equal(
             sessions,
@@ -1131,13 +1154,16 @@ public sealed class DecoySeamPathTests
     private static async Task<Answer> PasskeySecondFactorAsync(
         LoginHost host,
         PasskeyTests.SoftwareAuthenticator device,
-        bool valid
+        bool valid,
+        Action? afterPassword = null
     )
     {
         LoginClient client = await host.ClientAsync(SessionProfile.Browser);
         JsonElement prompt = await LoginHost.ValueAsync(
             await client.LoginAsync()
         );
+        // A decoy is added after the password step, which now refuses it.
+        afterPassword?.Invoke();
         Assert.Equal(
             "secondFactorRequired",
             prompt.GetProperty("status").GetString()
