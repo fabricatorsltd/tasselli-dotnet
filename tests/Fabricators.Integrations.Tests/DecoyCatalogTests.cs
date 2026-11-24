@@ -5,7 +5,9 @@ using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Detection;
 using Fabricators.Detection.Crypto;
+using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;
+using Microsoft.EntityFrameworkCore;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -300,6 +302,37 @@ public sealed class DecoyCatalogTests
     )
     {
         Assert.Equal(parameters, DecoySnapshot.PaddedParameters(values));
+    }
+
+    // Fails when an EF Core update changes how a Contains list is padded.
+    [Theory]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(200)]
+    [InlineData(201)]
+    [InlineData(1000)]
+    [InlineData(1001)]
+    public void PaddedParametersMatchTheParametersEfCoreEmits(int values)
+    {
+        using var context = new RegistryContext(
+            new DbContextOptionsBuilder<RegistryContext>()
+                .UseSqlite("Data Source=:memory:")
+                .Options
+        );
+        int[] ids = [.. Enumerable.Range(0, values)];
+
+        string sql = context
+            .Set<DecoyRegistryShardRecord>()
+            .Where(row => ids.Contains(row.ShardId))
+            .ToQueryString();
+
+        Assert.Equal(
+            DecoySnapshot.PaddedParameters(values),
+            sql.Split('\n')
+                .Count(line =>
+                    line.StartsWith(".param set ", StringComparison.Ordinal)
+                )
+        );
     }
 
     [Fact]

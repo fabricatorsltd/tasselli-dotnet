@@ -10,12 +10,13 @@ namespace Fabricators.Detection.EntityFrameworkCore;
 // from the start and an untouched shard looks like a small one. When 1 to 63
 // rows exist nothing is inserted: a recreated empty row would hide the
 // decoys of a deleted one, so the catalog's first load fails instead.
-// Deleting the whole table before a restart looks like a first start and
-// cannot be told apart without a reference outside the database (accepted
-// residual). TryUpdateAsync is one ExecuteUpdate keyed by ShardId and
-// the expected Version that sets Version to expected + 1: the value the
-// caller's ciphertext was sealed for, so a writer that lost the race
-// changes nothing and a stored row always opens with its own Version.
+// Deleting the table or rolling shards back before every node restarts
+// cannot be told apart from a first start or a genuine older state without
+// a reference outside the database (accepted residual). TryUpdateAsync is
+// one ExecuteUpdate keyed by ShardId and the expected Version that sets
+// Version to expected + 1: the value the caller's ciphertext was sealed
+// for, so a writer that lost the race changes nothing and a stored row
+// always opens with its own Version.
 internal sealed class EfDecoyRegistryStore<TContext>(
     IDbContextFactory<TContext> factory,
     IDecoyRegistryCipher cipher,

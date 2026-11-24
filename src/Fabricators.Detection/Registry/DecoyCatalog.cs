@@ -15,8 +15,9 @@ namespace Fabricators.Detection.Registry;
 // published with one reference swap, and refreshes run one at a time so an
 // older snapshot never replaces a newer one. A shard that cannot be read,
 // is missing, decrypts under no configured key or carries a lower Version
-// than this node already holds (a rollback to an older genuine row) keeps its previous entries and version (so the next refresh
-// tries it again) and is counted on registry_reloads with outcome failed.
+// than this node already holds (a rollback to an older genuine row) keeps
+// its previous entries and version (so the next refresh tries it again)
+// and is counted on registry_reloads with outcome failed.
 // The first load (InitializeAsync, at host start) refuses to start instead:
 // a node that cannot recognize every decoy must not serve logins. A decoy
 // account's subject is its UserId under the strong authentication or the
