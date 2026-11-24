@@ -9,6 +9,8 @@
     <ProjectReference Include="../../src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Fabricators.Auditing.EntityFrameworkCore/Fabricators.Auditing.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Detection.EntityFrameworkCore/Fabricators.Detection.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Fabricators.Detection.AspNetCore/Fabricators.Detection.AspNetCore.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="xunit" />

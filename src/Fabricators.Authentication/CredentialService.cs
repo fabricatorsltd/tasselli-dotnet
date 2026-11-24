@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Credentials;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -22,6 +24,23 @@ public sealed class CredentialService(
     IOptions<CredentialOptions> options
 )
 {
+    // The decoy hooks this instance received.
+    internal DecoyGate Decoys { get; } = DecoyGate.Disabled;
+
+    /// <summary>Also receives the optional decoy catalog and attempt observers of intrusion detection; the container uses it when an IDecoyCatalog is registered.</summary>
+    public CredentialService(
+        ICredentialAuthority authority,
+        ICredentialStore store,
+        TimeProvider time,
+        IOptions<CredentialOptions> options,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts
+    )
+        : this(authority, store, time, options)
+    {
+        Decoys = DecoyGate.Create(decoys, attempts);
+    }
+
     public async Task<IssuedCredential> IssueAsync(
         CredentialActor actor,
         CredentialIssueRequest request,
@@ -364,6 +383,7 @@ public static class CredentialServiceCollectionExtensions
             services.Configure(configure);
         }
         services.AddScoped<CredentialService>();
+        DecoyGate.AddTo(services);
         return services;
     }
 }

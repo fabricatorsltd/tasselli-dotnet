@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Kernel.Common;
@@ -55,6 +56,9 @@ public sealed class EmailLinkLoginService
     private readonly string _applicationId;
     private readonly TimeProvider _clock;
 
+    // The decoy hooks this instance received.
+    internal DecoyGate Decoys { get; }
+
     internal EmailLinkLoginService(
         IAuthenticationAttemptLimiter limiter,
         IAuthenticationAccountResolver resolver,
@@ -68,7 +72,39 @@ public sealed class EmailLinkLoginService
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock
     )
+        : this(
+            limiter,
+            resolver,
+            accounts,
+            intents,
+            mailer,
+            principals,
+            flow,
+            identity,
+            strong,
+            sessions,
+            clock,
+            null,
+            null
+        ) { }
+
+    internal EmailLinkLoginService(
+        IAuthenticationAttemptLimiter limiter,
+        IAuthenticationAccountResolver resolver,
+        IStrongAuthenticationStore accounts,
+        OneTimeIntentService intents,
+        IEmailLinkLoginMailer mailer,
+        ISessionPrincipalSource principals,
+        LoginFlowService flow,
+        IOptions<FoundationIdentityOptions> identity,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<InteractiveSessionOptions> sessions,
+        TimeProvider clock,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts
+    )
     {
+        Decoys = DecoyGate.Create(decoys, attempts);
         _limiter = limiter;
         _resolver = AccountResolverCheck.Require(resolver);
         _accounts = accounts;

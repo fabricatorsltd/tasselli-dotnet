@@ -570,6 +570,28 @@
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
+      "fabricators.detection": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Application": "[0.27.0, )",
+          "Fabricators.Authentication": "[0.27.0, )"
+        }
+      },
+      "fabricators.detection.aspnetcore": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Detection": "[0.27.0, )",
+          "Fabricators.Kernel.AspNetCore": "[0.27.0, )"
+        }
+      },
+      "fabricators.detection.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Fabricators.Authentication.EntityFrameworkCore": "[0.27.0, )",
+          "Fabricators.Detection": "[0.27.0, )",
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
+        }
+      },
       "fabricators.documentation": {
         "type": "Project"
       },

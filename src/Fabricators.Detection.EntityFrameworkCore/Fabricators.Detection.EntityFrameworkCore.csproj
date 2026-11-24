@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>EF Core storage for intrusion detection: decoy registry, sealed signals, alert markers and deliveries, dispatcher and decoy sweep.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Fabricators.Detection/Fabricators.Detection.csproj" />
+    <ProjectReference Include="../Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+  </ItemGroup>
+</Project>

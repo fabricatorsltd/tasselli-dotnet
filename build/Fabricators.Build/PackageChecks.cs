@@ -315,6 +315,7 @@ internal static class PackageChecks
                 "Fabricators.DeveloperMcp",
                 "Fabricators.Authoring.Tool",
                 "Fabricators.Documentation.Tool",
+                "Fabricators.Detection.Drill.Tool",
             }
         )
         {
@@ -359,6 +360,9 @@ internal static class PackageChecks
                 "Fabricators.Security.DataProtection.EntityFrameworkCore",
                 "Fabricators.Auditing.EntityFrameworkCore",
                 "Fabricators.Auditing.AspNetCore",
+                "Fabricators.Detection",
+                "Fabricators.Detection.EntityFrameworkCore",
+                "Fabricators.Detection.AspNetCore",
             ],
             "Host.cs.txt",
             executable: true,

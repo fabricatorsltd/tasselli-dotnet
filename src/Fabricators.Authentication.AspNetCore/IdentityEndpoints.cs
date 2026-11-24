@@ -88,7 +88,8 @@ public static partial class IdentityEndpoints
     /// AddInteractiveSessions and AddFoundationSessionHttp; passwords also
     /// need the AddFoundationPasswords services, and start fails without an
     /// IPasswordCredentialStore or IAuthenticationAttemptLimiter. Passkey
-    /// login needs an IAuthenticationAttemptLimiter.
+    /// login needs an IAuthenticationAttemptLimiter. Also registers
+    /// LoginNetworkKeys.
     /// </summary>
     public static IServiceCollection AddFoundationIdentity(
         this IServiceCollection services,
@@ -122,6 +123,7 @@ public static partial class IdentityEndpoints
                 );
         }
         services.TryAddSingleton(new IdentityRegistration(passwords));
+        services.TryAddSingleton<LoginNetworkKeys>();
         if (passwords)
         {
             services.TryAddSingleton<IdentityPasswordSettings>();

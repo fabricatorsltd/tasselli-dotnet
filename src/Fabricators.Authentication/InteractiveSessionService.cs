@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -82,6 +83,9 @@ public sealed partial class InteractiveSessionService(
                 ["Invalid session configuration."]
             );
 
+    // The decoy hooks this instance received.
+    internal DecoyGate Decoys { get; } = DecoyGate.Disabled;
+
     /// <summary>Runs every IPostLoginHook after each new session, with how the login was made from the scoped LoginFlowScope.</summary>
     public InteractiveSessionService(
         IInteractiveSessionStore store,
@@ -114,6 +118,33 @@ public sealed partial class InteractiveSessionService(
     {
         _impersonation = impersonation;
         _observers = [.. observers ?? []];
+    }
+
+    /// <summary>Also receives the optional decoy catalog and attempt observers of intrusion detection; the container uses it when an IDecoyCatalog is registered.</summary>
+    public InteractiveSessionService(
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> configured,
+        TimeProvider clock,
+        IEnumerable<IPostLoginHook> hooks,
+        LoginFlowScope flow,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts,
+        IImpersonationAuthorizer? impersonation = null,
+        IEnumerable<ISecurityEventObserver>? observers = null
+    )
+        : this(
+            store,
+            principals,
+            configured,
+            clock,
+            hooks,
+            flow,
+            impersonation,
+            observers
+        )
+    {
+        Decoys = DecoyGate.Create(decoys, attempts);
     }
 
     public Task<SessionGrant> LoginAsync(
@@ -1298,6 +1329,7 @@ public static class InteractiveSessionRegistration
             .ValidateOnStart();
         services.TryAddScoped<LoginFlowScope>();
         services.AddScoped<InteractiveSessionService>();
+        DecoyGate.AddTo(services);
         return services;
     }
 }

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Fabricators.Application.Security;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
@@ -221,8 +222,11 @@ public static class PasswordCredentialRegistration
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<PasswordPolicyChecker>(),
             provider.GetService<AuthenticationPolicyEvaluator>(),
-            provider.GetServices<ISecurityEventObserver>()
+            provider.GetServices<ISecurityEventObserver>(),
+            provider.GetService<IDecoyCatalog>(),
+            provider.GetServices<IAuthenticationAttemptObserver>()
         ));
+        DecoyGate.AddTo(services);
         IdentityPolicyRegistration.Add(services);
         services.TryAddScoped(provider => new PasswordPolicyChecker(
             provider.GetRequiredService<IIdentityPolicyProvider>(),
@@ -266,7 +270,9 @@ public static class PasswordCredentialRegistration
                 provider.GetRequiredService<TimeProvider>(),
                 provider.GetRequiredService<PasswordPolicyChecker>(),
                 provider.GetService<IInteractiveSessionStore>(),
-                provider.GetServices<ISecurityEventObserver>()
+                provider.GetServices<ISecurityEventObserver>(),
+                provider.GetService<IDecoyCatalog>(),
+                provider.GetServices<IAuthenticationAttemptObserver>()
             );
         });
         return services;

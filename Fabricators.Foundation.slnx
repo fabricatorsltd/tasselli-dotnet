@@ -16,6 +16,9 @@
     <Project Path="src/Fabricators.Auditing/Fabricators.Auditing.csproj" />
     <Project Path="src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj" />
     <Project Path="src/Fabricators.Auditing.EntityFrameworkCore/Fabricators.Auditing.EntityFrameworkCore.csproj" />
+    <Project Path="src/Fabricators.Detection/Fabricators.Detection.csproj" />
+    <Project Path="src/Fabricators.Detection.AspNetCore/Fabricators.Detection.AspNetCore.csproj" />
+    <Project Path="src/Fabricators.Detection.EntityFrameworkCore/Fabricators.Detection.EntityFrameworkCore.csproj" />
     <Project Path="src/Fabricators.Authoring/Fabricators.Authoring.csproj" />
     <Project Path="src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj" />
     <Project Path="src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj" />
@@ -44,5 +47,6 @@
   <Folder Name="/tools/">
     <Project Path="tools/Fabricators.Documentation.Tool/Fabricators.Documentation.Tool.csproj" />
     <Project Path="tools/Fabricators.Authoring.Tool/Fabricators.Authoring.Tool.csproj" />
+    <Project Path="tools/Fabricators.Detection.Drill.Tool/Fabricators.Detection.Drill.Tool.csproj" />
   </Folder>
 </Solution>

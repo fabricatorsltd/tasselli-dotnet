@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
@@ -108,6 +109,9 @@ public sealed class LoginFlowService
     private readonly AuthenticationPolicyEvaluator? _evaluator;
     private readonly IAuthenticationAccountResolver? _resolver;
 
+    // The decoy hooks this instance received.
+    internal DecoyGate Decoys { get; }
+
     internal LoginFlowService(
         ILoginContinuationStore? continuations,
         IAuthenticationAttemptLimiter? limiter,
@@ -125,7 +129,47 @@ public sealed class LoginFlowService
         AuthenticationPolicyEvaluator? evaluator = null,
         IAuthenticationAccountResolver? resolver = null
     )
+        : this(
+            continuations,
+            limiter,
+            accounts,
+            authority,
+            sessions,
+            flow,
+            actorScope,
+            identity,
+            strong,
+            session,
+            networkLimit,
+            clock,
+            passkeys,
+            evaluator,
+            resolver,
+            null,
+            null
+        ) { }
+
+    internal LoginFlowService(
+        ILoginContinuationStore? continuations,
+        IAuthenticationAttemptLimiter? limiter,
+        IStrongAuthenticationStore accounts,
+        IStrongAuthenticationAuthority authority,
+        InteractiveSessionService sessions,
+        LoginFlowScope flow,
+        AuthenticationActorScope actorScope,
+        IOptions<FoundationIdentityOptions> identity,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<InteractiveSessionOptions> session,
+        AttemptLimit networkLimit,
+        TimeProvider clock,
+        IPasskeyVerifier? passkeys,
+        AuthenticationPolicyEvaluator? evaluator,
+        IAuthenticationAccountResolver? resolver,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts
+    )
     {
+        Decoys = DecoyGate.Create(decoys, attempts);
         _continuations = continuations;
         _limiter = limiter;
         _accounts = accounts;

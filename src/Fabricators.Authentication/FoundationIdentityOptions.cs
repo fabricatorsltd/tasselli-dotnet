@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
@@ -304,7 +305,9 @@ public static class FoundationIdentityRegistration
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IPasskeyVerifier>(),
             provider.GetService<AuthenticationPolicyEvaluator>(),
-            provider.GetService<IAuthenticationAccountResolver>()
+            provider.GetService<IAuthenticationAccountResolver>(),
+            provider.GetService<IDecoyCatalog>(),
+            provider.GetServices<IAuthenticationAttemptObserver>()
         ));
         // Resolved only by the email link routes, which MapFoundationLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the
@@ -322,8 +325,11 @@ public static class FoundationIdentityRegistration
                 IOptions<StrongAuthenticationOptions>
             >(),
             provider.GetRequiredService<IOptions<InteractiveSessionOptions>>(),
-            provider.GetRequiredService<TimeProvider>()
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IDecoyCatalog>(),
+            provider.GetServices<IAuthenticationAttemptObserver>()
         ));
+        DecoyGate.AddTo(services);
         return services;
     }
 }

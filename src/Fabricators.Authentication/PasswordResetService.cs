@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using Fabricators.Application.Security.ActionLimits;
+using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
@@ -90,6 +91,9 @@ public sealed class PasswordResetService
     private readonly IInteractiveSessionStore? _sessions;
     private readonly ISecurityEventObserver[] _observers;
 
+    // The decoy hooks this instance received.
+    internal DecoyGate Decoys { get; }
+
     internal PasswordResetService(
         PasswordVerifier verifier,
         IPasswordCredentialStore passwords,
@@ -107,7 +111,47 @@ public sealed class PasswordResetService
         IInteractiveSessionStore? sessionStore,
         IEnumerable<ISecurityEventObserver>? observers = null
     )
+        : this(
+            verifier,
+            passwords,
+            limiter,
+            resolver,
+            accounts,
+            intents,
+            mailer,
+            principals,
+            sessions,
+            strong,
+            options,
+            clock,
+            policy,
+            sessionStore,
+            observers,
+            null,
+            null
+        ) { }
+
+    internal PasswordResetService(
+        PasswordVerifier verifier,
+        IPasswordCredentialStore passwords,
+        IAuthenticationAttemptLimiter limiter,
+        IAuthenticationAccountResolver resolver,
+        IStrongAuthenticationStore accounts,
+        OneTimeIntentService intents,
+        IPasswordResetMailer mailer,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> sessions,
+        IOptions<StrongAuthenticationOptions> strong,
+        PasswordCredentialOptions options,
+        TimeProvider clock,
+        PasswordPolicyChecker policy,
+        IInteractiveSessionStore? sessionStore,
+        IEnumerable<ISecurityEventObserver>? observers,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts
+    )
     {
+        Decoys = DecoyGate.Create(decoys, attempts);
         _verifier = verifier;
         _passwords = passwords;
         _limiter = limiter;
