@@ -52,6 +52,7 @@ public sealed class DecoySeamPathTests
         );
         Assert.Equal(HttpStatusCode.BadRequest, wrong.Status);
         Assert.Contains("Authentication.InvalidProof", wrong.Body);
+        string[] wrongCodes = await AuditCodesAsync(baseline.F);
         Answer right = await ReadAsync(
             await first.SecondFactorAsync(
                 "totp",
@@ -77,6 +78,28 @@ public sealed class DecoySeamPathTests
             DecoyLogin
         );
 
+        // A valid code first: it leaves the rows of a wrong real code.
+        Answer decoyRight = await ReadAsync(
+            await client.SecondFactorAsync(
+                "totp",
+                decoyContinuation,
+                host.Code(decoySecret),
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal(wrong, decoyRight);
+        // The one difference left: the verifier records Verified for the
+        // valid code where a wrong one records VerificationRejected.
+        Assert.Equal(wrongCodes, AsRejected(await AuditCodesAsync(host.F)));
+        AssertDecoy(
+            Single(detection),
+            AuthenticationAttemptMethod.SecondFactor,
+            AuthenticationAttemptOutcome.ProofVerified,
+            entry,
+            host.F.Subject
+        );
+
+        detection.Attempts.Attempts.Clear();
         Answer decoyWrong = await ReadAsync(
             await client.SecondFactorAsync(
                 "totp",
@@ -90,24 +113,6 @@ public sealed class DecoySeamPathTests
             Single(detection),
             AuthenticationAttemptMethod.SecondFactor,
             AuthenticationAttemptOutcome.Rejected,
-            entry,
-            host.F.Subject
-        );
-
-        detection.Attempts.Attempts.Clear();
-        Answer decoyRight = await ReadAsync(
-            await client.SecondFactorAsync(
-                "totp",
-                decoyContinuation,
-                host.Code(decoySecret),
-                InteractiveSessionService.NewRequestId()
-            )
-        );
-        Assert.Equal(wrong, decoyRight);
-        AssertDecoy(
-            Single(detection),
-            AuthenticationAttemptMethod.SecondFactor,
-            AuthenticationAttemptOutcome.ProofVerified,
             entry,
             host.F.Subject
         );
@@ -428,6 +433,11 @@ public sealed class DecoySeamPathTests
             "https://example.test"
         );
         await EnrollAsync(baseline, device);
+        // A failed assertion: the answer of the branch the decoy imitates.
+        Answer failed = await PasskeySecondFactorAsync(baseline, device, false);
+        Assert.Equal(HttpStatusCode.BadRequest, failed.Status);
+        Assert.Contains("Authentication.InvalidProof", failed.Body);
+        string[] failedCodes = await AuditCodesAsync(baseline.F);
         Answer signedIn = await PasskeySecondFactorAsync(
             baseline,
             device,
@@ -435,10 +445,6 @@ public sealed class DecoySeamPathTests
         );
         Assert.Equal(HttpStatusCode.OK, signedIn.Status);
         Assert.Contains("signedIn", signedIn.Body);
-        // A failed assertion: the answer of the branch the decoy imitates.
-        Answer failed = await PasskeySecondFactorAsync(baseline, device, false);
-        Assert.Equal(HttpStatusCode.BadRequest, failed.Status);
-        Assert.Contains("Authentication.InvalidProof", failed.Body);
         Assert.Empty(plain.Attempts.Attempts);
 
         var detection = new Detection();
@@ -459,10 +465,23 @@ public sealed class DecoySeamPathTests
         Answer decoy = await PasskeySecondFactorAsync(host, other, true);
 
         Assert.Equal(failed, decoy);
+        Assert.Equal(failedCodes, AsRejected(await AuditCodesAsync(host.F)));
         AssertDecoy(
             Single(detection),
             AuthenticationAttemptMethod.SecondFactor,
             AuthenticationAttemptOutcome.ProofVerified,
+            entry,
+            host.F.Subject
+        );
+
+        // A rejected assertion for a decoy is reported as well.
+        detection.Attempts.Attempts.Clear();
+        Answer rejected = await PasskeySecondFactorAsync(host, other, false);
+        Assert.Equal(failed, rejected);
+        AssertDecoy(
+            Single(detection),
+            AuthenticationAttemptMethod.SecondFactor,
+            AuthenticationAttemptOutcome.Rejected,
             entry,
             host.F.Subject
         );
@@ -777,6 +796,16 @@ public sealed class DecoySeamPathTests
                     .ToListAsync()
             ).Order(StringComparer.Ordinal),
         ];
+    }
+
+    // The codes with the last Verified row read as the rejection a wrong
+    // proof leaves; the verifier writes that row and the seam cannot change it.
+    private static string[] AsRejected(string[] codes)
+    {
+        List<string> list = [.. codes];
+        list.Remove("Authentication.Verified|");
+        list.Add("Authentication.VerificationRejected|");
+        return [.. list.Order(StringComparer.Ordinal)];
     }
 
     private static async Task<int> IntentsAsync(PrimitivesFixture intents)

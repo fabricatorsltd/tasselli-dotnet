@@ -479,7 +479,7 @@ public sealed class LoginFlowService
                     AuthenticationPurpose.Login,
                     current.Epoch,
                     policy,
-                    policy is null,
+                    policy is null && !decoy,
                     ct
                 )
             );
@@ -509,27 +509,23 @@ public sealed class LoginFlowService
         }
         if (decoy)
         {
+            // Reached only when the code verified. Nothing was minted, and a
+            // decoy never signs in: the code is answered, and its request
+            // released, as a wrong one.
             ReportDecoy(
                 AuthenticationAttemptMethod.SecondFactor,
-                proof is null
-                    ? AuthenticationAttemptOutcome.Rejected
-                    : AuthenticationAttemptOutcome.ProofVerified,
+                AuthenticationAttemptOutcome.ProofVerified,
                 current.Subject,
                 entryId,
                 start.NetworkPartition
             );
-            if (proof is not null)
-            {
-                // A decoy never signs in: a valid code is answered, and
-                // its request released, as a wrong one.
-                await Continuations()
-                    .TryReleaseRequestAsync(
-                        current.Id,
-                        reserved.Version,
-                        CancellationToken.None
-                    );
-                throw Error("Authentication.InvalidProof");
-            }
+            await Continuations()
+                .TryReleaseRequestAsync(
+                    current.Id,
+                    reserved.Version,
+                    CancellationToken.None
+                );
+            throw Error("Authentication.InvalidProof");
         }
         await ReleaseAsync(acquired.Released, now);
         // The local challenge, not the re-read row, which a concurrent
@@ -625,31 +621,46 @@ public sealed class LoginFlowService
             throw Error("Authentication.InvalidProof");
         }
         AuthenticationPolicy? policy = await OverrideAsync(current, ct);
-        AuthenticationTicket? proof = await _actorScope.RunAsAsync(
-            Actor(current, start.Client),
-            () =>
-                _proofs.CompletePasskeyLoginAsync(
-                    challengeId,
-                    credentialJson,
-                    current.Epoch,
-                    policy,
-                    policy is null,
-                    ct
-                )
-        );
-        if (Decoys.TryMatchSubject(current.Subject, out Guid entryId))
+        bool decoy = Decoys.TryMatchSubject(current.Subject, out Guid entryId);
+        AuthenticationTicket? proof;
+        try
+        {
+            proof = await _actorScope.RunAsAsync(
+                Actor(current, start.Client),
+                () =>
+                    _proofs.CompletePasskeyLoginAsync(
+                        challengeId,
+                        credentialJson,
+                        current.Epoch,
+                        policy,
+                        policy is null && !decoy,
+                        ct
+                    )
+            );
+        }
+        catch (StrongAuthenticationException) when (decoy)
         {
             ReportDecoy(
                 AuthenticationAttemptMethod.SecondFactor,
-                proof is null
-                    ? AuthenticationAttemptOutcome.Rejected
-                    : AuthenticationAttemptOutcome.ProofVerified,
+                AuthenticationAttemptOutcome.Rejected,
                 current.Subject,
                 entryId,
                 start.NetworkPartition
             );
-            // A decoy never signs in: the null proof is the refusal path.
-            proof = null;
+            throw;
+        }
+        if (decoy)
+        {
+            // Reached only when the assertion verified; nothing was minted.
+            // The refusal path of a failed assertion releases nothing.
+            ReportDecoy(
+                AuthenticationAttemptMethod.SecondFactor,
+                AuthenticationAttemptOutcome.ProofVerified,
+                current.Subject,
+                entryId,
+                start.NetworkPartition
+            );
+            return await CompleteAsync(current, challengeId, null, start, ct);
         }
         // The begin acquired the attempt at the time it reserved. Only the
         // subject keys are given back: the begin's network is not stored, so
@@ -953,9 +964,6 @@ public sealed class LoginFlowService
         }
     }
 
-    // The second factors to ask for; None when the primary is enough. A
-    // blocked subject gets the offer an active one with these factors gets,
-    // or the block at once when it has no usable factor.
     // Queued by the observer, never awaited: no I/O on the match path.
     private void ReportDecoy(
         AuthenticationAttemptMethod method,
@@ -974,6 +982,9 @@ public sealed class LoginFlowService
             }
         );
 
+    // The second factors to ask for; None when the primary is enough. A
+    // blocked subject gets the offer an active one with these factors gets,
+    // or the block at once when it has no usable factor.
     private async Task<StrongAuthenticationMethods> MethodsAsync(
         AuthenticationSubject subject,
         DateTimeOffset verifiedAt,

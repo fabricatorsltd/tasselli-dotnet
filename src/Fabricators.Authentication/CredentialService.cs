@@ -254,7 +254,11 @@ public sealed class CredentialService(
             secret is not { Length: 81 }
             || !secret.StartsWith(prefix, StringComparison.Ordinal)
             || secret[37] != '.'
-            || !Guid.TryParseExact(secret.AsSpan(5, 32), "N", out _)
+            || !Guid.TryParseExact(
+                secret.AsSpan(5, 32),
+                "N",
+                out Guid parsedSelector
+            )
         )
         {
             throw Denied();
@@ -267,7 +271,7 @@ public sealed class CredentialService(
         // After the lookup, whatever it returned, and before any validity
         // check, so an expired or revoked decoy still fires. A decoy never
         // authenticates, even with a product row and the planted secret.
-        if (Decoys.MatchCredential(selector) is { } decoy)
+        if (Decoys.MatchCredential(parsedSelector.ToString("N")) is { } decoy)
         {
             bool matched = PlantedMatches(decoy, prefix, selector, secret);
             Decoys.Report(
