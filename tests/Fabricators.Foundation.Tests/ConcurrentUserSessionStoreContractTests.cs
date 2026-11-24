@@ -35,7 +35,8 @@ namespace Fabricators.Foundation.Tests;
 /// its transaction. Proving the compare-and-set itself needs an engine with real
 /// concurrent writers, which means PostgreSQL or SQL Server in CI.
 /// </summary>
-public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStoreContractTests
+public abstract class ConcurrentUserSessionStoreContractTests
+    : UserSessionStoreContractTests
 {
     private const int Racers = 8;
     private const int Rounds = 4;
@@ -47,7 +48,8 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
         await LoginAsync(store, Phone, Digest('a'), Now);
 
         RefreshRedemption[] outcomes = await RaceAsync(_ =>
-            store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1)));
+            store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1))
+        );
 
         // Exactly one rotation is the whole invariant: a second one hands out two
         // successors for one token, and the family can then never tell a theft
@@ -56,7 +58,12 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
         // reads an unused row and answers Rejected, while one that fails after
         // reads a used row and answers Replayed. Both are correct, and asserting
         // either would be asserting a scheduling accident.
-        Assert.Equal(1, outcomes.Count(outcome => outcome.Outcome == RefreshRedemptionOutcome.Rotated));
+        Assert.Equal(
+            1,
+            outcomes.Count(outcome =>
+                outcome.Outcome == RefreshRedemptionOutcome.Rotated
+            )
+        );
     }
 
     [Fact]
@@ -72,14 +79,23 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
             int stale = await store.GetSessionVersionAsync(User);
             int seed = round * (Racers + 1);
 
-            await RaceAsync(index => index < Racers
-                ? store.TryAddAsync(
-                    new RefreshSessionRecord(
-                        Racer(seed + index)[..8], User, Racer(seed + index),
-                        Guid.NewGuid(), Now, Now.AddDays(14)),
-                    stale)
-                : Discard(store.RevokeAllAsync(User, Now)),
-                Racers + 1);
+            await RaceAsync(
+                index =>
+                    index < Racers
+                        ? store.TryAddAsync(
+                            new RefreshSessionRecord(
+                                Racer(seed + index)[..8],
+                                User,
+                                Racer(seed + index),
+                                Guid.NewGuid(),
+                                Now,
+                                Now.AddDays(14)
+                            ),
+                            stale
+                        )
+                        : Discard(store.RevokeAllAsync(User, Now)),
+                Racers + 1
+            );
 
             // Two orderings are permitted and no third is. Either the insert lost
             // the version gate and never happened, or it committed first and the
@@ -90,7 +106,13 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
             {
                 Assert.Equal(
                     RefreshRedemptionOutcome.Rejected,
-                    (await store.TryRedeemAsync(Racer(seed + index), Now.AddMinutes(1))).Outcome);
+                    (
+                        await store.TryRedeemAsync(
+                            Racer(seed + index),
+                            Now.AddMinutes(1)
+                        )
+                    ).Outcome
+                );
             }
 
             Assert.Equal(round + 1, await store.GetSessionVersionAsync(User));
@@ -118,7 +140,8 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
             Assert.True(await LoginAsync(store, family, Racer(round), Now));
 
             int[] versions = await RaceAsync(_ =>
-                store.RevokeFamilyAsync(User, family, Now.AddMinutes(1)));
+                store.RevokeFamilyAsync(User, family, Now.AddMinutes(1))
+            );
 
             Assert.Equal(round + 1, await store.GetSessionVersionAsync(User));
             Assert.All(versions, version => Assert.Equal(round + 1, version));
@@ -134,15 +157,21 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
     /// </summary>
     private static async Task<TResult[]> RaceAsync<TResult>(
         Func<int, Task<TResult>> racer,
-        int count = Racers)
+        int count = Racers
+    )
     {
-        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<TResult>[] running = Enumerable.Range(0, count)
-            .Select(index => Task.Run(async () =>
-            {
-                await gate.Task;
-                return await racer(index);
-            }))
+        TaskCompletionSource gate = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Task<TResult>[] running = Enumerable
+            .Range(0, count)
+            .Select(index =>
+                Task.Run(async () =>
+                {
+                    await gate.Task;
+                    return await racer(index);
+                })
+            )
             .ToArray();
         gate.SetResult();
         return await Task.WhenAll(running);
@@ -156,5 +185,6 @@ public abstract class ConcurrentUserSessionStoreContractTests : UserSessionStore
 
     /// <summary>A distinct 64-character lowercase digest, and a distinct id in its first eight.</summary>
     private static string Racer(int index) =>
-        index.ToString("x2", CultureInfo.InvariantCulture) + new string('c', 62);
+        index.ToString("x2", CultureInfo.InvariantCulture)
+        + new string('c', 62);
 }

@@ -26,9 +26,21 @@ public abstract class UserSessionStoreContractTests
 {
     protected const string User = "42";
 
-    protected static readonly DateTimeOffset Now = new(2026, 9, 4, 12, 0, 0, TimeSpan.Zero);
-    protected static readonly Guid Phone = Guid.Parse("8f1b6d1e-0d6d-4a3a-9a1f-1c2d3e4f5a6b");
-    protected static readonly Guid Laptop = Guid.Parse("3c7a5f20-9b44-4c18-84e6-7d0e2a9b1c53");
+    protected static readonly DateTimeOffset Now = new(
+        2026,
+        9,
+        4,
+        12,
+        0,
+        0,
+        TimeSpan.Zero
+    );
+    protected static readonly Guid Phone = Guid.Parse(
+        "8f1b6d1e-0d6d-4a3a-9a1f-1c2d3e4f5a6b"
+    );
+    protected static readonly Guid Laptop = Guid.Parse(
+        "3c7a5f20-9b44-4c18-84e6-7d0e2a9b1c53"
+    );
 
     protected abstract IUserSessionStore CreateStore();
 
@@ -46,8 +58,18 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store = CreateStore();
         await LoginAsync(store, Phone, Digest('a'), Now);
 
-        RefreshResult first = await RefreshAsync(store, Digest('a'), Digest('b'), Now.AddMinutes(1));
-        RefreshResult second = await RefreshAsync(store, Digest('b'), Digest('c'), Now.AddMinutes(2));
+        RefreshResult first = await RefreshAsync(
+            store,
+            Digest('a'),
+            Digest('b'),
+            Now.AddMinutes(1)
+        );
+        RefreshResult second = await RefreshAsync(
+            store,
+            Digest('b'),
+            Digest('c'),
+            Now.AddMinutes(2)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rotated, first.Outcome);
         Assert.Equal(RefreshRedemptionOutcome.Rotated, second.Outcome);
@@ -61,8 +83,14 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store = CreateStore();
         await LoginAsync(store, Phone, Digest('a'), Now);
 
-        RefreshRedemption first = await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1));
-        RefreshRedemption second = await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1));
+        RefreshRedemption first = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddMinutes(1)
+        );
+        RefreshRedemption second = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddMinutes(1)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rotated, first.Outcome);
         Assert.Equal(RefreshRedemptionOutcome.Replayed, second.Outcome);
@@ -76,14 +104,24 @@ public abstract class UserSessionStoreContractTests
         await LoginAsync(store, Phone, Digest('a'), Now);
         await RefreshAsync(store, Digest('a'), Digest('b'), Now.AddMinutes(1));
 
-        RefreshResult replay = await RefreshAsync(store, Digest('a'), Digest('c'), Now.AddMinutes(2));
+        RefreshResult replay = await RefreshAsync(
+            store,
+            Digest('a'),
+            Digest('c'),
+            Now.AddMinutes(2)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Replayed, replay.Outcome);
         Assert.Equal(1, await store.GetSessionVersionAsync(User));
 
         // The successor the victim still holds died with the family, so the
         // race is not won by whoever refreshes next.
-        RefreshResult victim = await RefreshAsync(store, Digest('b'), Digest('d'), Now.AddMinutes(3));
+        RefreshResult victim = await RefreshAsync(
+            store,
+            Digest('b'),
+            Digest('d'),
+            Now.AddMinutes(3)
+        );
         Assert.Equal(RefreshRedemptionOutcome.Rejected, victim.Outcome);
     }
 
@@ -97,7 +135,11 @@ public abstract class UserSessionStoreContractTests
         for (int attempt = 0; attempt < 5; attempt++)
         {
             RefreshResult replay = await RefreshAsync(
-                store, Digest('a'), Digest('c'), Now.AddMinutes(2 + attempt));
+                store,
+                Digest('a'),
+                Digest('c'),
+                Now.AddMinutes(2 + attempt)
+            );
             Assert.Equal(RefreshRedemptionOutcome.Replayed, replay.Outcome);
         }
 
@@ -115,7 +157,12 @@ public abstract class UserSessionStoreContractTests
         await RefreshAsync(store, Digest('a'), Digest('b'), Now.AddMinutes(1));
 
         await RefreshAsync(store, Digest('a'), Digest('c'), Now.AddMinutes(2));
-        RefreshResult laptop = await RefreshAsync(store, Digest('e'), Digest('f'), Now.AddMinutes(3));
+        RefreshResult laptop = await RefreshAsync(
+            store,
+            Digest('e'),
+            Digest('f'),
+            Now.AddMinutes(3)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rotated, laptop.Outcome);
         Assert.True(laptop.Persisted);
@@ -130,17 +177,23 @@ public abstract class UserSessionStoreContractTests
         // The compare-and-set wins, then a logout lands before the successor is
         // persisted. An unconditional insert would resurrect the family here
         // and void the logout outright.
-        RefreshRedemption rotated = await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1));
+        RefreshRedemption rotated = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddMinutes(1)
+        );
         int stale = await store.GetSessionVersionAsync(User);
         await store.RevokeAllAsync(User, Now.AddMinutes(1));
         bool added = await store.TryAddAsync(
-            Successor(rotated.Session!, Digest('b'), Now.AddMinutes(1)), stale);
+            Successor(rotated.Session!, Digest('b'), Now.AddMinutes(1)),
+            stale
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rotated, rotated.Outcome);
         Assert.False(added);
         Assert.Equal(
             RefreshRedemptionOutcome.Rejected,
-            (await store.TryRedeemAsync(Digest('b'), Now.AddMinutes(2))).Outcome);
+            (await store.TryRedeemAsync(Digest('b'), Now.AddMinutes(2))).Outcome
+        );
     }
 
     [Fact]
@@ -155,15 +208,23 @@ public abstract class UserSessionStoreContractTests
         await store.RevokeAllAsync(User, Now);
         bool added = await store.TryAddAsync(
             new RefreshSessionRecord(
-                Digest('a')[..8], User, Digest('a'), Phone, Now, Now.AddDays(14)),
-            stale);
+                Digest('a')[..8],
+                User,
+                Digest('a'),
+                Phone,
+                Now,
+                Now.AddDays(14)
+            ),
+            stale
+        );
 
         Assert.Equal(0, stale);
         Assert.Equal(1, await store.GetSessionVersionAsync(User));
         Assert.False(added);
         Assert.Equal(
             RefreshRedemptionOutcome.Rejected,
-            (await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1))).Outcome);
+            (await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1))).Outcome
+        );
     }
 
     [Fact]
@@ -178,8 +239,15 @@ public abstract class UserSessionStoreContractTests
         int current = await store.GetSessionVersionAsync(User);
         bool added = await store.TryAddAsync(
             new RefreshSessionRecord(
-                Digest('b')[..8], User, Digest('b'), Phone, Now.AddMinutes(2), Now.AddDays(14)),
-            current);
+                Digest('b')[..8],
+                User,
+                Digest('b'),
+                Phone,
+                Now.AddMinutes(2),
+                Now.AddDays(14)
+            ),
+            current
+        );
 
         Assert.Equal(1, current);
         Assert.False(added);
@@ -190,7 +258,10 @@ public abstract class UserSessionStoreContractTests
     {
         IUserSessionStore store = CreateStore();
         await LoginAsync(store, Phone, Digest('a'), Now);
-        RefreshRedemption rotated = await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1));
+        RefreshRedemption rotated = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddMinutes(1)
+        );
 
         // Revoking the copy must not revoke the family: the port is the only
         // way to change stored state. Against live state the family gate would
@@ -199,7 +270,8 @@ public abstract class UserSessionStoreContractTests
 
         bool added = await store.TryAddAsync(
             Successor(rotated.Session, Digest('b'), Now.AddMinutes(1)),
-            await store.GetSessionVersionAsync(User));
+            await store.GetSessionVersionAsync(User)
+        );
 
         Assert.True(added);
     }
@@ -210,7 +282,10 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store = CreateStore();
         await LoginAsync(store, Phone, Digest('a'), Now);
 
-        RefreshRedemption redemption = await store.TryRedeemAsync(Digest('f'), Now.AddMinutes(1));
+        RefreshRedemption redemption = await store.TryRedeemAsync(
+            Digest('f'),
+            Now.AddMinutes(1)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rejected, redemption.Outcome);
         Assert.Null(redemption.Session);
@@ -223,7 +298,10 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store = CreateStore();
         await LoginAsync(store, Phone, Digest('a'), Now);
 
-        RefreshRedemption redemption = await store.TryRedeemAsync(Digest('a'), Now.AddDays(15));
+        RefreshRedemption redemption = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddDays(15)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rejected, redemption.Outcome);
         Assert.Equal(0, await store.GetSessionVersionAsync(User));
@@ -237,12 +315,16 @@ public abstract class UserSessionStoreContractTests
 
         // Replica skew must not surface as an exception out of a method whose
         // contract enumerates three outcomes.
-        RefreshRedemption redemption = await store.TryRedeemAsync(Digest('a'), Now.AddMilliseconds(-1));
+        RefreshRedemption redemption = await store.TryRedeemAsync(
+            Digest('a'),
+            Now.AddMilliseconds(-1)
+        );
 
         Assert.Equal(RefreshRedemptionOutcome.Rejected, redemption.Outcome);
         Assert.Equal(
             RefreshRedemptionOutcome.Rotated,
-            (await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1))).Outcome);
+            (await store.TryRedeemAsync(Digest('a'), Now.AddMinutes(1))).Outcome
+        );
     }
 
     [Fact]
@@ -258,10 +340,26 @@ public abstract class UserSessionStoreContractTests
         Assert.Equal(1, await store.GetSessionVersionAsync(User));
         Assert.Equal(
             RefreshRedemptionOutcome.Rejected,
-            (await RefreshAsync(store, Digest('a'), Digest('b'), Now.AddMinutes(2))).Outcome);
+            (
+                await RefreshAsync(
+                    store,
+                    Digest('a'),
+                    Digest('b'),
+                    Now.AddMinutes(2)
+                )
+            ).Outcome
+        );
         Assert.Equal(
             RefreshRedemptionOutcome.Rejected,
-            (await RefreshAsync(store, Digest('e'), Digest('c'), Now.AddMinutes(2))).Outcome);
+            (
+                await RefreshAsync(
+                    store,
+                    Digest('e'),
+                    Digest('c'),
+                    Now.AddMinutes(2)
+                )
+            ).Outcome
+        );
     }
 
     [Fact]
@@ -285,24 +383,44 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store,
         string presented,
         string successor,
-        DateTimeOffset nowUtc)
+        DateTimeOffset nowUtc
+    )
     {
-        RefreshRedemption redemption = await store.TryRedeemAsync(presented, nowUtc);
+        RefreshRedemption redemption = await store.TryRedeemAsync(
+            presented,
+            nowUtc
+        );
         switch (redemption.Outcome)
         {
             case RefreshRedemptionOutcome.Replayed:
                 await store.RevokeFamilyAsync(
-                    redemption.Session!.UserId, redemption.Session.Family, nowUtc);
-                return new RefreshResult(RefreshRedemptionOutcome.Replayed, false);
+                    redemption.Session!.UserId,
+                    redemption.Session.Family,
+                    nowUtc
+                );
+                return new RefreshResult(
+                    RefreshRedemptionOutcome.Replayed,
+                    false
+                );
 
             case RefreshRedemptionOutcome.Rotated:
-                int version = await store.GetSessionVersionAsync(redemption.Session!.UserId);
+                int version = await store.GetSessionVersionAsync(
+                    redemption.Session!.UserId
+                );
                 bool added = await store.TryAddAsync(
-                    Successor(redemption.Session, successor, nowUtc), version);
-                return new RefreshResult(RefreshRedemptionOutcome.Rotated, added);
+                    Successor(redemption.Session, successor, nowUtc),
+                    version
+                );
+                return new RefreshResult(
+                    RefreshRedemptionOutcome.Rotated,
+                    added
+                );
 
             default:
-                return new RefreshResult(RefreshRedemptionOutcome.Rejected, false);
+                return new RefreshResult(
+                    RefreshRedemptionOutcome.Rejected,
+                    false
+                );
         }
     }
 
@@ -310,53 +428,75 @@ public abstract class UserSessionStoreContractTests
         IUserSessionStore store,
         Guid family,
         string tokenHash,
-        DateTimeOffset createdUtc)
+        DateTimeOffset createdUtc
+    )
     {
         int version = await store.GetSessionVersionAsync(User);
         return await store.TryAddAsync(
             new RefreshSessionRecord(
-                tokenHash[..8], User, tokenHash, family, createdUtc, createdUtc.AddDays(14)),
-            version);
+                tokenHash[..8],
+                User,
+                tokenHash,
+                family,
+                createdUtc,
+                createdUtc.AddDays(14)
+            ),
+            version
+        );
     }
 
     protected static RefreshSessionRecord Successor(
         RefreshSessionRecord consumed,
         string tokenHash,
-        DateTimeOffset createdUtc) =>
+        DateTimeOffset createdUtc
+    ) =>
         new(
             tokenHash[..8],
             consumed.UserId,
             tokenHash,
             consumed.Family,
             createdUtc,
-            createdUtc.AddDays(14));
+            createdUtc.AddDays(14)
+        );
 
     protected static string Digest(char fill) => new(fill, 64);
 
-    protected sealed record RefreshResult(RefreshRedemptionOutcome Outcome, bool Persisted);
+    protected sealed record RefreshResult(
+        RefreshRedemptionOutcome Outcome,
+        bool Persisted
+    );
 }
 
 /// <summary>The in-memory fixture. A future EF adapter derives the same suite.</summary>
-public sealed class InMemoryUserSessionStoreTests : UserSessionStoreContractTests
+public sealed class InMemoryUserSessionStoreTests
+    : UserSessionStoreContractTests
 {
-    protected override IUserSessionStore CreateStore() => new InMemoryUserSessionStore();
+    protected override IUserSessionStore CreateStore() =>
+        new InMemoryUserSessionStore();
 
     private sealed class InMemoryUserSessionStore : IUserSessionStore
     {
         private readonly List<RefreshSessionRecord> _sessions = [];
-        private readonly Dictionary<string, int> _versions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _versions = new(
+            StringComparer.Ordinal
+        );
 
         public Task<bool> TryAddAsync(
             RefreshSessionRecord session,
             int expectedSessionVersion,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
             if (Current(session.UserId) != expectedSessionVersion)
             {
                 return Task.FromResult(false);
             }
 
-            if (_sessions.Any(row => row.Family == session.Family && row.RevokedUtc is not null))
+            if (
+                _sessions.Any(row =>
+                    row.Family == session.Family && row.RevokedUtc is not null
+                )
+            )
             {
                 return Task.FromResult(false);
             }
@@ -368,42 +508,78 @@ public sealed class InMemoryUserSessionStoreTests : UserSessionStoreContractTest
         public Task<RefreshRedemption> TryRedeemAsync(
             string tokenHash,
             DateTimeOffset nowUtc,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default
+        )
         {
-            RefreshSessionRecord? session = _sessions.SingleOrDefault(row => row.TokenHash == tokenHash);
+            RefreshSessionRecord? session = _sessions.SingleOrDefault(row =>
+                row.TokenHash == tokenHash
+            );
             if (session is null)
             {
-                return Task.FromResult(new RefreshRedemption(RefreshRedemptionOutcome.Rejected, null));
+                return Task.FromResult(
+                    new RefreshRedemption(
+                        RefreshRedemptionOutcome.Rejected,
+                        null
+                    )
+                );
             }
 
             if (session.TryMarkUsed(nowUtc))
             {
                 return Task.FromResult(
-                    new RefreshRedemption(RefreshRedemptionOutcome.Rotated, Detach(session)));
+                    new RefreshRedemption(
+                        RefreshRedemptionOutcome.Rotated,
+                        Detach(session)
+                    )
+                );
             }
 
             return Task.FromResult(
                 session.UsedUtc is not null
-                    ? new RefreshRedemption(RefreshRedemptionOutcome.Replayed, Detach(session))
-                    : new RefreshRedemption(RefreshRedemptionOutcome.Rejected, null));
+                    ? new RefreshRedemption(
+                        RefreshRedemptionOutcome.Replayed,
+                        Detach(session)
+                    )
+                    : new RefreshRedemption(
+                        RefreshRedemptionOutcome.Rejected,
+                        null
+                    )
+            );
         }
 
-        public Task<int> GetSessionVersionAsync(string userId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Current(userId));
+        public Task<int> GetSessionVersionAsync(
+            string userId,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(Current(userId));
 
         public Task<int> RevokeFamilyAsync(
             string userId,
             Guid family,
             DateTimeOffset revokedUtc,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default
+        ) =>
             Task.FromResult(
-                Revoke(row => row.UserId == userId && row.Family == family, userId, revokedUtc, always: false));
+                Revoke(
+                    row => row.UserId == userId && row.Family == family,
+                    userId,
+                    revokedUtc,
+                    always: false
+                )
+            );
 
         public Task<int> RevokeAllAsync(
             string userId,
             DateTimeOffset revokedUtc,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Revoke(row => row.UserId == userId, userId, revokedUtc, always: true));
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                Revoke(
+                    row => row.UserId == userId,
+                    userId,
+                    revokedUtc,
+                    always: true
+                )
+            );
 
         /// <summary>
         /// The port requires a detached snapshot, so the fixture must not hand
@@ -413,7 +589,13 @@ public sealed class InMemoryUserSessionStoreTests : UserSessionStoreContractTest
         private static RefreshSessionRecord Detach(RefreshSessionRecord row)
         {
             RefreshSessionRecord copy = new(
-                row.Id, row.UserId, row.TokenHash, row.Family, row.CreatedUtc, row.ExpiresUtc);
+                row.Id,
+                row.UserId,
+                row.TokenHash,
+                row.Family,
+                row.CreatedUtc,
+                row.ExpiresUtc
+            );
             if (row.UsedUtc is DateTimeOffset used)
             {
                 copy.TryMarkUsed(used);
@@ -434,7 +616,8 @@ public sealed class InMemoryUserSessionStoreTests : UserSessionStoreContractTest
             Func<RefreshSessionRecord, bool> predicate,
             string userId,
             DateTimeOffset revokedUtc,
-            bool always)
+            bool always
+        )
         {
             RefreshSessionRecord[] transitioned = _sessions
                 .Where(predicate)

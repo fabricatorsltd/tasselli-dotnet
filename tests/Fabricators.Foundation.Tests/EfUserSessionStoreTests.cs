@@ -7,7 +7,9 @@ namespace Fabricators.Foundation.Tests;
 /// The shipped adapter against a real SQLite database, held to the state-machine
 /// contract and to the concurrency contract on top of it.
 /// </summary>
-public sealed class EfUserSessionStoreTests : ConcurrentUserSessionStoreContractTests, IDisposable
+public sealed class EfUserSessionStoreTests
+    : ConcurrentUserSessionStoreContractTests,
+        IDisposable
 {
     private readonly UserSessionSqliteDatabase _database = new();
 
@@ -15,7 +17,8 @@ public sealed class EfUserSessionStoreTests : ConcurrentUserSessionStoreContract
         new EfUserSessionStore<UserSessionContext>(
             _database.Factory,
             static context => context.Sessions,
-            static context => context.Counters);
+            static context => context.Counters
+        );
 
     public void Dispose() => _database.Dispose();
 }

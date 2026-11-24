@@ -46,7 +46,9 @@ public sealed class SlugTests
     [Fact]
     public void A_limit_below_one_is_refused()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => Slug.IsValid("a", maxLength: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Slug.IsValid("a", maxLength: 0)
+        );
     }
 
     [Theory]
@@ -62,6 +64,9 @@ public sealed class SlugTests
 
         watch.Stop();
         Assert.False(valid);
-        Assert.True(watch.ElapsedMilliseconds < 200, $"took {watch.ElapsedMilliseconds} ms");
+        Assert.True(
+            watch.ElapsedMilliseconds < 200,
+            $"took {watch.ElapsedMilliseconds} ms"
+        );
     }
 }

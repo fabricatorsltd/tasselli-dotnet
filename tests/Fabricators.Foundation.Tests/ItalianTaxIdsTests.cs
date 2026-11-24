@@ -44,7 +44,9 @@ public sealed class ItalianTaxIdsTests
     [Fact]
     public void An_oversized_value_is_rejected_by_length()
     {
-        string value = string.Concat(Enumerable.Repeat("RSSMRA85T10A562S", 10_000));
+        string value = string.Concat(
+            Enumerable.Repeat("RSSMRA85T10A562S", 10_000)
+        );
 
         Assert.False(ItalianTaxIds.HasCodiceFiscaleFormat(value));
         Assert.False(ItalianTaxIds.IsValidCodiceFiscale(value));
@@ -60,7 +62,10 @@ public sealed class ItalianTaxIdsTests
     [InlineData("1234567890A", false)]
     [InlineData("1234567890", false)]
     [InlineData("IT12345678903", false)]
-    [InlineData("\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660\u0663", false)]
+    [InlineData(
+        "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0660\u0663",
+        false
+    )]
     [InlineData(null, false)]
     public void Partita_iva_check_digit(string? value, bool valid)
     {

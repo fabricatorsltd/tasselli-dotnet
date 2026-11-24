@@ -28,7 +28,9 @@ public sealed class EmailValueObjectTests
     [Fact]
     public void Addresses_longer_than_320_characters_are_rejected_before_matching()
     {
-        string value = new string('a', Email.MaxLength - "@example.com".Length + 1) + "@example.com";
+        string value =
+            new string('a', Email.MaxLength - "@example.com".Length + 1)
+            + "@example.com";
 
         Assert.Equal("email.too_long", Email.Create(value).Error.Code);
         Assert.True(Email.Create(value[1..]).IsSuccess);
@@ -44,6 +46,9 @@ public sealed class EmailValueObjectTests
 
         watch.Stop();
         Assert.True(result.IsFailure);
-        Assert.True(watch.ElapsedMilliseconds < 200, $"took {watch.ElapsedMilliseconds} ms");
+        Assert.True(
+            watch.ElapsedMilliseconds < 200,
+            $"took {watch.ElapsedMilliseconds} ms"
+        );
     }
 }

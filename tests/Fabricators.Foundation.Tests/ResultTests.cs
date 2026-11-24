@@ -9,7 +9,9 @@ public sealed class ResultTests
     public void Success_preserves_the_value_and_failure_does_not_expose_it()
     {
         Result<string> success = Result.Success("value");
-        Result<string> failure = Result.Failure<string>(Error.Failure("test.failure", "Expected failure."));
+        Result<string> failure = Result.Failure<string>(
+            Error.Failure("test.failure", "Expected failure.")
+        );
 
         Assert.Equal("value", success.Value);
         Assert.Throws<InvalidOperationException>(() => failure.Value);

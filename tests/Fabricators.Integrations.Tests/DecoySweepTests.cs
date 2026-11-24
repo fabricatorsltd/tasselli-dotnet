@@ -145,6 +145,7 @@ public sealed class DecoySweepTests
                 "Authentication.SessionCreated",
                 "Authentication.SessionRevoked",
                 "Authentication.PasswordChanged",
+                "Authentication.LoginBlocked",
             }
         )
         {
@@ -156,11 +157,7 @@ public sealed class DecoySweepTests
         Assert.Equal(0, await rig.RunAsync());
 
         rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(5));
-        await rig.AddRowAsync(
-            "a",
-            rig.Ago(TimeSpan.FromMinutes(3)),
-            "Authentication.LoginBlocked"
-        );
+        await rig.AddRowAsync("a", rig.Ago(TimeSpan.FromMinutes(3)));
         Assert.Equal(1, await rig.RunAsync());
     }
 
@@ -318,6 +315,76 @@ public sealed class DecoySweepTests
     }
 
     [Fact]
+    public async Task AHungTenantDatabaseTimesOutAndTheOthersAreStillSwept()
+    {
+        await using var rig = new SweepRig(["a"], tenants: 3);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at, tenant: "t0");
+        await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(1), tenant: "t1");
+        await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(2), tenant: "t2");
+        rig.Catalog!.Hanging.Add("t0");
+        using DecoySweep<SignalTestContext> sweep = rig.NewSweep(
+            tenantTimeout: TimeSpan.FromMilliseconds(200)
+        );
+
+        Assert.Equal(2, await sweep.RunOnceAsync());
+
+        // The hung tenant kept its mark and is read once it answers.
+        rig.Catalog.Hanging.Clear();
+        Assert.Equal(1, await sweep.RunOnceAsync());
+    }
+
+    [Fact]
+    public async Task TheFirstPassAfterARestartNeverReachesTheRetentionPurgeEdge()
+    {
+        await using var rig = new SweepRig(["a"], configure: options =>
+            options.SignalRetention = TimeSpan.FromDays(7)
+        );
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.Fixture.WriteAsync(rig.Live("a", at));
+        await rig.AddRowAsync("a", at);
+        // Just past the expiry bucket of the signal: it is purged, its audit
+        // row still exists.
+        rig.Fixture.Clock.Advance(TimeSpan.FromDays(7) + TimeSpan.FromHours(2));
+        await rig.Fixture.Retention.PurgeOnceAsync();
+        Assert.Empty(await rig.Fixture.SignalRowsAsync());
+
+        using DecoySweep<SignalTestContext> restarted = rig.NewSweep();
+        Assert.Equal(0, await restarted.RunOnceAsync());
+    }
+
+    [Fact]
+    public async Task StartRefusesWithoutAnIdentityContextFactory()
+    {
+        using ServiceProvider provider =
+            new ServiceCollection().BuildServiceProvider();
+        var shared = new SharedIdentityDatabases<SweepIdentityContext>(
+            provider
+        );
+        await using var rig = new SweepRig(["a"]);
+        using var sweep = new DecoySweep<SignalTestContext>(
+            shared,
+            () => DecoySnapshot.Empty,
+            rig.Fixture.Crypto,
+            rig.Fixture.SignalCodec,
+            rig.Fixture.Writer,
+            rig.Fixture,
+            Microsoft.Extensions.Options.Options.Create(rig.Fixture.Options),
+            rig.Fixture.Clock,
+            NullLogger<DecoySweep<SignalTestContext>>.Instance
+        );
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                sweep.StartAsync(CancellationToken.None)
+            );
+        Assert.Contains("AddDbContextFactory", error.Message);
+
+        // A catalog needs no factory.
+        new CatalogIdentityDatabases(new FakeCatalog([])).Validate();
+    }
+
+    [Fact]
     public async Task TheCatalogRegistrationReplacesAnEarlierCatalog()
     {
         var services = new ServiceCollection();
@@ -371,6 +438,8 @@ public sealed class DecoySweepTests
     {
         public HashSet<string> Failing { get; } = [];
 
+        public HashSet<string> Hanging { get; } = [];
+
         public List<string> Created { get; } = [];
 
         public Func<string, DbContext>? Factory { get; set; }
@@ -387,15 +456,19 @@ public sealed class DecoySweepTests
             }
         }
 
-        public ValueTask<DbContext> CreateIdentityContextAsync(
+        public async ValueTask<DbContext> CreateIdentityContextAsync(
             string tenantKey,
             CancellationToken cancellationToken
         )
         {
             Created.Add(tenantKey);
+            if (Hanging.Contains(tenantKey))
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
             return Failing.Contains(tenantKey)
                 ? throw new InvalidOperationException("tenant database down")
-                : ValueTask.FromResult(Factory!(tenantKey));
+                : Factory!(tenantKey);
         }
     }
 
@@ -472,10 +545,11 @@ public sealed class DecoySweepTests
             int tenants = 0,
             string? drill = null,
             Action<DbContextOptionsBuilder<SweepIdentityContext>>? customize =
-                null
+                null,
+            Action<DetectionOptions>? configure = null
         )
         {
-            Fixture = new SignalFixture();
+            Fixture = new SignalFixture(configure);
             _customize = customize;
             var entries = new List<DecoyEntry>();
             foreach (string name in names)
@@ -560,7 +634,8 @@ public sealed class DecoySweepTests
             AuthenticationRules.SubjectKey(new(Authority, name));
 
         public DecoySweep<SignalTestContext> NewSweep(
-            ISecuritySignalWriter? writer = null
+            ISecuritySignalWriter? writer = null,
+            TimeSpan? tenantTimeout = null
         ) =>
             new(
                 _databases,
@@ -572,7 +647,10 @@ public sealed class DecoySweepTests
                 Microsoft.Extensions.Options.Options.Create(Fixture.Options),
                 Fixture.Clock,
                 NullLogger<DecoySweep<SignalTestContext>>.Instance
-            );
+            )
+            {
+                TenantTimeout = tenantTimeout ?? TimeSpan.FromMinutes(2),
+            };
 
         public Task<int> RunAsync() => Sweep.RunOnceAsync();
 

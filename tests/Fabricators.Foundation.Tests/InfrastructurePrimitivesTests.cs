@@ -30,13 +30,17 @@ public sealed class InfrastructurePrimitivesTests
     {
         EfUpsertMap<TestDbContext, TestEntity, int> map = new(
             static context => context.Entities,
-            static entity => entity.ExternalId);
+            static entity => entity.ExternalId
+        );
         EfBatchUpserter<TestDbContext, TestEntity, int> upserter = new(
             new UnsupportedFactory(),
             map,
-            NullLogger<EfBatchUpserter<TestDbContext, TestEntity, int>>.Instance);
+            NullLogger<EfBatchUpserter<TestDbContext, TestEntity, int>>.Instance
+        );
 
-        Func<TestEntity, bool> predicate = upserter.BuildKeyPredicate([2, 4]).Compile();
+        Func<TestEntity, bool> predicate = upserter
+            .BuildKeyPredicate([2, 4])
+            .Compile();
 
         Assert.False(predicate(new TestEntity { ExternalId = 1 }));
         Assert.True(predicate(new TestEntity { ExternalId = 2 }));
@@ -46,30 +50,47 @@ public sealed class InfrastructurePrimitivesTests
     [Fact]
     public async Task Batch_upserter_finds_date_drifted_rows_and_applies_veto_after_copy()
     {
-        DbContextOptions<UpsertContext> options = new DbContextOptionsBuilder<UpsertContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-            .Options;
+        DbContextOptions<UpsertContext> options =
+            new DbContextOptionsBuilder<UpsertContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+                .Options;
         TestFactory factory = new(options);
         await using (UpsertContext seed = new(options))
         {
-            seed.Entities.Add(new UpsertEntity
-            {
-                ExternalId = 7,
-                Name = "old",
-                ConsumerOwned = true,
-                UtcDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            });
+            seed.Entities.Add(
+                new UpsertEntity
+                {
+                    ExternalId = 7,
+                    Name = "old",
+                    ConsumerOwned = true,
+                    UtcDate = new DateTime(
+                        2025,
+                        1,
+                        1,
+                        0,
+                        0,
+                        0,
+                        DateTimeKind.Utc
+                    ),
+                }
+            );
             await seed.SaveChangesAsync();
         }
 
         EfUpsertMap<UpsertContext, UpsertEntity, int> map = new(
             static context => context.Entities,
             static entity => entity.ExternalId,
-            static (entry, _) => entry.Property(entity => entity.ConsumerOwned).IsModified = false);
+            static (entry, _) =>
+                entry.Property(entity => entity.ConsumerOwned).IsModified =
+                    false
+        );
         EfBatchUpserter<UpsertContext, UpsertEntity, int> upserter = new(
             factory,
             map,
-            NullLogger<EfBatchUpserter<UpsertContext, UpsertEntity, int>>.Instance);
+            NullLogger<
+                EfBatchUpserter<UpsertContext, UpsertEntity, int>
+            >.Instance
+        );
         UpsertEntity incoming = new()
         {
             ExternalId = 7,
@@ -80,8 +101,11 @@ public sealed class InfrastructurePrimitivesTests
 
         await upserter.UpsertBatchAsync(
             [incoming],
-            entity => entity.UtcDate >= new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            CancellationToken.None);
+            entity =>
+                entity.UtcDate
+                >= new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            CancellationToken.None
+        );
 
         await using UpsertContext verify = new(options);
         UpsertEntity persisted = await verify.Entities.SingleAsync();
@@ -96,7 +120,10 @@ public sealed class InfrastructurePrimitivesTests
     {
         public List<string> Values { get; } = [];
 
-        public Task Handle(TestEvent domainEvent, CancellationToken cancellationToken)
+        public Task Handle(
+            TestEvent domainEvent,
+            CancellationToken cancellationToken
+        )
         {
             Values.Add(domainEvent.Value);
             return Task.CompletedTask;
@@ -117,10 +144,12 @@ public sealed class InfrastructurePrimitivesTests
 
     private sealed class UnsupportedFactory : IDbContextFactory<TestDbContext>
     {
-        public TestDbContext CreateDbContext() => throw new NotSupportedException();
-
-        public Task<TestDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+        public TestDbContext CreateDbContext() =>
             throw new NotSupportedException();
+
+        public Task<TestDbContext> CreateDbContextAsync(
+            CancellationToken cancellationToken = default
+        ) => throw new NotSupportedException();
     }
 
     private sealed class UpsertEntity
@@ -136,14 +165,20 @@ public sealed class InfrastructurePrimitivesTests
         public DateTime UtcDate { get; set; }
     }
 
-    private sealed class UpsertContext(DbContextOptions<UpsertContext> options) : DbContext(options)
+    private sealed class UpsertContext(DbContextOptions<UpsertContext> options)
+        : DbContext(options)
     {
         public DbSet<UpsertEntity> Entities => Set<UpsertEntity>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.Entity<UpsertEntity>().HasKey(static entity => entity.Id);
-            modelBuilder.Entity<UpsertEntity>().Property(static entity => entity.Id).ValueGeneratedOnAdd();
+            modelBuilder
+                .Entity<UpsertEntity>()
+                .HasKey(static entity => entity.Id);
+            modelBuilder
+                .Entity<UpsertEntity>()
+                .Property(static entity => entity.Id)
+                .ValueGeneratedOnAdd();
         }
     }
 
@@ -152,7 +187,8 @@ public sealed class InfrastructurePrimitivesTests
     {
         public UpsertContext CreateDbContext() => new(options);
 
-        public Task<UpsertContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(CreateDbContext());
+        public Task<UpsertContext> CreateDbContextAsync(
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(CreateDbContext());
     }
 }

@@ -23,6 +23,9 @@ internal interface IIdentityDatabases
         string tenantKey,
         CancellationToken cancellationToken
     );
+
+    // Throws when the databases cannot be opened; called at host start.
+    void Validate();
 }
 
 // One identity database for every tenant (the usual shape).
@@ -38,6 +41,18 @@ internal sealed class SharedIdentityDatabases<TIdentity>(
     {
         await Task.CompletedTask;
         yield return "";
+    }
+
+    public void Validate()
+    {
+        if (services.GetService<IDbContextFactory<TIdentity>>() is null)
+        {
+            throw new InvalidOperationException(
+                "The decoy sweep needs an IDbContextFactory<"
+                    + typeof(TIdentity).Name
+                    + ">; register it with AddDbContextFactory, or call AddFoundationDetectionDatabases for database-per-tenant identity."
+            );
+        }
     }
 
     public async ValueTask<DbContext> CreateAsync(
@@ -62,6 +77,8 @@ internal sealed class CatalogIdentityDatabases(
         string tenantKey,
         CancellationToken cancellationToken
     ) => catalog.CreateIdentityContextAsync(tenantKey, cancellationToken);
+
+    public void Validate() { }
 }
 
 // Recovers decoy password attempts whose signal never reached the database
@@ -109,10 +126,9 @@ internal sealed class DecoySweep<TContext>(
     // each), so a Contains list stays at 500 values.
     private const int RowGroup = 250;
 
-    private const string Code1 = "Authentication.PasswordRejected";
-    private const string Code2 = "Authentication.LoginBlocked";
-
-    private static readonly string[] EventCodes = [Code1, Code2];
+    // The only code that is a decoy attempt: LoginBlocked is also written by
+    // paths that have their own rules (and only matters under option B).
+    private const string EventCode = "Authentication.PasswordRejected";
 
     private static readonly HashSet<string> PasswordRules =
     [
@@ -120,10 +136,19 @@ internal sealed class DecoySweep<TContext>(
         SecurityRules.DecoyLoginVerified,
     ];
 
+    /// <summary>The longest one tenant database may take in a pass.</summary>
+    internal TimeSpan TenantTimeout { get; init; } = TimeSpan.FromMinutes(2);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, long> _highWater = new(
         StringComparer.Ordinal
     );
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        identities.Validate();
+        return base.StartAsync(cancellationToken);
+    }
 
     public override void Dispose()
     {
@@ -150,13 +175,18 @@ internal sealed class DecoySweep<TContext>(
                 string tenant in identities.TenantKeysAsync(cancellationToken)
             )
             {
+                using var limit =
+                    CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken
+                    );
+                limit.CancelAfter(TenantTimeout);
                 try
                 {
                     recovered += await SweepTenantAsync(
                         tenant,
                         current,
                         upTo,
-                        cancellationToken
+                        limit.Token
                     );
                 }
                 catch (Exception error)
@@ -228,7 +258,10 @@ internal sealed class DecoySweep<TContext>(
     {
         long highWater = _highWater.TryGetValue(tenant, out long known)
             ? known
-            : upTo - options.Value.SignalRetention.Ticks;
+            : upTo
+                - options.Value.SignalRetention.Ticks
+                + options.Value.BucketSize.Ticks
+                + MatchWindow.Ticks;
         if (highWater >= upTo)
         {
             return 0;
@@ -291,7 +324,7 @@ internal sealed class DecoySweep<TContext>(
                 .Where(row =>
                     row.AccountKey != null
                     && keys.Contains(row.AccountKey)
-                    && EventCodes.Contains(row.EventCode)
+                    && row.EventCode == EventCode
                     && row.OccurredUtcTicks >= from
                     && row.OccurredUtcTicks <= upTo
                 )
@@ -401,6 +434,8 @@ internal sealed class DecoySweep<TContext>(
                 DecoyEntryId = entry.Id,
                 Detail = "recovered from the audit trail",
             };
+            // The signal's rule and severity are constants and the writer
+            // clips text, so a refusal here means a full queue.
             if (!writer.TryWrite(signal))
             {
                 return (recovered, false);

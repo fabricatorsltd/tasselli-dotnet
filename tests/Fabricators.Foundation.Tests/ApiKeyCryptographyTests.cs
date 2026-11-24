@@ -26,10 +26,22 @@ public sealed class ApiKeyCryptographyTests
         GeneratedApiKey first = generator.Generate("Sports Mirror");
         GeneratedApiKey second = generator.Generate("Sports Mirror");
 
-        Assert.StartsWith("fab_sportsmirror_", first.Prefix, StringComparison.Ordinal);
-        Assert.StartsWith(first.Prefix, first.Plaintext, StringComparison.Ordinal);
+        Assert.StartsWith(
+            "fab_sportsmirror_",
+            first.Prefix,
+            StringComparison.Ordinal
+        );
+        Assert.StartsWith(
+            first.Prefix,
+            first.Plaintext,
+            StringComparison.Ordinal
+        );
         Assert.DoesNotContain('=', first.Plaintext);
         Assert.NotEqual(first.Plaintext, second.Plaintext);
-        Assert.DoesNotContain(first.Plaintext, first.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            first.Plaintext,
+            first.ToString(),
+            StringComparison.Ordinal
+        );
     }
 }

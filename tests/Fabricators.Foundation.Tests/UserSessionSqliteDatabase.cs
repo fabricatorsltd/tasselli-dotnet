@@ -34,10 +34,13 @@ internal sealed class UserSessionSqliteDatabase : IDisposable
 
     public string ConnectionString { get; }
 
-    public IDbContextFactory<UserSessionContext> Factory => new UserSessionContextFactory(Options);
+    public IDbContextFactory<UserSessionContext> Factory =>
+        new UserSessionContextFactory(Options);
 
     private DbContextOptions<UserSessionContext> Options =>
-        new DbContextOptionsBuilder<UserSessionContext>().UseSqlite(ConnectionString).Options;
+        new DbContextOptionsBuilder<UserSessionContext>()
+            .UseSqlite(ConnectionString)
+            .Options;
 
     public UserSessionContext CreateContext() => new(Options);
 
@@ -48,8 +51,9 @@ internal sealed class UserSessionSqliteDatabase : IDisposable
 /// The consuming context, applying the two shipped configurations exactly as a
 /// product would, then layering the tick conversion SQLite needs on top.
 /// </summary>
-internal sealed class UserSessionContext(DbContextOptions<UserSessionContext> options)
-    : DbContext(options)
+internal sealed class UserSessionContext(
+    DbContextOptions<UserSessionContext> options
+) : DbContext(options)
 {
     public DbSet<RefreshSessionRecord> Sessions => Set<RefreshSessionRecord>();
 
@@ -57,7 +61,9 @@ internal sealed class UserSessionContext(DbContextOptions<UserSessionContext> op
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.ApplyConfiguration(new RefreshSessionRecordConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new RefreshSessionRecordConfiguration()
+        );
         modelBuilder.ApplyConfiguration(new UserSessionCounterConfiguration());
 
         // The EF Core 9 SQLite provider cannot translate a DateTimeOffset
@@ -79,26 +85,41 @@ internal sealed class UserSessionContext(DbContextOptions<UserSessionContext> op
         // flakiness surface under CI parallelism.
         ValueConverter<DateTimeOffset, long> instant = new(
             static value => value.UtcTicks,
-            static value => new DateTimeOffset(value, TimeSpan.Zero));
+            static value => new DateTimeOffset(value, TimeSpan.Zero)
+        );
         ValueConverter<DateTimeOffset?, long?> optionalInstant = new(
             static value => value == null ? null : value.Value.UtcTicks,
-            static value => value == null ? null : new DateTimeOffset(value.Value, TimeSpan.Zero));
+            static value =>
+                value == null
+                    ? null
+                    : new DateTimeOffset(value.Value, TimeSpan.Zero)
+        );
 
         modelBuilder.Entity<RefreshSessionRecord>(entity =>
         {
-            entity.Property(static session => session.CreatedUtc).HasConversion(instant);
-            entity.Property(static session => session.ExpiresUtc).HasConversion(instant);
-            entity.Property(static session => session.UsedUtc).HasConversion(optionalInstant);
-            entity.Property(static session => session.RevokedUtc).HasConversion(optionalInstant);
+            entity
+                .Property(static session => session.CreatedUtc)
+                .HasConversion(instant);
+            entity
+                .Property(static session => session.ExpiresUtc)
+                .HasConversion(instant);
+            entity
+                .Property(static session => session.UsedUtc)
+                .HasConversion(optionalInstant);
+            entity
+                .Property(static session => session.RevokedUtc)
+                .HasConversion(optionalInstant);
         });
     }
 }
 
-internal sealed class UserSessionContextFactory(DbContextOptions<UserSessionContext> options)
-    : IDbContextFactory<UserSessionContext>
+internal sealed class UserSessionContextFactory(
+    DbContextOptions<UserSessionContext> options
+) : IDbContextFactory<UserSessionContext>
 {
     public UserSessionContext CreateDbContext() => new(options);
 
-    public Task<UserSessionContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(CreateDbContext());
+    public Task<UserSessionContext> CreateDbContextAsync(
+        CancellationToken cancellationToken = default
+    ) => Task.FromResult(CreateDbContext());
 }

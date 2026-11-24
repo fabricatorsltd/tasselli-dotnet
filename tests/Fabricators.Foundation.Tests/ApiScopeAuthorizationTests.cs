@@ -17,7 +17,11 @@ public sealed class ApiScopeAuthorizationTests
         ClaimsPrincipal complete = Principal("read", "live");
         ClaimsPrincipal partial = Principal("read");
         ApiScopeAuthorizationHandler handler = new();
-        AuthorizationHandlerContext success = new([requirement], complete, null);
+        AuthorizationHandlerContext success = new(
+            [requirement],
+            complete,
+            null
+        );
         AuthorizationHandlerContext failure = new([requirement], partial, null);
 
         await handler.HandleAsync(success);
@@ -31,9 +35,14 @@ public sealed class ApiScopeAuthorizationTests
     public async Task Unauthenticated_identity_with_scope_is_rejected()
     {
         ApiScopeRequirement requirement = new(["read"]);
-        ClaimsPrincipal principal = new(new ClaimsIdentity(
-            [new Claim(FabricatorsClaimTypes.Scope, "read")]));
-        AuthorizationHandlerContext context = new([requirement], principal, null);
+        ClaimsPrincipal principal = new(
+            new ClaimsIdentity([new Claim(FabricatorsClaimTypes.Scope, "read")])
+        );
+        AuthorizationHandlerContext context = new(
+            [requirement],
+            principal,
+            null
+        );
 
         await new ApiScopeAuthorizationHandler().HandleAsync(context);
 
@@ -47,12 +56,25 @@ public sealed class ApiScopeAuthorizationTests
         context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.1");
         context.Request.Headers["CF-Connecting-IP"] = "198.51.100.2";
 
-        string direct = ApiKeyRateLimitPartition.ResolveClientKey(context, behindCloudflare: false);
-        string proxied = ApiKeyRateLimitPartition.ResolveClientKey(context, behindCloudflare: true);
+        string direct = ApiKeyRateLimitPartition.ResolveClientKey(
+            context,
+            behindCloudflare: false
+        );
+        string proxied = ApiKeyRateLimitPartition.ResolveClientKey(
+            context,
+            behindCloudflare: true
+        );
         context.User = Principal("read");
-        context.User.AddIdentity(new ClaimsIdentity(
-            [new Claim(FabricatorsClaimTypes.ConsumerId, "mirror")], "ApiKey"));
-        string authenticated = ApiKeyRateLimitPartition.ResolveClientKey(context, behindCloudflare: true);
+        context.User.AddIdentity(
+            new ClaimsIdentity(
+                [new Claim(FabricatorsClaimTypes.ConsumerId, "mirror")],
+                "ApiKey"
+            )
+        );
+        string authenticated = ApiKeyRateLimitPartition.ResolveClientKey(
+            context,
+            behindCloudflare: true
+        );
 
         Assert.Equal("ip:192.0.2.1", direct);
         Assert.Equal("ip:192.0.2.1", proxied);
@@ -66,13 +88,22 @@ public sealed class ApiScopeAuthorizationTests
         context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.1");
         context.Request.Headers["CF-Connecting-IP"] = "not-an-ip";
 
-        string partition = ApiKeyRateLimitPartition.ResolveClientKey(context, behindCloudflare: true);
+        string partition = ApiKeyRateLimitPartition.ResolveClientKey(
+            context,
+            behindCloudflare: true
+        );
 
         Assert.Equal("ip:192.0.2.1", partition);
     }
 
     private static ClaimsPrincipal Principal(params string[] scopes) =>
-        new(new ClaimsIdentity(
-            scopes.Select(static scope => new Claim(FabricatorsClaimTypes.Scope, scope)),
-            "ApiKey"));
+        new(
+            new ClaimsIdentity(
+                scopes.Select(static scope => new Claim(
+                    FabricatorsClaimTypes.Scope,
+                    scope
+                )),
+                "ApiKey"
+            )
+        );
 }

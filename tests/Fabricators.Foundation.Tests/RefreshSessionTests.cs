@@ -8,22 +8,36 @@ namespace Fabricators.Foundation.Tests;
 
 public sealed class RefreshSessionTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 9, 3, 12, 0, 0, TimeSpan.Zero);
-    private static readonly Guid Family = Guid.Parse("8f1b6d1e-0d6d-4a3a-9a1f-1c2d3e4f5a6b");
+    private static readonly DateTimeOffset Now = new(
+        2026,
+        9,
+        3,
+        12,
+        0,
+        0,
+        TimeSpan.Zero
+    );
+    private static readonly Guid Family = Guid.Parse(
+        "8f1b6d1e-0d6d-4a3a-9a1f-1c2d3e4f5a6b"
+    );
 
     [Fact]
     public void Record_only_accepts_a_lowercase_sha256_digest_as_the_stored_token()
     {
         Assert.Throws<ArgumentException>(() => Create("not-a-digest"));
         Assert.Throws<ArgumentException>(() => Create(new string('A', 64)));
-        Assert.Throws<ArgumentException>(() => Create(Digest('a'), family: Guid.Empty));
+        Assert.Throws<ArgumentException>(() =>
+            Create(Digest('a'), family: Guid.Empty)
+        );
     }
 
     [Fact]
     public void Record_cannot_tell_a_structured_token_from_an_opaque_one()
     {
         const string Jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJl";
-        string digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Jwt)));
+        string digest = Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(Jwt))
+        );
 
         // Pins the real boundary rather than a wish: the guard constrains the
         // stored digest, and the digest of a JWT is a valid digest. Opacity is
@@ -68,7 +82,11 @@ public sealed class RefreshSessionTests
 
         string json = JsonSerializer.Serialize(session);
 
-        Assert.DoesNotContain(session.TokenHash, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            session.TokenHash,
+            json,
+            StringComparison.Ordinal
+        );
         Assert.Contains(session.Id, json, StringComparison.Ordinal);
     }
 
@@ -78,7 +96,10 @@ public sealed class RefreshSessionTests
         // One revocation stamp fans across rows created at different instants,
         // so a row newer than the stamp must still end up revoked. Throwing
         // here would let a clock artifact fail a logout open.
-        RefreshSessionRecord later = Create(Digest('e'), createdUtc: Now.AddDays(3));
+        RefreshSessionRecord later = Create(
+            Digest('e'),
+            createdUtc: Now.AddDays(3)
+        );
 
         later.Revoke(Now.AddDays(1));
 
@@ -104,12 +125,14 @@ public sealed class RefreshSessionTests
     private static RefreshSessionRecord Create(
         string tokenHash,
         Guid? family = null,
-        DateTimeOffset? createdUtc = null) =>
+        DateTimeOffset? createdUtc = null
+    ) =>
         new(
             "s1",
             "42",
             tokenHash,
             family ?? Family,
             createdUtc ?? Now,
-            (createdUtc ?? Now).AddDays(14));
+            (createdUtc ?? Now).AddDays(14)
+        );
 }
