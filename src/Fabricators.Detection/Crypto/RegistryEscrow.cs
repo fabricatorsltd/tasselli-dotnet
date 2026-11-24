@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,6 +16,10 @@ namespace Fabricators.Detection.Crypto;
 //   --- <base64 header MAC(32)>\n
 //   payload nonce(12) || ciphertext || tag(16)
 //
+// The payload plaintext is a 4-byte big-endian length, the registry JSON
+// (RegistryPlaintext.Encode of every entry, which the public
+// DecoyRegistryEscrow.Decrypt reads back) and random padding up to DecoyRegistryCipher.BucketOf (beyond 4 MiB, the
+// next multiple of 4 MiB), so the file size tells only the size class.
 // Base64 is standard with padding; public keys are uncompressed SEC1
 // points (65 bytes). A random 32-byte file key encrypts the payload. Each
 // stanza draws a fresh ephemeral P-256 key E for recipient R:
@@ -122,8 +127,9 @@ internal static class RegistryEscrow
             );
             header.Append(' ').Append(Convert.ToBase64String(mac)).Append('\n');
             byte[] headerBytes = Encoding.ASCII.GetBytes(header.ToString());
+            byte[] padded = Pad(plaintext);
             byte[] file = new byte[
-                headerBytes.Length + DetectionCrypto.Overhead + plaintext.Length
+                headerBytes.Length + DetectionCrypto.Overhead + padded.Length
             ];
             headerBytes.CopyTo(file, 0);
             Span<byte> body = file.AsSpan(headerBytes.Length);
@@ -137,15 +143,16 @@ internal static class RegistryEscrow
                 );
                 aes.Encrypt(
                     body[..DetectionCrypto.NonceBytes],
-                    plaintext,
-                    body.Slice(DetectionCrypto.NonceBytes, plaintext.Length),
-                    body[(DetectionCrypto.NonceBytes + plaintext.Length)..],
+                    padded,
+                    body.Slice(DetectionCrypto.NonceBytes, padded.Length),
+                    body[(DetectionCrypto.NonceBytes + padded.Length)..],
                     headerBytes
                 );
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(payloadKey);
+                CryptographicOperations.ZeroMemory(padded);
             }
             return file;
         }
@@ -206,6 +213,10 @@ internal static class RegistryEscrow
                 throw Rejected();
             }
             int length = body.Length - DetectionCrypto.Overhead;
+            if (length < 4)
+            {
+                throw Rejected();
+            }
             byte[] plaintext = new byte[length];
             byte[] payloadKey = Derive(fileKey, PayloadLabel);
             try
@@ -221,12 +232,18 @@ internal static class RegistryEscrow
                     plaintext,
                     headerBytes
                 );
+                int json = BinaryPrimitives.ReadInt32BigEndian(plaintext);
+                if (json < 0 || json > length - 4)
+                {
+                    throw Rejected();
+                }
+                return plaintext.AsSpan(4, json).ToArray();
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(payloadKey);
+                CryptographicOperations.ZeroMemory(plaintext);
             }
-            return plaintext;
         }
         finally
         {
@@ -295,17 +312,7 @@ internal static class RegistryEscrow
         {
             throw Rejected();
         }
-        using var ephemeral = ECDiffieHellman.Create(
-            new ECParameters
-            {
-                Curve = ECCurve.NamedCurves.nistP256,
-                Q = new ECPoint
-                {
-                    X = ephemeralPoint[1..33],
-                    Y = ephemeralPoint[33..],
-                },
-            }
-        );
+        using ECDiffieHellman ephemeral = Import(ephemeralPoint);
         byte[] wrapKey = WrapKey(
             identity,
             ephemeral.PublicKey,
@@ -332,6 +339,40 @@ internal static class RegistryEscrow
         {
             CryptographicOperations.ZeroMemory(wrapKey);
         }
+    }
+
+    // An off-curve or malformed point is a rejected file.
+    private static ECDiffieHellman Import(byte[] point)
+    {
+        try
+        {
+            return ECDiffieHellman.Create(
+                new ECParameters
+                {
+                    Curve = ECCurve.NamedCurves.nistP256,
+                    Q = new ECPoint { X = point[1..33], Y = point[33..] },
+                }
+            );
+        }
+        catch (CryptographicException)
+        {
+            throw Rejected();
+        }
+    }
+
+    // The length-prefixed payload plaintext with random padding.
+    private static byte[] Pad(ReadOnlySpan<byte> plaintext)
+    {
+        const int Cap = DecoyRegistryCipher.MaximumPlaintextBytes;
+        int size =
+            plaintext.Length <= Cap - 4
+                ? DecoyRegistryCipher.BucketOf(plaintext.Length)
+                : checked((plaintext.Length + 4 + Cap - 1) / Cap * Cap);
+        byte[] padded = new byte[size];
+        BinaryPrimitives.WriteInt32BigEndian(padded, plaintext.Length);
+        plaintext.CopyTo(padded.AsSpan(4));
+        RandomNumberGenerator.Fill(padded.AsSpan(4 + plaintext.Length));
+        return padded;
     }
 
     private static byte[] WrapKey(

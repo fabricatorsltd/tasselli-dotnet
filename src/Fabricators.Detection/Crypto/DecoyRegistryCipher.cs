@@ -20,8 +20,9 @@ namespace Fabricators.Detection.Crypto;
 // row will carry once written (the expected version plus one), so a
 // ciphertext cannot be replayed into another shard, key or version.
 // ShardOf uses the current key: a rekey moves placements between shards,
-// so RekeyAsync rebuilds the shards from the full entry list.
-internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
+// so RekeyAsync rebuilds the shards from the full entry list. Dispose
+// zeroes the subkeys.
+internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
 {
     public const string RegistryLabel = "fab-decoy/1/registry";
     public const string ShardLabel = "fab-decoy/1/shard";
@@ -45,6 +46,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
         StringComparer.Ordinal
     );
     private readonly byte[] _shard;
+    private bool _disposed;
 
     public DecoyRegistryCipher(
         ImmutableArray<byte> key,
@@ -74,6 +76,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
     public int ShardOf(string placementKey)
     {
         ArgumentNullException.ThrowIfNull(placementKey);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var fields = new CryptoFields();
         fields.Add(placementKey);
         Span<byte> mac = stackalloc byte[32];
@@ -89,6 +92,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
         ReadOnlySpan<byte> canonicalJson
     )
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (
             shardId is < 0 or >= ShardCount
             || !string.Equals(keyId, CurrentKeyId, StringComparison.Ordinal)
@@ -138,6 +142,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
         ReadOnlySpan<byte> ciphertext
     )
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         int bucket = ciphertext.Length - DetectionCrypto.Overhead;
         if (
             shardId is < 0 or >= ShardCount
@@ -171,6 +176,16 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher
         finally
         {
             CryptographicOperations.ZeroMemory(plaintext);
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CryptographicOperations.ZeroMemory(_shard);
+        foreach (byte[] key in _keys.Values)
+        {
+            CryptographicOperations.ZeroMemory(key);
         }
     }
 
@@ -345,7 +360,7 @@ internal static class RegistryPlaintext
                 "environment",
                 out JsonElement environment
             )
-                ? (DecoyEnvironmentUse)environment.GetInt32()
+                ? Use(environment.GetInt32())
                 : DecoyEnvironmentUse.None,
             EnvironmentRetired =
                 element.TryGetProperty(
@@ -353,6 +368,12 @@ internal static class RegistryPlaintext
                     out JsonElement retired
                 ) && retired.GetBoolean(),
         };
+    }
+
+    private static DecoyEnvironmentUse Use(int value)
+    {
+        var use = (DecoyEnvironmentUse)value;
+        return Enum.IsDefined(use) ? use : throw Malformed();
     }
 
     private static string? Text(JsonElement element, string name) =>

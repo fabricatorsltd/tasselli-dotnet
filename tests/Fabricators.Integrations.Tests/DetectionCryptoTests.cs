@@ -97,12 +97,13 @@ public sealed class DetectionCryptoTests
         Assert.Equal("fab-decoy/1/registry", DecoyRegistryCipher.RegistryLabel);
         Assert.Equal("fab-decoy/1/shard", DecoyRegistryCipher.ShardLabel);
         Assert.Equal("fab-decoy/1/values", DecoyValueGenerator.ValuesLabel);
+        Assert.Equal("fab-decoy/1/key-id", DecoyRegistryCipher.KeyIdLabel);
     }
 
     [Fact]
     public void TagsAndMarkerKeysMatchKnownAnswers()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         long bucket = crypto.Bucket(Instant);
 
         Assert.Equal(639_311_112_000_000_000, bucket);
@@ -123,8 +124,8 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RegistryValuesMatchKnownAnswers()
     {
-        var cipher = new DecoyRegistryCipher(DecoyKey, []);
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
 
         Assert.Equal("4bb9ddd417f8eed99681877a1c7e437d", cipher.CurrentKeyId);
         Assert.Equal(46, cipher.ShardOf("tenant-a"));
@@ -138,7 +139,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SealedSignalMatchesKnownAnswer()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         var codec = new SignalPlaintextCodec();
         byte[] nonce = [.. Enumerable.Range(0, 12).Select(i => (byte)i)];
 
@@ -169,7 +170,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SealRoundTripsBothSizeClasses()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         var alerts = new AlertPlaintextCodec();
         SecurityAlert alert = FullAlert();
 
@@ -201,7 +202,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void AnyTamperFailsTheSeal()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         byte[] sealedValue = crypto.Seal(
             DetectionTableNames.Signals,
             SignalId,
@@ -247,8 +248,12 @@ public sealed class DetectionCryptoTests
     public void SealOpensWithTheDocumentedLayout()
     {
         byte[] plaintext = new SignalPlaintextCodec().Encode(FullSignal());
-        byte[] signal = Crypto()
-            .Seal(DetectionTableNames.Signals, SignalId, plaintext);
+        using DetectionCrypto crypto = Crypto();
+        byte[] signal = crypto.Seal(
+            DetectionTableNames.Signals,
+            SignalId,
+            plaintext
+        );
         using var aes = new AesGcm(
             Convert.FromHexString(
                 "dfee31141d5d5cda0fc65ef7569f775f2f8129803db24b81598630a3cff05d80"
@@ -280,7 +285,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SealedDeliveryMatchesKnownAnswer()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         var codec = new AlertPlaintextCodec();
         SecurityAlert alert = FullAlert();
         byte[] nonce = [.. Enumerable.Range(0, 12).Select(i => (byte)(i + 12))];
@@ -343,7 +348,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RegistryShardOpensWithTheDocumentedLayout()
     {
-        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
         byte[] json = RegistryPlaintext.Encode(Entries());
         byte[] sealedValue = cipher.Encrypt(7, cipher.CurrentKeyId, 3, json);
         byte[] aad =
@@ -439,7 +444,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SealsUseFreshNoncesUnderConcurrency()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         byte[] plaintext = new SignalPlaintextCodec().Encode(FullSignal());
         var nonces = new ConcurrentDictionary<string, byte>();
 
@@ -469,7 +474,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void TagsChangeAcrossBucketsAndHoldWithinOne()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         long first = crypto.Bucket(Instant);
         long second = crypto.Bucket(Instant.AddHours(1));
         string tag = crypto.Tag("subject", "acct-1", first);
@@ -499,7 +504,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RandomTagHasTheTagFormat()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         string tag = crypto.Tag("subject", "acct-1", 0);
         string random = crypto.RandomTag();
 
@@ -513,7 +518,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void BucketsFloorToTheBucketSize()
     {
-        var crypto = new DetectionCrypto(
+        using var crypto = new DetectionCrypto(
             DetectionKey,
             TimeSpan.FromMinutes(15)
         );
@@ -527,6 +532,54 @@ public sealed class DetectionCryptoTests
         );
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new DetectionCrypto(DetectionKey, TimeSpan.FromMinutes(4))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new DetectionCrypto(DetectionKey, TimeSpan.FromMinutes(25))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new DetectionCrypto(DetectionKey, TimeSpan.FromMinutes(7))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new DetectionCrypto(DetectionKey, TimeSpan.FromSeconds(330))
+        );
+        using var five = new DetectionCrypto(
+            DetectionKey,
+            TimeSpan.FromMinutes(5)
+        );
+        Assert.Equal(
+            DetectionTestTime.Start.AddMinutes(15).UtcTicks,
+            five.Bucket(Instant)
+        );
+    }
+
+    [Fact]
+    public void DisposeZeroesSubkeysAndRefusesUse()
+    {
+        using DetectionCrypto crypto = Crypto();
+        using var cipher = new DecoyRegistryCipher(DecoyKey, [DetectionKey]);
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        byte[][] keys =
+        [
+            .. SubkeyFields(crypto),
+            .. SubkeyFields(cipher),
+            .. SubkeyFields(values),
+        ];
+
+        crypto.Dispose();
+        cipher.Dispose();
+        values.Dispose();
+
+        Assert.Equal(7, keys.Length);
+        Assert.All(keys, key => Assert.All(key, b => Assert.Equal(0, b)));
+        Assert.Throws<ObjectDisposedException>(() =>
+            crypto.Tag("subject", "acct-1", 0)
+        );
+        Assert.Throws<ObjectDisposedException>(() =>
+            crypto.Seal(DetectionTableNames.Signals, SignalId, new byte[1024])
+        );
+        Assert.Throws<ObjectDisposedException>(() => cipher.ShardOf("p"));
+        Assert.Throws<ObjectDisposedException>(() =>
+            values.Seed("p", "account", 1, 0)
         );
     }
 
@@ -594,7 +647,7 @@ public sealed class DetectionCryptoTests
         Assert.Equal(1024, codec.Encode(maximum).Length);
         Assert.Equal(minimum, codec.Decode(codec.Encode(minimum)));
         Assert.Equal(maximum, codec.Decode(codec.Encode(maximum)));
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
         Assert.Equal(
             crypto
                 .Seal(
@@ -727,7 +780,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SealRefusesPlaintextsOutsideTheSizeClass()
     {
-        DetectionCrypto crypto = Crypto();
+        using DetectionCrypto crypto = Crypto();
 
         Assert.Throws<ArgumentException>(() =>
             crypto.Seal(DetectionTableNames.Signals, SignalId, new byte[1023])
@@ -762,7 +815,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RegistryRefusesAShardOverTheCap()
     {
-        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
 
         Assert.Throws<ArgumentException>(() =>
             DecoyRegistryCipher.BucketOf(4194301)
@@ -779,7 +832,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RegistryRoundTripsAndBindsShardKeyAndVersion()
     {
-        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
         byte[] json = RegistryPlaintext.Encode(Entries());
 
         byte[] sealedValue = cipher.Encrypt(7, cipher.CurrentKeyId, 3, json);
@@ -820,8 +873,8 @@ public sealed class DetectionCryptoTests
     public void RetiredKeysStillDecrypt()
     {
         ImmutableArray<byte> next = DetectionTestTime.Key(0x80);
-        var old = new DecoyRegistryCipher(DecoyKey, []);
-        var rotated = new DecoyRegistryCipher(next, [DecoyKey]);
+        using var old = new DecoyRegistryCipher(DecoyKey, []);
+        using var rotated = new DecoyRegistryCipher(next, [DecoyKey]);
         byte[] json = RegistryPlaintext.Encode(Entries());
         byte[] sealedValue = old.Encrypt(5, old.CurrentKeyId, 2, json);
 
@@ -848,7 +901,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void ShardsSpreadOverAllSixtyFour()
     {
-        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
         int[] counts = new int[64];
 
         for (int i = 0; i < 6400; i++)
@@ -896,6 +949,7 @@ public sealed class DetectionCryptoTests
             "[",
             "[{\"id\":null,\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
             "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":-1}]",
+            "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0,\"environment\":8}]",
         ];
 
         foreach (string json in malformed)
@@ -909,8 +963,8 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void SeedsAreDeterministicPerKeyAndInput()
     {
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
-        var other = new DecoyValueGenerator(
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var other = new DecoyValueGenerator(
             DetectionTestTime.Key(0x41),
             DefaultPolicy()
         );
@@ -928,7 +982,7 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void RandomPasswordsHaveTwentyFourCharactersOfEveryClass()
     {
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
         PasswordPolicy strict = DefaultPolicy() with
         {
             MinimumCharacterClasses = 4,
@@ -947,10 +1001,48 @@ public sealed class DetectionCryptoTests
         }
     }
 
+    [Theory]
+    [InlineData(32, 128, 32)]
+    [InlineData(12, 20, 20)]
+    [InlineData(64, 64, 64)]
+    public void RandomPasswordsFollowThePolicyLength(
+        int minimum,
+        int maximum,
+        int length
+    )
+    {
+        PasswordPolicy policy = new(minimum, maximum)
+        {
+            MinimumCharacterClasses = 4,
+        };
+        using var values = new DecoyValueGenerator(DecoyKey, policy);
+
+        for (int i = 0; i < 20; i++)
+        {
+            string password = values.RandomPassword();
+            Assert.Equal(length, password.Length);
+            Assert.Equal(
+                PasswordPolicyResult.Accepted,
+                PasswordPolicyChecker.Measure(password, policy)
+            );
+        }
+        Assert.Equal(
+            DetectionErrors.CrackableUnavailable,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyValueGenerator(
+                        DecoyKey,
+                        new PasswordPolicy(12, 11)
+                    ).RandomPassword()
+                )
+                .Message
+        );
+    }
+
     [Fact]
     public void HundredCrackableCandidatesPassTheDefaultPolicy()
     {
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         for (int i = 0; i < 100; i++)
@@ -990,7 +1082,7 @@ public sealed class DetectionCryptoTests
         {
             MinimumCharacterClasses = classes,
         };
-        var values = new DecoyValueGenerator(DecoyKey, policy);
+        using var values = new DecoyValueGenerator(DecoyKey, policy);
 
         for (int i = 0; i < 100; i++)
         {
@@ -1007,8 +1099,8 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void UnsatisfiablePolicyFailsWithCrackableUnavailable()
     {
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
-        var impossible = new DecoyValueGenerator(
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var impossible = new DecoyValueGenerator(
             DecoyKey,
             new PasswordPolicy(12, 11)
         );
@@ -1036,7 +1128,7 @@ public sealed class DetectionCryptoTests
         string prefix
     )
     {
-        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        using var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
 
         (string selector, string secret) = values.Credential(kind);
 
@@ -1075,12 +1167,13 @@ public sealed class DetectionCryptoTests
     [Fact]
     public void CryptoTypesPrintNoKeyMaterial()
     {
-        object[] values =
-        [
-            Crypto(),
-            new DecoyRegistryCipher(DecoyKey, []),
-            new DecoyValueGenerator(DecoyKey, DefaultPolicy()),
-        ];
+        using DetectionCrypto crypto = Crypto();
+        using var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var generator = new DecoyValueGenerator(
+            DecoyKey,
+            DefaultPolicy()
+        );
+        object[] values = [crypto, cipher, generator];
         string key = Convert.ToHexString(DecoyKey.AsSpan());
 
         foreach (object value in values)
@@ -1123,6 +1216,22 @@ public sealed class DetectionCryptoTests
             ActorKey = new string('a', 128),
             Detail = new string('d', 400),
         };
+
+    private static byte[][] SubkeyFields(object value) =>
+        [
+            .. value
+                .GetType()
+                .GetFields(BindingFlags.NonPublic | BindingFlags.Instance)
+                .Select(f => f.GetValue(value))
+                .SelectMany<object?, byte[]>(v =>
+                    v switch
+                    {
+                        byte[] bytes => [bytes],
+                        Dictionary<string, byte[]> map => map.Values,
+                        _ => [],
+                    }
+                ),
+        ];
 
     private static DetectionCrypto Crypto() =>
         new(DetectionKey, TimeSpan.FromHours(1));

@@ -21,8 +21,10 @@ namespace Fabricators.Detection.Crypto;
 // Each seal draws a fresh random nonce; an AesGcm instance is not safe to
 // share between threads, so one is created per call. Only the signal (1,024
 // bytes) and delivery (4,096 bytes) size classes are sealed, so a sealed
-// value's length never varies within a table.
-internal sealed class DetectionCrypto : IDetectionCrypto
+// value's length never varies within a table. The bucket size is a whole
+// number of minutes that divides an hour, so buckets align with the hourly
+// rule windows. Dispose zeroes the subkeys.
+internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
 {
     public const string SealLabel = "fab-detect/1/seal";
     public const string TagLabel = "fab-detect/1/tag";
@@ -37,6 +39,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto
     private readonly byte[] _tag;
     private readonly byte[] _dedup;
     private readonly long _bucketTicks;
+    private bool _disposed;
 
     public DetectionCrypto(ImmutableArray<byte> key, TimeSpan bucketSize)
     {
@@ -47,6 +50,8 @@ internal sealed class DetectionCrypto : IDetectionCrypto
         if (
             bucketSize < TimeSpan.FromMinutes(5)
             || bucketSize > TimeSpan.FromHours(1)
+            || bucketSize.Ticks % TimeSpan.TicksPerMinute != 0
+            || TimeSpan.TicksPerHour % bucketSize.Ticks != 0
         )
         {
             throw new ArgumentOutOfRangeException(nameof(bucketSize));
@@ -64,6 +69,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto
     {
         ArgumentNullException.ThrowIfNull(purpose);
         ArgumentNullException.ThrowIfNull(value);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var fields = new CryptoFields();
         fields.Add(purpose).Add(value).Add(bucket);
         return Convert.ToHexStringLower(
@@ -82,6 +88,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto
     )
     {
         ArgumentNullException.ThrowIfNull(purpose);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var fields = new CryptoFields();
         fields.Add(purpose).Add(parts.Length);
         foreach (string part in parts)
@@ -107,6 +114,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto
 
     public byte[] Unseal(string table, Guid id, ReadOnlySpan<byte> sealedValue)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         int size = PlaintextBytes(table);
         if (sealedValue.Length != Overhead + size)
         {
@@ -124,6 +132,14 @@ internal sealed class DetectionCrypto : IDetectionCrypto
         return plaintext;
     }
 
+    public void Dispose()
+    {
+        _disposed = true;
+        CryptographicOperations.ZeroMemory(_seal);
+        CryptographicOperations.ZeroMemory(_tag);
+        CryptographicOperations.ZeroMemory(_dedup);
+    }
+
     // A fixed nonce, for known-answer vectors only.
     internal byte[] Seal(
         string table,
@@ -132,6 +148,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto
         ReadOnlySpan<byte> nonce
     )
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         int size = PlaintextBytes(table);
         if (paddedPlaintext.Length != size || nonce.Length != NonceBytes)
         {

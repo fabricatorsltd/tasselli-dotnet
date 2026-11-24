@@ -21,8 +21,8 @@ namespace Fabricators.Detection.Crypto;
 // (two or more when the policy needs the length) with the capitalization,
 // digit and symbol rules dictionary attacks apply, drawn from
 // HMAC(seed, CryptoFields(label, int32 attempt, int32 block)) and redrawn
-// until the host password policy accepts it.
-internal sealed class DecoyValueGenerator : IDecoyValueGenerator
+// until the host password policy accepts it. Dispose zeroes the subkey.
+internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
 {
     public const string ValuesLabel = "fab-decoy/1/values";
     public const int RandomPasswordLength = 24;
@@ -47,6 +47,7 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator
 
     private readonly byte[] _values;
     private readonly PasswordPolicy _policy;
+    private bool _disposed;
 
     public DecoyValueGenerator(ImmutableArray<byte> key, PasswordPolicy policy)
     {
@@ -59,6 +60,11 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator
         _policy = policy;
     }
 
+    /// <summary>
+    /// The 32-byte seed of one decoy value. It is key material: the caller
+    /// zeroes the returned array (CryptographicOperations.ZeroMemory) once
+    /// the value is derived.
+    /// </summary>
     public byte[] Seed(
         string placementKey,
         string kind,
@@ -68,30 +74,45 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator
     {
         ArgumentNullException.ThrowIfNull(placementKey);
         ArgumentNullException.ThrowIfNull(kind);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var fields = new CryptoFields();
         fields.Add(placementKey).Add(kind).Add(generation).Add(index);
         return HMACSHA256.HashData(_values, fields.Written);
     }
 
-    // Uniform over the passwords of the alphabet that hold all four classes.
+    // At least 24 characters, more when the policy minimum is higher, at
+    // most the policy maximum; uniform over the passwords of the alphabet
+    // that hold all four classes and pass the policy.
     public string RandomPassword()
     {
-        while (true)
+        int length = Math.Min(
+            Math.Max(RandomPasswordLength, _policy.MinimumLength),
+            _policy.MaximumLength
+        );
+        if (length < 4)
         {
-            string password = RandomNumberGenerator.GetString(
-                Alphabet,
-                RandomPasswordLength
+            throw new InvalidOperationException(
+                DetectionErrors.CrackableUnavailable
             );
+        }
+        for (int attempt = 0; attempt < MaximumAttempts; attempt++)
+        {
+            string password = RandomNumberGenerator.GetString(Alphabet, length);
             if (
                 password.AsSpan().ContainsAny(LowerValues)
                 && password.AsSpan().ContainsAny(UpperValues)
                 && password.AsSpan().ContainsAny(DigitValues)
                 && password.AsSpan().ContainsAny(SymbolValues)
+                && PasswordPolicyChecker.Measure(password, _policy)
+                    == PasswordPolicyResult.Accepted
             )
             {
                 return password;
             }
         }
+        throw new InvalidOperationException(
+            DetectionErrors.CrackableUnavailable
+        );
     }
 
     public string CrackablePassword(ReadOnlySpan<byte> seed)
@@ -125,6 +146,12 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator
         throw new InvalidOperationException(
             DetectionErrors.CrackableUnavailable
         );
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CryptographicOperations.ZeroMemory(_values);
     }
 
     // The fpat_ and fmcs_ formats CredentialService issues: the selector is

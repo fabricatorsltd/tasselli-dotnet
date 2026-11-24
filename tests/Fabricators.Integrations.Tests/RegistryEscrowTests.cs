@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Detection;
 using Fabricators.Detection.Crypto;
 
 namespace Fabricators.Integrations.Tests;
@@ -16,14 +18,98 @@ public sealed class RegistryEscrowTests
         "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721";
 
     private const string KnownFile =
-        "ZmFiLWRlY295LWVzY3Jvdy8xCi0+IHAyNTYgQktlZU1haFV0TGE0V09scGlt"
-        + "cDYyS0xKZHlZajJDMkw1MDdKZnh1elJCaTZSaFNaZXlaTEZGdTJ2QzBLaWhK"
-        + "Q0tvRkFPKy8xb0N5cFdiWUVZQWFuOFVJPQp1Vjgxc1d0VU1idU5zbUtEd1BJ"
-        + "a0ZIV0Q0WHdaVnh4elUzUFJ6U0xDVjZBcWc5NlRKUk52UCttUk1KUlJSSlVW"
-        + "RDFneDRPMDk3ZWlGQWsyMgotLS0gZDhmWnZjSzhhblg4Y2tGWVpVZFM1NnRD"
-        + "OXlYQUl3NDIyOGZlTnZmcHpYRT0KtntYGqRizcoaDYc+esg/mqD3rR1CW14z"
-        + "J7Jmzx1dmWnTdLvCEL5C8w6j9sMu1BYaaJ+nycaMrouMYz3nX3i2ODxFox+2"
-        + "DAeH+PazE/M1x0/og479hayRKVezfi7570Q=";
+        "ZmFiLWRlY295LWVzY3Jvdy8xCi0+IHAyNTYgQkVJcmxkUTM2eUtPaTUrL3NZNEFS"
+        + "MjhsMlBxeUdnQ1lyYk5IR296WUhsUnhUd1JsK3FnYkN3K2tKY1hQN0gyS1JjWGQ3"
+        + "NWZlRjFtQUlDd3FKcmd5NE04PQpaMFBpVm9aSHpzaDcrc2ZHYUI1b1FuczlwamUx"
+        + "N21FTUFWOURieGlwbFBXY3hiZUgyRDBHRzM1Zk1VZE5TODlZU0ErRWJ0NUErWTNC"
+        + "c0g1cwotLS0gUFgyOStSNmRCRTdrSW1XTitDMUV2YWdhZWRWRjNQOW5vMnFsN1Qz"
+        + "RVN3bz0KKEd7+Gv080gOOdUPwFOyyVkq5NTAPksGv49osr+R2w9vJASL/v2iItP5"
+        + "ta6+HqyzD87YX9lz8/1OP5di0lNEWqksV1uUtty8BKY0i+1Il+q0WqJYtjWvWbWT"
+        + "4pNG1AUDgttkVJwavvCXe7GJQgOzMzNz8A1r0NyEnJbuks62DzzEr8Cr/ZmXSil6"
+        + "A2Z/U9hAF2x+O5Ckr64BBNSNG7E6JS1JdvSigeTgdtev95Xuyen/bPO+6Z80sTHj"
+        + "1ZY0zeIskVmK2oOcx9YhxSGa4Wg2+rSLLM2/+v9NQw4rTt2rTmbDmESH4bwTHt61"
+        + "KE+vvZPSpEgcBK2wuVRiPbmoSFs1rcU+4T5qiCFfIfwzBMH9ppC4c6ExDHFS81ac"
+        + "nj+2wqGafRWyfB9aq0Z8LRAm8p2JwDmX9ANRP84D3Qtn1vOd590yPapjzJ71t6s3"
+        + "XDLZQVclWbVIpEF2Lkz/AnGt/BS/2BKdxWehTq/S130QyjFxabwV5gfAb3X6MQqL"
+        + "+OKno9XSqOSFG+6Bxcn+SS4ugWmjlluySmvIXm7X2XG0v61D0q+6VN3A2K6R2D6f"
+        + "SHaH//I+4huZCNa6ZaKyh1jJmp9JkRXgKUJ6HCK3RjlYB2+Cg+pyInWBbkgjppze"
+        + "y63zSNAfpSEmSPqz8Hd/UytReqiP47rXdUiHqAkhRO6ddvva8Z3Y/6H54t+KRilF"
+        + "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"
+        + "4Hk=";
 
     [Fact]
     public void EveryRecipientDecrypts()
@@ -76,7 +162,7 @@ public sealed class RegistryEscrowTests
         );
         Assert.Equal(80, lines[2].Length);
         Assert.StartsWith("-> p256 ", lines[3], StringComparison.Ordinal);
-        Assert.Equal(headerLength + 28 + Plaintext.Length, file.Length);
+        Assert.Equal(headerLength + 28 + 4096, file.Length);
         Assert.NotEqual(
             file,
             RegistryEscrow.Encrypt(
@@ -132,7 +218,7 @@ public sealed class RegistryEscrowTests
             macLine - 10,
             macLine - 60,
             macLine + 8,
-            file.Length - Plaintext.Length - 20,
+            file.Length - 4096 - 20,
             file.Length - 1,
         ];
 
@@ -256,6 +342,87 @@ public sealed class RegistryEscrowTests
                 Convert.FromBase64String(KnownFile),
                 recipient
             )
+        );
+    }
+
+    [Fact]
+    public void PaddingHidesTheRegistrySize()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        string pem = recipient.ExportSubjectPublicKeyInfoPem();
+        byte[] small = RegistryEscrow.Encrypt([], [pem]);
+        byte[] full = RegistryEscrow.Encrypt(new byte[4092], [pem]);
+        byte[] larger = RegistryEscrow.Encrypt(new byte[4093], [pem]);
+
+        Assert.Equal(small.Length, full.Length);
+        Assert.Equal(small.Length + 16384 - 4096, larger.Length);
+        Assert.Empty(RegistryEscrow.Decrypt(small, recipient));
+        Assert.Equal(new byte[4093], RegistryEscrow.Decrypt(larger, recipient));
+    }
+
+    [Fact]
+    public void OffCurveEphemeralPointIsRejected()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        string[] lines = Encoding
+            .ASCII.GetString(
+                RegistryEscrow.Encrypt(
+                    Plaintext,
+                    [recipient.ExportSubjectPublicKeyInfoPem()]
+                )
+            )
+            .Split('\n');
+        byte[] point = new byte[65];
+        point[0] = 4;
+        point[32] = 1;
+        point[64] = 1;
+        lines[1] = "-> p256 " + Convert.ToBase64String(point);
+
+        Assert.ThrowsAny<CryptographicException>(() =>
+            RegistryEscrow.Decrypt(
+                Encoding.ASCII.GetBytes(string.Join('\n', lines)),
+                recipient
+            )
+        );
+    }
+
+    [Fact]
+    public void PublicRecoveryReturnsTheEntries()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        DecoyEntry entry = new(
+            Guid.NewGuid(),
+            DecoyKind.Credential,
+            "tenant-a",
+            1,
+            DetectionTestTime.Start
+        )
+        {
+            CredentialSelector = new string('a', 32),
+            PlantedSecret =
+                "fpat_" + new string('a', 32) + "." + new string('b', 43),
+        };
+        byte[] file = RegistryEscrow.Encrypt(
+            RegistryPlaintext.Encode([entry]),
+            [recipient.ExportSubjectPublicKeyInfoPem()]
+        );
+
+        DecoyEntry recovered = Assert.Single(
+            DecoyRegistryEscrow.Decrypt(file, recipient)
+        );
+        Assert.Equal(entry.CreatedAt, recovered.CreatedAt);
+        Assert.Equal(entry, recovered);
+        using var stranger = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            DecoyRegistryEscrow.Decrypt(file, stranger)
         );
     }
 
