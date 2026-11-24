@@ -4,10 +4,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Fabricators.Detection.EntityFrameworkCore;
 
-// The 64 rows of security_decoy_registry. Missing rows are inserted already
-// sealed (an empty entry list at Version 0 under the current key), so every
-// row sits in a padding bucket from the start and an untouched shard looks
-// like a small one. TryUpdateAsync is one ExecuteUpdate keyed by ShardId and
+// The 64 rows of security_decoy_registry. On a true first start (no row at
+// all) the 64 rows are inserted already sealed (an empty entry list at
+// Version 0 under the current key), so every row sits in a padding bucket
+// from the start and an untouched shard looks like a small one. When 1 to 63
+// rows exist nothing is inserted: a recreated empty row would hide the
+// decoys of a deleted one, so the catalog's first load fails instead.
+// Deleting the whole table before a restart looks like a first start and
+// cannot be told apart without a reference outside the database (accepted
+// residual). TryUpdateAsync is one ExecuteUpdate keyed by ShardId and
 // the expected Version that sets Version to expected + 1: the value the
 // caller's ciphertext was sealed for, so a writer that lost the race
 // changes nothing and a stored row always opens with its own Version.
@@ -18,7 +23,7 @@ internal sealed class EfDecoyRegistryStore<TContext>(
 ) : IDecoyRegistryStore
     where TContext : DbContext
 {
-    // Concurrent first starts: the loser of an insert race re-reads.
+    // Concurrent first starts: the loser of the insert race re-reads.
     private const int EnsureAttempts = 5;
 
     public async Task EnsureShardsAsync(CancellationToken cancellationToken)
@@ -30,26 +35,14 @@ internal sealed class EfDecoyRegistryStore<TContext>(
             );
             DbSet<DecoyRegistryShardRecord> set =
                 context.Set<DecoyRegistryShardRecord>();
-            HashSet<int> existing =
-            [
-                .. await set.AsNoTracking()
-                    .Select(row => row.ShardId)
-                    .ToListAsync(cancellationToken),
-            ];
-            int[] missing =
-            [
-                .. Enumerable
-                    .Range(0, DecoyRegistryCipher.ShardCount)
-                    .Where(id => !existing.Contains(id)),
-            ];
-            if (missing.Length == 0)
+            if (await set.AnyAsync(cancellationToken))
             {
                 return;
             }
             byte[] empty = RegistryPlaintext.Encode([]);
             long now = clock.GetUtcNow().UtcTicks;
             string keyId = cipher.CurrentKeyId;
-            foreach (int id in missing)
+            for (int id = 0; id < DecoyRegistryCipher.ShardCount; id++)
             {
                 set.Add(
                     new DecoyRegistryShardRecord

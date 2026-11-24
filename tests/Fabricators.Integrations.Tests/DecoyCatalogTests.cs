@@ -259,6 +259,50 @@ public sealed class DecoyCatalogTests
     }
 
     [Fact]
+    public void TheGlobalBudgetCountsEachListAtItsPaddedSize()
+    {
+        DecoyEntry[] entries =
+        [
+            .. Enumerable
+                .Range(0, 6)
+                .Select(i => RegistryFixture.Account($"tenant-{i}", $"u-{i}")),
+        ];
+
+        // Six user ids and six logins: 12 values, 10 + 10 parameters.
+        Assert.Equal(
+            6,
+            Snapshot(16, 20, (0, entries)).GetAllExclusions().Logins.Length
+        );
+        Assert.Equal(
+            DetectionErrors.ExclusionTooLarge,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    Snapshot(16, 19, (0, entries)).GetAllExclusions()
+                )
+                .Message
+        );
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(5, 5)]
+    [InlineData(6, 10)]
+    [InlineData(11, 20)]
+    [InlineData(150, 150)]
+    [InlineData(191, 200)]
+    [InlineData(201, 250)]
+    [InlineData(999, 1000)]
+    [InlineData(1001, 1100)]
+    [InlineData(1499, 1500)]
+    public void PaddedParametersFollowTheMeasuredEfCorePadding(
+        int values,
+        int parameters
+    )
+    {
+        Assert.Equal(parameters, DecoySnapshot.PaddedParameters(values));
+    }
+
+    [Fact]
     public void CountsFilterByKindAndPlacement()
     {
         DecoySnapshot snapshot = Snapshot(

@@ -13,8 +13,9 @@ namespace Fabricators.Detection.Registry;
 // never perform I/O. RefreshAsync reads the 64 shard versions in one query
 // and decrypts only the shards whose version changed; the new snapshot is
 // published with one reference swap, and refreshes run one at a time so an
-// older snapshot never replaces a newer one. A shard that cannot be read
-// or decrypted keeps its previous entries and version (so the next refresh
+// older snapshot never replaces a newer one. A shard that cannot be read,
+// is missing, decrypts under no configured key or carries a lower Version
+// than this node already holds (a rollback to an older genuine row) keeps its previous entries and version (so the next refresh
 // tries it again) and is counted on registry_reloads with outcome failed.
 // The first load (InitializeAsync, at host start) refuses to start instead:
 // a node that cannot recognize every decoy must not serve logins. A decoy
@@ -98,6 +99,15 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
     // failure throws.
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        if (
+            string.IsNullOrWhiteSpace(_authentication.Value.Authority)
+            && string.IsNullOrWhiteSpace(_sessions.Value.Authority)
+        )
+        {
+            throw new InvalidOperationException(
+                "Decoys need StrongAuthenticationOptions.Authority or InteractiveSessionOptions.Authority."
+            );
+        }
         await _store.EnsureShardsAsync(cancellationToken);
         await LoadAsync(strict: true, cancellationToken);
     }
@@ -133,9 +143,9 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
             for (int id = 0; id < shards.Count; id++)
             {
                 long version = id < versions.Length ? versions[id] : -1;
-                if (version < 0)
+                if (version < 0 || version < shards[id].Version)
                 {
-                    // The row is missing: keep what this node knew.
+                    // A missing row or a rollback: keep what this node knew.
                     Fail(strict, id);
                 }
                 else if (version != shards[id].Version)
@@ -172,7 +182,11 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
                 {
                     continue;
                 }
-                if (Open(row) is { } entries)
+                if (row.Version < shards[row.ShardId].Version)
+                {
+                    Fail(strict, row.ShardId);
+                }
+                else if (Open(row) is { } entries)
                 {
                     shards[row.ShardId] = new(
                         row.ShardId,

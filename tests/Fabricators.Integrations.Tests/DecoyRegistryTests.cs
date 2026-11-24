@@ -420,12 +420,110 @@ public sealed class DecoyRegistryTests
         await catalog.RefreshAsync(default);
         Assert.True(catalog.IsDecoyLogin("six@example.test"));
 
-        using DecoyCatalog fresh = fixture.Catalog(
-            new SkippingStore(fixture.Store())
-        );
+        // The real store does not recreate one missing row.
+        using DecoyCatalog fresh = fixture.Catalog();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             fresh.InitializeAsync(default)
         );
+        await using RegistryContext after = fixture.CreateDbContext();
+        Assert.Equal(
+            63,
+            await after.Set<DecoyRegistryShardRecord>().CountAsync()
+        );
+        Assert.False(
+            await after
+                .Set<DecoyRegistryShardRecord>()
+                .AnyAsync(row => row.ShardId == shardId)
+        );
+    }
+
+    [Fact]
+    public async Task ARolledBackShardKeepsTheNewerEntriesAndIsCountedAsFailed()
+    {
+        await using var fixture = new RegistryFixture();
+        using var reloads = new ReloadRecorder();
+        DecoyEntry first = RegistryFixture.Account(
+            "tenant-g",
+            "u-7",
+            "seven@example.test"
+        );
+        DecoyEntry second = RegistryFixture.Account(
+            "tenant-g",
+            "u-8",
+            "eight@example.test"
+        );
+        await fixture.AppendAsync("tenant-g", first);
+        int shardId = fixture.Cipher.ShardOf("tenant-g");
+        DecoyRegistryShardRecord older;
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            older = await context
+                .Set<DecoyRegistryShardRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.ShardId == shardId);
+        }
+        await fixture.AppendAsync("tenant-g", second);
+        using DecoyCatalog catalog = fixture.Catalog();
+        await catalog.InitializeAsync(default);
+        Assert.Equal(2, catalog.Snapshot.Shards[shardId].Version);
+        reloads.Clear();
+
+        // Restore the older genuine row: it still decrypts under its Version.
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<DecoyRegistryShardRecord>()
+                .Where(row => row.ShardId == shardId)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.KeyId, older.KeyId)
+                        .SetProperty(row => row.Ciphertext, older.Ciphertext)
+                        .SetProperty(row => row.Version, older.Version)
+                );
+        }
+        Assert.Equal(
+            1,
+            (await fixture.Store().ReadVersionsAsync(default))[shardId]
+        );
+        await catalog.RefreshAsync(default);
+
+        Assert.True(catalog.IsDecoyLogin("eight@example.test"));
+        Assert.Equal(2, catalog.Snapshot.Shards[shardId].Version);
+        Assert.Equal(1, reloads.Count("failed"));
+        Assert.Equal(0, reloads.Count("reloaded"));
+    }
+
+    [Fact]
+    public async Task EnsureShardsInsertsOnlyIntoAnEmptyTable()
+    {
+        await using var fixture = new RegistryFixture();
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        await store.EnsureShardsAsync(default);
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<DecoyRegistryShardRecord>()
+                .Where(row => row.ShardId == 7)
+                .ExecuteDeleteAsync();
+        }
+
+        await store.EnsureShardsAsync(default);
+
+        Assert.Equal(-1, (await store.ReadVersionsAsync(default))[7]);
+    }
+
+    [Fact]
+    public async Task StartFailsWithoutAnyConfiguredAuthority()
+    {
+        await using var fixture = new RegistryFixture();
+        using DecoyCatalog catalog = fixture.Catalog(authority: " ");
+
+        InvalidOperationException failure =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                catalog.InitializeAsync(default)
+            );
+
+        Assert.Contains("Authority", failure.Message, StringComparison.Ordinal);
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -525,30 +623,6 @@ public sealed class DecoyRegistryTests
         ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
     }
 
-    // A store whose EnsureShardsAsync does nothing, so a deleted row stays
-    // missing.
-    private sealed class SkippingStore(IDecoyRegistryStore inner)
-        : IDecoyRegistryStore
-    {
-        public Task EnsureShardsAsync(CancellationToken cancellationToken) =>
-            Task.CompletedTask;
-
-        public Task<ImmutableArray<long>> ReadVersionsAsync(
-            CancellationToken cancellationToken
-        ) => inner.ReadVersionsAsync(cancellationToken);
-
-        public Task<ImmutableArray<RegistryShard>> ReadShardsAsync(
-            IReadOnlyCollection<int> shardIds,
-            CancellationToken cancellationToken
-        ) => inner.ReadShardsAsync(shardIds, cancellationToken);
-
-        public Task<bool> TryUpdateAsync(
-            RegistryShard shard,
-            long expectedVersion,
-            CancellationToken cancellationToken
-        ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
-    }
-
     // registry_reloads measurements by outcome; the registry test classes
     // run in a collection without parallelization, so no other catalog
     // emits meanwhile.
@@ -561,7 +635,13 @@ public sealed class DecoyRegistryTests
         {
             _listener.InstrumentPublished = (instrument, listener) =>
             {
-                if (instrument == DetectionTelemetry.RegistryReloads)
+                // By name: comparing with the static field would read it while
+                // DetectionTelemetry is still initializing.
+                if (
+                    instrument.Meter.Name == "Fabricators.Detection"
+                    && instrument.Name
+                        == "fabricators.detection.registry_reloads"
+                )
                 {
                     listener.EnableMeasurementEvents(instrument);
                 }
@@ -680,17 +760,18 @@ internal sealed class RegistryFixture
     public DecoyCatalog Catalog(
         IDecoyRegistryStore? store = null,
         IDecoyRegistryCipher? cipher = null,
-        IOptions<DecoyOptions>? options = null
+        IOptions<DecoyOptions>? options = null,
+        string authority = Authority
     ) =>
         new(
             store ?? Store(),
             cipher ?? Cipher,
             options ?? Options,
             Microsoft.Extensions.Options.Options.Create(
-                new StrongAuthenticationOptions { Authority = Authority }
+                new StrongAuthenticationOptions { Authority = authority }
             ),
             Microsoft.Extensions.Options.Options.Create(
-                new InteractiveSessionOptions { Authority = Authority }
+                new InteractiveSessionOptions { Authority = authority }
             ),
             NullLogger<DecoyCatalog>.Instance
         );

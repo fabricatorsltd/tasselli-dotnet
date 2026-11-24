@@ -38,7 +38,7 @@ internal sealed class DecoySnapshot
     private readonly FrozenDictionary<Guid, DecoyEntry> _entries;
     private readonly FrozenDictionary<string, Placement> _placements;
     private readonly DecoyExclusions _all;
-    private readonly int _allValues;
+    private readonly int _allParameters;
     private readonly int _maxGlobalExclusion;
 
     private DecoySnapshot(
@@ -117,11 +117,11 @@ internal sealed class DecoySnapshot
                 StringComparer.Ordinal
             );
         _all = Exclusions(ordered, int.MaxValue);
-        _allValues =
-            _all.UserIds.Length
-            + _all.Logins.Length
-            + _all.CredentialSelectors.Length
-            + _all.RecordKeys.Length;
+        _allParameters =
+            PaddedParameters(_all.UserIds.Length)
+            + PaddedParameters(_all.Logins.Length)
+            + PaddedParameters(_all.CredentialSelectors.Length)
+            + PaddedParameters(_all.RecordKeys.Length);
     }
 
     // Increases with every snapshot a catalog publishes.
@@ -229,7 +229,7 @@ internal sealed class DecoySnapshot
             : None;
 
     public DecoyExclusions GetAllExclusions() =>
-        _allValues > _maxGlobalExclusion
+        _allParameters > _maxGlobalExclusion
             ? throw new InvalidOperationException(
                 DetectionErrors.ExclusionTooLarge
             )
@@ -262,6 +262,21 @@ internal sealed class DecoySnapshot
         );
 
     public override string ToString() => "[decoy snapshot]";
+
+    // The parameters EF Core 10 emits for a list of n values: it pads the
+    // list (5 and below exact, then to a multiple of 10 up to 200, of 50 up
+    // to 1,000 and of 100 above), so the global budget counts each list at
+    // this size (measured with ToQueryString on EF Core 10.0.15).
+    public static int PaddedParameters(int n) =>
+        n switch
+        {
+            <= 5 => n,
+            <= 200 => RoundUp(n, 10),
+            <= 1000 => RoundUp(n, 50),
+            _ => RoundUp(n, 100),
+        };
+
+    private static int RoundUp(int n, int step) => (n + step - 1) / step * step;
 
     private static string? AccountKey(string authority, string userId)
     {
