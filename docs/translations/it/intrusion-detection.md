@@ -123,8 +123,6 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
   girano nei test di Foundation; il mapping per SQL Server è controllato senza
   un server attivo, come per ogni altro store di Foundation.
 
-<!-- TODO(integration): confirm the provider statement above against WP-14 results (PostgreSQL runs, SQL Server parameter count). -->
-
 ## Registrare avvisi e sink
 
 `AddFoundationSecurityAlerts` registra lo scrittore dei segnali, l'outbox degli
@@ -647,7 +645,11 @@ a livello di piattaforma con `Count`. Un elenco che una sola istruzione filtra,
 `UserIds` e `Logins` insieme per esempio, conta come un solo budget, perché SQL
 Server accetta al massimo 2.100 parametri per istruzione.
 
-<!-- TODO(integration): confirm "Contains" translation with string, Guid and long keys on the three providers (WP-14 DetectionProviderTests). -->
+Su EF Core 10.0.15, SQLite e SQL Server inviano un parametro scalare per
+elemento, con il padding che Foundation conta: esatto fino a 5 elementi, poi
+multipli di 10 fino a 200, di 50 fino a 1.000 e di 100 oltre. PostgreSQL invia
+un parametro array per lista. L'istruzione più grande che il budget consente è
+di 1.500 parametri.
 
 Conta con una sottrazione:
 

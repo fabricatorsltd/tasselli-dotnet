@@ -119,8 +119,6 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
   run in Foundation's tests; the SQL Server mapping is checked without a live
   server, as for every other Foundation store.
 
-<!-- TODO(integration): confirm the provider statement above against WP-14 results (PostgreSQL runs, SQL Server parameter count). -->
-
 ## Register alerts and sinks
 
 `AddFoundationSecurityAlerts` registers the signal writer, the alert outbox and
@@ -618,7 +616,10 @@ that one statement filters, `UserIds` and `Logins` together for example, counts
 as one budget, because SQL Server accepts at most 2,100 parameters per
 statement.
 
-<!-- TODO(integration): confirm "Contains" translation with string, Guid and long keys on the three providers (WP-14 DetectionProviderTests). -->
+On EF Core 10.0.15, SQLite and SQL Server send one scalar parameter per element,
+padded the way Foundation counts it: exact up to 5 elements, then multiples of 10
+up to 200, of 50 up to 1,000 and of 100 above. PostgreSQL sends one array
+parameter per list. The largest statement the budget allows is 1,500 parameters.
 
 Count with a subtraction:
 

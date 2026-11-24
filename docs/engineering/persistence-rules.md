@@ -37,9 +37,7 @@ guide names the providers it runs against in tests.
 | `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
 | `EfMailPreviewStore` | Infrastructure | SQLite in tests | DDL checked, no live server |
 | Password store (`EfStrongAuthenticationStore` password operations) and `EfAuthenticationAttemptLimiter` | Authentication.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent logins, writes and an account-row race | DDL checked, no live server |
-| `EfDecoyRegistryStore` (64 sealed shards, compare-and-swap on `Version`) | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two provisioners racing a shard | DDL checked, no live server |
-| `EfSignalStore`, `SignalRetentionService` and `EfSecuritySignalEraser` over `security_signals` and `security_alert_markers` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent flushes and the flood test | DDL checked, no live server |
-| `SecurityAlertDispatcher` over `security_alert_deliveries` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two concurrent dispatchers | DDL checked, no live server |
-| `DecoySweep` (reads `authentication_audit` in chunks of 1,000 account keys) and the `Contains` exclusion lists of `IDecoyCatalog` | Detection.EntityFrameworkCore | Run in tests | Parameter count proven below 2,100 from `ToQueryString()`, no live server |
-
-<!-- TODO(integration): confirm every row above against the WP-14 report (provider matrix, PostgreSQL concurrency, SQL Server parameter count). -->
+| `EfDecoyRegistryStore` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent first starts, writers racing one shard CAS and two provisioner nodes | DDL and the CAS command checked, no live server |
+| `EfSignalStore`, signal flush and markers | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two and four concurrent stores on the same counter rows and a 10,000-signal flood | DDL checked; `Contains` parameter counts checked against the padded size; no live server |
+| `SecurityAlertDispatcher` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two concurrent dispatchers (no row delivered twice) | DDL and the claim command checked, no live server |
+| `SignalRetentionService`, `EfSecuritySignalEraser`, `DecoySweep` | Detection.EntityFrameworkCore | Run in tests, including key lists beyond one batch and 1,000-key chunks | DDL and command parameter counts checked (at most 1,003 against the 2,100 limit), no live server |
