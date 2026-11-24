@@ -278,23 +278,28 @@ The default router sends every alert to every sink. To route by rule or
 severity, register your own `ISecurityAlertRouter`:
 
 ```csharp
-public sealed class CriticalToPagerRouter : ISecurityAlertRouter
+public sealed class SeverityRouter : ISecurityAlertRouter
 {
-    private static readonly ImmutableArray<string> Everything = ["soc", "oncall"];
-    private static readonly ImmutableArray<string> Pager = ["soc"];
+    private static readonly ImmutableArray<string> ForCritical = ["soc", "oncall"];
+    private static readonly ImmutableArray<string> ForOthers = ["soc"];
 
     public ValueTask<ImmutableArray<string>> RouteAsync(
         SecurityAlert alert,
         CancellationToken cancellationToken
-    ) => ValueTask.FromResult(alert.Severity == SecuritySeverity.Critical ? Everything : Pager);
+    ) => ValueTask.FromResult(alert.Severity == SecuritySeverity.Critical ? ForCritical : ForOthers);
 }
 
-builder.Services.AddSingleton<ISecurityAlertRouter, CriticalToPagerRouter>();
+builder.Services.AddSingleton<ISecurityAlertRouter, SeverityRouter>();
 ```
 
 The router runs inside the flush transaction. It **must do no I/O and must not
 block**: no database call, no HTTP call, no lock that another thread can hold. It
 only chooses names from the sinks you registered.
+
+Send deception alerts to operator sinks only. A router that sends a `decoy.*`
+alert to a sink a tenant owns tells that tenant's administrators which accounts
+are decoys. Detection 0.28 has no tenant-scoped rules, so route to no tenant sink
+at all.
 
 Routing by severity has a cost: the `Sink` column of `security_alert_deliveries`
 is stored in clear, so a reader of the table learns the severity class of a
@@ -350,6 +355,11 @@ fabricate that person's action in a validated trail. A product with no
 system-created accounts has no plausible key, and decoy accounts there carry a
 residual tell (see [residual tells](doc:intrusion-detection#residual-tells)).
 
+`DecoyEntry.Environment`, `DecoyEntry.EnvironmentRetired`, `DecoyEnvironmentUse`
+and `IDecoyPersonaSource.EnvironmentFor` are reserved so that the contract does
+not change when a later release adds decoy environments. They are inert in 0.28:
+leave `EnvironmentFor` at its default.
+
 ### Start gates
 
 Registration checks the options. Start checks everything that needs your other
@@ -372,6 +382,11 @@ padding hides that a decoy skips the intent and the mail.
 
 Foundation logs one warning at start when the detection and identity contexts
 use the same database.
+
+With `Crackable`, `ValidateCrackableAtStartup` draws 100 candidates and calls
+every registered `IPasswordCandidateCheck` for each. When that check queries an
+external breach service, this means up to 100 outbound requests at start. Set the
+option to `false` to validate when a decoy is provisioned instead.
 
 ### Mixed fleets
 
@@ -523,7 +538,12 @@ placement key of the allowed charset (`Detection.InvalidPlacement` otherwise).
   rule-mangled dictionary word that your password policy and any
   `IPasswordCandidateCheck` accept. A crackable decoy proves a dump plus
   offline cracking, but only against a dictionary-plus-rules attacker (see
-  [the threat model](doc:intrusion-detection#threat-model)).
+  [the threat model](doc:intrusion-detection#threat-model)). The estimate, **not
+  verified**: one GPU rig, a word list of 10^6 words and a rule set of 10^3 rules,
+  which is 10^9 guesses per account, against Argon2id at your configured
+  parameters at 10^3 to 10^4 guesses per second. That is 1 to 12 days per decoy.
+  Argon2id throughput depends on the memory cost, and a rig ten times larger
+  divides the time by ten.
 
 Plant a credential where only a thief looks:
 
@@ -569,6 +589,8 @@ absent:
 | User creation that collides with an existing address | Answer as usual and raise `decoy.collision` |
 | Observers of `ISecurityEventObserver` | Skip decoys; see below |
 | Observers of `IAccessContextObserver` | Skip decoys by account key |
+| The audit export and the chain verification of the [audit trail](doc:audit-trail) | Do not filter: the chain must stay verifiable, and an exporter is an auditor under a permission |
+| `IAccessHistory` | No change: it returns a decoy's history only to a caller who names the decoy subject |
 | Data-subject export and erasure | Skip decoys: a decoy is not a data subject |
 
 Foundation's own flows already skip decoys: no mail goes to a decoy, staff reset
@@ -709,7 +731,7 @@ answers and the response is the same as without the middleware.
 app.UseFoundationHoneypots(options =>
 {
     options.TrustedClientAddress = true;
-    options.IgnoredSources = ["ip:198.51.100.7"];
+    options.IgnoredSources = ["ip:203.0.113.7"];
 });
 ```
 
@@ -928,8 +950,11 @@ rows after its high-water mark, matches each
 against the stored signals by tag (including the neighbouring bucket within 5
 seconds of a boundary), and writes `decoy.login.attempt` (High, never Critical)
 for a row without a signal. The recovered count is
-`fabricators.detection.sweep_recovered`. Email-link, reset and credential
-requests write no such row, so their loss window remains.
+`fabricators.detection.sweep_recovered`. The sweep recovers only
+`PasswordRejected` rows. Email-link and reset requests and credential
+presentations write no such row (a refused email link writes an
+`Authentication.EmailLinkRejected` row, which the sweep does not read), so their
+loss window remains.
 
 The sweep reads with `AccountKey IN (...)` over the decoys' account keys in
 chunks of 1,000 and the existing `(AccountKey, OccurredUtcTicks)` index:
@@ -1039,7 +1064,7 @@ this guide notes where they appear.
 | T-9 | Suppression by deleting pending rows | Delivery within seconds; the sweep re-creates password-path signals | The window before delivery |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
 | T-11 | Fingerprinting decoys | Same answers, timing and limits as real accounts; your id format; policy-compliant passwords; `PasswordSet` rows under your system actor key; spread creation | The residual tells below |
-| T-12 | A tenant administrator enumerating decoys | Exclusion from your lists, an unchanged collision answer plus an alert, no domain-level rejection | An administrator holding a dump is T-1 |
+| T-12 | A tenant administrator enumerating decoys | Exclusion from your lists, an unchanged collision answer plus an alert, no domain-level rejection, deception alerts not routed to tenants | An administrator holding a dump is T-1 |
 | T-13 | A honeypot used to lock out a shared address | One budget acquisition per source and window, only with `TrustedClientAddress` | The same exposure as failed logins |
 | T-14 | The drill against production | The gate, a map-time refusal, a request-bound token with replay memory | A production host configured as `Development` and given the drill key |
 | T-15 | A key stored in the dumped database | Keys only from your secret store | Operator error |

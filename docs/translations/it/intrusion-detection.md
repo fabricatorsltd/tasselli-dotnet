@@ -287,23 +287,28 @@ Il router predefinito invia ogni avviso a ogni sink. Per instradare per regola o
 gravità, registra il tuo `ISecurityAlertRouter`:
 
 ```csharp
-public sealed class CriticalToPagerRouter : ISecurityAlertRouter
+public sealed class SeverityRouter : ISecurityAlertRouter
 {
-    private static readonly ImmutableArray<string> Everything = ["soc", "oncall"];
-    private static readonly ImmutableArray<string> Pager = ["soc"];
+    private static readonly ImmutableArray<string> ForCritical = ["soc", "oncall"];
+    private static readonly ImmutableArray<string> ForOthers = ["soc"];
 
     public ValueTask<ImmutableArray<string>> RouteAsync(
         SecurityAlert alert,
         CancellationToken cancellationToken
-    ) => ValueTask.FromResult(alert.Severity == SecuritySeverity.Critical ? Everything : Pager);
+    ) => ValueTask.FromResult(alert.Severity == SecuritySeverity.Critical ? ForCritical : ForOthers);
 }
 
-builder.Services.AddSingleton<ISecurityAlertRouter, CriticalToPagerRouter>();
+builder.Services.AddSingleton<ISecurityAlertRouter, SeverityRouter>();
 ```
 
 Il router gira dentro la transazione di flush. **Non deve fare I/O e non deve
 bloccare**: nessuna chiamata al database, nessuna chiamata HTTP, nessun lock che
 un altro thread possa detenere. Sceglie solo nomi tra i sink che hai registrato.
+
+Invia gli avvisi di inganno solo ai sink dell'operatore. Un router che invia un
+avviso `decoy.*` a un sink di proprietà di un tenant rivela agli amministratori
+di quel tenant quali account sono decoy. Il rilevamento 0.28 non ha regole con
+ambito tenant, quindi non instradare verso alcun sink di tenant.
 
 L'instradamento per gravità ha un costo: la colonna `Sink` di
 `security_alert_deliveries` è salvata in chiaro, quindi chi legge la tabella
@@ -362,6 +367,11 @@ validata. Un prodotto senza account creati dal sistema non ha una chiave
 plausibile, e lì gli account decoy portano un indizio residuo (vedi
 [indizi residui](doc:intrusion-detection#residual-tells)).
 
+`DecoyEntry.Environment`, `DecoyEntry.EnvironmentRetired`, `DecoyEnvironmentUse`
+e `IDecoyPersonaSource.EnvironmentFor` sono riservati, così il contratto non
+cambia quando una versione futura aggiungerà gli ambienti decoy. Nella 0.28 sono
+inerti: lascia `EnvironmentFor` al valore predefinito.
+
 ### Controlli di avvio
 
 La registrazione controlla le opzioni. L'avvio controlla tutto ciò che dipende
@@ -385,6 +395,12 @@ padding nasconde che un decoy salta l'intent e la mail.
 
 Foundation scrive nel log un warning all'avvio quando i contesti del rilevamento e
 dell'identità usano lo stesso database.
+
+Con `Crackable`, `ValidateCrackableAtStartup` estrae 100 candidate e chiama ogni
+`IPasswordCandidateCheck` registrato per ciascuna. Se quel controllo interroga un
+servizio esterno di password compromesse, sono fino a 100 richieste in uscita
+all'avvio. Imposta l'opzione a `false` per validare invece quando un decoy viene
+predisposto.
 
 ### Flotte miste
 
@@ -549,7 +565,12 @@ una chiave di placement del set di caratteri ammesso
   policy delle password e ogni `IPasswordCandidateCheck` accettano. Un decoy
   violabile dimostra un dump più un cracking offline, ma solo contro un
   attaccante che usa dizionario più regole (vedi
-  [il modello di minaccia](doc:intrusion-detection#threat-model)).
+  [il modello di minaccia](doc:intrusion-detection#threat-model)). La stima,
+  **non verificata**: un rig GPU, una lista di 10^6 parole e un insieme di 10^3
+  regole, cioè 10^9 tentativi per account, contro Argon2id ai parametri che hai
+  configurato a 10^3-10^4 tentativi al secondo. Sono da 1 a 12 giorni per decoy.
+  La velocità di Argon2id dipende dal costo di memoria, e un rig dieci volte più
+  grande divide il tempo per dieci.
 
 Pianta una credenziale dove guarda solo chi ha rubato i dati:
 
@@ -597,6 +618,8 @@ trattarlo come assente:
 | Creazione di un utente che collide con un indirizzo esistente | Rispondi come di consueto e solleva `decoy.collision` |
 | Osservatori di `ISecurityEventObserver` | Salta i decoy; vedi sotto |
 | Osservatori di `IAccessContextObserver` | Salta i decoy per chiave dell'account |
+| L'export dell'audit e la verifica della catena dell'[audit trail](doc:audit-trail) | Non filtrare: la catena deve restare verificabile e chi esporta è un auditor con un permesso |
+| `IAccessHistory` | Nessuna modifica: restituisce lo storico di un decoy solo a chi indica il soggetto decoy |
 | Export e cancellazione dei dati dell'interessato | Salta i decoy: un decoy non è un interessato |
 
 I flussi di Foundation saltano già i decoy: nessuna email va a un decoy, il
@@ -746,7 +769,7 @@ quando il middleware non c'è.
 app.UseFoundationHoneypots(options =>
 {
     options.TrustedClientAddress = true;
-    options.IgnoredSources = ["ip:198.51.100.7"];
+    options.IgnoredSources = ["ip:203.0.113.7"];
 });
 ```
 
@@ -991,9 +1014,11 @@ sweep recupera la perdita: ogni 5 minuti legge le righe
 confronta con i segnali salvati tramite tag (compreso il bucket vicino entro 5
 secondi da un confine), e scrive `decoy.login.attempt` (High, mai Critical) per
 una riga senza segnale. Il conteggio dei recuperi è
-`fabricators.detection.sweep_recovered`. Le richieste di link per email, reset e
-credenziali non scrivono nessuna riga di questo tipo, quindi la loro finestra di
-perdita resta.
+`fabricators.detection.sweep_recovered`. Lo sweep recupera solo le righe
+`PasswordRejected`. Le richieste di link per email e di reset e le presentazioni
+di credenziali non scrivono nessuna riga di questo tipo (un link per email
+rifiutato scrive una riga `Authentication.EmailLinkRejected`, che lo sweep non
+legge), quindi la loro finestra di perdita resta.
 
 Lo sweep legge con `AccountKey IN (...)` sulle chiavi account dei decoy in
 blocchi da 1.000 e sull'indice esistente `(AccountKey, OccurredUtcTicks)`:
@@ -1108,7 +1133,7 @@ questa guida segnala dove compaiono.
 | T-9 | Soppressione cancellando le righe in sospeso | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password | La finestra prima della consegna |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
 | T-11 | Fingerprinting dei decoy | Stesse risposte, tempi e limiti degli account reali; il tuo formato di id; password conformi alla policy; righe `PasswordSet` sotto la chiave del tuo attore di sistema; creazione distribuita nel tempo | Gli indizi residui qui sotto |
-| T-12 | Un amministratore del tenant che enumera i decoy | Esclusione dai tuoi elenchi, una risposta di collisione invariata più un avviso, nessun rifiuto a livello di dominio | Un amministratore con un dump è T-1 |
+| T-12 | Un amministratore del tenant che enumera i decoy | Esclusione dai tuoi elenchi, una risposta di collisione invariata più un avviso, nessun rifiuto a livello di dominio, avvisi di inganno non instradati ai tenant | Un amministratore con un dump è T-1 |
 | T-13 | Un honeypot usato per bloccare un indirizzo condiviso | Una sola acquisizione di budget per origine e finestra, solo con `TrustedClientAddress` | La stessa esposizione dei login falliti |
 | T-14 | L'esercitazione contro la produzione | Il blocco, un rifiuto in fase di mapping, un token legato alla richiesta con memoria dei replay | Un host di produzione configurato come `Development` e a cui è data la chiave dell'esercitazione |
 | T-15 | Una chiave salvata nel database sottoposto a dump | Chiavi solo dal tuo secret store | Errore dell'operatore |

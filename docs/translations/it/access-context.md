@@ -254,12 +254,13 @@ L'observer è un feed, non un percorso di avviso. Una chiamata persa è persa
 per sempre, quindi non costruirci sopra avvisi durevoli. Per avvisare su
 account decoy, credenziali piantate e percorsi honeypot, registra
 l'[intrusion detection](doc:intrusion-detection): i suoi segnali sono messi in
-coda, conservati sigillati e consegnati dalla loro outbox a un webhook o a una
-casella di posta, e sopravvivono a un crash tra il commit e l'observer. Se il
-tuo observer invia mail o notifiche, salta gli account decoy con
-`IDecoyCatalog.IsDecoyAccountKey(accessEvent.AccountKey)`, perché l'observer
-vede le righe `PasswordRejected` dei decoy identificate solo dalla chiave
-dell'account.
+coda, scritti entro circa un secondo, conservati sigillati e consegnati dalla
+loro outbox durevole a un webhook o a una casella di posta. Un segnale ancora in
+coda al momento di un crash va perso, salvo che lo sweep dei decoy recupera i
+fallimenti di password. Se il tuo observer invia mail o notifiche, salta gli
+account decoy con `IDecoyCatalog.IsDecoyAccountKey(accessEvent.AccountKey)`,
+perché l'observer vede le righe `PasswordRejected` dei decoy identificate solo
+dalla chiave dell'account.
 
 ## Base giuridica per conservare i dati
 
