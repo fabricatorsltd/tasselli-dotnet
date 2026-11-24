@@ -1,0 +1,1013 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Fabricators.Application.Security.Credentials;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Detection;
+using Fabricators.Detection.Crypto;
+
+namespace Fabricators.Integrations.Tests;
+
+// Sealing, tags, codecs, the registry cipher and decoy values. The
+// known-answer values were computed outside .NET (Python hmac and hashlib,
+// RFC 5869 HKDF with a zero salt) except the sealed-signal digest, which
+// pins the AES-GCM output against drift only.
+public sealed class DetectionCryptoTests
+{
+    private static readonly ImmutableArray<byte> DetectionKey =
+        DetectionTestTime.Key(0x10);
+
+    private static readonly ImmutableArray<byte> DecoyKey =
+        DetectionTestTime.Key(0x40);
+
+    private static readonly Guid SignalId = Guid.Parse(
+        "3b0f6c1e-7a52-4d0e-9a41-5c2d8e7f6a10"
+    );
+
+    private static readonly Guid DecoyId = Guid.Parse(
+        "9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b"
+    );
+
+    private static readonly DateTimeOffset Instant = DetectionTestTime
+        .Start.AddMinutes(17)
+        .AddTicks(1234);
+
+    [Theory]
+    [InlineData(
+        "fab-detect/1/seal",
+        "dfee31141d5d5cda0fc65ef7569f775f2f8129803db24b81598630a3cff05d80"
+    )]
+    [InlineData(
+        "fab-detect/1/tag",
+        "84e07537fe6b3f133352c1ea2cfea01b246a8e4615f27d6fa75ccab613a459c0"
+    )]
+    [InlineData(
+        "fab-detect/1/dedup",
+        "630e68a4d8c28b08df04910fb34f540a01eec19cfc0b0cd40e96e80c39de9c64"
+    )]
+    public void DetectionSubkeysMatchKnownAnswers(string label, string hex)
+    {
+        Assert.Equal(
+            hex,
+            Convert.ToHexStringLower(
+                CryptoFields.Subkey(DetectionKey.AsSpan(), label)
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(
+        "fab-decoy/1/registry",
+        "5ce369da65463499673fbe2a3afa7595e12179982c546ef260741031c4931a5f"
+    )]
+    [InlineData(
+        "fab-decoy/1/shard",
+        "5cdc2864c4ad65f70211ab8143418a226e383698379881ac1e6755eb5aac46be"
+    )]
+    [InlineData(
+        "fab-decoy/1/values",
+        "88b52fe0bd25e97f4e279cc07c798604e74123018ca0ebad7785e348319cb591"
+    )]
+    [InlineData(
+        "fab-decoy/1/key-id",
+        "4bb9ddd417f8eed99681877a1c7e437d0a10a45b13ca427ae1aee836ba4c773f"
+    )]
+    public void DecoySubkeysMatchKnownAnswers(string label, string hex)
+    {
+        Assert.Equal(
+            hex,
+            Convert.ToHexStringLower(
+                CryptoFields.Subkey(DecoyKey.AsSpan(), label)
+            )
+        );
+    }
+
+    [Fact]
+    public void LabelsAreTheSpecifiedOnes()
+    {
+        Assert.Equal("fab-detect/1/seal", DetectionCrypto.SealLabel);
+        Assert.Equal("fab-detect/1/tag", DetectionCrypto.TagLabel);
+        Assert.Equal("fab-detect/1/dedup", DetectionCrypto.DedupLabel);
+        Assert.Equal("fab-decoy/1/registry", DecoyRegistryCipher.RegistryLabel);
+        Assert.Equal("fab-decoy/1/shard", DecoyRegistryCipher.ShardLabel);
+        Assert.Equal("fab-decoy/1/values", DecoyValueGenerator.ValuesLabel);
+    }
+
+    [Fact]
+    public void TagsAndMarkerKeysMatchKnownAnswers()
+    {
+        DetectionCrypto crypto = Crypto();
+        long bucket = crypto.Bucket(Instant);
+
+        Assert.Equal(639_311_112_000_000_000, bucket);
+        Assert.Equal(
+            "a54ac97a1596eafbe3d70dcbea3445cb8e4025b0b0e53ae2d7d2c439345a17f4",
+            crypto.Tag("subject", "acct-1", bucket)
+        );
+        Assert.Equal(
+            "d122492c15950cf72ebc2f9efdbc898a1d1ebe00ac63ec52e55b412618944564",
+            crypto.MarkerKey(
+                "dedup",
+                ["decoy.login.attempt", null!, "ip:192.0.2.1"],
+                bucket
+            )
+        );
+    }
+
+    [Fact]
+    public void RegistryValuesMatchKnownAnswers()
+    {
+        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+
+        Assert.Equal("4bb9ddd417f8eed99681877a1c7e437d", cipher.CurrentKeyId);
+        Assert.Equal(46, cipher.ShardOf("tenant-a"));
+        Assert.Equal(
+            "e7b29a57cb8c02d30d1e57b7531776342ab38eb68cd1e3432616bc549818ee0a",
+            Convert.ToHexStringLower(values.Seed("tenant-a", "account", 1, 0))
+        );
+    }
+
+    // Pins the codec layout and the seal (fixed nonce) together.
+    [Fact]
+    public void SealedSignalMatchesKnownAnswer()
+    {
+        DetectionCrypto crypto = Crypto();
+        var codec = new SignalPlaintextCodec();
+        byte[] nonce = [.. Enumerable.Range(0, 12).Select(i => (byte)i)];
+
+        byte[] sealedValue = crypto.Seal(
+            DetectionTableNames.Signals,
+            SignalId,
+            codec.Encode(FullSignal()),
+            nonce
+        );
+
+        Assert.Equal(1052, sealedValue.Length);
+        Assert.Equal(
+            "8fc5ab1ff04889d16b867ae6eb67633c2adc03e85cd547d4704e9c420c360fdc",
+            Convert.ToHexStringLower(SHA256.HashData(sealedValue))
+        );
+        Assert.Equal(
+            FullSignal(),
+            codec.Decode(
+                crypto.Unseal(
+                    DetectionTableNames.Signals,
+                    SignalId,
+                    sealedValue
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void SealRoundTripsBothSizeClasses()
+    {
+        DetectionCrypto crypto = Crypto();
+        var alerts = new AlertPlaintextCodec();
+        SecurityAlert alert = FullAlert();
+
+        byte[] signal = crypto.Seal(
+            DetectionTableNames.Signals,
+            SignalId,
+            new SignalPlaintextCodec().Encode(FullSignal())
+        );
+        byte[] delivery = crypto.Seal(
+            DetectionTableNames.Deliveries,
+            alert.Id,
+            alerts.Encode(alert)
+        );
+
+        Assert.Equal(1052, signal.Length);
+        Assert.Equal(4124, delivery.Length);
+        Assert.Equal(
+            alert,
+            alerts.Decode(
+                crypto.Unseal(
+                    DetectionTableNames.Deliveries,
+                    alert.Id,
+                    delivery
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public void AnyTamperFailsTheSeal()
+    {
+        DetectionCrypto crypto = Crypto();
+        byte[] sealedValue = crypto.Seal(
+            DetectionTableNames.Signals,
+            SignalId,
+            new SignalPlaintextCodec().Encode(FullSignal())
+        );
+
+        for (int i = 0; i < sealedValue.Length; i++)
+        {
+            byte[] tampered = [.. sealedValue];
+            tampered[i] ^= 0x01;
+            Assert.ThrowsAny<CryptographicException>(() =>
+                crypto.Unseal(DetectionTableNames.Signals, SignalId, tampered)
+            );
+        }
+        Assert.ThrowsAny<CryptographicException>(() =>
+            crypto.Unseal(DetectionTableNames.Signals, DecoyId, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            crypto.Unseal(DetectionTableNames.Deliveries, SignalId, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            crypto.Unseal(
+                DetectionTableNames.Signals,
+                SignalId,
+                sealedValue.AsSpan(0, 1051)
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            crypto.Unseal(DetectionTableNames.Markers, SignalId, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            new DetectionCrypto(
+                DetectionTestTime.Key(0x11),
+                TimeSpan.FromHours(1)
+            ).Unseal(DetectionTableNames.Signals, SignalId, sealedValue)
+        );
+    }
+
+    // The table name is in the associated data, not only implied by size.
+    [Fact]
+    public void TableNameIsBoundIntoTheSeal()
+    {
+        DetectionCrypto crypto = Crypto();
+        byte[] plaintext = new byte[1024];
+        byte[] nonce = new byte[12];
+        byte[] signal = crypto.Seal(
+            DetectionTableNames.Signals,
+            SignalId,
+            plaintext,
+            nonce
+        );
+        using var aes = new AesGcm(
+            CryptoFields.Subkey(DetectionKey.AsSpan(), "fab-detect/1/seal"),
+            16
+        );
+        var aad = new CryptoFields();
+        aad.Add(DetectionTableNames.Signals).Add(SignalId);
+        byte[] opened = new byte[1024];
+
+        aes.Decrypt(
+            nonce,
+            signal.AsSpan(12, 1024),
+            signal.AsSpan(1036),
+            opened,
+            aad.Written
+        );
+
+        var other = new CryptoFields();
+        other.Add("security_signals_copy").Add(SignalId);
+        Assert.ThrowsAny<CryptographicException>(() =>
+            aes.Decrypt(
+                nonce,
+                signal.AsSpan(12, 1024),
+                signal.AsSpan(1036),
+                opened,
+                other.Written
+            )
+        );
+    }
+
+    [Fact]
+    public void SealsUseFreshNoncesUnderConcurrency()
+    {
+        DetectionCrypto crypto = Crypto();
+        byte[] plaintext = new SignalPlaintextCodec().Encode(FullSignal());
+        var nonces = new ConcurrentDictionary<string, byte>();
+
+        Parallel.For(0, 2000, _ =>
+        {
+            byte[] sealedValue = crypto.Seal(
+                DetectionTableNames.Signals,
+                SignalId,
+                plaintext
+            );
+            Assert.True(
+                nonces.TryAdd(Convert.ToHexString(sealedValue, 0, 12), 0)
+            );
+            Assert.Equal(
+                plaintext,
+                crypto.Unseal(
+                    DetectionTableNames.Signals,
+                    SignalId,
+                    sealedValue
+                )
+            );
+        });
+
+        Assert.Equal(2000, nonces.Count);
+    }
+
+    [Fact]
+    public void TagsChangeAcrossBucketsAndHoldWithinOne()
+    {
+        DetectionCrypto crypto = Crypto();
+        long first = crypto.Bucket(Instant);
+        long second = crypto.Bucket(Instant.AddHours(1));
+        string tag = crypto.Tag("subject", "acct-1", first);
+
+        Assert.Equal(first, crypto.Bucket(Instant.AddMinutes(40)));
+        Assert.Equal(tag, crypto.Tag("subject", "acct-1", first));
+        Assert.NotEqual(tag, crypto.Tag("subject", "acct-1", second));
+        Assert.NotEqual(tag, crypto.Tag("placement", "acct-1", first));
+        Assert.NotEqual(
+            crypto.MarkerKey("dedup", ["a", "b"], first),
+            crypto.MarkerKey("dedup", ["a", "b"], second)
+        );
+        Assert.NotEqual(
+            crypto.MarkerKey("dedup", ["ab", ""], first),
+            crypto.MarkerKey("dedup", ["a", "b"], first)
+        );
+        Assert.NotEqual(
+            crypto.MarkerKey("dedup", [null!], first),
+            crypto.MarkerKey("dedup", [""], first)
+        );
+        Assert.NotEqual(
+            crypto.MarkerKey("cap", ["a"], first),
+            crypto.Tag("cap", "a", first)
+        );
+    }
+
+    [Fact]
+    public void RandomTagHasTheTagFormat()
+    {
+        DetectionCrypto crypto = Crypto();
+        string tag = crypto.Tag("subject", "acct-1", 0);
+        string random = crypto.RandomTag();
+
+        Assert.Equal(64, random.Length);
+        Assert.Equal(tag.Length, random.Length);
+        Assert.Matches("^[0-9a-f]{64}$", tag);
+        Assert.Matches("^[0-9a-f]{64}$", random);
+        Assert.NotEqual(random, crypto.RandomTag());
+    }
+
+    [Fact]
+    public void BucketsFloorToTheBucketSize()
+    {
+        var crypto = new DetectionCrypto(
+            DetectionKey,
+            TimeSpan.FromMinutes(15)
+        );
+
+        Assert.Equal(
+            DetectionTestTime.Start.AddMinutes(15).UtcTicks,
+            crypto.Bucket(Instant)
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new DetectionCrypto(DetectionKey, TimeSpan.FromHours(2))
+        );
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new DetectionCrypto(DetectionKey, TimeSpan.FromMinutes(4))
+        );
+    }
+
+    [Fact]
+    public void ShortOrMissingKeysFailWithKeyMissing()
+    {
+        ImmutableArray<byte> shortKey = [.. new byte[31]];
+        string[] codes =
+        [
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DetectionCrypto(shortKey, TimeSpan.FromHours(1))
+                )
+                .Message,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DetectionCrypto(default, TimeSpan.FromHours(1))
+                )
+                .Message,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyRegistryCipher(shortKey, [])
+                )
+                .Message,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyRegistryCipher(DecoyKey, [shortKey])
+                )
+                .Message,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyValueGenerator(shortKey, DefaultPolicy())
+                )
+                .Message,
+        ];
+
+        Assert.All(codes, code =>
+            Assert.Equal(DetectionErrors.KeyMissing, code)
+        );
+    }
+
+    [Fact]
+    public void SignalSizeIsConstantForMinimumAndMaximumFields()
+    {
+        var codec = new SignalPlaintextCodec();
+        var minimum = new SecuritySignal(
+            Guid.NewGuid(),
+            "x",
+            SecuritySeverity.Info,
+            Instant
+        );
+        // Escape-heavy and multi-byte text at the byte limits.
+        SecuritySignal maximum = FullSignal() with
+        {
+            Rule = new string('r', 64),
+            PlacementKey = new string('p', 128),
+            SourcePartition = new string('s', 64),
+            SubjectKey = new string('k', 128),
+            ActorKey = new string('a', 128),
+            Detail = string.Concat(Enumerable.Repeat("\"\\\u0001é", 80)),
+        };
+
+        Assert.Equal(400, Encoding.UTF8.GetByteCount(maximum.Detail!));
+        Assert.Equal(1024, codec.Encode(minimum).Length);
+        Assert.Equal(1024, codec.Encode(maximum).Length);
+        Assert.Equal(minimum, codec.Decode(codec.Encode(minimum)));
+        Assert.Equal(maximum, codec.Decode(codec.Encode(maximum)));
+        DetectionCrypto crypto = Crypto();
+        Assert.Equal(
+            crypto
+                .Seal(
+                    DetectionTableNames.Signals,
+                    SignalId,
+                    codec.Encode(minimum)
+                )
+                .Length,
+            crypto
+                .Seal(
+                    DetectionTableNames.Signals,
+                    SignalId,
+                    codec.Encode(maximum)
+                )
+                .Length
+        );
+    }
+
+    [Fact]
+    public void AlertSizeIsConstantForMinimumAndMaximumFields()
+    {
+        var codec = new AlertPlaintextCodec();
+        var minimum = new SecurityAlert(
+            Guid.NewGuid(),
+            "x",
+            SecuritySeverity.Info,
+            Instant,
+            Instant,
+            0
+        );
+        SecurityAlert maximum = FullAlert() with
+        {
+            Rule = new string('r', 64),
+            PlacementKey = new string('p', 128),
+            SourceAddress = new string('s', 64),
+            Detail = new string('\u0001', 400),
+            Count = int.MaxValue,
+        };
+
+        Assert.Equal(4096, codec.Encode(minimum).Length);
+        Assert.Equal(4096, codec.Encode(maximum).Length);
+        Assert.Equal(minimum, codec.Decode(codec.Encode(minimum)));
+        Assert.Equal(maximum, codec.Decode(codec.Encode(maximum)));
+    }
+
+    [Fact]
+    public void OversizedOrInvalidFieldsAreRefusedWithoutTheirValue()
+    {
+        var codec = new SignalPlaintextCodec();
+        const string Marker = "secret-marker";
+        SecuritySignal[] refused =
+        [
+            FullSignal() with
+            {
+                Detail = Marker + new string('d', 388),
+            },
+            FullSignal() with
+            {
+                Detail = Marker + new string('é', 194),
+            },
+            FullSignal() with
+            {
+                ActorKey = Marker + new string('a', 116),
+            },
+            FullSignal() with
+            {
+                Rule = Marker + new string('r', 52),
+            },
+            FullSignal() with
+            {
+                SubjectKey = Marker + "\ud800",
+            },
+            FullSignal() with
+            {
+                Rule = "",
+            },
+            FullSignal() with
+            {
+                Severity = (SecuritySeverity)9,
+            },
+        ];
+
+        Assert.Equal(401, Encoding.UTF8.GetByteCount(refused[0].Detail!));
+        Assert.Equal(401, Encoding.UTF8.GetByteCount(refused[1].Detail!));
+        foreach (SecuritySignal signal in refused)
+        {
+            ArgumentException exception = Assert.Throws<ArgumentException>(() =>
+                codec.Encode(signal)
+            );
+            Assert.DoesNotContain(
+                Marker,
+                exception.Message,
+                StringComparison.Ordinal
+            );
+        }
+        Assert.Throws<ArgumentException>(() =>
+            new AlertPlaintextCodec().Encode(
+                FullAlert() with
+                {
+                    Detail = new string('d', 401),
+                }
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            new AlertPlaintextCodec().Encode(FullAlert() with { Count = -1 })
+        );
+    }
+
+    [Fact]
+    public void MalformedPlaintextsAreRefused()
+    {
+        var codec = new SignalPlaintextCodec();
+        byte[] plaintext = codec.Encode(FullSignal());
+        byte[] version = [.. plaintext];
+        version[0] = 2;
+        byte[] padding = [.. plaintext];
+        padding[^1] = 1;
+        byte[] flags = [.. plaintext];
+        flags[1] = 0x80;
+
+        Assert.Throws<FormatException>(() => codec.Decode(version));
+        Assert.Throws<FormatException>(() => codec.Decode(padding));
+        Assert.Throws<FormatException>(() => codec.Decode(flags));
+        Assert.Throws<FormatException>(() => codec.Decode(plaintext.AsSpan(1)));
+        Assert.Throws<FormatException>(() =>
+            new AlertPlaintextCodec().Decode(new byte[4096])
+        );
+    }
+
+    [Fact]
+    public void SealRefusesPlaintextsOutsideTheSizeClass()
+    {
+        DetectionCrypto crypto = Crypto();
+
+        Assert.Throws<ArgumentException>(() =>
+            crypto.Seal(DetectionTableNames.Signals, SignalId, new byte[1023])
+        );
+        Assert.Throws<ArgumentException>(() =>
+            crypto.Seal(
+                DetectionTableNames.Deliveries,
+                SignalId,
+                new byte[1024]
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            crypto.Seal(DetectionTableNames.Registry, SignalId, new byte[1024])
+        );
+    }
+
+    [Theory]
+    [InlineData(0, 4096)]
+    [InlineData(4092, 4096)]
+    [InlineData(4093, 16384)]
+    [InlineData(16380, 16384)]
+    [InlineData(16381, 65536)]
+    [InlineData(65533, 262144)]
+    [InlineData(262141, 1048576)]
+    [InlineData(1048573, 4194304)]
+    [InlineData(4194300, 4194304)]
+    public void RegistryBucketIsTheSmallestThatFits(int jsonBytes, int bucket)
+    {
+        Assert.Equal(bucket, DecoyRegistryCipher.BucketOf(jsonBytes));
+    }
+
+    [Fact]
+    public void RegistryRefusesAShardOverTheCap()
+    {
+        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+
+        Assert.Throws<ArgumentException>(() =>
+            DecoyRegistryCipher.BucketOf(4194301)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            cipher.Encrypt(0, cipher.CurrentKeyId, 1, new byte[4194301])
+        );
+        Assert.Equal(
+            4194304 + 28,
+            cipher.Encrypt(0, cipher.CurrentKeyId, 1, new byte[4194300]).Length
+        );
+    }
+
+    [Fact]
+    public void RegistryRoundTripsAndBindsShardKeyAndVersion()
+    {
+        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        byte[] json = RegistryPlaintext.Encode(Entries());
+
+        byte[] sealedValue = cipher.Encrypt(7, cipher.CurrentKeyId, 3, json);
+
+        Assert.Equal(4096 + 28, sealedValue.Length);
+        Assert.Equal(
+            json,
+            cipher.Decrypt(7, cipher.CurrentKeyId, 3, sealedValue)
+        );
+        Assert.Equal(
+            Entries().OrderBy(e => e.Id.ToString("N"), StringComparer.Ordinal),
+            RegistryPlaintext.Decode(
+                cipher.Decrypt(7, cipher.CurrentKeyId, 3, sealedValue)
+            )
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(8, cipher.CurrentKeyId, 3, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(7, cipher.CurrentKeyId, 4, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(7, new string('0', 32), 3, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(64, cipher.CurrentKeyId, 3, sealedValue)
+        );
+        sealedValue[100] ^= 1;
+        Assert.ThrowsAny<CryptographicException>(() =>
+            cipher.Decrypt(7, cipher.CurrentKeyId, 3, sealedValue)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            cipher.Encrypt(7, new string('0', 32), 3, json)
+        );
+    }
+
+    [Fact]
+    public void RetiredKeysStillDecrypt()
+    {
+        ImmutableArray<byte> next = DetectionTestTime.Key(0x80);
+        var old = new DecoyRegistryCipher(DecoyKey, []);
+        var rotated = new DecoyRegistryCipher(next, [DecoyKey]);
+        byte[] json = RegistryPlaintext.Encode(Entries());
+        byte[] sealedValue = old.Encrypt(5, old.CurrentKeyId, 2, json);
+
+        Assert.NotEqual(old.CurrentKeyId, rotated.CurrentKeyId);
+        Assert.Equal(
+            json,
+            rotated.Decrypt(5, old.CurrentKeyId, 2, sealedValue)
+        );
+        Assert.ThrowsAny<CryptographicException>(() =>
+            new DecoyRegistryCipher(next, []).Decrypt(
+                5,
+                old.CurrentKeyId,
+                2,
+                sealedValue
+            )
+        );
+        byte[] rekeyed = rotated.Encrypt(5, rotated.CurrentKeyId, 3, json);
+        Assert.Equal(
+            json,
+            rotated.Decrypt(5, rotated.CurrentKeyId, 3, rekeyed)
+        );
+    }
+
+    [Fact]
+    public void ShardsSpreadOverAllSixtyFour()
+    {
+        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        int[] counts = new int[64];
+
+        for (int i = 0; i < 6400; i++)
+        {
+            counts[cipher.ShardOf("tenant-" + i)]++;
+        }
+
+        Assert.All(counts, count => Assert.InRange(count, 50, 160));
+        Assert.Equal(cipher.ShardOf("tenant-1"), cipher.ShardOf("tenant-1"));
+    }
+
+    [Fact]
+    public void RegistryJsonIsCanonical()
+    {
+        DecoyEntry[] entries = [.. Entries()];
+        byte[] json = RegistryPlaintext.Encode(entries);
+        byte[] reversed = RegistryPlaintext.Encode(entries.Reverse());
+        string text = Encoding.UTF8.GetString(json);
+        using var document = JsonDocument.Parse(json);
+
+        Assert.Equal(json, reversed);
+        Assert.DoesNotContain(" ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", text, StringComparison.Ordinal);
+        foreach (JsonElement entry in document.RootElement.EnumerateArray())
+        {
+            string[] names = [.. entry.EnumerateObject().Select(p => p.Name)];
+            Assert.Equal(names.Order(StringComparer.Ordinal), names);
+        }
+        Assert.Equal(entries.Length, RegistryPlaintext.Decode(json).Length);
+        Assert.Equal(
+            "[]",
+            Encoding.UTF8.GetString(RegistryPlaintext.Encode([]))
+        );
+    }
+
+    [Fact]
+    public void MalformedRegistryJsonIsRefused()
+    {
+        string[] malformed =
+        [
+            "{}",
+            "[{}]",
+            "[{\"id\":\"x\",\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
+            "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":9,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
+            "[",
+        ];
+
+        foreach (string json in malformed)
+        {
+            Assert.Throws<FormatException>(() =>
+                RegistryPlaintext.Decode(Encoding.UTF8.GetBytes(json))
+            );
+        }
+    }
+
+    [Fact]
+    public void SeedsAreDeterministicPerKeyAndInput()
+    {
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        var other = new DecoyValueGenerator(
+            DetectionTestTime.Key(0x41),
+            DefaultPolicy()
+        );
+        byte[] seed = values.Seed("tenant-a", "account", 1, 0);
+
+        Assert.Equal(32, seed.Length);
+        Assert.Equal(seed, values.Seed("tenant-a", "account", 1, 0));
+        Assert.NotEqual(seed, values.Seed("tenant-a", "account", 1, 1));
+        Assert.NotEqual(seed, values.Seed("tenant-a", "account", 2, 0));
+        Assert.NotEqual(seed, values.Seed("tenant-a", "credential", 1, 0));
+        Assert.NotEqual(seed, values.Seed("tenant-b", "account", 1, 0));
+        Assert.NotEqual(seed, other.Seed("tenant-a", "account", 1, 0));
+    }
+
+    [Fact]
+    public void RandomPasswordsHaveTwentyFourCharactersOfEveryClass()
+    {
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        PasswordPolicy strict = DefaultPolicy() with
+        {
+            MinimumCharacterClasses = 4,
+        };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int i = 0; i < 100; i++)
+        {
+            string password = values.RandomPassword();
+            Assert.Equal(24, password.Length);
+            Assert.Equal(
+                PasswordPolicyResult.Accepted,
+                PasswordPolicyChecker.Measure(password, strict)
+            );
+            Assert.True(seen.Add(password));
+        }
+    }
+
+    [Fact]
+    public void HundredCrackableCandidatesPassTheDefaultPolicy()
+    {
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        for (int i = 0; i < 100; i++)
+        {
+            string password = values.CrackablePassword(
+                values.Seed("tenant-a", "account", 1, i)
+            );
+            Assert.Equal(
+                PasswordPolicyResult.Accepted,
+                PasswordPolicyChecker.Measure(password, DefaultPolicy())
+            );
+            Assert.True(
+                password.Length >= new PasswordCredentialOptions().MinimumLength
+            );
+            Assert.All(password, c => Assert.True(char.IsAscii(c)));
+            seen.Add(password);
+        }
+
+        Assert.True(seen.Count >= 98);
+        byte[] seed = values.Seed("tenant-a", "account", 1, 0);
+        Assert.Equal(
+            values.CrackablePassword(seed),
+            values.CrackablePassword(seed)
+        );
+    }
+
+    [Theory]
+    [InlineData(20, 0)]
+    [InlineData(12, 4)]
+    [InlineData(64, 3)]
+    public void CrackableCandidatesFollowStricterPolicies(
+        int minimum,
+        int classes
+    )
+    {
+        PasswordPolicy policy = new(minimum, 128)
+        {
+            MinimumCharacterClasses = classes,
+        };
+        var values = new DecoyValueGenerator(DecoyKey, policy);
+
+        for (int i = 0; i < 100; i++)
+        {
+            Assert.Equal(
+                PasswordPolicyResult.Accepted,
+                PasswordPolicyChecker.Measure(
+                    values.CrackablePassword(values.Seed("p", "account", 1, i)),
+                    policy
+                )
+            );
+        }
+    }
+
+    [Fact]
+    public void UnsatisfiablePolicyFailsWithCrackableUnavailable()
+    {
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+        var impossible = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(12, 11)
+        );
+
+        Assert.Equal(
+            DetectionErrors.CrackableUnavailable,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    impossible.CrackablePassword(
+                        values.Seed("p", "account", 1, 0)
+                    )
+                )
+                .Message
+        );
+        Assert.Throws<ArgumentException>(() =>
+            values.CrackablePassword(new byte[15])
+        );
+    }
+
+    [Theory]
+    [InlineData(CredentialKind.PersonalAccessToken, "fpat_")]
+    [InlineData(CredentialKind.MachineClientSecret, "fmcs_")]
+    public void CredentialsHaveTheIssuedFormat(
+        CredentialKind kind,
+        string prefix
+    )
+    {
+        var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+
+        (string selector, string secret) = values.Credential(kind);
+
+        Assert.Matches("^[0-9a-f]{32}$", selector);
+        var id = Guid.ParseExact(selector, "N");
+        Assert.Equal(4, id.Version);
+        Assert.Contains(selector[16], "89ab");
+        Assert.Equal(81, secret.Length);
+        Assert.StartsWith(
+            prefix + selector + ".",
+            secret,
+            StringComparison.Ordinal
+        );
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", secret[38..]);
+        Assert.NotEqual(secret, values.Credential(kind).Secret);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            values.Credential((CredentialKind)7)
+        );
+    }
+
+    [Fact]
+    public void WordlistIsLowercaseUniqueAndLargeEnough()
+    {
+        ImmutableArray<string> words = Wordlist.Words;
+
+        Assert.True(words.Length >= 900);
+        Assert.Equal(
+            words.Length,
+            words.Distinct(StringComparer.Ordinal).Count()
+        );
+        Assert.All(words, word => Assert.Matches("^[a-z]{4,10}$", word));
+        Assert.DoesNotContain("robin", words);
+        Assert.DoesNotContain("ruby", words);
+    }
+
+    [Fact]
+    public void CryptoTypesPrintNoKeyMaterial()
+    {
+        object[] values =
+        [
+            Crypto(),
+            new DecoyRegistryCipher(DecoyKey, []),
+            new DecoyValueGenerator(DecoyKey, DefaultPolicy()),
+        ];
+        string key = Convert.ToHexString(DecoyKey.AsSpan());
+
+        foreach (object value in values)
+        {
+            string text = value.ToString()!;
+            Assert.DoesNotContain(
+                key,
+                text,
+                StringComparison.OrdinalIgnoreCase
+            );
+            Assert.DoesNotContain(
+                Convert.ToHexString(DetectionKey.AsSpan()),
+                text,
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+    }
+
+    private static DetectionCrypto Crypto() =>
+        new(DetectionKey, TimeSpan.FromHours(1));
+
+    private static PasswordPolicy DefaultPolicy()
+    {
+        var options = new PasswordCredentialOptions();
+        return new PasswordPolicy(options.MinimumLength, options.MaximumLength)
+        {
+            MinimumCharacterClasses = options.MinimumCharacterClasses,
+        };
+    }
+
+    private static SecuritySignal FullSignal() =>
+        new(SignalId, "decoy.login.attempt", SecuritySeverity.High, Instant)
+        {
+            PlacementKey = "tenant-a",
+            SourcePartition = "ip:2001:db8:85a3::/64",
+            SubjectKey = new string('c', 64),
+            ActorKey = "svc:provisioning",
+            DecoyEntryId = DecoyId,
+            Detail = "password path",
+            Drill = true,
+            DrillRunId = Guid.Parse("6f1c7d2e-35a4-4b8e-9c0d-1e2f3a4b5c6d"),
+        };
+
+    private static SecurityAlert FullAlert() =>
+        new(
+            Guid.Parse("1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d"),
+            "decoy.login.verified",
+            SecuritySeverity.Critical,
+            Instant,
+            Instant.AddMinutes(30),
+            3
+        )
+        {
+            Update = true,
+            PlacementKey = "tenant-a",
+            SourceAddress = "192.0.2.1",
+            Detail = "password path",
+            Drill = true,
+            DrillRunId = Guid.Parse("6f1c7d2e-35a4-4b8e-9c0d-1e2f3a4b5c6d"),
+        };
+
+    private static ImmutableArray<DecoyEntry> Entries() =>
+        [
+            new DecoyEntry(DecoyId, DecoyKind.Account, "tenant-a", 1, Instant)
+            {
+                UserId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+                Login = "river.stone42@example.test",
+                Label = "plus\"quoted\"+é",
+            },
+            new DecoyEntry(
+                SignalId,
+                DecoyKind.Credential,
+                "tenant-b",
+                2,
+                Instant
+            )
+            {
+                CredentialSelector = new string('a', 32),
+                PlantedSecret =
+                    "fpat_" + new string('a', 32) + "." + new string('b', 43),
+                Label = "ci-variables",
+                Drill = true,
+                Environment = DecoyEnvironmentUse.Both,
+                EnvironmentRetired = true,
+                RecordKey = "rk",
+            },
+        ];
+}

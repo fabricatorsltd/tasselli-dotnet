@@ -7,6 +7,7 @@
     <ProjectReference Include="../Fabricators.Application/Fabricators.Application.csproj" />
     <ProjectReference Include="../Fabricators.Authentication/Fabricators.Authentication.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <EmbeddedResource Include="Resources/decoy-words.txt" LogicalName="Fabricators.Detection.decoy-words.txt" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource
