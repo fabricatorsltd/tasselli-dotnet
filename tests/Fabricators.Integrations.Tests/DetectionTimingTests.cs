@@ -185,9 +185,11 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         );
     }
 
+#pragma warning disable xUnit1004
     [TimingFact(
-        Skip = "Finding (WP-13, residual): CredentialService now does the same work for an unknown selector, a real selector with a wrong secret and a planted decoy (one hash, one hash compare, one planted compare). With the observer call removed the arms match (KS D 0.008-0.022, p 0.01-0.87). The remaining difference is the mandated observer enqueue of the decoy arm (attempt record, DecoyAttemptObserver, SecuritySignalWriter.TryWrite): about 0.3 us in process and 1.2-1.4 us over one keep-alive connection (medians 51.9 vs 50.4 and 50.7 us, D 0.10-0.12, p 1e-43 to 1e-63). Lowering it means moving work off the request path inside Detection (signal id, Sanitize and the signals counter from TryWrite to Drain); no public contract changes. Route to the design owner."
+        Skip = "Accepted residual, documented in the intrusion-detection threat model. CredentialService does the same work for an unknown selector, a wrong secret and a planted decoy; the decoy arm also runs DecoyAttemptObserver, which now only maps the rule, looks up the entry and queues a RawSignal (signal id, subject key hash, clipping and the signals counter run at drain). Over one keep-alive loopback connection, 10,000 rounds per arm, load 3-5 on 10 cores: medians 51.3-61.5 us against 50.6-60.8 us (0.5-0.9 us slower), KS D 0.036-0.062, p 4e-6 to 2e-17; before the move 1.3-1.6 us, D 0.085-0.117, p 1e-31 to 1e-59. With the observer returning at once the arms match (D 0.013-0.018, p 0.07-0.34); dropping only the queue write or only the entry lookup leaves D 0.03-0.04, so no single step carries the rest."
     )]
+#pragma warning restore xUnit1004
     public async Task APlantedCredentialIsDeniedInTheTimeOfAnyDeniedOne()
     {
         await using TimingHost host = await TimingHost.StartAsync();

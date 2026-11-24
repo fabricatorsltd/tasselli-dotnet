@@ -13,7 +13,7 @@ internal static class DetectionTelemetry
 
     public static readonly Counter<long> Signals = Meter.CreateCounter<long>(
         "fabricators.detection.signals",
-        description: "Signals queued, by severity and rule class."
+        description: "Signals taken from the queue to be written, by severity and rule class."
     );
 
     public static readonly Counter<long> SignalsDropped =

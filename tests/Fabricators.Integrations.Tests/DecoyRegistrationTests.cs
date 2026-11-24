@@ -7,8 +7,10 @@ using Fabricators.Authentication;
 using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Detection;
 using Fabricators.Detection.Decoys;
+using Fabricators.Detection.Drill;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;
+using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -695,6 +697,148 @@ public sealed class DecoyAttemptObserverTests
     }
 
     [Fact]
+    public void TheQueuedSignalIsTheBuiltOneWithItsIdGivenAtTheDrain()
+    {
+        var recording = new RecordingSignalWriter();
+        SecuritySignalWriter queue = Queue();
+        AuthenticationAttempt[] attempts =
+        [
+            new(
+                AuthenticationAttemptMethod.SessionStart,
+                AuthenticationAttemptOutcome.Rejected,
+                DetectionTestTime.Start
+            )
+            {
+                Subject = new("sessions", "decoy-1"),
+                Decoy = true,
+                DecoyEntryId = Entry.Id,
+                NetworkPartition = "net:a",
+                ActorKey = "staff:7",
+            },
+            new(
+                AuthenticationAttemptMethod.ExternalProvider,
+                AuthenticationAttemptOutcome.Rejected,
+                DetectionTestTime.Start
+            )
+            {
+                Subject = new("oidc", "someone"),
+                Decoy = true,
+                DecoyEntryId = Guid.NewGuid(),
+            },
+            new(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.Rejected,
+                DetectionTestTime.Start
+            )
+            {
+                Subject = new("oidc", new string('x', 300)),
+                Decoy = true,
+                DecoyEntryId = Guid.NewGuid(),
+            },
+        ];
+
+        foreach (AuthenticationAttempt attempt in attempts)
+        {
+            Observer(recording).OnAttempt(attempt);
+            Observer(queue).OnAttempt(attempt);
+        }
+        List<SecuritySignal> drained = [];
+        Assert.Equal(3, queue.Drain(drained, 10));
+
+        SecuritySignal[] built = [.. recording.Signals];
+        Assert.Equal(3, built.Length);
+        foreach (SecuritySignal expected in built)
+        {
+            SecuritySignal actual = drained.Single(signal =>
+                signal.Rule == expected.Rule
+                && signal.SubjectKey == expected.SubjectKey
+            );
+            Assert.Equal(4, actual.Id.Version);
+            Assert.Equal(expected with { Id = actual.Id }, actual);
+        }
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(new("cloud", "decoy-1")),
+            built[0].SubjectKey
+        );
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(new("oidc", "someone")),
+            built[1].SubjectKey
+        );
+        Assert.Null(built[2].SubjectKey);
+        Assert.Equal(0, queue.Pending);
+    }
+
+    [Fact]
+    public async Task AQueuedSignalGetsTheDrillRunOfItsReportNotOfItsDrain()
+    {
+        SecuritySignalWriter queue = Queue();
+        var drill = new DrillSignalWriter(queue);
+        DecoyAttemptObserver observer = new(
+            drill,
+            id => id == Entry.Id ? Entry : null,
+            () => "cloud"
+        );
+        var attempt = new AuthenticationAttempt(
+            AuthenticationAttemptMethod.Password,
+            AuthenticationAttemptOutcome.Rejected,
+            DetectionTestTime.Start
+        )
+        {
+            Decoy = true,
+            DecoyEntryId = Entry.Id,
+        };
+        var run = Guid.NewGuid();
+
+        observer.OnAttempt(attempt);
+        using (DrillRunScope.Begin(run))
+        {
+            await Task.Yield();
+            observer.OnAttempt(attempt);
+        }
+        List<SecuritySignal> drained = [];
+        using (DrillRunScope.Begin(Guid.NewGuid()))
+        {
+            queue.Drain(drained, 10);
+        }
+
+        Assert.Equal(2, drained.Count);
+        Assert.False(drained[0].Drill);
+        Assert.Null(drained[0].DrillRunId);
+        Assert.True(drained[1].Drill);
+        Assert.Equal(run, drained[1].DrillRunId);
+    }
+
+    [Fact]
+    public void AQueuedSignalWithAnInvalidRuleLeavesTheQueueAndIsDropped()
+    {
+        SecuritySignalWriter queue = Queue();
+
+        Assert.True(
+            queue.TryWriteRaw(
+                new RawSignal(
+                    "Bad Rule",
+                    SecuritySeverity.High,
+                    DetectionTestTime.Start
+                )
+            )
+        );
+        Assert.False(
+            queue.TryWriteRaw(
+                new RawSignal(
+                    SecurityRules.DecoyLoginAttempt,
+                    (SecuritySeverity)99,
+                    DetectionTestTime.Start
+                )
+            )
+        );
+        List<SecuritySignal> drained = [];
+
+        Assert.Equal(1, queue.Drain(drained, 10));
+        Assert.Empty(drained);
+        Assert.Equal(0, queue.Pending);
+    }
+
+    [Fact]
     public void IgnoresAttemptsThatAreNotDecoyMatchesAndUnknownMethods()
     {
         var writer = new RecordingSignalWriter();
@@ -847,13 +991,20 @@ public sealed class DecoyAttemptObserverTests
     }
 
     private static DecoyAttemptObserver Observer(
-        RecordingSignalWriter writer,
+        ISecuritySignalWriter writer,
         bool drill = false
     ) =>
         new(
             writer,
             id => id == Entry.Id ? Entry with { Drill = drill } : null,
             () => "cloud"
+        );
+
+    private static SecuritySignalWriter Queue() =>
+        new(
+            Microsoft.Extensions.Options.Options.Create(
+                new DetectionOptions { Key = DetectionTestTime.Key(20) }
+            )
         );
 
     private sealed class ThrowingWriter : ISecuritySignalWriter

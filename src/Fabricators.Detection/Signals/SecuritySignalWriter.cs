@@ -8,11 +8,17 @@ namespace Fabricators.Detection.Signals;
 // The non-blocking front of the signal path: one bounded queue per severity,
 // so a flood of one severity fills only its own queue. Nothing here touches a
 // database or a key; SignalFlushService seals and writes. Queues use
-// FullMode.Wait so TryWrite reports a full queue instead of discarding. Text
-// fields are clipped to the codec limits here (attacker-influenced values are
-// never a reason to lose a signal) and IPv4 sources are cut to /24 when
-// SourcePrecision is Truncated, before anything is sealed.
-internal sealed class SecuritySignalWriter : ISecuritySignalWriter
+// FullMode.Wait so TryWrite reports a full queue instead of discarding.
+// TryWrite only checks and queues what it is given; Drain, on the flush
+// side, gives a raw signal its id and subject key, clips text fields to the
+// codec limits (attacker-influenced values are never a reason to lose a
+// signal), cuts IPv4 sources to /24 when SourcePrecision is Truncated and
+// counts the signal, before anything is sealed. A text field longer than its
+// byte limit in characters is cut to that length when queued, so a queued
+// signal never holds more text than it can keep.
+internal sealed class SecuritySignalWriter
+    : ISecuritySignalWriter,
+        IRawSignalWriter
 {
     // A flush starts early once this many signals are queued.
     internal const int FlushThreshold = 500;
@@ -27,7 +33,7 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
         SecuritySeverity.Info,
     ];
 
-    private readonly Channel<SecuritySignal>[] _queues;
+    private readonly Channel<Queued>[] _queues;
     private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1)
         {
@@ -42,10 +48,10 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
         ArgumentNullException.ThrowIfNull(options);
         DetectionOptions settings = options.Value;
         _precision = settings.SourcePrecision;
-        _queues = new Channel<SecuritySignal>[DrainOrder.Length];
+        _queues = new Channel<Queued>[DrainOrder.Length];
         foreach (SecuritySeverity severity in DrainOrder)
         {
-            _queues[(int)severity] = Channel.CreateBounded<SecuritySignal>(
+            _queues[(int)severity] = Channel.CreateBounded<Queued>(
                 new BoundedChannelOptions(settings.QueueCapacity)
                 {
                     FullMode = BoundedChannelFullMode.Wait,
@@ -76,44 +82,56 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
         }
         // A drill flag without a run is never trusted: such a signal would
         // share the drill cap and be mailed as a drill alert.
-        SecuritySignal clean = Sanitize(
-            signal.Drill && signal.DrillRunId is null
-                ? signal with
-                {
-                    Drill = false,
-                }
-                : signal
+        return Enqueue(
+            signal.Severity,
+            new Queued(
+                Bounded(signal),
+                default,
+                signal.Drill && signal.DrillRunId is null
+            )
         );
-        if (!_queues[(int)clean.Severity].Writer.TryWrite(clean))
-        {
-            Dropped(clean.Severity, "full");
-            return false;
-        }
-        DetectionTelemetry.Signals.Add(
-            1,
-            new KeyValuePair<string, object?>("severity", Name(clean.Severity)),
-            new KeyValuePair<string, object?>("rule", RuleTag(clean.Rule))
-        );
-        if (Interlocked.Increment(ref _pending) >= FlushThreshold)
-        {
-            _wake.Writer.TryWrite(true);
-        }
-        return true;
     }
 
-    // Moves up to max queued signals into the list, highest severity first.
+    // The decoy observer's entry: its rules are constants, checked again
+    // at drain.
+    public bool TryWriteRaw(in RawSignal signal)
+    {
+        if (!Enum.IsDefined(signal.Severity))
+        {
+            Dropped(signal.Severity, "invalid");
+            return false;
+        }
+        return Enqueue(signal.Severity, new Queued(null, signal, false));
+    }
+
+    // Moves up to max queued signals into the list, highest severity first,
+    // each finished as the class comment says; returns how many left the
+    // queues (a raw signal with an invalid rule leaves and is counted as
+    // dropped).
     internal int Drain(List<SecuritySignal> into, int max)
     {
         int moved = 0;
         foreach (SecuritySeverity severity in DrainOrder)
         {
-            ChannelReader<SecuritySignal> reader = _queues[
-                (int)severity
-            ].Reader;
-            while (into.Count < max && reader.TryRead(out SecuritySignal? next))
+            ChannelReader<Queued> reader = _queues[(int)severity].Reader;
+            while (into.Count < max && reader.TryRead(out Queued next))
             {
-                into.Add(next);
                 moved++;
+                if (Finish(next) is { } signal)
+                {
+                    into.Add(signal);
+                    DetectionTelemetry.Signals.Add(
+                        1,
+                        new KeyValuePair<string, object?>(
+                            "severity",
+                            Name(signal.Severity)
+                        ),
+                        new KeyValuePair<string, object?>(
+                            "rule",
+                            RuleTag(signal.Rule)
+                        )
+                    );
+                }
             }
         }
         Interlocked.Add(ref _pending, -moved);
@@ -126,6 +144,80 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
         rule.StartsWith("decoy.", StringComparison.Ordinal)
             ? DetectionTelemetry.DeceptionRule
             : rule;
+
+    private bool Enqueue(SecuritySeverity severity, Queued item)
+    {
+        if (!_queues[(int)severity].Writer.TryWrite(item))
+        {
+            Dropped(severity, "full");
+            return false;
+        }
+        if (Interlocked.Increment(ref _pending) >= FlushThreshold)
+        {
+            _wake.Writer.TryWrite(true);
+        }
+        return true;
+    }
+
+    private SecuritySignal? Finish(Queued item)
+    {
+        if (item.Signal is { } signal)
+        {
+            return Sanitize(
+                item.ClearDrill ? signal with { Drill = false } : signal
+            );
+        }
+        if (!SecurityRules.IsValid(item.Raw.Rule))
+        {
+            Dropped(item.Raw.Severity, "invalid");
+            return null;
+        }
+        return Sanitize(item.Raw.ToSignal(Guid.NewGuid()));
+    }
+
+    // Cuts each text field to its byte limit in characters. Every character
+    // is at least one UTF-8 byte, so the clip at drain gives the same text;
+    // short fields keep the signal as it is.
+    private static SecuritySignal Bounded(SecuritySignal signal)
+    {
+        string? placement = Cap(
+            signal.PlacementKey,
+            SignalPlaintextCodec.PlacementBytes
+        );
+        string? source = Cap(
+            signal.SourcePartition,
+            SignalPlaintextCodec.SourceBytes
+        );
+        string? subject = Cap(
+            signal.SubjectKey,
+            SignalPlaintextCodec.SubjectBytes
+        );
+        string? actor = Cap(signal.ActorKey, SignalPlaintextCodec.ActorBytes);
+        string? detail = Cap(signal.Detail, SignalPlaintextCodec.DetailBytes);
+        if (
+            ReferenceEquals(placement, signal.PlacementKey)
+            && ReferenceEquals(source, signal.SourcePartition)
+            && ReferenceEquals(subject, signal.SubjectKey)
+            && ReferenceEquals(actor, signal.ActorKey)
+            && ReferenceEquals(detail, signal.Detail)
+        )
+        {
+            return signal;
+        }
+        return signal with
+        {
+            PlacementKey = placement,
+            SourcePartition = source,
+            SubjectKey = subject,
+            ActorKey = actor,
+            Detail = detail,
+        };
+    }
+
+    private static string? Cap(string? value, int maximum) =>
+        value is { Length: var length } && length > maximum
+            ? value[..maximum]
+            : value;
 
     private SecuritySignal Sanitize(SecuritySignal signal)
     {
@@ -193,4 +285,13 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
 
     private static string Name(SecuritySeverity severity) =>
         Enum.IsDefined(severity) ? severity.ToString() : "unknown";
+
+    // A queued signal: the caller's signal, or the raw fields of a decoy
+    // signal when Signal is null. ClearDrill drops a drill flag that came
+    // without a run.
+    private readonly record struct Queued(
+        SecuritySignal? Signal,
+        RawSignal Raw,
+        bool ClearDrill
+    );
 }

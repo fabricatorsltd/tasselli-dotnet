@@ -1,4 +1,5 @@
 using Fabricators.Application.Security.Detection;
+using Fabricators.Detection.Signals;
 
 namespace Fabricators.Detection.Drill;
 
@@ -8,9 +9,11 @@ namespace Fabricators.Detection.Drill;
 // and deliveries carry the run and cleanup finds them. A signal written
 // anywhere else loses any drill flag: an intruder who meets the drill decoy
 // on a test host raises a real alert, never a drill one that cleanup would
-// delete.
+// delete. A raw decoy signal gets the run id of the scope it is written in,
+// here, never at drain.
 internal sealed class DrillSignalWriter(ISecuritySignalWriter inner)
-    : ISecuritySignalWriter
+    : ISecuritySignalWriter,
+        IRawSignalWriter
 {
     public bool TryWrite(SecuritySignal signal)
     {
@@ -34,6 +37,14 @@ internal sealed class DrillSignalWriter(ISecuritySignalWriter inner)
                 }
                 : signal
         );
+    }
+
+    public bool TryWriteRaw(in RawSignal signal)
+    {
+        RawSignal stamped = signal with { DrillRunId = DrillRunScope.Current };
+        return inner is IRawSignalWriter raw
+            ? raw.TryWriteRaw(stamped)
+            : inner.TryWrite(stamped.ToSignal(Guid.NewGuid()));
     }
 
     public override string ToString() => "[drill signal writer]";

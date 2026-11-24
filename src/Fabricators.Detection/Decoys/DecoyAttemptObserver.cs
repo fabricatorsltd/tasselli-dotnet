@@ -1,16 +1,18 @@
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
+using Fabricators.Detection.Signals;
 
 namespace Fabricators.Detection.Decoys;
 
 // Turns a decoy attempt into a signal (design 5.3 and plan item 5). It runs
-// on the request path, so it only maps and enqueues through
-// ISecuritySignalWriter.TryWrite: no sealing, no I/O, no logging, never a
-// throw. A full queue refuses the signal and the writer counts it. Critical
-// rules fire only for a verified proof or a matched planted secret; the
-// rows that cannot be reached with an invalid proof (second factor, email
-// link and reset redemption, passkey) keep the single severity of 5.3.
+// on the request path, so it only maps and enqueues: no sealing, no I/O, no
+// logging, never a throw. A writer that takes a RawSignal queues the fields
+// and the drain adds the id and hashes the subject key; any other writer
+// gets a built SecuritySignal. A full queue refuses the signal and the
+// writer counts it. Critical rules fire only for a verified proof or a
+// matched planted secret; the rows that cannot be reached with an invalid
+// proof (second factor, email link and reset redemption, passkey) keep the
+// single severity of 5.3.
 // SubjectKey of a decoy account is AuthenticationRules.SubjectKey of its
 // UserId under StrongAuthenticationOptions.Authority, whatever subject the
 // path reported: that is the AccountKey of the account's
@@ -22,6 +24,7 @@ namespace Fabricators.Detection.Decoys;
 internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
 {
     private readonly ISecuritySignalWriter _writer;
+    private readonly IRawSignalWriter? _raw;
     private readonly Func<Guid, DecoyEntry?> _find;
     private readonly Func<string?> _authority;
 
@@ -35,6 +38,7 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
         ArgumentNullException.ThrowIfNull(find);
         ArgumentNullException.ThrowIfNull(authority);
         _writer = writer;
+        _raw = writer as IRawSignalWriter;
         _find = find;
         _authority = authority;
     }
@@ -53,21 +57,31 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
             DecoyEntry? entry = attempt.DecoyEntryId is { } id
                 ? _find(id)
                 : null;
-            _writer.TryWrite(
-                new SecuritySignal(
-                    Guid.NewGuid(),
-                    mapped.Rule,
-                    mapped.Severity,
-                    attempt.OccurredAt
-                )
-                {
-                    PlacementKey = entry?.PlacementKey,
-                    SourcePartition = attempt.NetworkPartition,
-                    SubjectKey = SubjectKey(attempt.Subject, entry),
-                    ActorKey = attempt.ActorKey,
-                    DecoyEntryId = attempt.DecoyEntryId,
-                }
+            (string? authority, string? userId) = Subject(
+                attempt.Subject,
+                entry
             );
+            var signal = new RawSignal(
+                mapped.Rule,
+                mapped.Severity,
+                attempt.OccurredAt
+            )
+            {
+                PlacementKey = entry?.PlacementKey,
+                SourcePartition = attempt.NetworkPartition,
+                SubjectAuthority = authority,
+                SubjectUserId = userId,
+                ActorKey = attempt.ActorKey,
+                DecoyEntryId = attempt.DecoyEntryId,
+            };
+            if (_raw is not null)
+            {
+                _raw.TryWriteRaw(signal);
+            }
+            else
+            {
+                _writer.TryWrite(signal.ToSignal(Guid.NewGuid()));
+            }
         }
         catch (Exception)
         {
@@ -138,27 +152,22 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
             _ => null,
         };
 
-    private string? SubjectKey(
+    // The subject whose account key the signal carries, as text: the key
+    // is hashed when the queue is drained. Text longer than
+    // AuthenticationRules.SubjectKey accepts (authority 128, user id 256
+    // characters) has no key, so it is not queued.
+    private (string?, string?) Subject(
         AuthenticationSubject? subject,
         DecoyEntry? entry
     )
     {
-        try
-        {
-            if (
-                entry is { Kind: DecoyKind.Account, UserId: { } userId }
-                && _authority() is { Length: > 0 } authority
-            )
-            {
-                return AuthenticationRules.SubjectKey(new(authority, userId));
-            }
-            return subject is null
-                ? null
-                : AuthenticationRules.SubjectKey(subject);
-        }
-        catch (StrongAuthenticationException)
-        {
-            return null;
-        }
+        (string? authority, string? userId) =
+            entry is { Kind: DecoyKind.Account, UserId: { } account }
+            && _authority() is { Length: > 0 } configured
+                ? (configured, account)
+                : (subject?.Authority, subject?.UserId);
+        return authority is { Length: <= 128 } && userId is { Length: <= 256 }
+            ? (authority, userId)
+            : (null, null);
     }
 }
