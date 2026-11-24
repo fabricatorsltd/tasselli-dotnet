@@ -144,33 +144,53 @@ public sealed class SignalErasureTests
     }
 
     [Fact]
-    public async Task ADeliveredAlertIsNotTouched()
+    public async Task ADeliveredAlertIsErasedToo()
     {
         await using var fixture = new SignalFixture();
         await fixture.WriteAsync(
             fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
         );
-        await using (SignalTestContext context = fixture.CreateDbContext())
-        {
-            await context
-                .Set<SecurityAlertDeliveryRecord>()
-                .ExecuteUpdateAsync(update =>
-                    update.SetProperty(
-                        row => row.State,
-                        AlertDeliveryState.Delivered
-                    )
-                );
-        }
+        await MarkDeliveredAsync(fixture);
 
         Assert.Equal(
-            1,
+            2,
             await fixture.Eraser.EraseSubjectAsync(Subject, default)
         );
 
-        Assert.Equal(
-            "ip:198.51.100.7",
-            (await fixture.AlertsAsync()).Single().SourceAddress
+        SecurityAlert alert = (await fixture.AlertsAsync()).Single();
+        Assert.Null(alert.SourceAddress);
+        Assert.Null(alert.Detail);
+    }
+
+    [Fact]
+    public async Task ErasedDataDoesNotReturnInTheUpdateOfALaterWindowClose()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(
+                source: "ip:198.51.100.7",
+                subject: Key,
+                detail: "d"
+            ),
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
         );
+        // The first alert is delivered, then the subject is erased, then
+        // the window closes.
+        await MarkDeliveredAsync(fixture);
+        Assert.Equal(
+            3,
+            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+        );
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+
+        SecurityAlert update = Assert.Single(await fixture.AlertsAsync(), a =>
+            a.Update
+        );
+        Assert.Equal(2, update.Count);
+        Assert.Null(update.SourceAddress);
+        Assert.Null(update.Detail);
     }
 
     [Fact]
@@ -188,5 +208,18 @@ public sealed class SignalErasureTests
         await Assert.ThrowsAsync<ArgumentNullException>(() =>
             fixture.Eraser.EraseSubjectAsync(null!, default)
         );
+    }
+
+    private static async Task MarkDeliveredAsync(SignalFixture fixture)
+    {
+        await using SignalTestContext context = fixture.CreateDbContext();
+        await context
+            .Set<SecurityAlertDeliveryRecord>()
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(
+                    row => row.State,
+                    AlertDeliveryState.Delivered
+                )
+            );
     }
 }

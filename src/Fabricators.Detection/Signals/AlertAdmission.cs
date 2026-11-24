@@ -107,9 +107,9 @@ internal sealed class AlertAdmission(
     ILogger<AlertAdmission> logger
 )
 {
-    // Markers outlive their window by this much, so a window can still be
-    // closed after a dispatcher or node outage.
-    internal static readonly TimeSpan MarkerRetention = TimeSpan.FromDays(1);
+    // A marker outlives its window by at least this much.
+    internal static readonly TimeSpan MinimumMarkerRetention =
+        TimeSpan.FromDays(1);
 
     private const string SourceClass = "source";
     private const string PlacementClass = "placement";
@@ -140,6 +140,7 @@ internal sealed class AlertAdmission(
                 CapsFor(signal, options.Value),
                 signal.Severity,
                 hour,
+                signal.Drill ? signal.DrillRunId : null,
                 ledger,
                 cancellationToken
             );
@@ -180,7 +181,7 @@ internal sealed class AlertAdmission(
             AlertKeys.HourStart(signal.OccurredAt.UtcTicks)
             + AlertKeys.Window.Ticks;
         await ledger.CreateAsync(
-            Marker(dedup, windowEnd, signal.DrillRunId),
+            Marker(dedup, windowEnd, hour, signal.DrillRunId),
             alert.Id,
             cancellationToken
         );
@@ -213,6 +214,7 @@ internal sealed class AlertAdmission(
                 caps,
                 update.Severity,
                 hour,
+                update.Drill ? update.DrillRunId : null,
                 ledger,
                 cancellationToken
             );
@@ -241,7 +243,7 @@ internal sealed class AlertAdmission(
         );
     }
 
-    // Per-severity hourly caps (design 7.2). Info shares the Low cap.
+    // Per-severity hourly caps (design 7.2). Info has the Low limit and its own counter.
     internal static int SeverityCap(SecuritySeverity severity) =>
         severity switch
         {
@@ -253,8 +255,26 @@ internal sealed class AlertAdmission(
     private static bool Exempt(string rule) =>
         rule is SecurityRules.AlertsSuppressed or SecurityRules.DrillCap;
 
-    private MarkerSpec Marker(string key, long windowEnd, Guid? run) =>
-        new(key, windowEnd, windowEnd + MarkerRetention.Ticks, run);
+    // A marker must outlive every delivery row of its alert, because the
+    // eraser and the update alert reach those rows only through it: the
+    // later of its window end and the end of the hour it was created in
+    // (a signal with an old time), plus the longer of a day and the delivery
+    // age limit.
+    private MarkerSpec Marker(
+        string key,
+        long windowEnd,
+        long currentHour,
+        Guid? run
+    )
+    {
+        TimeSpan retention = options.Value.MaxDeliveryAge + AlertKeys.Window;
+        if (retention < MinimumMarkerRetention)
+        {
+            retention = MinimumMarkerRetention;
+        }
+        long basis = Math.Max(windowEnd, currentHour + AlertKeys.Window.Ticks);
+        return new MarkerSpec(key, windowEnd, basis + retention.Ticks, run);
+    }
 
     private readonly record struct Cap(string Class, string? Value, int Limit)
     {
@@ -350,6 +370,7 @@ internal sealed class AlertAdmission(
         IEnumerable<Cap> caps,
         SecuritySeverity severity,
         long hour,
+        Guid? drillRun,
         IMarkerLedger ledger,
         CancellationToken cancellationToken
     )
@@ -360,9 +381,10 @@ internal sealed class AlertAdmission(
         {
             // Source, placement and decoy counters are per severity, so a
             // flood of one severity never spends another's quota.
+            // A drill run's counter has no hour: the cap is per run.
             string key =
                 cap.Class == DrillClass
-                    ? crypto.MarkerKey("cap", [cap.Class, cap.Value!], hour)
+                    ? crypto.MarkerKey("cap", [cap.Class, cap.Value!], 0)
                     : crypto.MarkerKey(
                         "cap",
                         [cap.Class, severity.ToString(), cap.Value!],
@@ -370,7 +392,7 @@ internal sealed class AlertAdmission(
                     );
             if (
                 await ledger.TryTakeAsync(
-                    Marker(key, windowEnd, null),
+                    Marker(key, windowEnd, hour, drillRun),
                     cap.Limit,
                     cancellationToken
                 )
@@ -434,7 +456,7 @@ internal sealed class AlertAdmission(
             DrillRunId = suppression.Run,
         };
         await ledger.CreateAsync(
-            Marker(key, hour + AlertKeys.Window.Ticks, suppression.Run),
+            Marker(key, hour + AlertKeys.Window.Ticks, hour, suppression.Run),
             summary.Id,
             cancellationToken
         );

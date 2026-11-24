@@ -5,6 +5,7 @@ using Fabricators.Application.Security.Detection;
 using Fabricators.Detection;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Signals;
+using Microsoft.EntityFrameworkCore;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -446,6 +447,109 @@ public sealed class SignalAdmissionTests
         Assert.All(
             (await fixture.MarkersAsync()).Where(m => m.DrillRunId == run),
             m => Assert.NotNull(m.DrillRunId)
+        );
+    }
+
+    [Fact]
+    public async Task AMarkerOutlivesTheDeliveryAgeLimitAndItsCreationHour()
+    {
+        await using var fixture = new SignalFixture(o =>
+            o.MaxDeliveryAge = TimeSpan.FromDays(7)
+        );
+        long hour = fixture.Hour;
+        // A signal from three hours ago still gets a marker that lives past
+        // now, longer than the longest delivery.
+        await fixture.WriteAsync(
+            fixture.Signal(
+                source: "ip:198.51.100.7",
+                at: fixture.Clock.GetUtcNow() - TimeSpan.FromHours(3)
+            )
+        );
+
+        SecurityAlertMarkerRecord marker = Assert.Single(
+            await fixture.MarkersAsync(),
+            m => m.AlertId is not null
+        );
+        Assert.True(marker.WindowEndBucket < hour);
+        Assert.Equal(
+            hour
+                + TimeSpan.TicksPerHour
+                + TimeSpan.FromDays(7).Ticks
+                + TimeSpan.TicksPerHour,
+            marker.ExpiresBucket
+        );
+        await using var defaults = new SignalFixture();
+        await defaults.WriteAsync(defaults.Signal(source: "ip:198.51.100.7"));
+        Assert.Equal(
+            defaults.Hour + 2 * TimeSpan.TicksPerHour + TimeSpan.TicksPerDay,
+            Assert
+                .Single(await defaults.MarkersAsync(), m =>
+                    m.AlertId is not null
+                )
+                .ExpiresBucket
+        );
+    }
+
+    [Fact]
+    public async Task AnOldSignalStillGetsItsUpdateFromADeliveredRow()
+    {
+        await using var fixture = new SignalFixture();
+        DateTimeOffset old = fixture.Clock.GetUtcNow() - TimeSpan.FromHours(3);
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", detail: "d", at: old),
+            fixture.Signal(source: "ip:198.51.100.7", at: old)
+        );
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.State,
+                        AlertDeliveryState.Delivered
+                    )
+                );
+        }
+
+        Assert.Equal(1, await fixture.Store.CloseWindowsAsync(default));
+
+        SecurityAlert update = Assert.Single(await fixture.AlertsAsync(), a =>
+            a.Update
+        );
+        Assert.Equal(2, update.Count);
+        Assert.Equal("d", update.Detail);
+        Assert.Equal(old, update.FirstSeenAt);
+    }
+
+    [Fact]
+    public async Task ADrillCapHoldsAcrossAnHourBoundary()
+    {
+        await using var fixture = new SignalFixture(o =>
+            o.MaxDrillAlertsPerRun = 2
+        );
+        var run = Guid.NewGuid();
+        SecuritySignal[] Burst(string prefix) =>
+            [
+                .. Enumerable
+                    .Range(1, 3)
+                    .Select(i =>
+                        fixture.Signal(
+                            source: "ip:" + prefix + i,
+                            drill: true,
+                            run: run
+                        )
+                    ),
+            ];
+        await fixture.WriteAsync(Burst("198.51.100."));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(61));
+
+        await fixture.WriteAsync(Burst("203.0.113."));
+
+        List<SecurityAlert> alerts = await fixture.AlertsAsync();
+        Assert.Equal(2, alerts.Count(a => a.Rule == "test.rule"));
+        Assert.All(
+            (await fixture.MarkersAsync()).Where(m => m.AlertId is null),
+            m => Assert.Equal(run, m.DrillRunId)
         );
     }
 

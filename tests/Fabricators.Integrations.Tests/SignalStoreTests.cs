@@ -113,7 +113,9 @@ public sealed class SignalStoreTests
             builder.AddInterceptors(counter)
         );
         long now = fixture.Clock.GetUtcNow().UtcTicks;
-        long retention = fixture.Options.SignalRetention.Ticks;
+        long retention = SignalRetentionService<SignalTestContext>
+            .FinishedRetention
+            .Ticks;
         await using (SignalTestContext context = fixture.CreateDbContext())
         {
             for (int i = 0; i < 5; i++)
@@ -143,7 +145,6 @@ public sealed class SignalStoreTests
         using var retentionService =
             new SignalRetentionService<SignalTestContext>(
                 fixture,
-                Microsoft.Extensions.Options.Options.Create(fixture.Options),
                 fixture.Clock,
                 NullLogger<SignalRetentionService<SignalTestContext>>.Instance
             )

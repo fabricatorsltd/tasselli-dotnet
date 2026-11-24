@@ -14,9 +14,11 @@ namespace Fabricators.Detection.EntityFrameworkCore;
 // each signal found is re-sealed without its source, detail and actor; the
 // rule, severity and time stay. Delivery rows have no link to a signal, so
 // the alert of each erased signal is found through its dedup marker (the key
-// is recomputed from the decoded signal) and every unfinished delivery of
-// that alert is re-sealed without source and detail, update alerts included.
-// Rows already erased change nothing, so a second call returns 0.
+// is recomputed from the decoded signal) and every delivery of that alert, in
+// any state, is re-sealed without source and detail, update alerts included.
+// A delivered row must go too: the update alert of a later window close is
+// rebuilt from it. Rows already erased change nothing, so a second call
+// returns 0.
 internal sealed class EfSecuritySignalEraser<TContext>(
     IDbContextFactory<TContext> factory,
     IDetectionCrypto crypto,
@@ -30,10 +32,11 @@ internal sealed class EfSecuritySignalEraser<TContext>(
     internal const int TagChunk = 1000;
     private const int Page = 200;
 
-    private static readonly AlertDeliveryState[] Unfinished =
+    private static readonly AlertDeliveryState[] AnyState =
     [
         AlertDeliveryState.Pending,
         AlertDeliveryState.Leased,
+        AlertDeliveryState.Delivered,
         AlertDeliveryState.Failed,
     ];
 
@@ -54,7 +57,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        HashSet<Guid> alerts = [];
+        Dictionary<Guid, AlertWindow> alerts = [];
         int changed = 0;
         List<string> tags = new(TagChunk);
         for (long bucket = first; bucket <= last; bucket += step)
@@ -90,7 +93,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         TContext context,
         string[] tags,
         string subjectKey,
-        HashSet<Guid> alerts,
+        Dictionary<Guid, AlertWindow> alerts,
         CancellationToken cancellationToken
     )
     {
@@ -128,7 +131,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         TContext context,
         SecuritySignalRecord row,
         string subjectKey,
-        HashSet<Guid> alerts,
+        Dictionary<Guid, AlertWindow> alerts,
         CancellationToken cancellationToken
     )
     {
@@ -158,15 +161,23 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             return 0;
         }
         string dedup = AlertKeys.Dedup(crypto, signal);
-        Guid? alertId = await context
+        var marker = await context
             .Set<SecurityAlertMarkerRecord>()
             .AsNoTracking()
-            .Where(marker => marker.Key == dedup)
-            .Select(marker => marker.AlertId)
+            .Where(item => item.Key == dedup)
+            .Select(item => new
+            {
+                item.AlertId,
+                item.WindowEndBucket,
+                item.ExpiresBucket,
+            })
             .FirstOrDefaultAsync(cancellationToken);
-        if (alertId is { } found)
+        if (marker?.AlertId is { } found)
         {
-            alerts.Add(found);
+            alerts[found] = new AlertWindow(
+                marker.WindowEndBucket - AlertKeys.Window.Ticks,
+                marker.ExpiresBucket
+            );
         }
         byte[] resealed = crypto.Seal(
             DetectionTableNames.Signals,
@@ -190,23 +201,33 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             );
     }
 
+    // The rows of an alert have due times from its window start (a retry may
+    // park one later) up to its marker's expiry, so the (State, DueUtcTicks)
+    // index bounds the read.
     private async Task<int> EraseDeliveriesAsync(
         TContext context,
-        HashSet<Guid> alerts,
+        Dictionary<Guid, AlertWindow> alerts,
         CancellationToken cancellationToken
     )
     {
         int changed = 0;
-        foreach (Guid[] chunk in alerts.Chunk(TagChunk))
+        foreach (
+            KeyValuePair<Guid, AlertWindow>[] chunk in alerts.Chunk(TagChunk)
+        )
         {
+            Guid[] ids = [.. chunk.Select(pair => pair.Key)];
+            long from = chunk.Min(pair => pair.Value.Start);
+            long to = chunk.Max(pair => pair.Value.Expires);
             for (int skip = 0; ; skip += Page)
             {
                 SecurityAlertDeliveryRecord[] rows = await context
                     .Set<SecurityAlertDeliveryRecord>()
                     .AsNoTracking()
                     .Where(row =>
-                        Unfinished.Contains(row.State)
-                        && chunk.Contains(row.AlertId)
+                        AnyState.Contains(row.State)
+                        && row.DueUtcTicks >= from
+                        && row.DueUtcTicks <= to
+                        && ids.Contains(row.AlertId)
                     )
                     .OrderBy(row => row.Id)
                     .Skip(skip)
@@ -274,5 +295,10 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 update => update.SetProperty(item => item.Sealed, resealed),
                 cancellationToken
             );
+    }
+
+    private readonly record struct AlertWindow(long Start, long Expires)
+    {
+        public override string ToString() => "[alert window]";
     }
 }

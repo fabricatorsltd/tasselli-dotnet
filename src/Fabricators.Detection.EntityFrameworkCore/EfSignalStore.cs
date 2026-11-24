@@ -301,8 +301,8 @@ internal sealed class EfSignalStore<TContext>(
             .SingleAsync(cancellationToken);
         SecurityAlert? basis = await FindBasisAsync(
             context,
+            candidate,
             alertId,
-            candidate.WindowEndBucket,
             cancellationToken
         );
         if (basis is null)
@@ -345,17 +345,21 @@ internal sealed class EfSignalStore<TContext>(
     }
 
     // The first alert of the window, rebuilt from any delivery row of the
-    // alert id. Rows of a window are created inside it, and their due time
-    // is their creation bucket until a retry moves it, so two index-friendly
-    // reads find them; the second covers a retry parked past the window.
+    // alert id. A row created inside the window is due at its creation bucket
+    // until a retry moves it; one created later (a signal with an old time)
+    // or parked by a retry lies between the window end and the marker's
+    // expiry. Two reads over the (State, DueUtcTicks) index cover both, the
+    // second only when the first finds nothing.
     private async Task<SecurityAlert?> FindBasisAsync(
         TContext context,
+        SecurityAlertMarkerRecord marker,
         Guid alertId,
-        long windowEnd,
         CancellationToken cancellationToken
     )
     {
+        long windowEnd = marker.WindowEndBucket;
         long start = windowEnd - AlertKeys.Window.Ticks;
+        long expires = marker.ExpiresBucket;
         DbSet<SecurityAlertDeliveryRecord> deliveries =
             context.Set<SecurityAlertDeliveryRecord>();
         SecurityAlertDeliveryRecord[] rows = await deliveries
@@ -375,8 +379,9 @@ internal sealed class EfSignalStore<TContext>(
             rows = await deliveries
                 .AsNoTracking()
                 .Where(row =>
-                    row.State == AlertDeliveryState.Pending
+                    DeliveryStates.Contains(row.State)
                     && row.DueUtcTicks >= windowEnd
+                    && row.DueUtcTicks <= expires
                     && row.AlertId == alertId
                 )
                 .OrderBy(row => row.CreatedBucket)

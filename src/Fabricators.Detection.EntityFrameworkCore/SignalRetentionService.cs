@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Fabricators.Detection.EntityFrameworkCore;
 
@@ -9,19 +8,23 @@ namespace Fabricators.Detection.EntityFrameworkCore;
 // batches: ids first, oldest expiry first, then one delete per batch, so a
 // large backlog never becomes one long statement. Signals and markers go by
 // ExpiresBucket. Finished deliveries (Delivered or Failed) carry the alert
-// source in their sealed body, so they go once SignalRetention has passed
-// since their creation bucket; a finished row's due time is that bucket, so
-// the (State, DueUtcTicks) index serves the read. Cancellation stops between
+// source in their sealed body and are reachable for erasure only through
+// their alert's marker, so they go one day after their creation bucket, which
+// is always before the marker (a marker lives at least a day past its
+// creation hour). A finished row's due time is its creation bucket, so the
+// (State, DueUtcTicks) index serves the read. Cancellation stops between
 // batches and keeps what was deleted.
 internal sealed class SignalRetentionService<TContext>(
     IDbContextFactory<TContext> factory,
-    IOptions<DetectionOptions> options,
     TimeProvider clock,
     ILogger<SignalRetentionService<TContext>> logger
 ) : BackgroundService
     where TContext : DbContext
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
+
+    // How long a finished delivery row is kept.
+    internal static readonly TimeSpan FinishedRetention = TimeSpan.FromDays(1);
 
     private static readonly AlertDeliveryState[] Finished =
     [
@@ -38,7 +41,7 @@ internal sealed class SignalRetentionService<TContext>(
     )
     {
         long now = clock.GetUtcNow().UtcTicks;
-        long deliveredBefore = now - options.Value.SignalRetention.Ticks;
+        long deliveredBefore = now - FinishedRetention.Ticks;
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
