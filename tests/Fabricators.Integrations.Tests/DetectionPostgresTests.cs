@@ -98,7 +98,7 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
-    public async Task PostgresLowFloodNeverStarvesCriticalAcrossTwoFlushingStores()
+    public async Task PostgresSeverityCountersKeepCriticalAdmittedUnderALowFloodAcrossTwoStores()
     {
         await ProviderScenarios.FloodAsync(
             DetectionProvider.Postgres,
@@ -163,10 +163,32 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
         await using PostgresDecoyNode second =
             await PostgresDecoyNode.StartAsync(first);
 
-        await Task.WhenAll(
-            first.Provisioner.EnsureAccountsAsync(Placement, 3, default),
-            second.Provisioner.EnsureAccountsAsync(Placement, 3, default)
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
         );
+        Task[] races =
+        [
+            Task.Run(async () =>
+            {
+                await gate.Task;
+                await first.Provisioner.EnsureAccountsAsync(
+                    Placement,
+                    3,
+                    default
+                );
+            }),
+            Task.Run(async () =>
+            {
+                await gate.Task;
+                await second.Provisioner.EnsureAccountsAsync(
+                    Placement,
+                    3,
+                    default
+                );
+            }),
+        ];
+        gate.SetResult();
+        await Task.WhenAll(races);
         await second.Catalog.RefreshAsync(default);
         Assert.Equal(3, second.Catalog.Snapshot.EntriesOf(Placement).Length);
 

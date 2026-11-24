@@ -25,6 +25,9 @@ namespace Fabricators.Integrations.Tests;
 // scenario is written once in ProviderScenarios and run here on SQLite and in
 // DetectionPostgresTests on PostgreSQL; the SQL Server side has no live
 // server and is checked in DetectionSqlServerTests.
+// Kept serial with the decoy registry tests because the floods and the
+// dispatchers load the shared machine and write the process-wide metrics
+// other classes listen to.
 [Collection(DecoyRegistryCollection.Name)]
 public sealed class DetectionProviderTests(ITestOutputHelper output)
 {
@@ -290,7 +293,7 @@ public sealed class DetectionProviderTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task SqliteLowFloodNeverStarvesCriticalAcrossTwoFlushingStores()
+    public async Task SqliteSeverityCountersKeepCriticalAdmittedUnderALowFloodAcrossTwoStores()
     {
         await ProviderScenarios.FloodAsync(
             DetectionProvider.Sqlite,
@@ -409,7 +412,15 @@ internal sealed class ProviderDatabase<TContext>
         customize?.Invoke(builder);
         _options = builder.Options;
         using TContext context = CreateDbContext();
-        context.Database.EnsureCreated();
+        try
+        {
+            context.Database.EnsureCreated();
+        }
+        catch
+        {
+            context.Database.EnsureDeleted();
+            throw;
+        }
     }
 
     public TContext CreateDbContext() => _create(_options);
@@ -1139,6 +1150,8 @@ internal static class ProviderScenarios
         int[] claimed = await Task.WhenAll(Drain(first), Drain(second));
 
         // Every row is claimed once, so the two nodes' claims add up to the rows.
+        // Both nodes took part, so the claims really overlapped.
+        Assert.All(claimed, count => Assert.True(count > 0));
         Assert.Equal(rows, claimed.Sum());
         Assert.Equal(rows, sink.Attempts.Count);
         Assert.Equal(
@@ -1244,6 +1257,9 @@ internal static class ProviderScenarios
 
     // ---- signal path ------------------------------------------------------
 
+    // Proves the per-severity counters: the Low flood fills only the Low
+    // counter row, so every Critical alert is still admitted and delivered.
+    // It does not prove dispatch order; the dispatchers take rows by due time.
     // Two nodes flush a Low flood over 100 placements into the same Low
     // severity counter row while a Critical alert per placement is written
     // beside it; every Critical alert is stored, admitted and delivered.
@@ -1998,7 +2014,7 @@ internal sealed class SignalNode : IDisposable
                 when (error is DbException or DbUpdateException)
             {
                 Failures++;
-                if (Failures > 200)
+                if (Failures >= 20)
                 {
                     throw;
                 }
