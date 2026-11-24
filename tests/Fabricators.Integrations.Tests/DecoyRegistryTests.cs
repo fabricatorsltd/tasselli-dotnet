@@ -1,0 +1,799 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Authentication;
+using Fabricators.Detection;
+using Fabricators.Detection.Crypto;
+using Fabricators.Detection.EntityFrameworkCore;
+using Fabricators.Detection.Registry;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+[Collection(DecoyRegistryCollection.Name)]
+public sealed class DecoyRegistryTests
+{
+    [Fact]
+    public async Task FirstStartCreatesSixtyFourSealedEmptyShards()
+    {
+        await using var fixture = new RegistryFixture();
+        using DecoyCatalog catalog = fixture.Catalog();
+
+        await catalog.InitializeAsync(default);
+
+        await using RegistryContext context = fixture.CreateDbContext();
+        List<DecoyRegistryShardRecord> rows = await context
+            .Set<DecoyRegistryShardRecord>()
+            .AsNoTracking()
+            .OrderBy(row => row.ShardId)
+            .ToListAsync();
+        Assert.Equal(Enumerable.Range(0, 64), rows.Select(row => row.ShardId));
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(0, row.Version);
+            Assert.Equal(fixture.Cipher.CurrentKeyId, row.KeyId);
+            Assert.Equal(4 * 1024 + 28, row.Ciphertext.Length);
+        });
+        Assert.Empty(catalog.Snapshot.Entries);
+        Assert.All(catalog.Snapshot.Shards, shard =>
+            Assert.Equal(0, shard.Version)
+        );
+    }
+
+    [Fact]
+    public async Task ConcurrentFirstStartsCreateEachShardOnce()
+    {
+        await using var fixture = new RegistryFixture();
+
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 4)
+                .Select(_ =>
+                    Task.Run(() => fixture.Store().EnsureShardsAsync(default))
+                )
+        );
+        await fixture.Store().EnsureShardsAsync(default);
+
+        await using RegistryContext context = fixture.CreateDbContext();
+        Assert.Equal(
+            64,
+            await context.Set<DecoyRegistryShardRecord>().CountAsync()
+        );
+    }
+
+    [Fact]
+    public async Task EntriesRoundTripThroughTheStoreAndTheCipher()
+    {
+        await using var fixture = new RegistryFixture();
+        using DecoyCatalog catalog = fixture.Catalog();
+        await catalog.InitializeAsync(default);
+        DecoyEntry account = RegistryFixture.Account("tenant-a", "u-1");
+        DecoyEntry credential = RegistryFixture.Credential(
+            "tenant-a",
+            "fpat_selector",
+            "planted"
+        ) with
+        {
+            Label = "build server",
+            Drill = true,
+        };
+
+        await fixture.AppendAsync("tenant-a", account, credential);
+        await catalog.RefreshAsync(default);
+
+        DecoySnapshot snapshot = catalog.Snapshot;
+        Assert.Equal(2, snapshot.Entries.Length);
+        Assert.Equal(account, snapshot.Find(account.Id));
+        Assert.Equal(credential, snapshot.Find(credential.Id));
+        Assert.Equal(
+            "planted",
+            catalog.FindCredential("fpat_selector")?.PlantedSecret
+        );
+        int shardId = fixture.Cipher.ShardOf("tenant-a");
+        Assert.Equal(1, snapshot.Shards[shardId].Version);
+    }
+
+    [Fact]
+    public async Task TheStoredVersionOpensTheShardAndTheCasWritesExpectedPlusOne()
+    {
+        await using var fixture = new RegistryFixture();
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        await store.EnsureShardsAsync(default);
+        byte[] json = RegistryPlaintext.Encode([
+            RegistryFixture.Account("tenant-a", "u-1"),
+        ]);
+        string keyId = fixture.Cipher.CurrentKeyId;
+
+        Assert.True(
+            await store.TryUpdateAsync(
+                new RegistryShard(
+                    5,
+                    keyId,
+                    fixture.Cipher.Encrypt(5, keyId, 1, json),
+                    1
+                ),
+                0,
+                default
+            )
+        );
+
+        RegistryShard row = (
+            await store.ReadShardsAsync([5], default)
+        ).Single();
+        Assert.Equal(1, row.Version);
+        Assert.Equal(
+            json,
+            fixture.Cipher.Decrypt(
+                row.ShardId,
+                row.KeyId,
+                row.Version,
+                row.Ciphertext
+            )
+        );
+        Assert.Equal(1, (await store.ReadVersionsAsync(default))[5]);
+    }
+
+    [Fact]
+    public async Task AShardWhoseVersionIsNotExpectedPlusOneIsRefusedAndNothingIsWritten()
+    {
+        await using var fixture = new RegistryFixture();
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        await store.EnsureShardsAsync(default);
+        string keyId = fixture.Cipher.CurrentKeyId;
+        byte[] sealedAtZero = fixture.Cipher.Encrypt(
+            5,
+            keyId,
+            0,
+            RegistryPlaintext.Encode([])
+        );
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.TryUpdateAsync(
+                new RegistryShard(5, keyId, sealedAtZero, 0),
+                0,
+                default
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.TryUpdateAsync(
+                new RegistryShard(5, keyId, sealedAtZero, 2),
+                0,
+                default
+            )
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            store.TryUpdateAsync(
+                new RegistryShard(64, keyId, sealedAtZero, 1),
+                0,
+                default
+            )
+        );
+
+        Assert.Equal(0, (await store.ReadVersionsAsync(default))[5]);
+    }
+
+    [Fact]
+    public async Task AStaleExpectedVersionLosesTheCasAndTheCallerRetries()
+    {
+        await using var fixture = new RegistryFixture();
+        await fixture.Store().EnsureShardsAsync(default);
+        DecoyEntry first = RegistryFixture.Account("tenant-a", "u-1");
+        DecoyEntry second = RegistryFixture.Account("tenant-a", "u-2");
+        int shardId = fixture.Cipher.ShardOf("tenant-a");
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        RegistryShard read = (
+            await store.ReadShardsAsync([shardId], default)
+        ).Single();
+
+        await fixture.AppendAsync("tenant-a", first);
+
+        Assert.False(
+            await store.TryUpdateAsync(
+                fixture.Seal(shardId, read.Version + 1, [second]),
+                read.Version,
+                default
+            )
+        );
+        Assert.Equal(0, await fixture.AppendAsync("tenant-a", second));
+
+        using DecoyCatalog catalog = fixture.Catalog();
+        await catalog.InitializeAsync(default);
+        Assert.Equal(2, catalog.Snapshot.EntriesOf("tenant-a").Length);
+        Assert.Equal(2, catalog.Snapshot.Shards[shardId].Version);
+    }
+
+    [Fact]
+    public async Task ConcurrentWritersOnOneShardEachLandExactlyOnce()
+    {
+        await using var fixture = new RegistryFixture();
+        await fixture.Store().EnsureShardsAsync(default);
+
+        await RaceAsync(fixture, writers: 4, entriesPerWriter: 5);
+    }
+
+    [Fact]
+    public async Task RefreshPicksUpAnotherNodesWriteAndReloadsOnlyChangedShards()
+    {
+        await using var fixture = new RegistryFixture();
+        var counting = new CountingStore(fixture.Store());
+        using DecoyCatalog reader = fixture.Catalog(counting);
+        await reader.InitializeAsync(default);
+        long generation = reader.Snapshot.Generation;
+        counting.ShardReads.Clear();
+
+        await reader.RefreshAsync(default);
+        Assert.Equal(generation, reader.Snapshot.Generation);
+        Assert.Empty(counting.ShardReads);
+
+        DecoyEntry entry = RegistryFixture.Account(
+            "tenant-b",
+            "u-9",
+            "nine@example.test"
+        );
+        await fixture.AppendAsync("tenant-b", entry);
+        await reader.RefreshAsync(default);
+
+        Assert.Equal(
+            [fixture.Cipher.ShardOf("tenant-b")],
+            counting.ShardReads.Single()
+        );
+        Assert.True(reader.IsDecoyLogin("nine@example.test"));
+        Assert.Equal(generation + 1, reader.Snapshot.Generation);
+    }
+
+    [Fact]
+    public async Task TheRefresherLoadsAtStartAndPicksUpAChangeWithinOneInterval()
+    {
+        await using var fixture = new RegistryFixture(TimeSpan.FromSeconds(1));
+        using DecoyCatalog catalog = fixture.Catalog();
+        using var refresher = new DecoyRegistryRefresher(
+            catalog,
+            fixture.Options,
+            TimeProvider.System,
+            NullLogger<DecoyRegistryRefresher>.Instance
+        );
+
+        await refresher.StartAsync(default);
+        try
+        {
+            Assert.Equal(1, catalog.Snapshot.Generation);
+            await fixture.AppendAsync(
+                "tenant-c",
+                RegistryFixture.Account("tenant-c", "u-3", "three@example.test")
+            );
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (
+                !catalog.IsDecoyLogin("three@example.test")
+                && DateTime.UtcNow < deadline
+            )
+            {
+                await Task.Delay(50);
+            }
+            Assert.True(catalog.IsDecoyLogin("three@example.test"));
+        }
+        finally
+        {
+            await refresher.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task AStartWithAKeyThatOpensNoShardFails()
+    {
+        await using var fixture = new RegistryFixture();
+        await fixture.Store().EnsureShardsAsync(default);
+        using var other = new DecoyRegistryCipher(
+            DetectionTestTime.Key(90),
+            []
+        );
+        using DecoyCatalog catalog = fixture.Catalog(
+            new EfDecoyRegistryStore<RegistryContext>(
+                fixture,
+                other,
+                fixture.Clock
+            ),
+            other
+        );
+
+        InvalidOperationException failure =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                catalog.InitializeAsync(default)
+            );
+
+        Assert.DoesNotContain(
+            "tenant",
+            failure.Message,
+            StringComparison.Ordinal
+        );
+        Assert.Empty(catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public void AMissingOrShortDecoyKeyFailsWithKeyMissing()
+    {
+        Assert.Equal(
+            DetectionErrors.KeyMissing,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyRegistryCipher([], [])
+                )
+                .Message
+        );
+        Assert.Equal(
+            DetectionErrors.KeyMissing,
+            Assert
+                .Throws<InvalidOperationException>(() =>
+                    new DecoyRegistryCipher([.. new byte[31]], [])
+                )
+                .Message
+        );
+    }
+
+    [Fact]
+    public async Task ATamperedShardKeepsItsPreviousEntriesAndIsCountedAsFailed()
+    {
+        await using var fixture = new RegistryFixture();
+        using var reloads = new ReloadRecorder();
+        using DecoyCatalog catalog = fixture.Catalog();
+        await catalog.InitializeAsync(default);
+        DecoyEntry kept = RegistryFixture.Account(
+            "tenant-d",
+            "u-4",
+            "four@example.test"
+        );
+        await fixture.AppendAsync("tenant-d", kept);
+        await catalog.RefreshAsync(default);
+        int shardId = fixture.Cipher.ShardOf("tenant-d");
+        reloads.Clear();
+
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            DecoyRegistryShardRecord row = await context
+                .Set<DecoyRegistryShardRecord>()
+                .SingleAsync(row => row.ShardId == shardId);
+            byte[] tampered = [.. row.Ciphertext];
+            tampered[40] ^= 1;
+            row.Ciphertext = tampered;
+            row.Version++;
+            await context.SaveChangesAsync();
+        }
+        await catalog.RefreshAsync(default);
+
+        Assert.True(catalog.IsDecoyLogin("four@example.test"));
+        Assert.Equal(1, catalog.Snapshot.Shards[shardId].Version);
+        Assert.Equal(1, reloads.Count("failed"));
+        Assert.Equal(0, reloads.Count("reloaded"));
+
+        // The shard stays behind, so the next refresh tries it again.
+        reloads.Clear();
+        await catalog.RefreshAsync(default);
+        Assert.Equal(1, reloads.Count("failed"));
+    }
+
+    [Fact]
+    public async Task AStoreFailureKeepsTheSnapshotAndIsCounted()
+    {
+        await using var fixture = new RegistryFixture();
+        var failing = new CountingStore(fixture.Store());
+        using var reloads = new ReloadRecorder();
+        using DecoyCatalog catalog = fixture.Catalog(failing);
+        await fixture.AppendAsync(
+            "tenant-e",
+            RegistryFixture.Account("tenant-e", "u-5", "five@example.test")
+        );
+        await catalog.InitializeAsync(default);
+        DecoySnapshot before = catalog.Snapshot;
+        reloads.Clear();
+        failing.Fail = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            catalog.RefreshAsync(default)
+        );
+
+        Assert.Same(before, catalog.Snapshot);
+        Assert.True(catalog.IsDecoyLogin("five@example.test"));
+        Assert.Equal(1, reloads.Count("failed"));
+    }
+
+    [Fact]
+    public async Task AMissingRowFailsStartAndLaterKeepsTheShard()
+    {
+        await using var fixture = new RegistryFixture();
+        using DecoyCatalog catalog = fixture.Catalog();
+        await fixture.AppendAsync(
+            "tenant-f",
+            RegistryFixture.Account("tenant-f", "u-6", "six@example.test")
+        );
+        await catalog.InitializeAsync(default);
+        int shardId = fixture.Cipher.ShardOf("tenant-f");
+
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<DecoyRegistryShardRecord>()
+                .Where(row => row.ShardId == shardId)
+                .ExecuteDeleteAsync();
+        }
+        await catalog.RefreshAsync(default);
+        Assert.True(catalog.IsDecoyLogin("six@example.test"));
+
+        using DecoyCatalog fresh = fixture.Catalog(
+            new SkippingStore(fixture.Store())
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fresh.InitializeAsync(default)
+        );
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresWritersRacingOneShardCasEachLandExactlyOnce()
+    {
+        await using var fixture = new RegistryFixture(postgres: true);
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 4)
+                .Select(_ =>
+                    Task.Run(() => fixture.Store().EnsureShardsAsync(default))
+                )
+        );
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            Assert.Equal(
+                64,
+                await context.Set<DecoyRegistryShardRecord>().CountAsync()
+            );
+        }
+
+        await RaceAsync(fixture, writers: 6, entriesPerWriter: 5);
+    }
+
+    private static async Task RaceAsync(
+        RegistryFixture fixture,
+        int writers,
+        int entriesPerWriter
+    )
+    {
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, writers)
+                .Select(writer =>
+                    Task.Run(async () =>
+                    {
+                        int lost = 0;
+                        for (int index = 0; index < entriesPerWriter; index++)
+                        {
+                            lost += await fixture.AppendAsync(
+                                "tenant-race",
+                                RegistryFixture.Account(
+                                    "tenant-race",
+                                    $"u-{writer}-{index}"
+                                )
+                            );
+                        }
+                        return lost;
+                    })
+                )
+        );
+
+        using DecoyCatalog catalog = fixture.Catalog();
+        await catalog.InitializeAsync(default);
+        int shardId = fixture.Cipher.ShardOf("tenant-race");
+        Assert.Equal(
+            writers * entriesPerWriter,
+            catalog.Snapshot.EntriesOf("tenant-race").Length
+        );
+        Assert.Equal(
+            writers * entriesPerWriter,
+            catalog.Snapshot.Shards[shardId].Version
+        );
+    }
+
+    // A store that records shard reads and can be made to fail.
+    internal sealed class CountingStore(IDecoyRegistryStore inner)
+        : IDecoyRegistryStore
+    {
+        public ConcurrentQueue<int[]> ShardReads { get; } = new();
+
+        public bool Fail { get; set; }
+
+        public Task EnsureShardsAsync(CancellationToken cancellationToken) =>
+            inner.EnsureShardsAsync(cancellationToken);
+
+        public Task<ImmutableArray<long>> ReadVersionsAsync(
+            CancellationToken cancellationToken
+        ) =>
+            Fail
+                ? throw new InvalidOperationException("Store failure.")
+                : inner.ReadVersionsAsync(cancellationToken);
+
+        public Task<ImmutableArray<RegistryShard>> ReadShardsAsync(
+            IReadOnlyCollection<int> shardIds,
+            CancellationToken cancellationToken
+        )
+        {
+            ShardReads.Enqueue([.. shardIds]);
+            return inner.ReadShardsAsync(shardIds, cancellationToken);
+        }
+
+        public Task<bool> TryUpdateAsync(
+            RegistryShard shard,
+            long expectedVersion,
+            CancellationToken cancellationToken
+        ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
+    }
+
+    // A store whose EnsureShardsAsync does nothing, so a deleted row stays
+    // missing.
+    private sealed class SkippingStore(IDecoyRegistryStore inner)
+        : IDecoyRegistryStore
+    {
+        public Task EnsureShardsAsync(CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task<ImmutableArray<long>> ReadVersionsAsync(
+            CancellationToken cancellationToken
+        ) => inner.ReadVersionsAsync(cancellationToken);
+
+        public Task<ImmutableArray<RegistryShard>> ReadShardsAsync(
+            IReadOnlyCollection<int> shardIds,
+            CancellationToken cancellationToken
+        ) => inner.ReadShardsAsync(shardIds, cancellationToken);
+
+        public Task<bool> TryUpdateAsync(
+            RegistryShard shard,
+            long expectedVersion,
+            CancellationToken cancellationToken
+        ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
+    }
+
+    // registry_reloads measurements by outcome; the registry test classes
+    // share a collection, so no other catalog emits meanwhile.
+    private sealed class ReloadRecorder : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly ConcurrentQueue<string> _outcomes = new();
+
+        public ReloadRecorder()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument == DetectionTelemetry.RegistryReloads)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>(
+                (_, value, tags, _) =>
+                {
+                    foreach (KeyValuePair<string, object?> tag in tags)
+                    {
+                        if (tag.Key == "outcome")
+                        {
+                            for (int i = 0; i < value; i++)
+                            {
+                                _outcomes.Enqueue((string)tag.Value!);
+                            }
+                        }
+                    }
+                }
+            );
+            _listener.Start();
+        }
+
+        public int Count(string outcome) =>
+            _outcomes.Count(value => value == outcome);
+
+        public void Clear() => _outcomes.Clear();
+
+        public void Dispose() => _listener.Dispose();
+    }
+}
+
+// The registry and catalog tests read the shared registry_reloads counter.
+[CollectionDefinition(Name)]
+public sealed class DecoyRegistryCollection
+{
+    public const string Name = "Decoy registry";
+}
+
+internal sealed class RegistryContext(DbContextOptions<RegistryContext> options)
+    : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.AddFoundationDecoyRegistryTable();
+}
+
+// One registry database (SQLite file or disposable PostgreSQL database), the
+// decoy cipher and options shared by every catalog the test creates.
+internal sealed class RegistryFixture
+    : IDbContextFactory<RegistryContext>,
+        IAsyncDisposable
+{
+    public const string Authority = "registry-tests";
+
+    private readonly DbContextOptions<RegistryContext> _options;
+    private readonly bool _postgres;
+    private readonly string _path = Path.Combine(
+        Path.GetTempPath(),
+        "foundation-registry-" + Guid.NewGuid().ToString("N") + ".db"
+    );
+
+    public RegistryFixture(
+        TimeSpan? refreshInterval = null,
+        bool postgres = false
+    )
+    {
+        _postgres = postgres;
+        var builder = new DbContextOptionsBuilder<RegistryContext>();
+        if (postgres)
+        {
+            string connection = Environment.GetEnvironmentVariable(
+                "FOUNDATION_TEST_POSTGRES"
+            )
+                ?? throw new InvalidOperationException(
+                    "A disposable PostgreSQL test server is required."
+                );
+            builder.UseNpgsql(
+                new Npgsql.NpgsqlConnectionStringBuilder(connection)
+                {
+                    Database =
+                        "foundation_registry_" + Guid.NewGuid().ToString("N"),
+                    IncludeErrorDetail = false,
+                }.ConnectionString
+            );
+        }
+        else
+        {
+            builder.UseSqlite(
+                "Data Source=" + _path + ";Pooling=False;Default Timeout=30"
+            );
+        }
+        _options = builder.Options;
+        Options = Microsoft.Extensions.Options.Options.Create(
+            new DecoyOptions
+            {
+                Key = DetectionTestTime.Key(40),
+                RefreshInterval = refreshInterval ?? TimeSpan.FromSeconds(60),
+            }
+        );
+        Cipher = new DecoyRegistryCipher(Options.Value.Key, []);
+        using RegistryContext context = CreateDbContext();
+        context.Database.EnsureCreated();
+    }
+
+    public IOptions<DecoyOptions> Options { get; }
+
+    public DecoyRegistryCipher Cipher { get; }
+
+    public TestClock Clock { get; } = DetectionTestTime.Clock();
+
+    public RegistryContext CreateDbContext() => new(_options);
+
+    public EfDecoyRegistryStore<RegistryContext> Store() =>
+        new(this, Cipher, Clock);
+
+    public DecoyCatalog Catalog(
+        IDecoyRegistryStore? store = null,
+        IDecoyRegistryCipher? cipher = null,
+        IOptions<DecoyOptions>? options = null
+    ) =>
+        new(
+            store ?? Store(),
+            cipher ?? Cipher,
+            options ?? Options,
+            Microsoft.Extensions.Options.Options.Create(
+                new StrongAuthenticationOptions { Authority = Authority }
+            ),
+            NullLogger<DecoyCatalog>.Instance
+        );
+
+    public static DecoyEntry Account(
+        string placementKey,
+        string userId,
+        string? login = null
+    ) =>
+        new(
+            Guid.NewGuid(),
+            DecoyKind.Account,
+            placementKey,
+            1,
+            DetectionTestTime.Start
+        )
+        {
+            UserId = userId,
+            Login = login ?? userId + "@example.test",
+        };
+
+    public static DecoyEntry Credential(
+        string placementKey,
+        string selector,
+        string secret
+    ) =>
+        new(
+            Guid.NewGuid(),
+            DecoyKind.Credential,
+            placementKey,
+            1,
+            DetectionTestTime.Start
+        )
+        {
+            CredentialSelector = selector,
+            PlantedSecret = secret,
+        };
+
+    public RegistryShard Seal(
+        int shardId,
+        long version,
+        IEnumerable<DecoyEntry> entries
+    ) =>
+        new(
+            shardId,
+            Cipher.CurrentKeyId,
+            Cipher.Encrypt(
+                shardId,
+                Cipher.CurrentKeyId,
+                version,
+                RegistryPlaintext.Encode(entries)
+            ),
+            version
+        );
+
+    // The read, decrypt, append, seal at version + 1 and CAS loop a
+    // provisioner runs; returns the number of lost races.
+    public async Task<int> AppendAsync(
+        string placementKey,
+        params DecoyEntry[] entries
+    )
+    {
+        EfDecoyRegistryStore<RegistryContext> store = Store();
+        await store.EnsureShardsAsync(default);
+        int shardId = Cipher.ShardOf(placementKey);
+        for (int lost = 0; lost < 1000; lost++)
+        {
+            RegistryShard row = (
+                await store.ReadShardsAsync([shardId], default)
+            ).Single();
+            ImmutableArray<DecoyEntry> current = RegistryPlaintext.Decode(
+                Cipher.Decrypt(
+                    row.ShardId,
+                    row.KeyId,
+                    row.Version,
+                    row.Ciphertext
+                )
+            );
+            if (
+                await store.TryUpdateAsync(
+                    Seal(shardId, row.Version + 1, [.. current, .. entries]),
+                    row.Version,
+                    default
+                )
+            )
+            {
+                return lost;
+            }
+        }
+        throw new InvalidOperationException(DetectionErrors.RegistryConflict);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Cipher.Dispose();
+        if (_postgres)
+        {
+            await using RegistryContext context = CreateDbContext();
+            await context.Database.EnsureDeletedAsync();
+            return;
+        }
+        foreach (string file in new[] { _path, _path + "-wal", _path + "-shm" })
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException) { }
+        }
+    }
+}

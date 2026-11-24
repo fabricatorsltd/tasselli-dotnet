@@ -1,0 +1,312 @@
+using System.Collections.Frozen;
+using System.Collections.Immutable;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Application.Security.StrongAuthentication;
+using Fabricators.Authentication;
+using Fabricators.Detection.Crypto;
+
+namespace Fabricators.Detection.Registry;
+
+// The decoy registry as one node last read it. Immutable: a refresh builds a
+// new instance and the catalog swaps the reference. Every lookup reads the
+// whole snapshot, never only ShardOf, because a rekey moves placements
+// between shards and an entry can sit in a shard of the old key until
+// RekeyAsync finished. Logins are trimmed with the login paths' own
+// normalizer when the snapshot is built; lookups compare ordinally and
+// allocate nothing on a miss. Never logged.
+internal sealed class DecoySnapshot
+{
+    public static readonly DecoySnapshot Empty = Build(
+        [
+            .. Enumerable
+                .Range(0, DecoyRegistryCipher.ShardCount)
+                .Select(Shard.Unread),
+        ],
+        "",
+        1,
+        0,
+        0
+    );
+
+    private static readonly DecoyExclusions None = new([], [], [], []);
+
+    private readonly string _authority;
+    private readonly FrozenDictionary<string, Guid> _userIds;
+    private readonly FrozenDictionary<string, Guid> _logins;
+    private readonly FrozenSet<string> _accountKeys;
+    private readonly FrozenDictionary<string, DecoyEntry> _credentials;
+    private readonly FrozenDictionary<Guid, DecoyEntry> _entries;
+    private readonly FrozenDictionary<string, Placement> _placements;
+    private readonly DecoyExclusions _all;
+    private readonly int _allValues;
+    private readonly int _maxGlobalExclusion;
+
+    private DecoySnapshot(
+        ImmutableArray<Shard> shards,
+        string authority,
+        int maxPerPlacement,
+        int maxGlobalExclusion,
+        long generation
+    )
+    {
+        Shards = shards;
+        Generation = generation;
+        _authority = authority;
+        _maxGlobalExclusion = maxGlobalExclusion;
+
+        // Mid rekey the same entry can be read from two shards; the first
+        // copy wins, so a duplicate never fails the build.
+        var entries = new Dictionary<Guid, DecoyEntry>();
+        foreach (Shard shard in shards)
+        {
+            foreach (DecoyEntry entry in shard.Entries)
+            {
+                entries.TryAdd(entry.Id, entry);
+            }
+        }
+        DecoyEntry[] ordered = [.. entries.Values.OrderBy(entry => entry.Id)];
+        Entries = [.. ordered];
+
+        var userIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var logins = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var accountKeys = new HashSet<string>(StringComparer.Ordinal);
+        var credentials = new Dictionary<string, DecoyEntry>(
+            StringComparer.Ordinal
+        );
+        foreach (DecoyEntry entry in ordered)
+        {
+            if (entry.Kind == DecoyKind.Account && entry.UserId is { } userId)
+            {
+                userIds.TryAdd(userId, entry.Id);
+                if (AccountKey(authority, userId) is { } key)
+                {
+                    accountKeys.Add(key);
+                }
+            }
+            if (
+                entry.Kind == DecoyKind.Account
+                && PasswordCredentialService.Login(entry.Login) is { } login
+            )
+            {
+                logins.TryAdd(login, entry.Id);
+            }
+            if (
+                entry.Kind == DecoyKind.Credential
+                && entry.CredentialSelector is { } selector
+            )
+            {
+                credentials.TryAdd(selector, entry);
+            }
+        }
+        _userIds = userIds.ToFrozenDictionary(StringComparer.Ordinal);
+        _logins = logins.ToFrozenDictionary(StringComparer.Ordinal);
+        _accountKeys = accountKeys.ToFrozenSet(StringComparer.Ordinal);
+        _credentials = credentials.ToFrozenDictionary(StringComparer.Ordinal);
+        _entries = entries.ToFrozenDictionary();
+        _placements = ordered
+            .GroupBy(entry => entry.PlacementKey, StringComparer.Ordinal)
+            .ToFrozenDictionary(
+                group => group.Key,
+                group => new Placement(
+                    [.. group],
+                    Exclusions(group, maxPerPlacement)
+                ),
+                StringComparer.Ordinal
+            );
+        _all = Exclusions(ordered, int.MaxValue);
+        _allValues =
+            _all.UserIds.Length
+            + _all.Logins.Length
+            + _all.CredentialSelectors.Length
+            + _all.RecordKeys.Length;
+    }
+
+    // Increases with every snapshot a catalog publishes.
+    public long Generation { get; }
+
+    // The 64 shards in ShardId order, as read: key id, version and entries.
+    public ImmutableArray<Shard> Shards { get; }
+
+    // Every entry once, ordered by Id.
+    public ImmutableArray<DecoyEntry> Entries { get; }
+
+    public static DecoySnapshot Build(
+        ImmutableArray<Shard> shards,
+        string authority,
+        int maxPerPlacement,
+        int maxGlobalExclusion,
+        long generation
+    )
+    {
+        if (shards.Length != DecoyRegistryCipher.ShardCount)
+        {
+            throw new ArgumentException(
+                "A snapshot holds every shard.",
+                nameof(shards)
+            );
+        }
+        return new(
+            shards,
+            authority ?? "",
+            maxPerPlacement,
+            maxGlobalExclusion,
+            generation
+        );
+    }
+
+    // Both lookups always run, so a match costs what a miss costs.
+    public bool TryFindAccount(AuthenticationSubject? subject, out Guid entryId)
+    {
+        if (subject?.UserId is not { } userId || subject.Authority is null)
+        {
+            entryId = Guid.Empty;
+            return false;
+        }
+        bool authority = string.Equals(
+            subject.Authority,
+            _authority,
+            StringComparison.Ordinal
+        );
+        bool found = _userIds.TryGetValue(userId, out entryId);
+        if (found && authority)
+        {
+            return true;
+        }
+        entryId = Guid.Empty;
+        return false;
+    }
+
+    public bool TryFindLogin(string? login, out Guid entryId)
+    {
+        if (login is not null && _logins.TryGetValue(login, out entryId))
+        {
+            return true;
+        }
+        entryId = Guid.Empty;
+        return false;
+    }
+
+    public bool IsDecoyAccountKey(string? accountKey) =>
+        accountKey is not null && _accountKeys.Contains(accountKey);
+
+    public DecoyEntry? FindCredential(string? selector) =>
+        selector is not null
+        && _credentials.TryGetValue(selector, out DecoyEntry? entry)
+            ? entry
+            : null;
+
+    // Any entry by id, from whichever shard holds it.
+    public DecoyEntry? Find(Guid entryId) =>
+        _entries.GetValueOrDefault(entryId);
+
+    // Every entry of a placement, from whichever shards hold them.
+    public ImmutableArray<DecoyEntry> EntriesOf(string placementKey) =>
+        placementKey is not null
+        && _placements.TryGetValue(placementKey, out Placement? placement)
+            ? placement.Entries
+            : [];
+
+    // The same instance for every call on this snapshot, so
+    // DecoyExclusions.UserIdsAs parses once per snapshot.
+    public DecoyExclusions GetExclusions(string placementKey) =>
+        placementKey is not null
+        && _placements.TryGetValue(placementKey, out Placement? placement)
+            ? placement.Exclusions
+            : None;
+
+    public DecoyExclusions GetAllExclusions() =>
+        _allValues > _maxGlobalExclusion
+            ? throw new InvalidOperationException(
+                DetectionErrors.ExclusionTooLarge
+            )
+            : _all;
+
+    public int Count(DecoyKind kind, Func<string, bool>? placementFilter)
+    {
+        int count = 0;
+        foreach ((string key, Placement placement) in _placements)
+        {
+            if (placementFilter is null || placementFilter(key))
+            {
+                foreach (DecoyEntry entry in placement.Entries)
+                {
+                    if (entry.Kind == kind)
+                    {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    // True when every shard was last written under keyId; checked after a
+    // rekey before the old key may be dropped.
+    public bool AllShardsUnder(string keyId) =>
+        Shards.All(shard =>
+            string.Equals(shard.KeyId, keyId, StringComparison.Ordinal)
+        );
+
+    public override string ToString() => "[decoy snapshot]";
+
+    private static string? AccountKey(string authority, string userId)
+    {
+        try
+        {
+            return AuthenticationRules.SubjectKey(new(authority, userId));
+        }
+        catch (StrongAuthenticationException)
+        {
+            // An authority or user id no login path accepts.
+            return null;
+        }
+    }
+
+    private static DecoyExclusions Exclusions(
+        IEnumerable<DecoyEntry> entries,
+        int max
+    )
+    {
+        DecoyEntry[] list = [.. entries];
+        return new(
+            Values(list, entry => entry.UserId, max),
+            Values(list, entry => entry.Login, max),
+            Values(list, entry => entry.CredentialSelector, max),
+            Values(list, entry => entry.RecordKey, max)
+        );
+    }
+
+    private static ImmutableArray<string> Values(
+        DecoyEntry[] entries,
+        Func<DecoyEntry, string?> value,
+        int max
+    ) =>
+        [
+            .. entries
+                .Select(value)
+                .OfType<string>()
+                .Distinct(StringComparer.Ordinal)
+                .Take(max),
+        ];
+
+    // One shard as read. Version -1 means not read yet.
+    internal sealed record Shard(
+        int ShardId,
+        string KeyId,
+        long Version,
+        ImmutableArray<DecoyEntry> Entries
+    )
+    {
+        public static Shard Unread(int shardId) => new(shardId, "", -1, []);
+
+        public override string ToString() => "[decoy registry shard]";
+    }
+
+    private sealed record Placement(
+        ImmutableArray<DecoyEntry> Entries,
+        DecoyExclusions Exclusions
+    )
+    {
+        public override string ToString() => "[decoy placement]";
+    }
+}
