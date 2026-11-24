@@ -25,12 +25,19 @@ A run has an id (a GUID you choose) and fires, in this order:
   drill decoy's id and a garbage proof;
 - `decoy.collision`, through a direct call of `ISecuritySignalWriter` that
   stands for your collision hook;
-- `honeypot.hits`, through requests to a honeypot path;
-- `fab.alerts.suppressed`, by exceeding the drill's own small per-run cap with a
-  drill-only rule.
+- `honeypot.hits`, through requests to a honeypot path.
 
-Then it waits, up to `DrillOptions.DeliveryTimeout`, until each expected alert is
-`Delivered` for every sink the router chose.
+It waits, up to `DrillOptions.DeliveryTimeout`, until each of these alerts is
+`Delivered` for every sink the router chose. Then it runs the cap step, which
+exceeds the drill's own small per-run cap with a drill-only rule and waits for
+the cap summary. The report names that step `fab.drill.cap`. Last, it waits for
+the cap step's own deliveries to finish, so no sink is left mid-send when the
+rows are deleted.
+
+A run therefore lasts up to about three times `DeliveryTimeout` plus the
+cleanup. A run raises about `DetectionOptions.MaxDrillAlertsPerRun` alerts, each
+to every sink, so a mail sink sends about that many `[DRILL]` mails per run. Runs
+do not overlap: a host runs one drill at a time.
 
 Some rules cannot be drilled and are covered by Foundation's tests only:
 `decoy.second-factor.attempt` (no continuation exists for a decoy),
@@ -38,24 +45,24 @@ Some rules cannot be drilled and are covered by Foundation's tests only:
 a decoy), `decoy.oidc.*` (it needs a provider) and `decoy.passkey.resolved` (it
 needs a private key).
 
-<!-- TODO(integration): confirm the list and the order of steps against the final SecurityDrill (WP-11). -->
-
 ## Know the gate
 
 The drill runs only when `DrillOptions.Enabled` is `true` **and** the host
 environment name is `Development` or is listed in
 `DrillOptions.AllowedEnvironments`.
 
-- `Production` in `AllowedEnvironments` fails validation.
-- An environment that is neither `Development` nor listed refuses with
-  `Detection.DrillRefused`.
-- `MapFoundationSecurityDrill` throws at map time outside the gate, so a
-  production host that registers the route fails at start instead of exposing
-  it.
-- Inside the gate, the drill's decoy is crackable by construction and its
-  password is held in the drill's registry entry. This is a test-only exemption
-  from the `AllNodesConfirmed` gate. It is valid only inside the drill's
-  environment gate.
+- `Production` in `AllowedEnvironments` is always an error, even where the gate
+  would be closed.
+- `AddFoundationSecurityDrill` outside the gate registers nothing and does not
+  throw, so the same startup code can run in every environment.
+- `MapFoundationSecurityDrill` outside the gate throws `Detection.DrillRefused`.
+  Call it only behind your own condition (the same environment check), so a host
+  outside the gate does not fail at start.
+- A drill call on a host whose gate is closed refuses with
+  `Detection.DrillRefused`, and the route answers `404`.
+- Inside the gate, the drill's decoy is created by the drill itself and its
+  password is held in the drill's registry entry. The drill's decoys are
+  reachable only inside the gate.
 
 The gate is your configuration. A production host that is misconfigured as
 `Development` and given the drill key would run the drill. Do not give a
@@ -88,7 +95,28 @@ app.MapFoundationSecurityDrill();
 inside the gate only. `MapFoundationSecurityDrill` maps the route that the
 `fab-drill` tool calls.
 
-<!-- TODO(integration): state the route path and its method once WP-11 fixes them. -->
+### The route
+
+`MapFoundationSecurityDrill` maps `POST /security/drill`
+(`SecurityDrillRegistration.RoutePath`). The route has no authentication of its
+own: it needs the drill token that the drill middleware verified for that very
+request. The body is JSON:
+
+```json
+{ "runId": "5d0c6f8e-2a4b-4c11-9a52-0e0b6a1f3c77", "includeStaffSteps": true }
+```
+
+`includeStaffSteps` is optional and defaults to `true`. The route answers:
+
+| Status | Meaning |
+| --- | --- |
+| `200` | The report as JSON, **even when a step failed**: read `passed` |
+| `400` | The body is malformed, or its run id differs from the token's |
+| `401` | The token is missing, invalid or already used |
+| `404` | The gate is closed |
+
+The `DrillOptions.DeliveryTimeout` bounds each wait, and a run waits up to three
+times, so give a client timeout of at least that long.
 
 ### Add the staff steps
 
@@ -161,19 +189,57 @@ dotnet tool install --global Fabricators.Detection.Drill.Tool --version 0.28.0
 fab-drill run --url https://staging.example.com --key-file ./drill.key
 ```
 
-| Argument | Meaning |
+The full usage text:
+
+```text
+Usage: fab-drill run --url <base-url> [--key-file <path>] [options]
+
+Runs the Foundation security drill against a test environment and
+prints the report as JSON on stdout. Exit codes:
+  0 every step passed or was skipped    3 no answer (network, TLS, timeout)
+  1 at least one step failed            4 host refused the token (401)
+  2 usage error, nothing was sent       5 drill gate closed or no route (404)
+                                        6 any other answer
+
+Options:
+  --url <base-url>      Base address of the host, https by default.
+  --key-file <path>     File with the drill key (see below). When
+                        absent the key is read from FAB_DRILL_KEY.
+  --run-id <guid>       Run id; a new one by default.
+  --timeout <seconds>   Total time to wait, 1 to 3600, default 600. A run
+                        lasts about three times the host's
+                        DrillOptions.DeliveryTimeout plus cleanup.
+  --skip-staff-steps    Skip the staff reset and impersonation steps.
+  --allow-http          Allow http, for localhost, 127.0.0.1 and ::1 only.
+  -h, --help            Show this text.
+
+Key: the bytes the host configured as DrillOptions.Key (at least 32),
+written as hex or base64 text, surrounding whitespace ignored. It is
+never accepted as an argument. The drill runs only in a test
+environment; never give this tool a production host.
+```
+
+- The key comes from `--key-file` or from the `FAB_DRILL_KEY` environment
+  variable, and the file wins when both are present. It is the bytes you
+  configured as `DrillOptions.Key`, written as hex or base64 text. It is never an
+  argument, because arguments appear in process listings and shell history.
+- The default timeout is 600 seconds, enough for a run of three delivery
+  timeouts at the default of 60 seconds each plus cleanup. Raise it when you
+  raise `DeliveryTimeout`.
+- `--allow-http` accepts `http` for loopback addresses only.
+- `--skip-staff-steps` sends `includeStaffSteps: false`.
+- The tool prints the report as JSON on standard output and a summary on
+  standard error, so you can pipe the report to a file or a JSON tool.
+
+| Exit code | Meaning |
 | --- | --- |
-| `--url` | The base URL of the test environment |
-| `--key-file` | A file that holds the drill key (base64) |
-| `--run-id` | A run id; a fresh GUID by default |
-| `--timeout` | Seconds to wait for the report |
-
-The key comes from `--key-file` or from the `FAB_DRILL_KEY` environment variable,
-and never from a command-line argument, because arguments appear in process
-listings and shell history. The tool prints the report as JSON and exits with
-`0` when every step passed, `1` when a step failed and `2` on a usage error.
-
-<!-- TODO(integration): confirm the exact flags, the key file format and the exit codes against WP-12. -->
+| `0` | Every step passed or was skipped |
+| `1` | At least one step failed |
+| `2` | A usage error: nothing was sent |
+| `3` | No answer: a network or TLS failure, or the timeout |
+| `4` | The host refused the token (`401`) |
+| `5` | The gate is closed or the route is missing (`404`) |
+| `6` | Any other answer |
 
 ## Read the report
 
@@ -185,7 +251,7 @@ The route and `ISecurityDrill` return the same `DrillReport`:
   "passed": false,
   "steps": [
     { "rule": "decoy.login.attempt", "status": "Passed", "reason": null },
-    { "rule": "honeypot.hits", "status": "Skipped", "reason": "HoneypotOptions.TrustedClientAddress is false" }
+    { "rule": "honeypot.hits", "status": "Skipped", "reason": "TrustedClientAddress is false, so a drill source address has no partition and hits reach only the global aggregate" }
   ]
 }
 ```
@@ -193,21 +259,27 @@ The route and `ISecurityDrill` return the same `DrillReport`:
 | Status | Meaning |
 | --- | --- |
 | `Passed` | The expected alert was delivered to every routed sink |
-| `Failed` | It was not delivered in time; `reason` says why |
+| `Failed` | It was not delivered in time, or the step failed; `reason` says why |
 | `Skipped` | The step cannot run on this host; `reason` says why |
 
 `passed` is `true` when no step failed. A skipped step does not fail the run, so
-read the skipped ones:
+read the skipped ones. Typical reasons:
 
-- The honeypot step needs `HoneypotOptions.TrustedClientAddress`. Behind a proxy
-  where it is `false`, hits reach only the global aggregate, and the drill reports
-  the step as skipped instead of passing or failing.
+- A step that needs a feature you did not register (password login, email-link
+  login, password reset, credentials, interactive sessions) is skipped and the
+  reason names it. If decoys are not registered, every decoy step is skipped.
+- The honeypot step needs `UseFoundationHoneypots`, and
+  `HoneypotOptions.TrustedClientAddress`. Behind a proxy where it is `false`,
+  hits reach only the global aggregate, and the step is skipped.
 - The impersonation step needs an `IDrillStaffSessionSource`.
+- The staff steps are skipped when the request leaves them out.
 
-`Detection.DrillFailed` is the error code for a run that did not see every
-expected alert delivered.
-
-<!-- TODO(integration): confirm where Detection.DrillFailed surfaces (report only, or an exception) against WP-11. -->
+A step fails with a reason such as "no alert was created for the rule" or "a sink
+refused the alert for good". The honeypot step also fails on a host that serves
+only HTTPS, because the drill calls the host over loopback and loopback
+validates the certificate. A failed run is reported as `passed: false` with a
+`200` answer. `Detection.DrillFailed` is the error code defined for it; this
+release reports the failure in the report and throws nothing.
 
 ## How a request is authenticated
 
@@ -215,9 +287,14 @@ Every drill request carries a header
 `Authorization: Drill <runId>.<nonce>.<timestamp>.<mac>`. The mac is an
 HMAC-SHA256 under `DrillOptions.Key` over the method, the path and query, the
 SHA-256 of the body, the run id, the nonce and the timestamp. A request is valid
-for 5 minutes. The host remembers each `(runId, nonce)` pair for 10 minutes and
+for 5 minutes. Each node remembers each `(runId, nonce)` pair for 10 minutes and
 refuses a second use, so a run sends many requests and none can be replayed or
 redirected to another path.
+
+Two limits follow. The replay memory is per node, so a token replayed against
+another node of the same fleet is not refused by that node's memory. The token is
+not bound to a host: it works on any host that shares the key, within 5 minutes.
+Give each environment its own drill key.
 
 ## Source addresses
 
@@ -238,29 +315,43 @@ After a run, Foundation deletes the drill's signals, deduplication markers and
 deliveries by run id. A janitor deletes those left by a crashed run once they are
 more than an hour old.
 
-Foundation creates one drill decoy account and one drill credential per
-environment on the first run, in the placement `drill`, and reuses them, so the
-residue does not grow with every run. A run leaves these rows in the database of
-a test environment, and no API can delete them:
+Foundation creates one drill decoy account and two planted credentials (a bearer
+token and an exchange secret) on the first run, in the placement `drill`, and
+reuses them, so the residue does not grow with every run. Know what that means:
 
-- the drill account's `authentication_audit` rows (`PasswordSet` and one
-  `PasswordRejected` row per run), its access context rows, which expire with
-  their retention, and its access-chain entries, which are never deleted;
-- the drill account and its password rows;
-- `action_limits` rows for the drill login and the TEST-NET-2 partition, which the
-  limiter purge removes when their windows pass.
+- The placement `drill` reaches your product ports (`IDecoyAccountWriter`,
+  `IDecoyPersonaSource`). Treat it as a throwaway placement that is not a real
+  tenant.
+- `DecoyEntry.PlantedSecret` of the drill account holds the account's password,
+  so the registry and an escrow export hold it too. It is random and never
+  crackable.
+- A run leaves these rows in the database of a test environment, and no API can
+  delete them: the drill account's `authentication_audit` rows (`PasswordSet`
+  and, for each run, `PasswordRejected`, `PasswordResetIssued`, `Verified`,
+  `SessionCreated` and `SessionRevoked`) and a revoked session row, its access
+  context rows, which expire with their retention, and its access-chain entries,
+  which are never deleted; the account and its password rows; and `action_limits`
+  rows for the drill login and the TEST-NET-2 partition, which the limiter purge
+  removes when their windows pass.
 
 No mail is sent for a decoy, so the mail outbox holds nothing of a drill. Do not
 point a drill at a database whose audit trail you must keep free of test rows.
 
-<!-- TODO(integration): confirm the residue list and the janitor age against WP-11. -->
+### Disable the drill
+
+**Retire the drill decoys before you turn the drill off.** The decoy sweep
+recovers decoy failures from `authentication_audit`. Once the gate is closed, a
+node no longer treats the placement `drill` rows as drill rows, so it would
+recover the drill's past audit rows as ordinary alerts on the placement `drill`.
+Retire the entries with `IDecoyProvisioner.RetireAsync` while the gate is still
+open, then disable the drill.
 
 ## Errors
 
 | Code | Cause |
 | --- | --- |
-| `Detection.DrillRefused` | The drill is disabled or the environment is not allowed |
-| `Detection.DrillFailed` | A run did not see every expected alert delivered |
+| `Detection.DrillRefused` | The drill is disabled or the environment is not allowed; `MapFoundationSecurityDrill` and a drill call outside the gate |
+| `Detection.DrillFailed` | Defined for a failed run; this release reports a failure in the report |
 
 Next: [return to intrusion detection](doc:intrusion-detection) for the keys, the
 sinks and the operations that the drill proves.
