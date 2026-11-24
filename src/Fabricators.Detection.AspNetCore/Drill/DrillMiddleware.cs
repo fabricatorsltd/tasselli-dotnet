@@ -124,7 +124,8 @@ internal sealed class DrillMiddleware(
         {
             await request.Body.CopyToAsync(buffer);
         }
-        catch (InvalidDataException)
+        catch (Exception error)
+            when (error is InvalidDataException or IOException)
         {
             return null;
         }

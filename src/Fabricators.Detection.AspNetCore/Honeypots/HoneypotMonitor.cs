@@ -5,6 +5,7 @@ using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Authentication;
+using Fabricators.Detection.Drill;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -106,9 +107,15 @@ internal sealed class HoneypotMonitor : IDisposable
         DateTimeOffset now = _time.GetUtcNow();
         bool signal;
         bool dropped = false;
+        // A drill hit never feeds the hourly global summary: that alert
+        // belongs to no run, so cleanup could not remove it.
+        bool drill = DrillRunScope.Current is not null;
         lock (_gate)
         {
-            _summaryHits++;
+            if (!drill)
+            {
+                _summaryHits++;
+            }
             Source source = partition is null ? _global : Touch(partition);
             if (!source.Hit(now.UtcTicks, _options.Window.Ticks))
             {
@@ -118,7 +125,7 @@ internal sealed class HoneypotMonitor : IDisposable
                 now.UtcTicks,
                 _options.AggregateWindow.Ticks
             );
-            if (signal)
+            if (signal && !drill)
             {
                 _summaryFlagged++;
             }

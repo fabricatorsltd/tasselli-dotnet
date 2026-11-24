@@ -472,6 +472,13 @@ public sealed class SecurityDrillTests
                 .Distinct()
                 .Count()
         );
+        // The hourly aggregate fires every second on this host; drill hits
+        // never feed it, so it raises no alert and leaves no row.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Assert.DoesNotContain(host.Sink.Alerts, alert =>
+            alert.Rule == SecurityRules.HoneypotSummary
+        );
+        Assert.All(host.Sink.Alerts, alert => Assert.True(alert.Drill));
         Assert.Equal(0, (await host.ResidueAsync(null)).Rows);
     }
 
@@ -756,9 +763,9 @@ public sealed class SecurityDrillTests
         await using DrillDecoyContext check = factory.CreateDbContext();
         Assert.Equal(
             0,
-            await check
-                .Set<SecuritySignalRecord>()
-                .CountAsync(row => row.DrillRunId != null)
+            await check.Set<SecuritySignalRecord>().CountAsync()
+                + await check.Set<SecurityAlertMarkerRecord>().CountAsync()
+                + await check.Set<SecurityAlertDeliveryRecord>().CountAsync()
         );
     }
 
@@ -1036,8 +1043,10 @@ public sealed class SecurityDrillTests
             if (map)
             {
                 App.UseFoundationHoneypots(options =>
-                    options.TrustedClientAddress = true
-                );
+                {
+                    options.TrustedClientAddress = true;
+                    options.AggregateWindow = TimeSpan.FromSeconds(1);
+                });
                 App.UseRouting();
                 App.MapFoundationSecurityDrill();
                 App.MapGet("/whoami", (HttpContext http) =>
