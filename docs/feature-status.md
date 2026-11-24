@@ -1,7 +1,19 @@
 # Foundation capability status
 
-Updated 2026-11-23. Release version: **0.27.0**. Consumer upgrades and product deployment remain
+Updated 2026-11-24. Release version: **0.27.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
+
+Version **0.28.0** (unreleased, test counts are recorded at release) adds,
+each opt-in, phase 1 of intrusion detection (`Fabricators.Detection`,
+`Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore`
+and the `fab-drill` tool): decoy accounts and decoy API credentials that never
+get a session, an attempt observer seam on the authentication services,
+honeypot routes, security alerts with a durable delivery outbox and webhook and
+mail sinks, a decoy sweep, and a security drill for test environments. A
+migration is needed only for the detection tables a host maps. See
+[intrusion detection](content/intrusion-detection.md) and
+[security drill](content/security-drill.md). SQL Server has not been run live,
+and phases 2 and 3 are not included.
 
 Version **0.27.0** adds, each opt-in, an operation audit trail for FDA 21 CFR
 Part 11 section 11.10(e) (`Fabricators.Auditing`,
@@ -297,6 +309,12 @@ the release workflow separately verifies the exact commit before publication.
 | Staff impersonation and staff-issued reset | Supplied in 0.26.0 | [Impersonate a user](content/strong-authentication.md#impersonate-a-user-as-staff) and [staff reset](content/passwords.md#issue-a-staff-reset); fresh MultiFactor staff start, product authorizer at start and refresh, staff session replaced and revoked, actor visible everywhere, step-up and credential changes refused, mail-only reset; impersonation ends that store cascades cause emit `ImpersonationEnded` after the commit since 0.27.0 (third-party stores without the reporting members stay audit-only) |
 | Operation audit trail (21 CFR Part 11 section 11.10(e)) | Supplied in 0.27.0 | [Audit trail](content/audit-trail.md); opt-in packages, capture through `SaveChanges`, hash chain with ES256 checkpoints, offline verification, JSON Lines and CSV export, export and verify routes with step-up; not captured: bulk `ExecuteUpdate`/`ExecuteDelete`, raw SQL, database cascades, many-to-many join rows; electronic signatures, the analyzer and a verify CLI are not supplied; SQL Server checked by DDL text only |
 | Access context and access chain | Supplied in 0.27.0 | [Access context](content/access-context.md) and [chain the access events](content/audit-trail.md#chain-the-access-events); opt-in IP, user agent and consented, precision-reduced location with retention and erasure; per-partition chain of authentication events with backfill |
+| Decoy accounts | In 0.28.0 (unreleased) | [Register decoys](content/intrusion-detection.md#register-decoys) and [provision decoys](content/intrusion-detection.md#provision-decoys-and-plant-credentials); sealed registry, a decoy never gets a session and a correct decoy password answers like a wrong one, attempt observer seam, escrow export and recovery; the product implements the account writer and persona source and skips decoys in its own lists; not run against a live SQL Server, phase 2 and 3 not included |
+| Decoy API credentials | In 0.28.0 (unreleased) | [Provision decoys](content/intrusion-detection.md#provision-decoys-and-plant-credentials); planted credential entries presented as a catalog hit raise a signal and never authenticate; the optional product credential row is the product's to write; SQL Server not run live |
+| Honeypot routes | In 0.28.0 (unreleased) | [Add honeypots](content/intrusion-detection.md#add-honeypots); per-source threshold and aggregate summary, optional login budget spending; paths that a mapped endpoint serves are refused |
+| Security alerts with webhook and mail sinks | In 0.28.0 (unreleased) | [Register alerts and sinks](content/intrusion-detection.md#register-alerts-and-sinks), [webhook sink](content/intrusion-detection.md#webhook-sink) and [mail sink](content/intrusion-detection.md#mail-sink); sealed signals, deduplication, soft caps across nodes, durable outbox, Standard Webhooks signatures, hourly mail digest per node; delivery is at least once and needs a host shutdown timeout of 90 seconds; SQL Server not run live |
+| Decoy sweep | In 0.28.0 (unreleased) | [The decoy sweep](content/intrusion-detection.md#the-decoy-sweep); recovers decoy login attempts from `authentication_audit` after a lost signal, database-per-tenant mode through `AddFoundationDetectionDatabases`; SQL Server not run live |
+| Security drill and fab-drill | In 0.28.0 (unreleased) | [Security drill](content/security-drill.md) and [fab-drill](content/security-drill.md#run-the-drill-from-the-command-line); test environments only, closed in production; leaves throwaway rows and sends marked alerts; the timing test of the decoy answers is opt-in and not part of the default run; phase 2 and 3 not included |
 | Post-login hook and security event observer | Supplied in 0.26.0 | [React to logins and security events](content/strong-authentication.md#react-to-logins-and-security-events); after commit, best effort, counted failures; `SecondFactorLimitReached` is not included |
 | Incoming Graph/IMAP mailbox reading | Contracts supplied in 0.8.0; adapters planned | Confirmed first increment includes contracts only; no reader, synchronization, attachment fetch or webhook worker is implemented |
 | Reusable documentation contract/exporter | Supplied in 0.7.0 | Bounded explicit inputs, deterministic Markdown/JSON assets and installed-tool checks |
