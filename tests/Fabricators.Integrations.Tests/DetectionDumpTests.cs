@@ -90,12 +90,8 @@ public sealed class DetectionDumpTests
             {
                 if (value is long ticks && Dump.IsInstant(ticks))
                 {
-                    // The registry's UpdatedUtcTicks is the recorded finding
-                    // RegistryShardTimesDoNotNameTheDecoyCreatedThen.
                     Assert.True(
-                        ticks % host.BucketTicks == 0
-                            || table == DetectionTableNames.Registry
-                                && column == "UpdatedUtcTicks",
+                        ticks % host.BucketTicks == 0,
                         table + "." + column + " holds an exact time"
                     );
                     continue;
@@ -129,11 +125,16 @@ public sealed class DetectionDumpTests
             row.HourBucket == secondBucket
             && opened[row.Id].SubjectKey == accounts.DecoyAKey
         );
+        List<SecurityAlertMarkerRecord> markers = await host.MarkerRowsAsync();
+        Assert.Contains(markers, row => Window(row) == firstBucket);
+        Assert.Contains(markers, row => Window(row) == secondBucket);
         HashSet<string> first = Clear(
-            signals.Where(row => row.HourBucket == firstBucket)
+            signals.Where(row => row.HourBucket == firstBucket),
+            markers.Where(row => Window(row) == firstBucket)
         );
         HashSet<string> second = Clear(
-            signals.Where(row => row.HourBucket == secondBucket)
+            signals.Where(row => row.HourBucket == secondBucket),
+            markers.Where(row => Window(row) == secondBucket)
         );
         Assert.Empty(first.Intersect(second));
 
@@ -237,40 +238,6 @@ public sealed class DetectionDumpTests
     }
 
     [Fact(
-        Skip = "Finding (WP-13): security_decoy_registry.UpdatedUtcTicks is an exact time in clear (EfDecoyRegistryStore.cs:55,167). Each shard write takes the provisioner's now, so a dump names the decoy whose PasswordSet row has the same instant (equal under the test clock; live, as far apart as the two writes) (D-9, T-7, T-11). Route to WP-2/WP-3."
-    )]
-    public async Task RegistryShardTimesDoNotNameTheDecoyCreatedThen()
-    {
-        await using DumpHost host = await DumpHost.StartAsync();
-        Accounts accounts = await host.SeedAsync();
-
-        List<AuthenticationAuditRecord> set = await host.AuditAsync(
-            "Authentication.PasswordSet"
-        );
-        HashSet<long> decoySets =
-        [
-            .. set.Where(row =>
-                    row.AccountKey == accounts.DecoyAKey
-                    || row.AccountKey == accounts.DecoyBKey
-                )
-                .Select(row => row.OccurredUtcTicks),
-        ];
-        Assert.Equal(2, decoySets.Count);
-        long[] shardTimes =
-        [
-            .. (await host.ShardsAsync()).Select(row => row.UpdatedUtcTicks),
-        ];
-
-        // Not even near: the provisioner writes the shard and the product
-        // row of a decoy within the same second.
-        Assert.DoesNotContain(shardTimes, ticks =>
-            decoySets.Any(time =>
-                Math.Abs(time - ticks) < TimeSpan.TicksPerMinute
-            )
-        );
-    }
-
-    [Fact(
         Skip = "Finding (WP-13, design level): every signal of one subject in a bucket carries the same SubjectTag (EfSignalStore.cs:215; the sweep and the eraser look signals up by it), so the number of rows per tag matches the number of PasswordRejected rows per AccountKey in that hour and, when that count is unique in the bucket, names the decoy account (T-7 says the anonymity set is every failed login of the bucket). Coordinator decides: accept and document, or change the tag."
     )]
     public async Task TheSignalCountOfATagDoesNotNameTheAccount()
@@ -312,7 +279,8 @@ public sealed class DetectionDumpTests
     }
 
     private static HashSet<string> Clear(
-        IEnumerable<SecuritySignalRecord> rows
+        IEnumerable<SecuritySignalRecord> rows,
+        IEnumerable<SecurityAlertMarkerRecord> markers
     ) =>
         [
             .. rows.SelectMany(row =>
@@ -323,8 +291,17 @@ public sealed class DetectionDumpTests
                         row.PlacementTag,
                     }
                 )
+                .Concat(
+                    markers.SelectMany(row =>
+                        new[] { row.Key, row.AlertId?.ToString("N") }
+                    )
+                )
                 .OfType<string>(),
         ];
+
+    // The bucket a marker's window starts in.
+    private static long Window(SecurityAlertMarkerRecord row) =>
+        row.WindowEndBucket - AlertKeys.Window.Ticks;
 
     internal sealed record Accounts(
         string DecoyA,
@@ -739,20 +716,20 @@ public sealed class DetectionDumpTests
                 .ToListAsync();
         }
 
+        public async Task<List<SecurityAlertMarkerRecord>> MarkerRowsAsync()
+        {
+            await using DumpContext context = Factory.CreateDbContext();
+            return await context
+                .Set<SecurityAlertMarkerRecord>()
+                .AsNoTracking()
+                .ToListAsync();
+        }
+
         public async Task<List<SecurityAlertDeliveryRecord>> DeliveryRowsAsync()
         {
             await using DumpContext context = Factory.CreateDbContext();
             return await context
                 .Set<SecurityAlertDeliveryRecord>()
-                .AsNoTracking()
-                .ToListAsync();
-        }
-
-        public async Task<List<DecoyRegistryShardRecord>> ShardsAsync()
-        {
-            await using DumpContext context = Factory.CreateDbContext();
-            return await context
-                .Set<DecoyRegistryShardRecord>()
                 .AsNoTracking()
                 .ToListAsync();
         }
