@@ -420,3 +420,8 @@ tests and independent consumer checks run once in main CI. Manual publication al
 requires a release tag and the same successful-CI gate. A tag arriving before CI
 finishes defers publication to the CI completion event; no publishing runner polls
 or waits for CI.
+
+## License
+
+Foundation is licensed under the Mozilla Public License 2.0. See [LICENSE](LICENSE).
+Every package declares the `MPL-2.0` license expression.

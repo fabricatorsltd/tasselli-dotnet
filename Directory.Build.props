@@ -20,6 +20,7 @@
         <!-- Packaging. Projects opt in with IsPackable=true; everything else
              (tests) stays non-packable by this default. -->
         <IsPackable>false</IsPackable>
+        <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/fabricatorsltd/dotnet-foundation</PackageProjectUrl>
         <RepositoryUrl>https://github.com/fabricatorsltd/dotnet-foundation.git</RepositoryUrl>
         <RepositoryType>git</RepositoryType>

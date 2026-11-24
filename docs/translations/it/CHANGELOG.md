@@ -2,6 +2,9 @@
 
 ## 0.28.0 (non rilasciata)
 
+- Licenza: Foundation è ora rilasciata con la Mozilla Public License 2.0. Il
+  repository contiene `LICENSE` e ogni pacchetto dichiara l'espressione di
+  licenza `MPL-2.0`.
 - Schema: nessuna modifica allo schema per gli host che non mappano nulla. Un
   host che mappa le tabelle di rilevamento genera una migrazione:
   `AddFoundationSecurityAlertTables` (`security_signals`,

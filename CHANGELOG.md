@@ -2,6 +2,9 @@
 
 ## 0.28.0 (unreleased)
 
+- License: Foundation is now released under the Mozilla Public License 2.0.
+  The repository holds `LICENSE`, and every package declares the `MPL-2.0`
+  license expression.
 - Schema: no schema change for hosts that map nothing. A host that maps the
   detection tables generates a migration: `AddFoundationSecurityAlertTables`
   (`security_signals`, `security_alert_markers`, `security_alert_deliveries`)
