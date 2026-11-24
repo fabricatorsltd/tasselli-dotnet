@@ -48,18 +48,14 @@ public sealed class SignalStoreTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             fixture.Flush.FlushOnceAsync()
         );
-        // Signals queued while the database is down join the next batch only
-        // after the held one.
+        // Signals queued while the database is down join the held batch.
         Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.c")));
-        Assert.Equal(2, await fixture.Flush.FlushOnceAsync());
-        Assert.Equal(1, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(3, await fixture.Flush.FlushOnceAsync());
 
-        Assert.Equal(2, store.Batches.Count);
         Assert.Equal(
-            ["test.a", "test.b"],
-            store.Batches[0].Select(s => s.Rule).Order()
+            ["test.a", "test.b", "test.c"],
+            Assert.Single(store.Batches).Select(s => s.Rule).Order()
         );
-        Assert.Equal(["test.c"], store.Batches[1].Select(s => s.Rule));
     }
 
     [Fact]
@@ -71,10 +67,10 @@ public sealed class SignalStoreTests
         Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison")));
         Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.b")));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ArgumentException>(() =>
             fixture.Flush.FlushOnceAsync()
         );
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<ArgumentException>(() =>
             fixture.Flush.FlushOnceAsync()
         );
         Assert.Equal(2, await fixture.Flush.FlushOnceAsync());
@@ -84,6 +80,29 @@ public sealed class SignalStoreTests
             store.Batches.SelectMany(batch => batch).Select(s => s.Rule).Order()
         );
         Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+    }
+
+    [Fact]
+    public async Task AnErrorThatIsNotPoisonNeverDropsASignal()
+    {
+        var store = new ScriptedStore { Transient = "test.bad" };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.bad")));
+
+        for (int i = 0; i < 8; i++)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fixture.Flush.FlushOnceAsync()
+            );
+        }
+        store.Transient = null;
+
+        Assert.Equal(2, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(
+            ["test.a", "test.bad"],
+            store.Batches.Single().Select(s => s.Rule).Order()
+        );
     }
 
     [Fact]
@@ -454,6 +473,9 @@ public sealed class SignalStoreTests
         // A rule whose batches always fail with a non-database error.
         public string? Poison { get; set; }
 
+        // A rule whose batches fail with an error that is not poison.
+        public string? Transient { get; set; }
+
         public int DatabaseFailures { get; set; }
 
         public List<SecuritySignal[]> Batches { get; } = [];
@@ -473,7 +495,11 @@ public sealed class SignalStoreTests
             }
             if (Poison is not null && batch.Any(s => s.Rule == Poison))
             {
-                throw new InvalidOperationException("Unwritable signal.");
+                throw new ArgumentException("Unwritable signal.");
+            }
+            if (Transient is not null && batch.Any(s => s.Rule == Transient))
+            {
+                throw new InvalidOperationException("Pool timeout.");
             }
             if (Failures > 0)
             {

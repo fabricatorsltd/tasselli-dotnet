@@ -84,10 +84,9 @@ internal sealed class SignalFlushService(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (_held.Count == 0)
-            {
-                writer.Drain(_held, SecuritySignalWriter.FlushThreshold);
-            }
+            // Topped up, so a stuck signal at the end of the held batch is
+            // followed by newer ones that can show it alone is unwritable.
+            writer.Drain(_held, SecuritySignalWriter.FlushThreshold);
             if (_held.Count == 0)
             {
                 return 0;
@@ -97,10 +96,7 @@ internal sealed class SignalFlushService(
                 await store.WriteAsync(_held, cancellationToken);
             }
             catch (Exception error)
-                when (error is not OperationCanceledException
-                    && !IsDatabaseFault(error)
-                    && ++_poisonFailures >= PoisonAfter
-                )
+                when (IsPoison(error) && ++_poisonFailures >= PoisonAfter)
             {
                 logger.LogError(
                     "A signal batch failed {Count} times with {ErrorType}; writing it one by one.",
@@ -192,53 +188,60 @@ internal sealed class SignalFlushService(
         }
     }
 
-    // A database error (EF wraps the provider's DbException) is the
-    // database's fault, never the signal's.
-    private static bool IsDatabaseFault(Exception error)
-    {
-        for (
-            Exception? inner = error;
-            inner is not null;
-            inner = inner.InnerException
-        )
-        {
-            if (inner is System.Data.Common.DbException)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    // Only an error that names the signal itself counts as poison: a field
+    // the codec refuses, malformed text, a seal that fails. Every other
+    // error (a pool timeout, a concurrency conflict, a driver fault) is
+    // treated as the database's trouble and never costs a signal.
+    private static bool IsPoison(Exception error) =>
+        error
+            is ArgumentException
+                or FormatException
+                or System.Security.Cryptography.CryptographicException;
 
-    // Writes the held signals one at a time and drops the ones that fail for
-    // a reason other than the database being unavailable.
+    // Writes the held signals one at a time. A signal that fails as poison is
+    // dropped only once a later signal of the batch has been written, which
+    // shows the database works; two failures in a row put everything left
+    // back and stop.
     private async Task<int> WriteSeparatelyAsync(
         CancellationToken cancellationToken
     )
     {
+        SecuritySignal[] batch = [.. _held];
+        _held.Clear();
         int written = 0;
-        while (_held.Count > 0)
+        int suspect = -1;
+        for (int i = 0; i < batch.Length; i++)
         {
             try
             {
-                await store.WriteAsync([_held[0]], cancellationToken);
-                written++;
+                await store.WriteAsync([batch[i]], cancellationToken);
             }
-            catch (Exception error)
-                when (error is not OperationCanceledException
-                    && !IsDatabaseFault(error)
-                )
+            catch (Exception error) when (IsPoison(error) && suspect < 0)
+            {
+                suspect = i;
+                continue;
+            }
+            catch
+            {
+                _held.AddRange(batch.Skip(suspect < 0 ? i : suspect));
+                throw;
+            }
+            written++;
+            if (suspect >= 0)
             {
                 DetectionTelemetry.SignalsDropped.Add(
                     1,
                     new KeyValuePair<string, object?>("reason", "poison")
                 );
-                logger.LogError(
-                    "A security signal was dropped as unwritable ({ErrorType}).",
-                    error.GetType().Name
-                );
+                logger.LogError("A security signal was dropped as unwritable.");
+                suspect = -1;
             }
-            _held.RemoveAt(0);
+        }
+        if (suspect >= 0)
+        {
+            // Nothing after it proved the database works.
+            _held.Add(batch[suspect]);
+            return written;
         }
         _poisonFailures = 0;
         return written;
