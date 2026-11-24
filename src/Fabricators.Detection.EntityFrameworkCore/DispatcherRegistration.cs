@@ -21,6 +21,10 @@ internal static class DispatcherRegistration
         Type dispatcher = typeof(SecurityAlertDispatcher<>).MakeGenericType(
             context
         );
+        if (services.Any(descriptor => descriptor.ServiceType == dispatcher))
+        {
+            return;
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(dispatcher);
         services.AddSingleton<IHostedService>(provider =>

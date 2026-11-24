@@ -34,7 +34,11 @@ internal enum AlertFailureClass
 // the mail outbox: one ExecuteUpdate per row whose predicate re-checks the
 // state, so a concurrent dispatcher gets 0 rows and every later mark is keyed
 // by the lease token. Delivery is at least once: a lease that expires while a
-// sink still works lets another dispatcher send the alert again.
+// sink still works lets another dispatcher send the alert again. Each row's
+// lease is renewed right before its sink call, so a row that waited in a
+// batch is never sent on a lease another node may already have taken over.
+// Set HostOptions.ShutdownTimeout to at least the sink timeout (60 seconds)
+// plus 30 seconds for the marks.
 internal sealed class SecurityAlertDispatcher<TContext>(
     IDbContextFactory<TContext> factory,
     IEnumerable<ISecurityAlertSink> sinks,
@@ -49,7 +53,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     internal const int BatchSize = 20;
     internal const int Parallelism = 4;
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
-    internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan Lease = TimeSpan.FromMinutes(3);
     internal static readonly TimeSpan FirstBackoff = TimeSpan.FromSeconds(1);
     internal static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(15);
 
@@ -57,6 +61,8 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     internal static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
 
     private const int MarkAttempts = 3;
+
+    // Lease must exceed SinkTimeout plus MarkTimeout with a margin.
     private static readonly TimeSpan MarkTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan SinkTimeout = TimeSpan.FromSeconds(60);
 
@@ -175,6 +181,46 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         return map;
     }
 
+    // Time since the end of the creation bucket: the exact creation time is
+    // not stored, and an alert is never failed early.
+    private static TimeSpan Age(
+        SecurityAlertDeliveryRecord row,
+        long now,
+        DetectionOptions settings
+    ) =>
+        TimeSpan.FromTicks(
+            Math.Max(0, now - row.CreatedBucket - settings.BucketSize.Ticks)
+        );
+
+    // Restarts the lease for the whole sink call and its marks; only the
+    // current holder of an unexpired lease succeeds.
+    private async Task<bool> RenewAsync(
+        SecurityAlertDeliveryRecord row,
+        Guid token
+    )
+    {
+        long now = Now();
+        long until = now + Lease.Ticks;
+        int changed = await MarkAsync(
+            (set, mark) =>
+                set.Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == AlertDeliveryState.Leased
+                        && item.LeaseExpiresUtcTicks > now
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                item => item.LeaseExpiresUtcTicks,
+                                (long?)until
+                            ),
+                        mark
+                    )
+        );
+        return changed == 1;
+    }
+
     private long Now() => clock.GetUtcNow().UtcTicks;
 
     private async Task<SecurityAlertDeliveryRecord[]> ClaimAsync(
@@ -255,8 +301,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         {
             return;
         }
-        var age = TimeSpan.FromTicks(Math.Max(0, Now() - row.CreatedBucket));
-        if (age >= settings.MaxDeliveryAge)
+        if (Age(row, Now(), settings) >= settings.MaxDeliveryAge)
         {
             await FinishAsync(
                 row,
@@ -284,14 +329,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 throw new CryptographicException("Alert does not match row.");
             }
         }
-        catch (Exception error)
-            when (error
-                    is CryptographicException
-                        or ArgumentException
-                        or System.Text.Json.JsonException
-                        or InvalidOperationException
-                        or NullReferenceException
-            )
+        catch (Exception error) when (error is not OperationCanceledException)
         {
             logger.LogError(
                 "Alert delivery row could not be read ({ErrorType}).",
@@ -319,6 +357,11 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 null,
                 "no_sink"
             );
+            return;
+        }
+        if (!await RenewAsync(row, token))
+        {
+            Count(row.Sink, "lease_lost");
             return;
         }
         // Host shutdown never cancels a delivery that started: the sink has
@@ -412,10 +455,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         long now = Now();
         long due = now + delay.Ticks;
         // A retry that would start after the age limit is the end.
-        if (
-            TimeSpan.FromTicks(Math.Max(0, due - row.CreatedBucket))
-            >= settings.MaxDeliveryAge
-        )
+        if (Age(row, due, settings) >= settings.MaxDeliveryAge)
         {
             await FinishAsync(
                 row,
@@ -428,35 +468,39 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             );
             return;
         }
-        int changed = await MarkAsync(set =>
-            set.Where(item =>
-                    item.Id == row.Id
-                    && item.LeaseToken == token
-                    && item.State == AlertDeliveryState.Leased
-                )
-                .ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(
-                                item => item.State,
-                                AlertDeliveryState.Pending
-                            )
-                            .SetProperty(item => item.DueUtcTicks, due)
-                            .SetProperty(item => item.LeaseToken, (Guid?)null)
-                            .SetProperty(
-                                item => item.LeaseExpiresUtcTicks,
-                                (long?)null
-                            )
-                            .SetProperty(
-                                item => item.LastStatusCode,
-                                statusCode
-                            )
-                            .SetProperty(
-                                item => item.LastFailure,
-                                (int?)failure
-                            ),
-                    CancellationToken.None
-                )
+        int changed = await MarkAsync(
+            (set, mark) =>
+                set.Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == AlertDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(
+                                    item => item.State,
+                                    AlertDeliveryState.Pending
+                                )
+                                .SetProperty(item => item.DueUtcTicks, due)
+                                .SetProperty(
+                                    item => item.LeaseToken,
+                                    (Guid?)null
+                                )
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                )
+                                .SetProperty(
+                                    item => item.LastStatusCode,
+                                    statusCode
+                                )
+                                .SetProperty(
+                                    item => item.LastFailure,
+                                    (int?)failure
+                                ),
+                        mark
+                    )
         );
         Count(row.Sink, changed == 0 ? "lease_lost" : outcome);
     }
@@ -475,38 +519,42 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     {
         long completed = crypto.Bucket(clock.GetUtcNow());
         long created = row.CreatedBucket;
-        int changed = await MarkAsync(set =>
-            set.Where(item =>
-                    item.Id == row.Id
-                    && item.LeaseToken == token
-                    && item.State == AlertDeliveryState.Leased
-                )
-                .ExecuteUpdateAsync(
-                    update =>
-                        update
-                            .SetProperty(item => item.State, state)
-                            .SetProperty(item => item.DueUtcTicks, created)
-                            .SetProperty(item => item.LeaseToken, (Guid?)null)
-                            .SetProperty(
-                                item => item.LeaseExpiresUtcTicks,
-                                (long?)null
-                            )
-                            .SetProperty(
-                                item => item.LastStatusCode,
-                                statusCode
-                            )
-                            .SetProperty(
-                                item => item.LastFailure,
-                                failure == AlertFailureClass.None
-                                    ? null
-                                    : (int?)failure
-                            )
-                            .SetProperty(
-                                item => item.CompletedBucket,
-                                (long?)completed
-                            ),
-                    CancellationToken.None
-                )
+        int changed = await MarkAsync(
+            (set, mark) =>
+                set.Where(item =>
+                        item.Id == row.Id
+                        && item.LeaseToken == token
+                        && item.State == AlertDeliveryState.Leased
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update
+                                .SetProperty(item => item.State, state)
+                                .SetProperty(item => item.DueUtcTicks, created)
+                                .SetProperty(
+                                    item => item.LeaseToken,
+                                    (Guid?)null
+                                )
+                                .SetProperty(
+                                    item => item.LeaseExpiresUtcTicks,
+                                    (long?)null
+                                )
+                                .SetProperty(
+                                    item => item.LastStatusCode,
+                                    statusCode
+                                )
+                                .SetProperty(
+                                    item => item.LastFailure,
+                                    failure == AlertFailureClass.None
+                                        ? null
+                                        : (int?)failure
+                                )
+                                .SetProperty(
+                                    item => item.CompletedBucket,
+                                    (long?)completed
+                                ),
+                        mark
+                    )
         );
         Count(row.Sink, changed == 0 ? "lease_lost" : outcome);
         if (changed > 0 && lag is { } seconds)
@@ -519,7 +567,11 @@ internal sealed class SecurityAlertDispatcher<TContext>(
     // delivered. A database error is retried a few times, then logged; the
     // lease expires and the row is delivered again.
     private async Task<int> MarkAsync(
-        Func<DbSet<SecurityAlertDeliveryRecord>, Task<int>> mark
+        Func<
+            DbSet<SecurityAlertDeliveryRecord>,
+            CancellationToken,
+            Task<int>
+        > mark
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -529,7 +581,10 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                 using var timeout = new CancellationTokenSource(MarkTimeout);
                 await using TContext context =
                     await factory.CreateDbContextAsync(timeout.Token);
-                return await mark(context.Set<SecurityAlertDeliveryRecord>());
+                return await mark(
+                    context.Set<SecurityAlertDeliveryRecord>(),
+                    timeout.Token
+                );
             }
             catch (Exception error)
                 when (error

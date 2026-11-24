@@ -176,7 +176,7 @@ public sealed class AlertDispatcherTests
         };
         long created = fixture.Clock.GetUtcNow().UtcTicks;
         Guid id = await fixture.AddAsync(created: created);
-        fixture.Clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
+        fixture.Clock.Advance(TimeSpan.FromHours(25) - TimeSpan.FromSeconds(1));
 
         Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
 
@@ -212,7 +212,7 @@ public sealed class AlertDispatcherTests
         );
         var sink = new ScriptedSink(fixture.SinkName);
         Guid id = await fixture.AddAsync();
-        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(66));
 
         await fixture.Node(sink).DispatchOnceAsync();
 
@@ -305,6 +305,75 @@ public sealed class AlertDispatcherTests
         Assert.Equal(2, row.Attempts);
         Assert.Null(row.LastFailure);
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task AgeRunsFromTheEndOfTheCreationBucket()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(30));
+        // Created at 10:30, stored as the 10:00 bucket.
+        Guid id = await fixture.AddAsync();
+        // The alert is 23h40m old, the bucket start 24h10m old.
+        fixture.Clock.Advance(
+            TimeSpan.FromHours(23) + TimeSpan.FromMinutes(40)
+        );
+
+        Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
+
+        Assert.Equal(
+            AlertDeliveryState.Delivered,
+            (await fixture.ReadAsync(id)).State
+        );
+    }
+
+    [Fact]
+    public async Task ARowThatWaitedInABatchPastItsLeaseIsNotSentByTheOldNode()
+    {
+        await using var fixture = new DispatcherFixture();
+        var gate = new TaskCompletionSource();
+        int inside = 0;
+        var allInside = new TaskCompletionSource();
+        var slow = new ScriptedSink(fixture.SinkName)
+        {
+            BehaviorAsync = async _ =>
+            {
+                if (Interlocked.Increment(ref inside) == 4)
+                {
+                    allInside.SetResult();
+                }
+                await gate.Task;
+            },
+        };
+        var fast = new ScriptedSink(fixture.SinkName);
+        Node first = fixture.Node(slow);
+        Node second = fixture.Node(fast);
+        for (int index = 0; index < 5; index++)
+        {
+            await fixture.AddAsync();
+        }
+
+        // Four rows occupy every slot; the fifth waits in the claimed batch.
+        Task<int> running = first.DispatchOnceAsync();
+        await allInside.Task;
+        fixture.Clock.Advance(
+            SecurityAlertDispatcher<DispatcherContext>.Lease
+                + TimeSpan.FromSeconds(1)
+        );
+        Assert.Equal(5, await second.DispatchOnceAsync());
+        gate.SetResult();
+        await running;
+
+        Assert.Equal(4, slow.Attempts.Count);
+        Assert.Equal(5, fast.Delivered.Count);
+        Guid waiting = Assert.Single(
+            fast.Delivered.Select(alert => alert.Id)
+                .Except(slow.Attempts.Select(alert => alert.Id))
+        );
+        Assert.Single(slow.Attempts.Concat(fast.Delivered), alert =>
+            alert.Id == waiting
+        );
     }
 
     [Fact]
@@ -515,6 +584,7 @@ public sealed class AlertDispatcherTests
             DispatcherRegistration.Add(services, state)
         );
         state.DetectionContext = typeof(DispatcherContext);
+        DispatcherRegistration.Add(services, state);
         DispatcherRegistration.Add(services, state);
 
         await using ServiceProvider provider = services.BuildServiceProvider();
