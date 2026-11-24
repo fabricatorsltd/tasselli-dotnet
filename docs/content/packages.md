@@ -1,7 +1,7 @@
 # Choose packages by responsibility
 
 Use the smallest dependency surface needed by each layer. The current family is
-0.27.0; pin an explicit release and keep its packages aligned. Installing an
+0.28.0; pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
 ## Start with the code's role

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.28.0 (unreleased)
+## 0.28.0 (2026-11-24)
 
 - License: Foundation is now released under the Mozilla Public License 2.0.
   The repository holds `LICENSE`, and every package declares the `MPL-2.0`

@@ -22,20 +22,18 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.28.0**. It adds, each opt-in, [intrusion
-detection](doc:intrusion-detection): decoy accounts and decoy API credentials,
-honeypot routes, durable alerts to a webhook or a mailbox, and a
+This bundle describes **0.28.0**. It adds, each opt-in,
+[intrusion detection](doc:intrusion-detection): decoy accounts and decoy API
+credentials, honeypot routes, durable alerts to a webhook or a mailbox, and a
 [security drill](doc:security-drill) for test environments, in three new
 packages. A host that registers nothing keeps its schema and behaviour; a
-migration is needed only for the detection tables a host maps.
-Version 0.27.0 added, each opt-in, an
-[operation audit trail](doc:audit-trail) with a hash chain, signed checkpoints,
-offline verification and export, an [access context](doc:access-context) and
-access chain for authentication events, account names in authenticators, an
-OIDC registration handle for unlinked identities, issuer and context on
-password reset links, `ImpersonationEnded` events for store cascades and
-revocation of outstanding one-time intents. A migration is needed only for the
-audit tables a host maps.
+migration is needed only for the detection tables a host maps. Foundation is
+now licensed under the Mozilla Public License 2.0.
+Version 0.27.0 added an [operation audit trail](doc:audit-trail) with a hash
+chain, signed checkpoints, offline verification and export, an
+[access context](doc:access-context) and access chain for authentication events
+and an OIDC registration handle for unlinked identities; a migration is needed
+only for the audit tables a host maps.
 Version 0.26.0 added a runtime password and MFA policy,
 [login routes](doc:identity-http) over a server-side login continuation,
 [password](doc:passwords) change, reset and staff-issued reset, known but

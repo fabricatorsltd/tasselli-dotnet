@@ -303,22 +303,22 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.27.0, )"
+          "Fabricators.Kernel": "[0.28.0, )"
         }
       },
       "fabricators.caching.fusioncache": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.27.0, )",
+          "Fabricators.Application": "[0.28.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
       "fabricators.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.27.0, )",
-          "Fabricators.Caching.FusionCache": "[0.27.0, )",
-          "Fabricators.Kernel": "[0.27.0, )",
+          "Fabricators.Application": "[0.28.0, )",
+          "Fabricators.Caching.FusionCache": "[0.28.0, )",
+          "Fabricators.Kernel": "[0.28.0, )",
           "Isopoh.Cryptography.Argon2": "[2.0.0, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
@@ -333,7 +333,7 @@
       "fabricators.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.27.0, )"
+          "Fabricators.Kernel": "[0.28.0, )"
         }
       },
       "Isopoh.Cryptography.Argon2": {

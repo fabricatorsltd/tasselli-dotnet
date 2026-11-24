@@ -141,19 +141,19 @@
       "fabricators.application": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Kernel": "[0.27.0, )"
+          "Fabricators.Kernel": "[0.28.0, )"
         }
       },
       "fabricators.auditing": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.27.0, )"
+          "Fabricators.Application": "[0.28.0, )"
         }
       },
       "fabricators.authentication": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.27.0, )",
+          "Fabricators.Application": "[0.28.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )"
         }
@@ -161,16 +161,16 @@
       "fabricators.authentication.entityframeworkcore": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Auditing": "[0.27.0, )",
-          "Fabricators.Authentication": "[0.27.0, )",
+          "Fabricators.Auditing": "[0.28.0, )",
+          "Fabricators.Authentication": "[0.28.0, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )"
         }
       },
       "fabricators.detection": {
         "type": "Project",
         "dependencies": {
-          "Fabricators.Application": "[0.27.0, )",
-          "Fabricators.Authentication": "[0.27.0, )",
+          "Fabricators.Application": "[0.28.0, )",
+          "Fabricators.Authentication": "[0.28.0, )",
           "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )"
         }
       },

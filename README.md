@@ -4,14 +4,20 @@ Shared, domain-agnostic .NET kernel for fabricators products, published as versi
 packages. Extracted from a product backend and owned as an internal product so consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
-Version **0.27.0** adds, each opt-in, an operation audit trail for FDA 21 CFR
-Part 11 section 11.10(e) with a hash chain, signed checkpoints, offline
-verification and export, an access context and access chain for
-authentication events, account names in authenticators, an OIDC registration
-handle for unlinked identities, issuer and context on password reset links,
-`ImpersonationEnded` events for store cascades and revocation of outstanding
-one-time intents. A schema migration is needed only for the audit tables a host
-maps; see [the audit trail guide](docs/content/audit-trail.md).
+Version **0.28.0** adds, each opt-in, intrusion detection in three new packages
+(`Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`,
+`Fabricators.Detection.AspNetCore`) and the `fab-drill` tool: decoy accounts and
+decoy API credentials that never get a session, honeypot routes, security
+alerts with webhook and mail sinks, and a security drill for test environments.
+A schema migration is needed only for the detection tables a host maps; see
+[the intrusion detection guide](docs/content/intrusion-detection.md) and
+[the security drill guide](docs/content/security-drill.md). Foundation is now
+licensed under the Mozilla Public License 2.0.
+
+Version **0.27.0** adds, each opt-in, an operation audit trail with a hash
+chain, signed checkpoints, offline verification and export, and an access
+context for authentication events; see
+[the audit trail guide](docs/content/audit-trail.md).
 
 Version **0.26.0** adds, each opt-in, a runtime password and MFA policy from a
 product provider, password, second factor, email-link and browser OIDC login
@@ -235,7 +241,7 @@ and an agent index. No documentation UI or product frontend is included.
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.27.0
+dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.28.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared
