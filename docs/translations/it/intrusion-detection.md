@@ -265,7 +265,7 @@ firmano), aggiornando il ricevente e poi rimuovendo il vecchio.
 Il sink di posta invia tramite l'`IMailTransport` di sistema, quindi funziona
 con ogni transport che Foundation distribuisce. Non scrive mai nelle tue tabelle
 `mail_outbox`: altrimenti la posta degli avvisi starebbe accanto ai dati che
-chi ha rubato i dati può scaricare.
+un ladro può scaricare con un dump.
 
 | Opzione | Predefinito | Significato |
 | --- | --- | --- |
@@ -394,8 +394,8 @@ padding nasconde che un decoy salta l'intent e la mail.
 Foundation scrive nel log un warning all'avvio quando i contesti del rilevamento e
 dell'identità usano lo stesso database.
 
-Con `Crackable`, `ValidateCrackableAtStartup` estrae 100 candidate e chiama ogni
-`IPasswordCandidateCheck` registrato per ciascuna. Se quel controllo interroga un
+Con `Crackable`, `ValidateCrackableAtStartup` estrae 100 candidati e chiama ogni
+`IPasswordCandidateCheck` registrato per ciascuno. Se quel controllo interroga un
 servizio esterno di password compromesse, sono fino a 100 richieste in uscita
 all'avvio. Imposta l'opzione a `false` per validare invece quando un decoy viene
 predisposto.
@@ -558,7 +558,8 @@ una chiave di placement del set di caratteri ammesso
   `1` creata, `2` in ritiro (le righe vengono cancellate) e `3` una credenziale
   piantata senza riga di prodotto. I conteggi di prodotto vedono solo lo stato
   `1`.
-- La password è una stringa casuale di 24 caratteri, oppure con
+- La password è una stringa casuale di almeno 24 caratteri, di più se la tua
+  policy lo richiede, oppure con
   `Crackable = true` una parola di dizionario alterata da regole che la tua
   policy delle password e ogni `IPasswordCandidateCheck` accettano. Un decoy
   violabile dimostra un dump più un cracking offline, ma solo contro un
@@ -614,8 +615,8 @@ trattarlo come assente:
 | Campagne di posta, notifiche, pulizia degli account inattivi | Salta i decoy |
 | Analytics ed export verso i responsabili del trattamento | Escludi i decoy |
 | Creazione di un utente che collide con un indirizzo esistente | Rispondi come di consueto e solleva `decoy.collision` |
-| Osservatori di `ISecurityEventObserver` | Salta i decoy; vedi sotto |
-| Osservatori di `IAccessContextObserver` | Salta i decoy per chiave dell'account |
+| Observer di `ISecurityEventObserver` | Salta i decoy; vedi sotto |
+| Observer di `IAccessContextObserver` | Salta i decoy per chiave dell'account |
 | L'export dell'audit e la verifica della catena dell'[audit trail](doc:audit-trail) | Non filtrare: la catena deve restare verificabile e chi esporta è un auditor con un permesso |
 | `IAccessHistory` | Nessuna modifica: restituisce lo storico di un decoy solo a chi indica il soggetto decoy |
 | Export e cancellazione dei dati dell'interessato | Salta i decoy: un decoy non è un interessato |
@@ -679,12 +680,12 @@ Un amministratore del tenant che sonda indirizzi fa allora scattare un avviso e
 non impara nulla. Se l'indirizzo di una persona reale collide con un decoy,
 ritira quel decoy.
 
-### Osservatori che inviano email o notificano
+### Observer che inviano email o notificano
 
 `ISecurityEventObserver` vede gli eventi dei decoy: l'evento di provisioning
 `PasswordSet`, e `PasswordResetIssued` quando lo staff emette un reset per un
 decoy (il servizio esegue l'intero percorso e salta solo il token e l'email). Un
-osservatore che invia email, notifica o apre un ticket deve saltare i decoy:
+observer che invia email, notifica o apre un ticket deve saltare i decoy:
 
 ```csharp
 public sealed class ResetNotice(IDecoyCatalog catalog, ResetMailer mailer) : ISecurityEventObserver
@@ -757,7 +758,7 @@ Note:
   pubblico. Nella 0.28 viene chiamato solo per le corrispondenze con i decoy.
   Un'implementazione gira sul percorso della richiesta, non deve fare I/O e deve
   essere un singleton. Un avviso durevole passa da `ISecuritySignalWriter` e da
-  un sink, mai da un osservatore, perché un osservatore è best effort e può
+  un sink, mai da un observer, perché un observer è best effort e può
   perdere una chiamata.
 
 ## Aggiungere gli honeypot
@@ -815,7 +816,7 @@ I percorsi predefiniti sono `/.env`, `/.git/config`, `/.git/HEAD`, `/wp-admin*`,
   nulla.
 - I segnali sono `honeypot.hits` (Low), una volta quando un'origine supera per la
   prima volta la soglia in una finestra di aggregazione, e un riepilogo globale
-  orario. Un honeypot non solleva mai un segnale High o Critical e non è pensato
+  orario, `honeypot.summary`. Un honeypot non solleva mai un segnale High o Critical e non è pensato
   per far squillare nessuno.
 
 ## Provare con l'esercitazione
@@ -852,7 +853,7 @@ invia un **avviso di aggiornamento** con il conteggio totale se è cresciuto. Un
 avviso di aggiornamento riporta la fine della finestra come `lastSeenAt`: il
 marcatore non conserva un orario esatto.
 
-I limiti impediscono a un'ondata di riempire il tuo outbox o la tua casella di
+I limiti impediscono a un'ondata di riempire la tua outbox o la tua casella di
 posta. Ogni classe ha un proprio contatore orario, quindi una classe non
 consuma mai la quota di un'altra:
 
@@ -860,7 +861,7 @@ consuma mai la quota di un'altra:
 - per placement, `MaxAlertsPerPlacementPerHour`, così un solo attaccante non può
   esaurire un limite globale tra i tenant;
 - per decoy, `MaxSourcesPerDecoyPerHour` avvisi individuali, poi un riepilogo;
-- per gravità: Low 60, Medium 120, High 200 e Critical 200;
+- per gravità: Info e Low 60 ciascuno, Medium 120, High 200 e Critical 200;
 - per esecuzione dell'esercitazione, `MaxDrillAlertsPerRun`, che non tocca mai i
   contatori di produzione.
 
@@ -1025,9 +1026,8 @@ legge), quindi la loro finestra di perdita resta.
 Lo sweep legge con `AccountKey IN (...)` sulle chiavi account dei decoy in
 blocchi da 1.000 e sull'indice esistente `(AccountKey, OccurredUtcTicks)`:
 40.000 decoy costano 40 query per passaggio. Con un database di identità per
-tenant, lo sweep costa un passaggio per database di tenant, quindi **T tenant e
-K decoy costano ciascuno `T x ceil(K/1000)` query per passaggio**. In quella
-forma, tieni piccolo K per tenant. Richiede un `IDbContextFactory<TIdentityContext>`.
+tenant, lo sweep costa un passaggio per database di tenant, quindi **T tenant con K decoy ciascuno costano `T x ceil(K/1000)` query per passaggio**. In quella
+forma, tieni piccolo K per tenant. Richiede un `IDbContextFactory<TIdentityContext>` o un catalogo (vedi sotto).
 
 ### Database per tenant
 
@@ -1057,7 +1057,7 @@ public sealed class TenantDatabaseCatalog : IDetectionDatabaseCatalog
 }
 ```
 
-Lo sweep elimina ogni contesto. Una forma a database unico non richiede un
+Lo sweep esegue il dispose di ogni contesto. Una forma a database unico non richiede un
 catalogo.
 
 ### Conservazione
@@ -1189,8 +1189,8 @@ questi casi:
 
 - Un decoy non fa mai login: ha una riga `PasswordSet` e mai una riga
   `SessionCreated`. I veri account creati dallo staff e mai attivati appaiono
-  uguali. I prodotti senza tali account non dovrebbero usare account decoy, o
-  accettare l'indizio.
+  uguali. I prodotti senza tali account non dovrebbero usare account decoy, oppure
+  devono accettare l'indizio.
 - I decoy sono creati da un job. `ProvisionSpread` mescola i tempi con la
   normale creazione di account solo dove gli account vengono creati con
   regolarità.
@@ -1215,13 +1215,13 @@ Errori del rilevamento:
 | `Detection.PlacementFull` | Il placement contiene già `MaxPerPlacement` decoy |
 | `Detection.RegistryConflict` | Uno shard del registro continuava a cambiare sotto scrittori concorrenti, oppure un rekey è partito troppo presto o ha trovato uno shard sotto un'altra chiave |
 | `Detection.ExclusionTooLarge` | La lista di esclusione globale supera `MaxGlobalExclusion` |
-| `Detection.CrackableUnavailable` | Troppi pochi candidati violabili superano la tua policy delle password |
+| `Detection.CrackableUnavailable` | Troppo pochi candidati violabili superano la tua policy delle password |
 | `Detection.NodesNotConfirmed` | `Crackable` o `TenantDomain` senza `AllNodesConfirmed` |
 | `Detection.PaddingRequired` | Il login con link per email o il reset della password girano con una durata minima pari a zero |
 | `Detection.DrillRefused` | L'esercitazione è disabilitata o l'ambiente non è ammesso |
 | `Detection.DrillFailed` | Un'esecuzione dell'esercitazione non ha visto consegnato ogni avviso atteso |
 
-Il meter che `Fabricators.Detection` pubblica:
+Il meter `Fabricators.Detection` pubblica:
 
 | Strumento | Significato |
 | --- | --- |
@@ -1236,7 +1236,7 @@ Il meter che `Fabricators.Detection` pubblica:
 | `fabricators.detection.retire_revocation_unsupported` | Ritiri il cui store non può revocare gli intent per soggetto |
 
 Il meter `Fabricators.Authentication` aggiunge
-`fabricators.authentication.attempt_observer_failures` (osservatori e ricerche
+`fabricators.authentication.attempt_observer_failures` (observer e ricerche
 nel catalogo che hanno lanciato un'eccezione) e
 `fabricators.authentication.decoy_revoke_failures` (sessioni decoy che il
 controllo di avvio non ha potuto revocare; il login è stato

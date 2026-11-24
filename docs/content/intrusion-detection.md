@@ -532,8 +532,8 @@ placement key of the allowed charset (`Detection.InvalidPlacement` otherwise).
   (no product rows, `CreatedAt` is the planned time), `1` created, `2` retiring
   (rows are being deleted) and `3` a planted credential without a product row.
   Product counts see state `1` only.
-- The password is a random 24-character string, or with `Crackable = true` a
-  rule-mangled dictionary word that your password policy and any
+- The password is a random string of at least 24 characters (longer when your
+  password policy requires it), or with `Crackable = true` a rule-mangled dictionary word that your password policy and any
   `IPasswordCandidateCheck` accept. A crackable decoy proves a dump plus
   offline cracking, but only against a dictionary-plus-rules attacker (see
   [the threat model](doc:intrusion-detection#threat-model)). The estimate, **not
@@ -772,7 +772,7 @@ The default paths are `/.env`, `/.git/config`, `/.git/HEAD`, `/wp-admin*`,
   do not trust sits in front: hits then go to one global aggregate and spend
   nothing.
 - Signals are `honeypot.hits` (Low), once when a source first crosses the
-  threshold in an aggregate window, and an hourly global summary. A honeypot
+  threshold in an aggregate window, and an hourly global summary, `honeypot.summary`. A honeypot
   never raises a High or Critical signal and is not meant to page anyone.
 
 ## Test with the drill
@@ -813,7 +813,7 @@ hourly counter, so one class never consumes another's quota:
 - per placement, `MaxAlertsPerPlacementPerHour`, so one attacker cannot exhaust a
   global cap across tenants;
 - per decoy, `MaxSourcesPerDecoyPerHour` individual alerts, then one summary;
-- per severity: Low 60, Medium 120, High 200 and Critical 200;
+- per severity: Info and Low 60 each, Medium 120, High 200 and Critical 200;
 - per drill run, `MaxDrillAlertsPerRun`, which never touches production counters.
 
 Caps are counted per severity as well, so one source can raise up to five times
@@ -962,7 +962,7 @@ chunks of 1,000 and the existing `(AccountKey, OccurredUtcTicks)` index:
 40,000 decoys cost 40 queries per pass. With one identity database per tenant,
 the sweep costs one pass per tenant database, so **T tenants and K decoys each
 cost `T x ceil(K/1000)` queries per pass**. Keep K per tenant small in that
-shape. It needs an `IDbContextFactory<TIdentityContext>`.
+shape. It needs an `IDbContextFactory<TIdentityContext>` or a catalog (see below).
 
 ### Database per tenant
 

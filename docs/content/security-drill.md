@@ -292,7 +292,7 @@ Every drill request carries a header
 `Authorization: Drill <runId>.<nonce>.<timestamp>.<mac>`. The mac is an
 HMAC-SHA256 under `DrillOptions.Key` over the method, the path and query, the
 SHA-256 of the body, the run id, the nonce and the timestamp. A request is valid
-for 5 minutes. Each node remembers each `(runId, nonce)` pair for 10 minutes and
+for 5 minutes. Each node remembers each `(runId, nonce)` pair for 11 minutes (5 minutes of window on each side, plus one) and
 refuses a second use, so a run sends many requests and none can be replayed or
 redirected to another path.
 

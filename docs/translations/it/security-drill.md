@@ -8,7 +8,7 @@ e restituisce un report. Eseguila in CI e prima di una release: un percorso di
 avviso che non è mai stato esercitato è un'ipotesi. Disponibile dalla
 **0.28.0**.
 
-L'esercitazione richiede l'[intrusion detection](doc:intrusion-detection)
+L'esercitazione richiede il [rilevamento delle intrusioni](doc:intrusion-detection)
 registrata con gli avvisi e, per le regole sugli account, i decoy. Esiste solo
 dietro un controllo di accesso: si rifiuta di partire, e la sua route si rifiuta
 di essere mappata, fuori da un ambiente di test.
@@ -92,7 +92,7 @@ builder.Services.AddFoundationSecurityDrill(options =>
 app.MapFoundationSecurityDrill();
 ```
 
-| Opzione | Default | Significato |
+| Opzione | Predefinito | Significato |
 | --- | --- | --- |
 | `Enabled` | `false` | Attiva l'esercitazione, dentro il controllo di accesso |
 | `Key` | nessuno | La chiave del token dell'esercitazione, almeno 32 byte |
@@ -155,12 +155,12 @@ Regole:
 - L'account è un account di test dedicato dello staff, mai una persona reale.
 - Il tuo authorizer dell'impersonificazione ammette quell'account solo per i
   decoy dell'esercitazione, le voci con `Drill = true`.
-- La source genera un'eccezione fuori dal controllo di accesso
+- La sorgente genera un'eccezione fuori dal controllo di accesso
   dell'esercitazione.
 - Non registrarla su un host di staging che contiene copie di identità reali
   dello staff.
 
-Senza la source il passo di impersonificazione è riportato come `Skipped`. Una
+Senza la sorgente il passo di impersonificazione è riportato come `Skipped`. Una
 richiesta può anche escludere i passi dello staff con
 `DrillRequest.IncludeStaffSteps = false`.
 
@@ -306,7 +306,7 @@ Ogni richiesta dell'esercitazione porta un'intestazione
 `Authorization: Drill <runId>.<nonce>.<timestamp>.<mac>`. Il mac è un
 HMAC-SHA256 con `DrillOptions.Key` calcolato su metodo, percorso e query, SHA-256
 del corpo, id dell'esecuzione, nonce e timestamp. Una richiesta è valida per 5
-minuti. Ogni nodo ricorda ogni coppia `(runId, nonce)` per 10 minuti e rifiuta un
+minuti. Ogni nodo ricorda ogni coppia `(runId, nonce)` per 11 minuti (5 minuti di finestra per lato, più uno) e rifiuta un
 secondo uso, quindi un'esecuzione invia molte richieste e nessuna può essere
 riproposta o dirottata su un altro percorso.
 

@@ -253,7 +253,7 @@ non è stato catturato nulla. Foundation non fornisce regole di rischio.
 L'observer è un feed, non un percorso di avviso. Una chiamata persa è persa
 per sempre, quindi non costruirci sopra avvisi durevoli. Per avvisare su
 account decoy, credenziali piantate e percorsi honeypot, registra
-l'[intrusion detection](doc:intrusion-detection): i suoi segnali sono messi in
+il [rilevamento delle intrusioni](doc:intrusion-detection): i suoi segnali sono messi in
 coda, scritti entro circa un secondo, conservati sigillati e consegnati dalla
 loro outbox durevole a un webhook o a una casella di posta. Un segnale ancora in
 coda al momento di un crash va perso, salvo che lo sweep dei decoy recupera i

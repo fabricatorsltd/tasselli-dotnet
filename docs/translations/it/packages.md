@@ -25,7 +25,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Autenticazione forte e sessioni locali | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
 | Accesso con Google, Apple o Microsoft | `Fabricators.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
 | Audit trail delle operazioni (dalla 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Riferimento](doc:api.fabricators.auditing) |
-| Intrusion detection (dalla 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
+| Rilevamento delle intrusioni (dalla 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Fabricators.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | Protezione dei segreti persistiti | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
 | Cache senza EF | `Fabricators.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
