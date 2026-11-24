@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Credentials;
 using Fabricators.Application.Security.Detection;
@@ -268,16 +269,40 @@ public sealed class CredentialService(
             selector,
             cancellationToken
         );
+        DecoyEntry? decoy = Decoys.MatchCredential(
+            parsedSelector.ToString("N")
+        );
+        // Every path does the same work, a known selector, a decoy or
+        // neither: one hash compared with the stored hash and one plain
+        // compare with the planted value, each against a stand-in of the
+        // same length when there is nothing to compare with. An unknown, a
+        // wrong and a planted secret are denied after the same work.
+        bool secretMatches = CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.ASCII.GetBytes(
+                AuthenticationRules.Hash(secret)
+            ),
+            System.Text.Encoding.ASCII.GetBytes(
+                found is { SecretHash.Length: 64 }
+                    ? found.SecretHash
+                    : NoSecretHash
+            )
+        );
+        bool plantedMatches = PlantedMatches(
+            decoy?.PlantedSecret is { Length: > 0 } planted
+                ? planted
+                : NoPlantedSecret,
+            prefix,
+            secret
+        );
         // After the lookup, whatever it returned, and before any validity
         // check, so an expired or revoked decoy still fires. A decoy never
         // authenticates, even with a product row and the planted secret.
-        if (Decoys.MatchCredential(parsedSelector.ToString("N")) is { } decoy)
+        if (decoy is not null)
         {
-            bool matched = PlantedMatches(decoy, prefix, selector, secret);
             Decoys.Report(
                 new(
                     AuthenticationAttemptMethod.ApiCredential,
-                    matched
+                    plantedMatches
                         ? AuthenticationAttemptOutcome.ProofVerified
                         : AuthenticationAttemptOutcome.Rejected,
                     time.GetUtcNow()
@@ -285,49 +310,44 @@ public sealed class CredentialService(
                 {
                     Decoy = true,
                     DecoyEntryId = decoy.Id,
-                    SecretMatched = matched,
+                    SecretMatched = plantedMatches,
                 }
             );
             throw Denied();
         }
-        CredentialRecord record = found ?? throw Denied();
-        if (
-            record.Kind != kind
-            || record.SecretHash.Length != 64
-            || !CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.ASCII.GetBytes(
-                    AuthenticationRules.Hash(secret)
-                ),
-                System.Text.Encoding.ASCII.GetBytes(record.SecretHash)
-            )
-        )
+        if (found is null || found.Kind != kind || !secretMatches)
         {
             throw Denied();
         }
-        ValidateRecord(record, audience, address);
-        return record;
+        ValidateRecord(found, audience, address);
+        return found;
     }
 
-    // The registry holds either the presented value or its secret part.
+    // Never equal to a lower-case hex SHA-256, and as long as one.
+    private static readonly string NoSecretHash = new('x', 64);
+
+    // Never a valid credential, and as long as one, so it takes the
+    // full-value compare a planted value takes.
+    private static readonly string NoPlantedSecret = new('x', 81);
+
+    // The registry holds either the presented value or its secret part. A
+    // plain fixed-time compare: hashing the planted value would be a second
+    // hash. In the short form the selector already matched, so the secret
+    // part decides.
     private static bool PlantedMatches(
-        DecoyEntry decoy,
+        string planted,
         string prefix,
-        string selector,
         string presented
     )
     {
-        if (decoy.PlantedSecret is not { Length: > 0 } planted)
-        {
-            return false;
-        }
-        string full = planted.StartsWith(prefix, StringComparison.Ordinal)
-            ? planted
-            : prefix + selector + "." + planted;
+        ReadOnlySpan<char> actual =
+            planted.Length == presented.Length
+            || planted.StartsWith(prefix, StringComparison.Ordinal)
+                ? presented
+                : presented.AsSpan(38);
         return CryptographicOperations.FixedTimeEquals(
-            System.Text.Encoding.ASCII.GetBytes(AuthenticationRules.Hash(full)),
-            System.Text.Encoding.ASCII.GetBytes(
-                AuthenticationRules.Hash(presented)
-            )
+            MemoryMarshal.AsBytes(planted.AsSpan()),
+            MemoryMarshal.AsBytes(actual)
         );
     }
 
