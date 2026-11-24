@@ -1,4 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace Fabricators.Detection.EntityFrameworkCore;
 
@@ -8,5 +10,21 @@ internal static class DispatcherRegistration
     public static void Add(
         IServiceCollection services,
         DetectionRegistrationState state
-    ) { }
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(state);
+        Type context = state.DetectionContext
+            ?? throw new InvalidOperationException(
+                "The detection context must be recorded before the dispatcher is added."
+            );
+        Type dispatcher = typeof(SecurityAlertDispatcher<>).MakeGenericType(
+            context
+        );
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(dispatcher);
+        services.AddSingleton<IHostedService>(provider =>
+            (IHostedService)provider.GetRequiredService(dispatcher)
+        );
+    }
 }

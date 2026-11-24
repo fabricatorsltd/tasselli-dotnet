@@ -1,0 +1,720 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Detection;
+using Fabricators.Detection.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class AlertDispatcherTests
+{
+    [Fact]
+    public async Task DeliveredRowsKeepNoExactTime()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Node dispatcher = fixture.Node(sink);
+        Guid id = await fixture.AddAsync();
+        long bucket = fixture.Crypto.Bucket(fixture.Clock.GetUtcNow());
+        fixture.Clock.Advance(TimeSpan.FromMinutes(7));
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Delivered, row.State);
+        Assert.Equal(1, row.Attempts);
+        Assert.Equal(bucket, row.DueUtcTicks);
+        Assert.Equal(bucket, row.CompletedBucket);
+        Assert.Null(row.LeaseToken);
+        Assert.Null(row.LeaseExpiresUtcTicks);
+        Assert.Null(row.LastFailure);
+        Assert.Single(sink.Delivered);
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+    }
+
+    [Fact]
+    public async Task ARowThatIsNotDueYetIsLeftAlone()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Guid id = await fixture.AddAsync(
+            due: fixture.Clock.GetUtcNow().UtcTicks + TimeSpan.TicksPerMinute
+        );
+
+        Assert.Equal(0, await fixture.Node(sink).DispatchOnceAsync());
+        Assert.Equal(
+            AlertDeliveryState.Pending,
+            (await fixture.ReadAsync(id)).State
+        );
+        Assert.Empty(sink.Delivered);
+    }
+
+    [Fact]
+    public async Task ARetryRequestBacksOffFromOneSecondAndDoublesEachTime()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            Behavior = _ => throw new AlertDeliveryRetryException(null, 503),
+        };
+        Node dispatcher = fixture.Node(sink);
+        Guid id = await fixture.AddAsync();
+
+        TimeSpan[] expected =
+        [
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(2),
+            TimeSpan.FromSeconds(4),
+        ];
+        for (int attempt = 0; attempt < expected.Length; attempt++)
+        {
+            long now = fixture.Clock.GetUtcNow().UtcTicks;
+            Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+            SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+            Assert.Equal(AlertDeliveryState.Pending, row.State);
+            Assert.Equal(attempt + 1, row.Attempts);
+            Assert.Equal(now + expected[attempt].Ticks, row.DueUtcTicks);
+            Assert.Equal(503, row.LastStatusCode);
+            Assert.Equal((int)AlertFailureClass.Retry, row.LastFailure);
+            Assert.Null(row.LeaseToken);
+            Assert.Null(row.LeaseExpiresUtcTicks);
+            Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+            fixture.Clock.Advance(expected[attempt]);
+        }
+    }
+
+    [Fact]
+    public void TheBackoffDoublesAndStopsAtFifteenMinutes()
+    {
+        Assert.Equal(
+            TimeSpan.FromSeconds(1),
+            SecurityAlertDispatcher<DispatcherContext>.Backoff(1)
+        );
+        Assert.Equal(
+            TimeSpan.FromSeconds(512),
+            SecurityAlertDispatcher<DispatcherContext>.Backoff(10)
+        );
+        Assert.Equal(
+            TimeSpan.FromMinutes(15),
+            SecurityAlertDispatcher<DispatcherContext>.Backoff(11)
+        );
+        Assert.Equal(
+            TimeSpan.FromMinutes(15),
+            SecurityAlertDispatcher<DispatcherContext>.Backoff(500)
+        );
+    }
+
+    [Theory]
+    [InlineData(30, 30)]
+    [InlineData(0, 1)]
+    [InlineData(100_000, 3600)]
+    public async Task RetryAfterIsHonouredBetweenTheBackoffAndOneHour(
+        int askedSeconds,
+        int expectedSeconds
+    )
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            Behavior = _ =>
+                throw new AlertDeliveryRetryException(
+                    TimeSpan.FromSeconds(askedSeconds),
+                    429
+                ),
+        };
+        Guid id = await fixture.AddAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+
+        await fixture.Node(sink).DispatchOnceAsync();
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(
+            now + TimeSpan.FromSeconds(expectedSeconds).Ticks,
+            row.DueUtcTicks
+        );
+        Assert.Equal(429, row.LastStatusCode);
+    }
+
+    [Fact]
+    public async Task AnyOtherSinkExceptionIsPermanent()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            Behavior = _ => throw new InvalidOperationException("nope"),
+        };
+        Node dispatcher = fixture.Node(sink);
+        Guid id = await fixture.AddAsync();
+        long bucket = fixture.Crypto.Bucket(fixture.Clock.GetUtcNow());
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Failed, row.State);
+        Assert.Equal((int)AlertFailureClass.Permanent, row.LastFailure);
+        Assert.Equal(bucket, row.DueUtcTicks);
+        Assert.Equal(bucket, row.CompletedBucket);
+        Assert.Null(row.LeaseToken);
+        Assert.Null(row.LeaseExpiresUtcTicks);
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        Assert.Single(sink.Attempts);
+    }
+
+    [Fact]
+    public async Task ARetryThatWouldPassMaxDeliveryAgeFailsTheRow()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            Behavior = _ => throw new AlertDeliveryRetryException(null, 500),
+        };
+        long created = fixture.Clock.GetUtcNow().UtcTicks;
+        Guid id = await fixture.AddAsync(created: created);
+        fixture.Clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Failed, row.State);
+        Assert.Equal((int)AlertFailureClass.Retry, row.LastFailure);
+        Assert.Equal(500, row.LastStatusCode);
+        Assert.Equal(created, row.DueUtcTicks);
+        Assert.Single(sink.Attempts);
+    }
+
+    [Fact]
+    public async Task ARowOlderThanMaxDeliveryAgeFailsWithoutBeingSent()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Guid id = await fixture.AddAsync();
+        fixture.Clock.Advance(TimeSpan.FromHours(25));
+
+        Assert.Equal(1, await fixture.Node(sink).DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Failed, row.State);
+        Assert.Equal((int)AlertFailureClass.Expired, row.LastFailure);
+        Assert.Empty(sink.Attempts);
+    }
+
+    [Fact]
+    public async Task ACustomMaxDeliveryAgeIsUsed()
+    {
+        await using var fixture = new DispatcherFixture(
+            maxAge: TimeSpan.FromMinutes(5)
+        );
+        var sink = new ScriptedSink(fixture.SinkName);
+        Guid id = await fixture.AddAsync();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
+
+        await fixture.Node(sink).DispatchOnceAsync();
+
+        Assert.Equal(
+            AlertDeliveryState.Failed,
+            (await fixture.ReadAsync(id)).State
+        );
+        Assert.Empty(sink.Attempts);
+    }
+
+    [Fact]
+    public async Task ALiveLeaseBlocksOthersAndAnExpiredLeaseIsTakenOver()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Node dispatcher = fixture.Node(sink);
+        Guid id = await fixture.AddAsync();
+        long now = fixture.Clock.GetUtcNow().UtcTicks;
+        await using (DispatcherContext context = fixture.CreateDbContext())
+        {
+            // A dispatcher that claimed the row and then died.
+            Assert.Equal(
+                1,
+                await SecurityAlertDispatcher<DispatcherContext>.ClaimRowAsync(
+                    context.Set<SecurityAlertDeliveryRecord>(),
+                    id,
+                    now,
+                    Guid.NewGuid(),
+                    now
+                        + SecurityAlertDispatcher<DispatcherContext>
+                            .Lease
+                            .Ticks,
+                    default
+                )
+            );
+        }
+
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        fixture.Clock.Advance(
+            SecurityAlertDispatcher<DispatcherContext>.Lease
+                - TimeSpan.FromSeconds(1)
+        );
+        Assert.Equal(0, await dispatcher.DispatchOnceAsync());
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, await dispatcher.DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Delivered, row.State);
+        Assert.Equal(2, row.Attempts);
+        Assert.Single(sink.Delivered);
+    }
+
+    [Fact]
+    public async Task ALateCompletionAfterATakeoverCannotOverwriteTheNewOwner()
+    {
+        await using var fixture = new DispatcherFixture();
+        var gate = new TaskCompletionSource();
+        var entered = new TaskCompletionSource();
+        int calls = 0;
+        var slow = new ScriptedSink(fixture.SinkName)
+        {
+            BehaviorAsync = async _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    entered.SetResult();
+                    await gate.Task;
+                    throw new AlertDeliveryRetryException(null, 503);
+                }
+            },
+        };
+        Node first = fixture.Node(slow);
+        Node second = fixture.Node(slow);
+        Guid id = await fixture.AddAsync();
+
+        Task<int> running = first.DispatchOnceAsync();
+        await entered.Task;
+        fixture.Clock.Advance(
+            SecurityAlertDispatcher<DispatcherContext>.Lease
+                + TimeSpan.FromSeconds(1)
+        );
+        Assert.Equal(1, await second.DispatchOnceAsync());
+        gate.SetResult();
+        await running;
+
+        // The first node's retry mark carried a dead token and changed nothing.
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Delivered, row.State);
+        Assert.Equal(2, row.Attempts);
+        Assert.Null(row.LastFailure);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task TwoDispatchersNeverDeliverTheSameRowTwice()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            BehaviorAsync = _ => Task.Delay(5),
+        };
+        Node one = fixture.Node(sink);
+        Node two = fixture.Node(sink);
+        var ids = new List<Guid>();
+        for (int index = 0; index < 60; index++)
+        {
+            ids.Add(await fixture.AddAsync());
+        }
+
+        static async Task DrainAsync(Node d)
+        {
+            for (int pass = 0; pass < 30; pass++)
+            {
+                await d.DispatchOnceAsync();
+            }
+        }
+
+        await Task.WhenAll(
+            Task.Run(() => DrainAsync(one)),
+            Task.Run(() => DrainAsync(two))
+        );
+
+        Assert.Equal(60, sink.Delivered.Count);
+        Assert.All(sink.Delivered.GroupBy(alert => alert.Id), g =>
+            Assert.Single(g)
+        );
+        await using DispatcherContext context = fixture.CreateDbContext();
+        SecurityAlertDeliveryRecord[] rows = await context
+            .Set<SecurityAlertDeliveryRecord>()
+            .ToArrayAsync();
+        Assert.All(rows, row =>
+            Assert.Equal(AlertDeliveryState.Delivered, row.State)
+        );
+        Assert.All(rows, row => Assert.Equal(1, row.Attempts));
+    }
+
+    [Fact]
+    public async Task ASinkNobodyRegisteredIsRetriedNotFailed()
+    {
+        await using var fixture = new DispatcherFixture();
+        var other = new ScriptedSink("other-sink");
+        Guid id = await fixture.AddAsync();
+
+        Assert.Equal(1, await fixture.Node(other).DispatchOnceAsync());
+
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+        Assert.Equal(AlertDeliveryState.Pending, row.State);
+        Assert.Equal((int)AlertFailureClass.NoSink, row.LastFailure);
+        Assert.Empty(other.Attempts);
+    }
+
+    [Fact]
+    public async Task SinksAreMatchedByNameOrdinally()
+    {
+        await using var fixture = new DispatcherFixture();
+        var upper = new ScriptedSink(fixture.SinkName.ToUpperInvariant());
+        var exact = new ScriptedSink(fixture.SinkName);
+        await fixture.AddAsync();
+
+        await fixture.Node(upper, exact).DispatchOnceAsync();
+
+        Assert.Empty(upper.Attempts);
+        Assert.Single(exact.Delivered);
+    }
+
+    [Fact]
+    public async Task AnUnreadableRowFailsWithoutReachingTheSink()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        // Sealed for another row id: the associated data does not match.
+        Guid tampered = await fixture.AddAsync(sealedFor: Guid.NewGuid());
+        // Sealed for this row but carrying another alert id.
+        Guid swapped = await fixture.AddAsync(alertIdInSeal: Guid.NewGuid());
+
+        Assert.Equal(2, await fixture.Node(sink).DispatchOnceAsync());
+
+        foreach (Guid id in new[] { tampered, swapped })
+        {
+            SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+            Assert.Equal(AlertDeliveryState.Failed, row.State);
+            Assert.Equal((int)AlertFailureClass.Unreadable, row.LastFailure);
+        }
+        Assert.Empty(sink.Attempts);
+    }
+
+    [Fact]
+    public async Task TheSinkReceivesTheUnsealedAlertAndNeverTheRow()
+    {
+        await using var fixture = new DispatcherFixture();
+        var sink = new ScriptedSink(fixture.SinkName);
+        Guid id = await fixture.AddAsync();
+        SecurityAlertDeliveryRecord row = await fixture.ReadAsync(id);
+
+        await fixture.Node(sink).DispatchOnceAsync();
+
+        SecurityAlert alert = Assert.Single(sink.Delivered);
+        Assert.Equal(row.AlertId, alert.Id);
+        Assert.Equal("rule.test", alert.Rule);
+        Assert.Equal(SecuritySeverity.High, alert.Severity);
+        Assert.Equal("203.0.113.9", alert.SourceAddress);
+    }
+
+    [Fact]
+    public async Task DeliveriesAreCountedBySinkAndOutcomeAndLagIsRecorded()
+    {
+        await using var fixture = new DispatcherFixture();
+        var counts = new ConcurrentDictionary<string, long>();
+        var lags = new ConcurrentQueue<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (
+                instrument.Meter.Name == "Fabricators.Detection"
+                && instrument.Name
+                    is "fabricators.detection.deliveries"
+                        or "fabricators.detection.delivery_lag"
+            )
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, tags, _) =>
+            {
+                string? sink = null;
+                string? outcome = null;
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == "sink")
+                    {
+                        sink = tag.Value as string;
+                    }
+                    else if (tag.Key == "outcome")
+                    {
+                        outcome = tag.Value as string;
+                    }
+                }
+                if (sink == fixture.SinkName)
+                {
+                    counts.AddOrUpdate(outcome!, value, (_, old) =>
+                        old + value
+                    );
+                }
+            }
+        );
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, _, _) =>
+            {
+                if (fixture.Clock.GetUtcNow() >= DetectionTestTime.Start)
+                {
+                    lags.Enqueue(value);
+                }
+            }
+        );
+        listener.Start();
+        int calls = 0;
+        var sink = new ScriptedSink(fixture.SinkName)
+        {
+            Behavior = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    throw new AlertDeliveryRetryException(null, 503);
+                }
+            },
+        };
+        Node dispatcher = fixture.Node(sink);
+        await fixture.AddAsync(
+            firstSeen: fixture.Clock.GetUtcNow() - TimeSpan.FromSeconds(30)
+        );
+
+        await dispatcher.DispatchOnceAsync();
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        await dispatcher.DispatchOnceAsync();
+
+        Assert.Equal(1, counts["retry"]);
+        Assert.Equal(1, counts["delivered"]);
+        Assert.Contains(lags, lag => Math.Abs(lag - 31) < 0.001);
+    }
+
+    [Fact]
+    public async Task RegistrationAddsOneHostedDispatcherOverTheDetectionContext()
+    {
+        await using var fixture = new DispatcherFixture();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(fixture.Clock);
+        services.AddSingleton<IDbContextFactory<DispatcherContext>>(fixture);
+        services.AddSingleton<IDetectionCrypto>(fixture.Crypto);
+        services.AddSingleton<IAlertPlaintextCodec>(new PlainAlertCodec());
+        services.AddSingleton(Options.Create(new DetectionOptions()));
+        services.AddSingleton<ISecurityAlertSink>(
+            new ScriptedSink(fixture.SinkName)
+        );
+        var state = DetectionRegistrationState.For(services);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            DispatcherRegistration.Add(services, state)
+        );
+        state.DetectionContext = typeof(DispatcherContext);
+        DispatcherRegistration.Add(services, state);
+
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        IHostedService hosted = Assert.Single(
+            provider.GetServices<IHostedService>()
+        );
+        Assert.IsType<SecurityAlertDispatcher<DispatcherContext>>(hosted);
+        Assert.Same(
+            hosted,
+            provider.GetRequiredService<
+                SecurityAlertDispatcher<DispatcherContext>
+            >()
+        );
+    }
+
+    internal sealed class DispatcherContext(
+        DbContextOptions<DispatcherContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.AddFoundationSecurityAlertTables();
+    }
+
+    internal sealed class ScriptedSink(string name) : ISecurityAlertSink
+    {
+        public string Name { get; } = name;
+
+        public ConcurrentQueue<SecurityAlert> Attempts { get; } = new();
+
+        public ConcurrentQueue<SecurityAlert> Delivered { get; } = new();
+
+        public Action<SecurityAlert>? Behavior { get; set; }
+
+        public Func<SecurityAlert, Task>? BehaviorAsync { get; set; }
+
+        public async Task DeliverAsync(
+            SecurityAlert alert,
+            CancellationToken cancellationToken
+        )
+        {
+            Attempts.Enqueue(alert);
+            Behavior?.Invoke(alert);
+            if (BehaviorAsync is { } behavior)
+            {
+                await behavior(alert);
+            }
+            Delivered.Enqueue(alert);
+        }
+    }
+
+    // One dispatcher instance, standing for one node of a fleet.
+    internal sealed class Node
+    {
+        private readonly SecurityAlertDispatcher<DispatcherContext> _dispatcher;
+
+        public Node(DispatcherFixture fixture, ISecurityAlertSink[] sinks) =>
+            _dispatcher = fixture.Create(sinks);
+
+        public Task<int> DispatchOnceAsync() => _dispatcher.DispatchOnceAsync();
+    }
+
+    internal sealed class DispatcherFixture
+        : IDbContextFactory<DispatcherContext>,
+            IAsyncDisposable
+    {
+        private readonly DbContextOptions<DispatcherContext> _options;
+        private readonly TimeSpan? _maxAge;
+        private readonly ConcurrentBag<
+            SecurityAlertDispatcher<DispatcherContext>
+        > _dispatchers = [];
+
+        public DispatcherFixture(TimeSpan? maxAge = null)
+        {
+            _maxAge = maxAge;
+            _options = new DbContextOptionsBuilder<DispatcherContext>()
+                .UseSqlite(
+                    "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
+                )
+                .Options;
+            using DispatcherContext context = CreateDbContext();
+            context.Database.EnsureCreated();
+        }
+
+        public string Path { get; } =
+            System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "foundation-alerts-" + Guid.NewGuid().ToString("N") + ".db"
+            );
+
+        public string SinkName { get; } =
+            "sink-" + Guid.NewGuid().ToString("N");
+
+        public TestClock Clock { get; } = DetectionTestTime.Clock();
+
+        public PlainDetectionCrypto Crypto { get; } = new();
+
+        public DispatcherContext CreateDbContext() => new(_options);
+
+        public Node Node(params ISecurityAlertSink[] sinks) => new(this, sinks);
+
+        // Inserts a due delivery for SinkName, sealed like WP-6 will.
+        public async Task<Guid> AddAsync(
+            long? due = null,
+            long? created = null,
+            Guid? sealedFor = null,
+            Guid? alertIdInSeal = null,
+            DateTimeOffset? firstSeen = null
+        )
+        {
+            var id = Guid.NewGuid();
+            var alertId = Guid.NewGuid();
+            DateTimeOffset now = Clock.GetUtcNow();
+            var alert = new SecurityAlert(
+                alertIdInSeal ?? alertId,
+                "rule.test",
+                SecuritySeverity.High,
+                firstSeen ?? now,
+                now,
+                1
+            )
+            {
+                SourceAddress = "203.0.113.9",
+            };
+            long bucket = created ?? Crypto.Bucket(now);
+            await using DispatcherContext context = CreateDbContext();
+            context
+                .Set<SecurityAlertDeliveryRecord>()
+                .Add(
+                    new SecurityAlertDeliveryRecord
+                    {
+                        Id = id,
+                        AlertId = alertId,
+                        Sink = SinkName,
+                        State = AlertDeliveryState.Pending,
+                        DueUtcTicks = due ?? bucket,
+                        Sealed = Crypto.Seal(
+                            DetectionTableNames.Deliveries,
+                            sealedFor ?? id,
+                            new PlainAlertCodec().Encode(alert)
+                        ),
+                        CreatedBucket = bucket,
+                    }
+                );
+            await context.SaveChangesAsync();
+            return id;
+        }
+
+        public async Task<SecurityAlertDeliveryRecord> ReadAsync(Guid id)
+        {
+            await using DispatcherContext context = CreateDbContext();
+            return await context
+                .Set<SecurityAlertDeliveryRecord>()
+                .AsNoTracking()
+                .SingleAsync(row => row.Id == id);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            foreach (
+                SecurityAlertDispatcher<DispatcherContext> d in _dispatchers
+            )
+            {
+                d.Dispose();
+            }
+            foreach (
+                string file in new[] { Path, Path + "-wal", Path + "-shm" }
+            )
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (IOException)
+                {
+                    // A leftover temp file is harmless.
+                }
+            }
+            return ValueTask.CompletedTask;
+        }
+
+        internal SecurityAlertDispatcher<DispatcherContext> Create(
+            ISecurityAlertSink[] sinks
+        )
+        {
+            var dispatcher = new SecurityAlertDispatcher<DispatcherContext>(
+                this,
+                sinks,
+                Crypto,
+                new PlainAlertCodec(),
+                Options.Create(
+                    new DetectionOptions
+                    {
+                        MaxDeliveryAge = _maxAge ?? TimeSpan.FromHours(24),
+                    }
+                ),
+                Clock,
+                NullLogger<SecurityAlertDispatcher<DispatcherContext>>.Instance
+            );
+            _dispatchers.Add(dispatcher);
+            return dispatcher;
+        }
+    }
+}
