@@ -160,6 +160,83 @@ public sealed class DecoyProvisioningTests
     }
 
     [Fact]
+    public async Task ANodeThatLosesTheClaimCreatesNothing()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        await first.Provisioner.EnsureAccountsAsync(Placement, 1, default);
+        await second.Catalog.RefreshAsync(default);
+        TimeSpan ahead =
+            first.Options.ProvisionSpread + first.Options.RefreshInterval;
+        first.Clock.Advance(ahead);
+        second.Clock.Advance(ahead);
+
+        // The other node claims and creates the decoy between this node's
+        // read and its CAS.
+        racing.BeforeNextUpdate = () => second.Provisioner.RunDueAsync(default);
+        await first.Provisioner.RunDueAsync(default);
+
+        Assert.Empty(first.Writer.Created);
+        Assert.Single(second.Writer.Created);
+        Assert.Equal(1, await first.PasswordSetCountAsync());
+    }
+
+    [Fact]
+    public async Task ALostRaceRecountsThePlacementBeforePlanning()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+
+        racing.BeforeNextUpdate = () =>
+            second.Provisioner.EnsureAccountsAsync(Placement, 2, default);
+        await first.Provisioner.EnsureAccountsAsync(Placement, 2, default);
+
+        await first.Catalog.RefreshAsync(default);
+        Assert.Equal(2, first.Catalog.Snapshot.EntriesOf(Placement).Length);
+        Assert.True(racing.Lost > 0);
+    }
+
+    [Fact]
+    public async Task RetiringAPlannedDecoyThatAnotherNodeClaimedDeletesItsRows()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        DecoyEntry planned = Assert.Single(
+            await first.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        await second.Catalog.RefreshAsync(default);
+        second.Clock.Advance(
+            first.Options.ProvisionSpread + first.Options.RefreshInterval
+        );
+
+        racing.BeforeNextUpdate = () => second.Provisioner.RunDueAsync(default);
+        await first.Provisioner.RetireAsync(planned.Id, default);
+
+        Assert.Single(second.Writer.Created);
+        Assert.Equal(
+            second.Writer.Created.Single(),
+            Assert.Single(first.Writer.Deleted)
+        );
+        await first.Catalog.RefreshAsync(default);
+        Assert.Empty(first.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
     public async Task PasswordsPassThePolicyAndTheCandidateChecks()
     {
         var check = new RefusingCandidateCheck(refusals: 2);
@@ -573,6 +650,67 @@ public sealed class DecoyProvisioningTests
         );
     }
 
+    // The real store, with a hook that runs once before the next CAS, so a
+    // test can let another node write in between.
+    private sealed class RacingStore : IDecoyRegistryStore
+    {
+        private EfDecoyRegistryStore<DecoyHostContext>? _inner;
+        private int _lost;
+
+        public Func<Task>? BeforeNextUpdate { get; set; }
+
+        public int Lost => Volatile.Read(ref _lost);
+
+        public void Register(IServiceCollection services) =>
+            services.AddSingleton<IDecoyRegistryStore>(provider =>
+            {
+                _inner = new EfDecoyRegistryStore<DecoyHostContext>(
+                    provider.GetRequiredService<
+                        IDbContextFactory<DecoyHostContext>
+                    >(),
+                    provider.GetRequiredService<IDecoyRegistryCipher>(),
+                    provider.GetRequiredService<TimeProvider>()
+                );
+                return this;
+            });
+
+        public Task EnsureShardsAsync(CancellationToken cancellationToken) =>
+            _inner!.EnsureShardsAsync(cancellationToken);
+
+        public Task<ImmutableArray<long>> ReadVersionsAsync(
+            CancellationToken cancellationToken
+        ) => _inner!.ReadVersionsAsync(cancellationToken);
+
+        public Task<ImmutableArray<RegistryShard>> ReadShardsAsync(
+            IReadOnlyCollection<int> shardIds,
+            CancellationToken cancellationToken
+        ) => _inner!.ReadShardsAsync(shardIds, cancellationToken);
+
+        public async Task<bool> TryUpdateAsync(
+            RegistryShard shard,
+            long expectedVersion,
+            CancellationToken cancellationToken
+        )
+        {
+            Func<Task>? hook = BeforeNextUpdate;
+            BeforeNextUpdate = null;
+            if (hook is not null)
+            {
+                await hook();
+            }
+            bool written = await _inner!.TryUpdateAsync(
+                shard,
+                expectedVersion,
+                cancellationToken
+            );
+            if (!written)
+            {
+                Interlocked.Increment(ref _lost);
+            }
+            return written;
+        }
+    }
+
     private sealed class RefusingCandidateCheck(int refusals)
         : IPasswordCandidateCheck
     {
@@ -679,9 +817,7 @@ internal sealed class DecoyHost : IAsyncDisposable
                 )
             )
         );
-        services.AddSingleton<IAuthenticationAccountResolver>(
-            new TestResolver()
-        );
+        services.AddSingleton<IAuthenticationAccountResolver>(Resolver);
         services.AddStrongAuthentication(value =>
         {
             value.Authority = "cloud";
@@ -748,6 +884,7 @@ internal sealed class DecoyHost : IAsyncDisposable
     public RecordingIntentStore Intents { get; }
     public RecordingDecoyWriter Writer { get; }
     public TestPersonaSource Persona { get; } = new();
+    public TestResolver Resolver { get; } = new();
     public RecordingSignalWriter Signals { get; } = new();
     public RecordingLoggerProvider Logs { get; } = new();
     public IServiceProvider Services => _provider;

@@ -25,7 +25,9 @@ public static class DecoyRegistration
     /// </summary>
     /// <remarks>
     /// Call AddFoundationSecurityAlerts first: the registry lives in its
-    /// context, read through its IDbContextFactory. The options are checked
+    /// context, read through its IDbContextFactory. The decoy sweep reads
+    /// authentication_audit through an IDbContextFactory of
+    /// TIdentityContext, which the host registers. The options are checked
     /// here and on start (key, escrow recipients, actor key,
     /// AllNodesConfirmed for Crackable and TenantDomain). On start the host
     /// also needs both product ports, AddFoundationPasswords, a strong

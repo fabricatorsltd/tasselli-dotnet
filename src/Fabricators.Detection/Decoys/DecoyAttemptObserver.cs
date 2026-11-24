@@ -11,11 +11,13 @@ namespace Fabricators.Detection.Decoys;
 // rules fire only for a verified proof or a matched planted secret; the
 // rows that cannot be reached with an invalid proof (second factor, email
 // link and reset redemption, passkey) keep the single severity of 5.3.
-// SubjectKey is AuthenticationRules.SubjectKey of the decoy subject, the
-// AccountKey of its authentication_audit rows, so the sweep finds the
-// signal of a row; a login-only match takes the subject from the entry
-// under the configured authority. Attempts that are not decoy matches are
-// ignored.
+// SubjectKey of a decoy account is AuthenticationRules.SubjectKey of its
+// UserId under StrongAuthenticationOptions.Authority, whatever subject the
+// path reported: that is the AccountKey of the account's
+// authentication_audit rows, so the sweep finds the signal of a
+// PasswordRejected row and does not recover it again. Without a known
+// entry the reported subject is used. Attempts that are not decoy matches
+// are ignored.
 internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
 {
     private readonly ISecuritySignalWriter _writer;
@@ -143,15 +145,16 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
     {
         try
         {
-            if (subject is not null)
-            {
-                return AuthenticationRules.SubjectKey(subject);
-            }
-            return
+            if (
                 entry is { Kind: DecoyKind.Account, UserId: { } userId }
                 && _authority() is { Length: > 0 } authority
-                ? AuthenticationRules.SubjectKey(new(authority, userId))
-                : null;
+            )
+            {
+                return AuthenticationRules.SubjectKey(new(authority, userId));
+            }
+            return subject is null
+                ? null
+                : AuthenticationRules.SubjectKey(subject);
         }
         catch (StrongAuthenticationException)
         {

@@ -79,6 +79,40 @@ public sealed class DecoyRegistrationTests
     }
 
     [Fact]
+    public async Task APasswordAttemptSignalCarriesTheAuditAccountKey()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry entry = await host.CreateAccountAsync("tenant-a");
+        host.Resolver.Add(entry.Login!, new("cloud", entry.UserId!));
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        PasswordLoginResult result = await scope
+            .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+            .VerifyLoginAsync(
+                new(
+                    entry.Login!,
+                    "not the password",
+                    PasswordFixture.NewClient()
+                )
+                {
+                    NetworkPartition = PasswordFixture.Network,
+                }
+            );
+
+        Assert.Equal(PasswordLoginStatus.Failed, result.Status);
+        SecuritySignal signal = Assert.Single(host.Signals.Signals);
+        Assert.Equal(SecurityRules.DecoyLoginAttempt, signal.Rule);
+        Assert.Equal(
+            Assert
+                .Single(
+                    await host.AuditAsync("Authentication.PasswordRejected")
+                )
+                .AccountKey,
+            signal.SubjectKey
+        );
+    }
+
+    [Fact]
     public void NeedsSecurityAlertsRegisteredFirst()
     {
         var services = new ServiceCollection();
@@ -517,6 +551,31 @@ public sealed class DecoyAttemptObserverTests
         Assert.Null(signals[1].SourcePartition);
         Assert.Null(signals[1].ActorKey);
         Assert.NotEqual(signals[0].Id, signals[1].Id);
+    }
+
+    [Fact]
+    public void TheSubjectKeyIsTheAccountKeyUnderTheStrongAuthority()
+    {
+        var writer = new RecordingSignalWriter();
+
+        Observer(writer)
+            .OnAttempt(
+                new(
+                    AuthenticationAttemptMethod.SessionStart,
+                    AuthenticationAttemptOutcome.Rejected,
+                    DetectionTestTime.Start
+                )
+                {
+                    Subject = new("sessions", "decoy-1"),
+                    Decoy = true,
+                    DecoyEntryId = Entry.Id,
+                }
+            );
+
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(new("cloud", "decoy-1")),
+            Assert.Single(writer.Signals).SubjectKey
+        );
     }
 
     [Fact]

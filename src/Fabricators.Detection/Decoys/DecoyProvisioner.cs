@@ -458,42 +458,56 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         await _writes.WaitAsync(cancellationToken);
         try
         {
-            // The first copy decides; a copy a rekey left in another shard
-            // takes the same claim.
-            foreach (int shardId in ShardsHolding(planned.Id))
+            ImmutableArray<int> shards = ShardsHolding(planned.Id);
+            if (shards.IsEmpty)
             {
-                DateTimeOffset now = _clock.GetUtcNow();
+                return;
+            }
+            // The CAS of the first copy decides, never a value a lost
+            // attempt computed; a copy a rekey left in another shard then
+            // takes the same claim.
+            DateTimeOffset now = _clock.GetUtcNow();
+            DecoyEntry? candidate = null;
+            bool won = await UpdateShardAsync(
+                shards[0],
+                entries =>
+                {
+                    candidate = null;
+                    int index = PlannedIndex(entries, planned.Id);
+                    if (index < 0)
+                    {
+                        return null;
+                    }
+                    candidate = entries[index] with
+                    {
+                        Generation = CreatedGeneration,
+                        CreatedAt = now,
+                    };
+                    return entries.SetItem(index, candidate);
+                },
+                cancellationToken
+            );
+            if (!won || candidate is null)
+            {
+                return;
+            }
+            claimed = candidate;
+            foreach (int shardId in shards.Skip(1))
+            {
                 await UpdateShardAsync(
                     shardId,
                     entries =>
-                    {
-                        int index = PlannedIndex(entries, planned.Id);
-                        if (index < 0)
-                        {
-                            return null;
-                        }
-                        claimed ??= entries[index] with
-                        {
-                            Generation = CreatedGeneration,
-                            CreatedAt = now,
-                        };
-                        return entries.SetItem(index, claimed);
-                    },
+                        PlannedIndex(entries, planned.Id) is var index
+                        && index >= 0
+                            ? entries.SetItem(index, claimed)
+                            : null,
                     cancellationToken
                 );
-                if (claimed is null)
-                {
-                    break;
-                }
             }
         }
         finally
         {
             _writes.Release();
-        }
-        if (claimed is null)
-        {
-            return;
         }
         try
         {
@@ -578,6 +592,22 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         CancellationToken cancellationToken
     )
     {
+        // A planned account has no product rows: it is removed only while
+        // every copy is still planned. When another node claimed it in the
+        // meantime, its rows are deleted like any created decoy's.
+        if (entry is { Kind: DecoyKind.Account, Generation: PlannedGeneration })
+        {
+            if (await RemovePlannedAsync(entry.Id, cancellationToken))
+            {
+                return;
+            }
+            await RefreshAfterWriteAsync(cancellationToken);
+            if (_catalog.Snapshot.Find(entry.Id) is not { } claimed)
+            {
+                return;
+            }
+            entry = claimed;
+        }
         await using (AsyncServiceScope scope = _scopes.CreateAsyncScope())
         {
             IServiceProvider services = scope.ServiceProvider;
@@ -601,16 +631,13 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                         DetectionTelemetry.RetireRevocationUnsupported.Add(1);
                     }
                 }
-                if (entry.Generation != PlannedGeneration)
-                {
-                    await writer.DeleteAsync(
-                        Spec(
-                            entry,
-                            services.GetRequiredService<IDecoyPersonaSource>()
-                        ),
-                        cancellationToken
-                    );
-                }
+                await writer.DeleteAsync(
+                    Spec(
+                        entry,
+                        services.GetRequiredService<IDecoyPersonaSource>()
+                    ),
+                    cancellationToken
+                );
             }
             else if (
                 entry is
@@ -621,6 +648,47 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
             }
         }
         await RemoveAsync(entry.Id, cancellationToken);
+    }
+
+    // False when a copy was already claimed; nothing is removed then.
+    private async Task<bool> RemovePlannedAsync(
+        Guid entryId,
+        CancellationToken cancellationToken
+    )
+    {
+        await _writes.WaitAsync(cancellationToken);
+        try
+        {
+            bool claimed = false;
+            foreach (int shardId in ShardsHolding(entryId))
+            {
+                await UpdateShardAsync(
+                    shardId,
+                    entries =>
+                    {
+                        claimed |= entries.Any(entry =>
+                            entry.Id == entryId
+                            && entry.Generation != PlannedGeneration
+                        );
+                        return
+                            claimed
+                            || !entries.Any(entry => entry.Id == entryId)
+                            ? null
+                            : entries.RemoveAll(entry => entry.Id == entryId);
+                    },
+                    cancellationToken
+                );
+                if (claimed)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        finally
+        {
+            _writes.Release();
+        }
     }
 
     private async Task RemoveAsync(
