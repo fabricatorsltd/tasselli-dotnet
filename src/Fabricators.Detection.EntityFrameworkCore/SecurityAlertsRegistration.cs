@@ -24,7 +24,9 @@ public static class SecurityAlertsRegistration
     /// one source can raise up to five times MaxAlertsPerSourcePerHour across
     /// the severities; caps are exact per node and soft across nodes. The
     /// ISecurityAlertRouter runs inside the flush transaction and must do no
-    /// I/O and not block.
+    /// I/O and not block. The host must set HostOptions.ShutdownTimeout to at
+    /// least 90 seconds: the sink timeout (up to 60 seconds) plus 30 seconds for
+    /// the delivery marks.
     /// </summary>
     public static IServiceCollection AddFoundationSecurityAlerts<TContext>(
         this IServiceCollection services,

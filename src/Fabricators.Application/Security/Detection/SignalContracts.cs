@@ -45,7 +45,7 @@ public sealed record SecuritySignal(
     /// <summary>The matched decoy registry entry.</summary>
     public Guid? DecoyEntryId { get; init; }
 
-    /// <summary>At most 400 UTF-8 bytes, no secrets; TryWrite rejects longer values (counted).</summary>
+    /// <summary>At most 400 UTF-8 bytes, no secrets; TryWrite truncates longer values at a UTF-8 boundary.</summary>
     public string? Detail { get; init; }
 
     /// <summary>True for a drill run.</summary>
@@ -127,7 +127,10 @@ public interface ISecurityAlertSink
     Task DeliverAsync(SecurityAlert alert, CancellationToken cancellationToken);
 }
 
-/// <summary>Chooses the sinks of an alert; the default routes to every sink.</summary>
+/// <summary>
+/// Chooses the sinks of an alert; the default routes to every sink. The
+/// router runs inside the flush transaction and must do no I/O and not block.
+/// </summary>
 public interface ISecurityAlertRouter
 {
     /// <summary>The names of the sinks that receive the alert.</summary>

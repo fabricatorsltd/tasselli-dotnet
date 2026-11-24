@@ -5,8 +5,8 @@ public static class WebhookSinkRegistration
 {
     /// <summary>
     /// Adds a sink named name (1 to 64 characters of [a-z0-9._-], unique per
-    /// host) that posts signed alerts to an HTTPS endpoint through a named
-    /// HttpClient.
+    /// host) that posts signed alerts to an HTTPS endpoint through its own
+    /// HttpClient, not one from IHttpClientFactory.
     /// </summary>
     public static SecurityAlertsBuilder AddWebhookSink(
         this SecurityAlertsBuilder builder,

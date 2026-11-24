@@ -332,7 +332,11 @@ public interface IDecoyProvisioner
     /// <summary>Revokes the decoy's intents, deletes its rows, then its entry.</summary>
     Task RetireAsync(Guid entryId, CancellationToken cancellationToken);
 
-    /// <summary>Re-encrypts every shard under DecoyOptions.Key.</summary>
+    /// <summary>
+    /// Re-encrypts every shard under DecoyOptions.Key. Call it only after every
+    /// node has run the new configuration for one RefreshInterval, with
+    /// provisioning and retirement paused until it completes.
+    /// </summary>
     Task RekeyAsync(CancellationToken cancellationToken);
 
     /// <summary>Encrypted to DecoyOptions.EscrowRecipients (P-256 public keys), never to the decoy key.</summary>

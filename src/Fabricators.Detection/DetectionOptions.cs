@@ -18,7 +18,7 @@ public sealed class DetectionOptions
     /// <summary>The minimum detection key length in bytes.</summary>
     public const int MinimumKeyBytes = 32;
 
-    /// <summary>The detection key: seals signals and deliveries and keys every tag; at least 32 random bytes.</summary>
+    /// <summary>The detection key: seals signals and deliveries and keys every tag; at least 32 random bytes. There is no retired-key support: rotating this key makes existing sealed rows unreadable (purge on rotate).</summary>
     public ImmutableArray<byte> Key { get; set; } = [];
 
     /// <summary>The time bucket of tags and clear columns, 5 minutes to 1 hour.</summary>
