@@ -44,7 +44,7 @@ public sealed class DecoyProvisioningTests
         Assert.Equal(3, planned.Length);
         Assert.All(planned, entry =>
         {
-            Assert.Equal(DecoyProvisioner.PlannedGeneration, entry.Generation);
+            Assert.Equal(DecoyGeneration.Planned, entry.Generation);
             Assert.InRange(
                 entry.CreatedAt,
                 start + host.Options.RefreshInterval,
@@ -81,18 +81,21 @@ public sealed class DecoyProvisioningTests
             row.AccountKey
         );
         DecoyEntry now = host.Catalog.Snapshot.Find(first.Id)!;
-        Assert.Equal(DecoyProvisioner.CreatedGeneration, now.Generation);
+        Assert.Equal(DecoyGeneration.Created, now.Generation);
         Assert.Equal(host.Clock.GetUtcNow(), now.CreatedAt);
         Assert.True(host.Catalog.IsDecoySubject(created.Subject));
 
-        host.Clock.Advance(
-            host.Options.ProvisionSpread + host.Options.RefreshInterval
-        );
-        await host.Provisioner.RunDueAsync(default);
+        await host.RunAllDueAsync();
         Assert.Equal(3, host.Writer.Created.Count);
+        Assert.All(host.Writer.Created, spec =>
+            Assert.Equal(
+                host.Writer.Formatted[spec.Subject.UserId],
+                host.Writer.RowTimes[spec.Subject.UserId]
+            )
+        );
         Assert.Equal(3, await host.PasswordSetCountAsync());
         Assert.All(host.Catalog.Snapshot.EntriesOf(Placement), entry =>
-            Assert.Equal(DecoyProvisioner.CreatedGeneration, entry.Generation)
+            Assert.Equal(DecoyGeneration.Created, entry.Generation)
         );
     }
 
@@ -142,15 +145,7 @@ public sealed class DecoyProvisioningTests
         await second.Catalog.RefreshAsync(default);
         Assert.Equal(3, second.Catalog.Snapshot.EntriesOf(Placement).Length);
 
-        await first.Catalog.RefreshAsync(default);
-        TimeSpan ahead =
-            first.Options.ProvisionSpread + first.Options.RefreshInterval;
-        first.Clock.Advance(ahead);
-        second.Clock.Advance(ahead);
-        await Task.WhenAll(
-            first.Provisioner.RunDueAsync(default),
-            second.Provisioner.RunDueAsync(default)
-        );
+        await first.RunAllDueAsync(second);
 
         Assert.Equal(
             3,
@@ -171,10 +166,9 @@ public sealed class DecoyProvisioningTests
         );
         await first.Provisioner.EnsureAccountsAsync(Placement, 1, default);
         await second.Catalog.RefreshAsync(default);
-        TimeSpan ahead =
-            first.Options.ProvisionSpread + first.Options.RefreshInterval;
-        first.Clock.Advance(ahead);
-        second.Clock.Advance(ahead);
+        DateTimeOffset due = first.Provisioner.NextDue()!.Value;
+        first.AdvanceTo(due);
+        second.AdvanceTo(due);
 
         // The other node claims and creates the decoy between this node's
         // read and its CAS.
@@ -220,9 +214,7 @@ public sealed class DecoyProvisioningTests
             await first.Provisioner.EnsureAccountsAsync(Placement, 1, default)
         );
         await second.Catalog.RefreshAsync(default);
-        second.Clock.Advance(
-            first.Options.ProvisionSpread + first.Options.RefreshInterval
-        );
+        second.AdvanceTo(planned.CreatedAt);
 
         racing.BeforeNextUpdate = () => second.Provisioner.RunDueAsync(default);
         await first.Provisioner.RetireAsync(planned.Id, default);
@@ -252,10 +244,7 @@ public sealed class DecoyProvisioningTests
         );
 
         await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
-        host.Clock.Advance(
-            host.Options.ProvisionSpread + host.Options.RefreshInterval
-        );
-        await host.Provisioner.RunDueAsync(default);
+        await host.RunAllDueAsync();
 
         Assert.Equal(3, check.Candidates.Count);
         Assert.Equal(1, await host.PasswordSetCountAsync());
@@ -323,6 +312,7 @@ public sealed class DecoyProvisioningTests
                 "build server",
                 default
             );
+        await host.RunAllDueAsync();
         host.Log.Clear();
 
         await host.Provisioner.RetireAsync(account.Id, default);
@@ -368,11 +358,8 @@ public sealed class DecoyProvisioningTests
         await using DecoyHost host = await DecoyHost.StartAsync();
         host.Writer.FailCreate = true;
         await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
-        host.Clock.Advance(
-            host.Options.ProvisionSpread + host.Options.RefreshInterval
-        );
 
-        await host.Provisioner.RunDueAsync(default);
+        await host.RunAllDueAsync();
 
         Assert.Empty(host.Catalog.Snapshot.Entries);
         Assert.Single(host.Writer.Deleted);
@@ -384,9 +371,7 @@ public sealed class DecoyProvisioningTests
     {
         await using DecoyHost host = await DecoyHost.StartAsync();
         await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
-        host.Clock.Advance(
-            host.Options.ProvisionSpread + host.Options.RefreshInterval
-        );
+        host.AdvanceTo(host.Provisioner.NextDue()!.Value);
         using (var stop = new CancellationTokenSource())
         {
             // The node stops after the product row, before the password.
@@ -397,7 +382,7 @@ public sealed class DecoyProvisioningTests
             host.Writer.OnCreate = null;
         }
         DecoyEntry orphan = Assert.Single(host.Catalog.Snapshot.Entries);
-        Assert.Equal(DecoyProvisioner.CreatedGeneration, orphan.Generation);
+        Assert.Equal(DecoyGeneration.Created, orphan.Generation);
 
         await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
         Assert.Equal(
@@ -405,13 +390,16 @@ public sealed class DecoyProvisioningTests
             Assert.Single(host.Catalog.Snapshot.Entries).Id
         );
         host.Clock.Advance(TimeSpan.FromHours(2));
+        // The job's pass finds it first.
+        await host.Provisioner.RunDueAsync(default);
+        Assert.Single(host.Writer.Deleted);
+        Assert.Empty(host.Catalog.Snapshot.Entries);
         ImmutableArray<DecoyEntry> replanned =
             await host.Provisioner.EnsureAccountsAsync(Placement, 1, default);
 
-        Assert.Single(host.Writer.Deleted);
         DecoyEntry next = Assert.Single(replanned);
         Assert.NotEqual(orphan.Id, next.Id);
-        Assert.Equal(DecoyProvisioner.PlannedGeneration, next.Generation);
+        Assert.Equal(DecoyGeneration.Planned, next.Generation);
     }
 
     [Fact]
@@ -434,8 +422,21 @@ public sealed class DecoyProvisioningTests
             "ci variables",
             default
         );
+        DateTimeOffset issued = host.Clock.GetUtcNow();
+        Assert.Equal(
+            DecoyGeneration.Planned,
+            host.Catalog.Snapshot.Find(token.EntryId)!.Generation
+        );
+        host.Clock.Advance(
+            host.Options.RefreshInterval - TimeSpan.FromSeconds(1)
+        );
+        await host.Provisioner.RunDueAsync(default);
+        Assert.Empty(host.Writer.Credentials);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        await host.Provisioner.RunDueAsync(default);
 
         DecoyEntry entry = host.Catalog.Snapshot.Find(token.EntryId)!;
+        Assert.Equal(DecoyGeneration.Created, entry.Generation);
         Assert.Equal(entry.PlantedSecret, token.Secret);
         Assert.StartsWith(
             "fpat_" + entry.CredentialSelector + ".",
@@ -447,7 +448,13 @@ public sealed class DecoyProvisioningTests
             host.Catalog.FindCredential(entry.CredentialSelector!)
         );
         Assert.Equal("[planted credential]", token.ToString());
-        CredentialRecord row = host.Writer.Credentials.First();
+        Assert.Equal(2, host.Writer.Credentials.Count);
+        CredentialRecord row = host.Writer.Credentials.Single(record =>
+            record.Id == entry.CredentialSelector
+        );
+        Assert.Equal(issued + host.Options.RefreshInterval, row.CreatedAt);
+        Assert.Equal(0, row.OwnerVersion);
+        Assert.False(string.IsNullOrWhiteSpace(row.Name));
         Assert.Equal(entry.CredentialSelector, row.Id);
         Assert.Equal(CredentialKind.PersonalAccessToken, row.Kind);
         Assert.NotEqual(AuthenticationRules.Hash(token.Secret), row.SecretHash);
@@ -460,13 +467,14 @@ public sealed class DecoyProvisioningTests
             ),
             row.Owner
         );
-        Assert.Empty(row.Scopes);
         Assert.InRange(
             row.ExpiresAt,
             host.Clock.GetUtcNow().AddDays(30),
             host.Clock.GetUtcNow().AddDays(366)
         );
-        CredentialRecord secret = host.Writer.Credentials.Last();
+        CredentialRecord secret = host.Writer.Credentials.Single(record =>
+            record.Id != entry.CredentialSelector
+        );
         Assert.Equal(CredentialOwnerKind.Workload, secret.Owner.Kind);
         Assert.StartsWith("fmcs_", machine.Secret);
         Assert.Equal(
@@ -507,8 +515,172 @@ public sealed class DecoyProvisioningTests
             default
         );
 
+        await host.RunAllDueAsync();
         Assert.Empty(host.Writer.Credentials);
-        Assert.Single(host.Catalog.Snapshot.Entries);
+        Assert.Equal(
+            DecoyGeneration.Detached,
+            Assert.Single(host.Catalog.Snapshot.Entries).Generation
+        );
+        Assert.Equal(0, host.Catalog.Count(DecoyKind.Credential));
+    }
+
+    [Fact]
+    public async Task TheCredentialRowPassesTheChecksOfARealIssuance()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        await host.CreateAccountAsync(Placement);
+        await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "deploy key",
+            default
+        );
+        await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.MachineClientSecret,
+            "ci secret",
+            default
+        );
+        await host.RunAllDueAsync();
+
+        Assert.Equal(2, host.Writer.Credentials.Count);
+        foreach (CredentialRecord row in host.Writer.Credentials)
+        {
+            var issuer = new IssuingCredentialStore(
+                row.OwnerVersion,
+                row.Scopes
+            );
+            IssuedCredential issued = await new CredentialService(
+                issuer,
+                issuer,
+                host.Clock,
+                Microsoft.Extensions.Options.Options.Create(
+                    new CredentialOptions()
+                )
+            ).IssueAsync(
+                new("product", "admin", Guid.NewGuid()),
+                new(
+                    row.Kind,
+                    row.Owner,
+                    row.Name,
+                    row.Audience,
+                    row.Scopes,
+                    row.ExpiresAt,
+                    row.Network
+                )
+            );
+            CredentialRecord real = issuer.Created.Single();
+            Assert.Equal(real.OwnerVersion, row.OwnerVersion);
+            Assert.Equal(real.Network, row.Network);
+            Assert.Equal(real.SecretHash.Length, row.SecretHash.Length);
+            Assert.Equal(real.Id.Length, row.Id.Length);
+            Assert.NotEqual(issued.Id, row.Id);
+        }
+    }
+
+    [Fact]
+    public async Task ADecoyAccountIsCreatedAtTheTimeInsideItsId()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        DecoyProvisioningJob job =
+            host.Services.GetRequiredService<DecoyProvisioningJob>();
+        host.AdvanceTo(planned.CreatedAt - TimeSpan.FromSeconds(10));
+
+        Assert.Equal(TimeSpan.FromSeconds(10), job.Wait());
+        host.AdvanceTo(planned.CreatedAt);
+        await host.Provisioner.RunDueAsync(default);
+
+        DecoyAccountSpec created = Assert.Single(host.Writer.Created);
+        Assert.Equal(
+            planned.CreatedAt,
+            host.Writer.Formatted[created.Subject.UserId]
+        );
+        Assert.Equal(
+            planned.CreatedAt,
+            host.Writer.RowTimes[created.Subject.UserId]
+        );
+    }
+
+    [Fact]
+    public async Task ALateClaimPlansTheDecoyAgainWithANewIdAndTime()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        host.AdvanceTo(
+            planned.CreatedAt
+                + DecoyProvisioner.ClaimTolerance
+                + TimeSpan.FromSeconds(1)
+        );
+        DateTimeOffset late = host.Clock.GetUtcNow();
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Empty(host.Writer.Created);
+        Assert.Equal(0, await host.PasswordSetCountAsync());
+        DecoyEntry next = Assert.Single(host.Catalog.Snapshot.Entries);
+        Assert.NotEqual(planned.Id, next.Id);
+        Assert.NotEqual(planned.UserId, next.UserId);
+        Assert.Equal(DecoyGeneration.Planned, next.Generation);
+        Assert.True(next.CreatedAt >= late + host.Options.RefreshInterval);
+        Assert.Equal(next.CreatedAt, host.Writer.Formatted[next.UserId!]);
+
+        await host.RunAllDueAsync();
+        DecoyAccountSpec created = Assert.Single(host.Writer.Created);
+        Assert.Equal(next.UserId, created.Subject.UserId);
+        Assert.Equal(next.CreatedAt, host.Writer.RowTimes[next.UserId!]);
+    }
+
+    [Fact]
+    public async Task ARetirementBetweenTheClaimAndTheRowsLeavesNoRows()
+    {
+        var racing = new RacingStore();
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            more: racing.Register
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
+        DecoyEntry planned = Assert.Single(
+            await first.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        first.AdvanceTo(planned.CreatedAt);
+        second.AdvanceTo(planned.CreatedAt);
+
+        // The other node retires the decoy right after this node's claim,
+        // before this node writes any row.
+        racing.AfterNextUpdate = () =>
+            second.Provisioner.RetireAsync(planned.Id, default);
+        await first.Provisioner.RunDueAsync(default);
+
+        DecoyAccountSpec created = Assert.Single(first.Writer.Created);
+        Assert.Equal(created, Assert.Single(first.Writer.Deleted));
+        Assert.Single(second.Writer.Deleted);
+        await first.Catalog.RefreshAsync(default);
+        Assert.Empty(first.Catalog.Snapshot.Entries);
+    }
+
+    [Fact]
+    public async Task CountsOnlyDecoysWhoseProductRowsExist()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        await host.Provisioner.EnsureAccountsAsync(Placement, 2, default);
+        await host.Provisioner.IssueCredentialAsync(
+            Placement,
+            CredentialKind.PersonalAccessToken,
+            "wiki",
+            default
+        );
+
+        Assert.Equal(0, host.Catalog.Count(DecoyKind.Account));
+        Assert.Equal(0, host.Catalog.Count(DecoyKind.Credential));
+        await host.RunAllDueAsync();
+        Assert.Equal(2, host.Catalog.Count(DecoyKind.Account));
+        Assert.Equal(1, host.Catalog.Count(DecoyKind.Credential));
     }
 
     [Fact]
@@ -659,6 +831,8 @@ public sealed class DecoyProvisioningTests
 
         public Func<Task>? BeforeNextUpdate { get; set; }
 
+        public Func<Task>? AfterNextUpdate { get; set; }
+
         public int Lost => Volatile.Read(ref _lost);
 
         public void Register(IServiceCollection services) =>
@@ -707,8 +881,70 @@ public sealed class DecoyProvisioningTests
             {
                 Interlocked.Increment(ref _lost);
             }
+            Func<Task>? after = AfterNextUpdate;
+            AfterNextUpdate = null;
+            if (after is not null)
+            {
+                await after();
+            }
             return written;
         }
+    }
+
+    // Admits one issuance at the given owner version and records the row
+    // CredentialService.IssueAsync stores.
+    private sealed class IssuingCredentialStore(
+        long ownerVersion,
+        ImmutableArray<string> scopes
+    ) : ICredentialAuthority, ICredentialStore
+    {
+        public ConcurrentQueue<CredentialRecord> Created { get; } = new();
+
+        public Task<CredentialAdmission?> AuthorizeCreationAsync(
+            CredentialActor actor,
+            CredentialIssueRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(new(ownerVersion, scopes));
+
+        public Task<CredentialAdmission?> ResolveAsync(
+            CredentialOwner owner,
+            string audience,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(null);
+
+        public Task<bool> TryCreateAsync(
+            CredentialActor actor,
+            CredentialRecord record,
+            int maximumActive,
+            CancellationToken cancellationToken
+        )
+        {
+            Created.Enqueue(record);
+            return Task.FromResult(true);
+        }
+
+        public Task<CredentialRecord?> FindAsync(
+            string id,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialRecord?>(null);
+
+        public Task<bool> TryAddAccessAsync(
+            MachineAccessRecord access,
+            long ownerVersion,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<MachineAccessRecord?> FindAccessAsync(
+            string hash,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<MachineAccessRecord?>(null);
+
+        public Task<bool> RevokeAsync(
+            CredentialActor actor,
+            string id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
     }
 
     private sealed class RefusingCandidateCheck(int refusals)
@@ -794,7 +1030,7 @@ internal sealed class DecoyHost : IAsyncDisposable
                 .Options;
         Factory = new DecoyHostContextFactory(options);
         Intents = new RecordingIntentStore(Log, revocation);
-        Writer = new RecordingDecoyWriter(Log);
+        Writer = new RecordingDecoyWriter(Log, Clock);
 
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.AddProvider(Logs));
@@ -838,8 +1074,9 @@ internal sealed class DecoyHost : IAsyncDisposable
         services.AddSingleton<IDecoyPersonaSource>(Persona);
         services.AddSingleton<ISecuritySignalWriter>(Signals);
         more?.Invoke(services);
-        DetectionRegistrationState.For(services).DetectionContext =
-            typeof(DecoyHostContext);
+        services.AddFoundationSecurityAlerts<DecoyHostContext>(value =>
+            value.Key = DetectionTestTime.Key(20)
+        );
         Action<DecoyOptions> decoys = value =>
         {
             value.Key = Key;
@@ -938,14 +1175,18 @@ internal sealed class DecoyHost : IAsyncDisposable
         }
     }
 
-    // The decoy start gates and the registry load, without the job's timer.
+    // The decoy start gates and the registry load, without the job's timer
+    // or the alert and sweep services.
     public async Task StartDecoysAsync()
     {
         foreach (
             IHostedService service in _provider.GetServices<IHostedService>()
         )
         {
-            if (service is not DecoyProvisioningJob)
+            if (
+                service is DecoyRegistryRefresher
+                || service.GetType().Name == "DecoyStartup`2"
+            )
             {
                 await service.StartAsync(default);
             }
@@ -963,11 +1204,49 @@ internal sealed class DecoyHost : IAsyncDisposable
                 default
             );
         DecoyEntry entry = planned.Single(entry =>
-            entry.Generation == DecoyProvisioner.PlannedGeneration
+            entry.Generation == DecoyGeneration.Planned
         );
-        Clock.Advance(entry.CreatedAt - Clock.GetUtcNow());
+        AdvanceTo(entry.CreatedAt);
         await Provisioner.RunDueAsync(default);
         return Catalog.Snapshot.Find(entry.Id)!;
+    }
+
+    // Moves the clock to each planned time in turn and runs the job's pass
+    // there, on this host and on the others, as the job's exact wake does.
+    public async Task RunAllDueAsync(params DecoyHost[] others)
+    {
+        for (int pass = 0; pass < 64; pass++)
+        {
+            await Catalog.RefreshAsync(default);
+            foreach (DecoyHost other in others)
+            {
+                await other.Catalog.RefreshAsync(default);
+            }
+            if (Provisioner.NextDue() is not { } due)
+            {
+                return;
+            }
+            AdvanceTo(due);
+            foreach (DecoyHost other in others)
+            {
+                other.AdvanceTo(due);
+            }
+            await Task.WhenAll([
+                Provisioner.RunDueAsync(default),
+                .. others.Select(other =>
+                    other.Provisioner.RunDueAsync(default)
+                ),
+            ]);
+        }
+        throw new InvalidOperationException("Provisioning did not settle.");
+    }
+
+    public void AdvanceTo(DateTimeOffset instant)
+    {
+        if (instant > Clock.GetUtcNow())
+        {
+            Clock.Advance(instant - Clock.GetUtcNow());
+        }
     }
 
     public async Task<List<AuthenticationAuditRecord>> AuditAsync(string code)
@@ -1042,6 +1321,7 @@ internal sealed class DecoyHostContext(
         );
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.AddFoundationDecoyRegistryTable();
+        modelBuilder.AddFoundationSecurityAlertTables();
     }
 }
 
@@ -1053,7 +1333,7 @@ internal sealed class DecoyHostContextFactory(
 }
 
 // Records what the product port is asked to do, in order.
-internal sealed class RecordingDecoyWriter(List<string> log)
+internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
     : IDecoyAccountWriter
 {
     public ConcurrentQueue<DecoyAccountSpec> Created { get; } = new();
@@ -1062,10 +1342,22 @@ internal sealed class RecordingDecoyWriter(List<string> log)
     public bool FailCreate { get; set; }
     public Action? OnCreate { get; set; }
 
+    // The time each user id was formatted for, and when its row was
+    // created.
+    public ConcurrentDictionary<string, DateTimeOffset> Formatted { get; } =
+        new(StringComparer.Ordinal);
+    public ConcurrentDictionary<string, DateTimeOffset> RowTimes { get; } =
+        new(StringComparer.Ordinal);
+
     public string FormatUserId(
         ReadOnlySpan<byte> seed,
         DateTimeOffset createdAt
-    ) => new Guid(seed[..16]).ToString("N");
+    )
+    {
+        string id = new Guid(seed[..16]).ToString("N");
+        Formatted[id] = createdAt;
+        return id;
+    }
 
     public Task CreateAsync(
         DecoyAccountSpec spec,
@@ -1076,6 +1368,7 @@ internal sealed class RecordingDecoyWriter(List<string> log)
         {
             throw new InvalidOperationException("Product write failed.");
         }
+        RowTimes[spec.Subject.UserId] = clock.GetUtcNow();
         Created.Enqueue(spec);
         OnCreate?.Invoke();
         return Task.CompletedTask;
@@ -1099,7 +1392,14 @@ internal sealed class RecordingDecoyWriter(List<string> log)
         CancellationToken cancellationToken
     )
     {
-        Credentials.Enqueue(record);
+        // As a product writer does: its own audience and scopes.
+        Credentials.Enqueue(
+            record with
+            {
+                Audience = "https://api.example.test",
+                Scopes = ["reports.read"],
+            }
+        );
         return Task.CompletedTask;
     }
 

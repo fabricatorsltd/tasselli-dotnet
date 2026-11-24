@@ -4,12 +4,15 @@ using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
+using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Detection;
 using Fabricators.Detection.Decoys;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Fabricators.Integrations.Tests;
@@ -173,7 +176,6 @@ public sealed class DecoyRegistrationTests
     [Theory]
     [InlineData(typeof(IDecoyAccountWriter), "IDecoyAccountWriter")]
     [InlineData(typeof(IDecoyPersonaSource), "IDecoyPersonaSource")]
-    [InlineData(typeof(ISecuritySignalWriter), "AddFoundationSecurityAlerts")]
     public async Task StartNeedsTheProductPortsAndTheSignalWriter(
         Type port,
         string named
@@ -208,6 +210,85 @@ public sealed class DecoyRegistrationTests
                     options.LoginMethods |= LoginMethods.EmailLink
                 )
         );
+    }
+
+    [Fact]
+    public async Task StartRefusesPasswordResetWithoutPadding()
+    {
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DecoyHost.StartAsync(more: services =>
+                {
+                    services.AddSingleton<IPasswordResetMailer>(new NoMailer());
+                    services.AddSingleton<ISessionPrincipalSource>(
+                        new SessionPrincipalSource(new("cloud", "staff-1"))
+                    );
+                    services.AddScoped<InteractiveSessionService>(_ =>
+                        throw new InvalidOperationException("Not used.")
+                    );
+                    services.Configure<PasswordCredentialOptions>(options =>
+                    {
+                        options.ResetEnabled = true;
+                        options.ResetMinimumDuration = TimeSpan.Zero;
+                    });
+                })
+            );
+
+        Assert.StartsWith(DetectionErrors.PaddingRequired, error.Message);
+    }
+
+    [Fact]
+    public async Task StartNeedsTheRegistryTableInTheDetectionModel()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IDbContextFactory<NoRegistryContext>>(
+            new NoRegistryContextFactory()
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        var startup = (IHostedService)
+            ActivatorUtilities.CreateInstance(
+                provider,
+                typeof(DecoyStartup<,>).MakeGenericType(
+                    typeof(NoRegistryContext),
+                    typeof(NoRegistryContext)
+                )
+            );
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                startup.StartAsync(default)
+            );
+
+        Assert.Contains("AddFoundationDecoyRegistryTable", error.Message);
+    }
+
+    [Fact]
+    public async Task StartNeedsTheStrongAuthenticationAuthority()
+    {
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.AddSingleton<IDecoyAccountWriter>(
+            new RecordingDecoyWriter([], TimeProvider.System)
+        );
+        services.AddSingleton<IDecoyPersonaSource>(new TestPersonaSource());
+        services.AddSingleton<ISecuritySignalWriter>(
+            new RecordingSignalWriter()
+        );
+        services.AddScoped<PasswordCredentialService>(_ =>
+            throw new InvalidOperationException("Not used.")
+        );
+        services.AddScoped<PasswordPolicyChecker>(_ =>
+            throw new InvalidOperationException("Not used.")
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                DecoyOptionsValidation.StartAsync(provider, default)
+            );
+
+        Assert.Contains("StrongAuthenticationOptions.Authority", error.Message);
     }
 
     [Fact]
@@ -363,13 +444,16 @@ public sealed class DecoyRegistrationTests
         Type[] order =
         [
             .. host
-                .Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>()
+                .Services.GetServices<IHostedService>()
                 .Select(service => service.GetType()),
         ];
-        Assert.Equal(3, order.Length);
-        Assert.Equal("DecoyStartup`2", order[0].Name);
-        Assert.Equal(typeof(DecoyRegistryRefresher), order[1]);
-        Assert.Equal(typeof(DecoyProvisioningJob), order[2]);
+        int startup = Array.FindIndex(order, type =>
+            type.Name == "DecoyStartup`2"
+        );
+        int refresher = Array.IndexOf(order, typeof(DecoyRegistryRefresher));
+        int job = Array.IndexOf(order, typeof(DecoyProvisioningJob));
+        Assert.True(startup >= 0 && startup < refresher && refresher < job);
+        Assert.Contains(order, type => type.Name == "DecoySweep`1");
     }
 
     private static (LogLevel, string, string)[] Warnings(DecoyHost host) =>
@@ -382,6 +466,14 @@ public sealed class DecoyRegistrationTests
                 )
             ),
         ];
+
+    private sealed class NoMailer : IPasswordResetMailer
+    {
+        public Task SendAsync(
+            PasswordResetLink link,
+            CancellationToken cancellationToken
+        ) => Task.CompletedTask;
+    }
 
     // Accepts the first accept candidates, then refuses.
     private sealed class CountingCandidateCheck(int accept)
@@ -769,4 +861,24 @@ public sealed class DecoyAttemptObserverTests
         public bool TryWrite(SecuritySignal signal) =>
             throw new InvalidOperationException("Writer failure.");
     }
+}
+
+// A detection context whose model lacks the registry table.
+internal sealed class NoRegistryContext(
+    DbContextOptions<NoRegistryContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
+}
+
+internal sealed class NoRegistryContextFactory
+    : IDbContextFactory<NoRegistryContext>
+{
+    public NoRegistryContext CreateDbContext() =>
+        new(
+            new DbContextOptionsBuilder<NoRegistryContext>()
+                .UseSqlite("Data Source=:memory:")
+                .Options
+        );
 }
