@@ -109,7 +109,7 @@ public sealed class DecoyRegistryTests
             Assert.Equal(expected, ticks)
         );
 
-        fixture.Clock.Advance(TimeSpan.FromMinutes(7));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(45));
         string keyId = fixture.Cipher.CurrentKeyId;
         Assert.True(
             await store.TryUpdateAsync(
@@ -129,8 +129,11 @@ public sealed class DecoyRegistryTests
             )
         );
 
-        Assert.All(await StoredTicks(fixture), ticks =>
-            Assert.Equal(expected, ticks)
+        Dictionary<int, long> stored = await StoredTicksByShard(fixture);
+        Assert.Equal(64, stored.Count);
+        Assert.Equal(expected + TimeSpan.TicksPerHour, stored[5]);
+        Assert.All(stored.Where(pair => pair.Key != 5), pair =>
+            Assert.Equal(expected, pair.Value)
         );
     }
 
@@ -668,6 +671,16 @@ public sealed class DecoyRegistryTests
             .Set<DecoyRegistryShardRecord>()
             .Select(row => row.UpdatedUtcTicks)
             .ToListAsync();
+    }
+
+    private static async Task<Dictionary<int, long>> StoredTicksByShard(
+        RegistryFixture fixture
+    )
+    {
+        using RegistryContext context = fixture.CreateDbContext();
+        return await context
+            .Set<DecoyRegistryShardRecord>()
+            .ToDictionaryAsync(row => row.ShardId, row => row.UpdatedUtcTicks);
     }
 
     // registry_reloads measurements by outcome; the registry test classes
