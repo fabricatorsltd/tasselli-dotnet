@@ -6,6 +6,7 @@ using Fabricators.Detection.Sinks;
 using Fabricators.Infrastructure.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -24,10 +25,7 @@ public sealed class MailSinkTests
             ["security@example.test", "oncall@example.test"],
             [.. mail.To]
         );
-        Assert.Equal(
-            "Security alert [High]: decoy.login.attempt",
-            mail.Subject
-        );
+        Assert.Equal("Security alert [High]", mail.Subject);
         Assert.EndsWith(
             "@example.test",
             mail.MessageId,
@@ -83,17 +81,14 @@ public sealed class MailSinkTests
         );
 
         OutgoingMail[] sent = [.. harness.Transport.Sent];
-        Assert.Equal(
-            "Allarme di sicurezza [High]: decoy.login.attempt",
-            sent[0].Subject
-        );
+        Assert.Equal("Allarme di sicurezza [High]", sent[0].Subject);
         Assert.Contains(
             "Gravità: High",
             sent[0].TextBody,
             StringComparison.Ordinal
         );
         Assert.Equal(
-            "Aggiornamento allarme di sicurezza [High]: decoy.login.attempt",
+            "Aggiornamento allarme di sicurezza [High]",
             sent[1].Subject
         );
         Assert.Contains(
@@ -116,10 +111,7 @@ public sealed class MailSinkTests
             default
         );
         OutgoingMail mail = Assert.Single(harness.Transport.Sent);
-        Assert.Equal(
-            "Security alert update [High]: decoy.login.attempt",
-            mail.Subject
-        );
+        Assert.Equal("Security alert update [High]", mail.Subject);
         Assert.Contains(
             "Last seen before:",
             mail.TextBody,
@@ -201,23 +193,25 @@ public sealed class MailSinkTests
     }
 
     [Fact]
-    public async Task PastTheHourlyLimitAlertsAreHeldForOneDigest()
+    public async Task PastTheHourlyLimitAlertsStayPendingUntilOneDigest()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 2);
-        for (int i = 1; i <= 5; i++)
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await harness.Sink.DeliverAsync(Alert(2), default);
+        foreach (int i in new[] { 3, 4, 5 })
         {
-            await harness.Sink.DeliverAsync(
-                Alert(i) with
-                {
-                    Detail = "attempt " + i,
-                },
-                default
+            AlertDeliveryRetryException held = await Hold(harness, Alert(i));
+            // The retry lands just after the hour ends.
+            Assert.InRange(
+                held.RetryAfter!.Value,
+                TimeSpan.FromHours(1) + TimeSpan.FromSeconds(3),
+                TimeSpan.FromHours(1) + TimeSpan.FromSeconds(10)
             );
         }
         Assert.Equal(2, harness.Transport.Sent.Count);
 
         harness.Clock.Advance(TimeSpan.FromMinutes(59));
-        await harness.Sink.DeliverAsync(Alert(6), default);
+        await Hold(harness, Alert(6));
         Assert.Equal(2, harness.Transport.Sent.Count);
 
         await harness.Flush();
@@ -242,21 +236,64 @@ public sealed class MailSinkTests
             StringComparison.Ordinal
         );
 
-        // Nothing is left to send, and the next hour has its own quota.
+        // The retries of the digested alerts complete without another mail.
+        await harness.Sink.DeliverAsync(Alert(3), default);
+        await harness.Sink.DeliverAsync(Alert(6), default);
         await harness.Flush();
         Assert.Equal(3, harness.Transport.Sent.Count);
+
+        // The next hour has its own quota, and the memory outlives the hour.
         harness.Clock.Advance(TimeSpan.FromMinutes(2));
-        await harness.Sink.DeliverAsync(Alert(), default);
+        await harness.Sink.DeliverAsync(Alert(7), default);
         Assert.Equal(4, harness.Transport.Sent.Count);
+        await harness.Sink.DeliverAsync(Alert(4), default);
+        Assert.Equal(4, harness.Transport.Sent.Count);
+    }
+
+    [Fact]
+    public async Task ARestartKeepsHeldAlertsDeliverable()
+    {
+        using Harness before = Build(options => options.MaxMailsPerHour = 1);
+        await before.Sink.DeliverAsync(Alert(1), default);
+        await Hold(before, Alert(2));
+        Assert.Single(before.Transport.Sent);
+
+        // A new node instance before any digest: nothing was reported
+        // delivered, so the retried alert takes the normal path.
+        using Harness after = Build(options => options.MaxMailsPerHour = 1);
+        await after.Sink.DeliverAsync(Alert(2), default);
+        OutgoingMail mail = Assert.Single(after.Transport.Sent);
+        Assert.StartsWith(
+            "Security alert [High]",
+            mail.Subject,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task ARetryOfAHeldAlertStaysPendingAndAnUpdateIsItsOwnKey()
+    {
+        using Harness harness = Build(options => options.MaxMailsPerHour = 1);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        await Hold(harness, Alert(2));
+        await Hold(harness, Alert(2) with { Update = true, Count = 5 });
+        Assert.Single(harness.Transport.Sent);
+
+        await harness.Flush();
+        Assert.Equal(
+            "Security alerts digest: 2 alerts",
+            harness.Transport.Sent.Last().Subject
+        );
     }
 
     [Fact]
     public async Task TheNextHoursFirstAlertFlushesTheDigestOfTheHourBefore()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);
-        await harness.Sink.DeliverAsync(Alert(), default);
-        await harness.Sink.DeliverAsync(Alert(2), default);
-        await harness.Sink.DeliverAsync(Alert(3), default);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        await Hold(harness, Alert(3));
         Assert.Single(harness.Transport.Sent);
 
         harness.Clock.Advance(TimeSpan.FromHours(1));
@@ -270,15 +307,17 @@ public sealed class MailSinkTests
             sent[2].Subject,
             StringComparison.Ordinal
         );
+        await harness.Sink.DeliverAsync(Alert(2), default);
+        Assert.Equal(3, harness.Transport.Sent.Count);
     }
 
     [Fact]
     public async Task AFailedDigestKeepsItsAlertsForTheRetry()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);
-        await harness.Sink.DeliverAsync(Alert(), default);
-        await harness.Sink.DeliverAsync(Alert(2), default);
-        await harness.Sink.DeliverAsync(Alert(3), default);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        await Hold(harness, Alert(3));
         harness.Clock.Advance(TimeSpan.FromHours(1));
 
         harness.Transport.Behavior = (_, _) =>
@@ -299,8 +338,8 @@ public sealed class MailSinkTests
     public async Task AFailedDigestDoesNotFailTheAlertThatTriggeredIt()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);
-        await harness.Sink.DeliverAsync(Alert(), default);
-        await harness.Sink.DeliverAsync(Alert(2), default);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
         harness.Clock.Advance(TimeSpan.FromHours(1));
 
         int calls = 0;
@@ -317,15 +356,24 @@ public sealed class MailSinkTests
             harness.Transport.Sent.Last().Subject,
             StringComparison.Ordinal
         );
+        // The held alert was kept: the next delivery sends its digest, and
+        // the retried alert then completes without a mail of its own.
+        await harness.Sink.DeliverAsync(Alert(2), default);
+        Assert.Equal(4, harness.Transport.Sent.Count);
+        Assert.Equal(
+            "Security alerts digest: 1 alerts",
+            harness.Transport.Sent.Last().Subject
+        );
     }
 
     [Fact]
-    public async Task OverflowBeyondTheDigestCapIsCounted()
+    public async Task TheDigestListsAtMostOneHundredAlertsAndCountsTheRest()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);
-        for (int i = 0; i < 1 + 130; i++)
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        for (int i = 2; i <= 131; i++)
         {
-            await harness.Sink.DeliverAsync(Alert(i + 1), default);
+            await Hold(harness, Alert(i));
         }
         await harness.Flush();
         OutgoingMail digest = harness.Transport.Sent.Last();
@@ -390,8 +438,9 @@ public sealed class MailSinkTests
         await harness.Sink.DeliverAsync(
             Alert() with
             {
-                Rule = "decoy.x\r\nBcc: attacker@example.test",
-                Detail = "a\r\nBcc: attacker@example.test\n{{detail}}",
+                Rule = "decoy.x\r\nBcc: attacker@example.test\u2028y",
+                Detail =
+                    "a\r\nBcc: attacker@example.test\n{{detail}}\u202Eevil",
                 PlacementKey = "p\u0000q",
             },
             default
@@ -403,6 +452,10 @@ public sealed class MailSinkTests
             line.StartsWith("Bcc:", StringComparison.Ordinal)
         );
         Assert.DoesNotContain('\u0000', mail.TextBody);
+        Assert.DoesNotContain('\u202E', mail.TextBody);
+        Assert.DoesNotContain('\u2028', mail.TextBody);
+        Assert.DoesNotContain("decoy", mail.Subject, StringComparison.Ordinal);
+        Assert.Equal("Security alert [High]", mail.Subject);
         Assert.Empty(mail.Bcc);
         Assert.Empty(mail.Cc);
     }
@@ -459,7 +512,9 @@ public sealed class MailSinkTests
             .GetServices<ISecurityAlertSink>()
             .Single();
         await sink.DeliverAsync(Alert(), default);
-        await sink.DeliverAsync(Alert(2), default);
+        await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+            sink.DeliverAsync(Alert(2), default)
+        );
         await sink.DeliverAsync(
             Alert() with
             {
@@ -529,9 +584,42 @@ public sealed class MailSinkTests
         Assert.DoesNotContain("example.test", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task TheHostFailsToStartWithoutATransport()
+    {
+        using Harness harness = Build(register: _ => { });
+        IHostedService check = harness
+            .Provider.GetServices<IHostedService>()
+            .Single();
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                check.StartAsync(default)
+            );
+        Assert.Contains("ops.mail", error.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "AddFabricatorsMail",
+            error.Message,
+            StringComparison.Ordinal
+        );
+
+        using Harness ready = Build();
+        await ready
+            .Provider.GetServices<IHostedService>()
+            .Single()
+            .StartAsync(default);
+    }
+
+    private static Task<AlertDeliveryRetryException> Hold(
+        Harness harness,
+        SecurityAlert alert
+    ) =>
+        Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+            harness.Sink.DeliverAsync(alert, default)
+        );
+
     private static SecurityAlert Alert(int n = 1) =>
         new(
-            Guid.Parse("6f1c1f0e-5b1c-4a52-9a3f-0d3c2a9b7e11"),
+            new Guid(n, 1, 2, [1, 2, 3, 4, 5, 6, 7, 8]),
             "decoy.login.attempt",
             SecuritySeverity.High,
             DetectionTestTime.Start,
@@ -582,10 +670,11 @@ public sealed class MailSinkTests
 
         public TestClock Clock { get; } = DetectionTestTime.Clock();
 
+        public ServiceProvider Provider =>
+            _provider ?? throw new InvalidOperationException();
+
         public ISecurityAlertSink Sink =>
-            (_provider ?? throw new InvalidOperationException())
-                .GetServices<ISecurityAlertSink>()
-                .Single();
+            Provider.GetServices<ISecurityAlertSink>().Single();
 
         public void Start(ServiceProvider provider) => _provider = provider;
 

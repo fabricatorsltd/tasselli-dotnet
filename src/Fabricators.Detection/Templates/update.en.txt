@@ -1,4 +1,4 @@
-Security alert update [{{severity}}]: {{rule}}
+Security alert update [{{severity}}]
 
 A security alert already sent has new occurrences.
 Severity: {{severity}}

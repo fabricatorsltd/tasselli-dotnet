@@ -21,6 +21,9 @@ internal sealed record WebhookSinkSettings(
 {
     public override string ToString() => "[webhook sink settings]";
 
+    // The dispatcher cancels a sink at 60 seconds.
+    public static readonly TimeSpan MaximumTimeout = TimeSpan.FromSeconds(50);
+
     public static WebhookSinkSettings From(WebhookSinkOptions options)
     {
         Uri? endpoint = options.Endpoint;
@@ -62,12 +65,12 @@ internal sealed record WebhookSinkSettings(
         }
         if (
             options.Timeout <= TimeSpan.Zero
-            || options.Timeout > TimeSpan.FromMinutes(5)
+            || options.Timeout > TimeSpan.FromSeconds(50)
         )
         {
             throw new ArgumentOutOfRangeException(
                 nameof(options),
-                "The webhook timeout is above zero and at most 5 minutes."
+                "The webhook timeout is above zero and at most 50 seconds, because the dispatcher cancels a sink after 60 seconds."
             );
         }
         return new(
@@ -83,33 +86,32 @@ internal sealed record WebhookSinkSettings(
 // is delivered; 408, 429 and 5xx, a timeout or a connection failure are
 // retried, honouring Retry-After; any other status, a redirect included, is
 // permanent.
-internal sealed class WebhookAlertSink : ISecurityAlertSink
+internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
 {
     internal const string AlertType = "fab.security.alert";
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
     private static readonly string FoundationVersion = ReadVersion();
 
     private readonly WebhookSinkSettings _settings;
-    private readonly IHttpClientFactory _clients;
-    private readonly string _clientName;
+    private readonly HttpClient _client;
     private readonly TimeProvider _time;
 
     public WebhookAlertSink(
         string name,
         WebhookSinkSettings settings,
-        IHttpClientFactory clients,
-        string clientName,
+        HttpClient client,
         TimeProvider time
     )
     {
         Name = name;
         _settings = settings;
-        _clients = clients;
-        _clientName = clientName;
+        _client = client;
         _time = time;
     }
 
     public string Name { get; }
+
+    public void Dispose() => _client.Dispose();
 
     public async Task DeliverAsync(
         SecurityAlert alert,
@@ -143,11 +145,10 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink
         request.Headers.UserAgent.ParseAdd(
             "Fabricators-Detection/" + FoundationVersion
         );
-        HttpClient client = _clients.CreateClient(_clientName);
         HttpResponseMessage response;
         try
         {
-            response = await client.SendAsync(
+            response = await _client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 cancellationToken

@@ -1,4 +1,4 @@
-Allarme di sicurezza [{{severity}}]: {{rule}}
+Allarme di sicurezza [{{severity}}]
 
 È stato generato un allarme di sicurezza.
 Gravità: {{severity}}

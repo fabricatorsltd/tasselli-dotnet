@@ -11,7 +11,10 @@ public sealed class MailSinkOptions
     /// <summary>The sender address, as OutgoingMail requires.</summary>
     public string Sender { get; set; } = "";
 
-    /// <summary>Mails per hour; past it, one digest per hour.</summary>
+    /// <summary>
+    /// Mails per hour and node; past it, one digest per hour. The limit is
+    /// kept in memory on each node, so N nodes send up to N times the limit.
+    /// </summary>
     public int MaxMailsPerHour { get; set; } = 10;
 
     /// <summary>Includes the source address in the mail. Default false.</summary>

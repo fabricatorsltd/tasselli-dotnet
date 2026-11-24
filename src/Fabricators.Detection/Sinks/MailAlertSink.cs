@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Net.Mail;
+using System.Security.Cryptography;
 using Fabricators.Application.Mailing;
 using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,24 +86,35 @@ internal sealed record MailSinkSettings(
 }
 
 // Sends alerts through the host's IMailTransport, never through the mail
-// outbox. Up to MaxMailsPerHour mails go out per UTC hour and node; the rest
-// of the hour is held in memory and sent as one digest when the hour ends (or
-// when the next alert of a later hour arrives). A held alert is reported
-// delivered; the signal row stays durable, the digest text does not survive a
-// crash. Drill alerts are sent at once and never count against the limit.
+// outbox. Up to MaxMailsPerHour mails go out per UTC hour and node. Past it,
+// an alert is held in memory and the delivery is retried after the hour ends,
+// so its outbox row stays Pending and durable. One digest of the held alerts
+// is sent when the hour ends (timer) or when the first alert of a later hour
+// arrives; the keys it covered are then remembered for the hour, so their
+// retries report Delivered without a second mail. After a restart that memory
+// is empty and a retried row takes the normal path: at-least-once, at worst
+// one duplicate. Drill alerts are sent at once and never count against the
+// limit.
 internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
 {
     private const int MaxDigestEntries = 100;
+    private const int MaxHeld = 10_000;
     private static readonly TimeSpan DigestRetry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan DigestTimeout = TimeSpan.FromSeconds(60);
 
     private readonly MailSinkSettings _settings;
     private readonly IServiceScopeFactory _scopes;
     private readonly TimeProvider _time;
     private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _digestLock = new(1, 1);
     private readonly List<Held> _held = [];
+    private readonly HashSet<string> _heldKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _digested = new(
+        StringComparer.Ordinal
+    );
     private long _window = long.MinValue;
+    private long _heldSince;
     private int _sent;
-    private int _overflow;
     private bool _armed;
     private ITimer? _timer;
     private bool _disposed;
@@ -134,17 +146,22 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             return;
         }
         await FlushEndedHourAsync(cancellationToken);
-        if (TryAdmit(alert, out long window))
+        Admission admission = Admit(alert, out long window, out TimeSpan wait);
+        switch (admission)
         {
-            try
-            {
-                await SendAlertAsync(alert, cancellationToken);
-            }
-            catch
-            {
-                Release(window);
-                throw;
-            }
+            case Admission.AlreadyDigested:
+                return;
+            case Admission.Held:
+                throw new AlertDeliveryRetryException(wait, null);
+        }
+        try
+        {
+            await SendAlertAsync(alert, cancellationToken);
+        }
+        catch
+        {
+            Release(window);
+            throw;
         }
     }
 
@@ -156,68 +173,143 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             _timer?.Dispose();
             _timer = null;
         }
+        _digestLock.Dispose();
     }
 
     // Sends the held alerts as one digest. The timer calls it at the end of
-    // the hour; a failed send keeps them and tries again.
+    // the hour; a failed send keeps them and tries again. Only one digest runs
+    // at a time, and _armed stays set until the send has completed.
     internal async Task FlushDigestAsync(CancellationToken cancellationToken)
     {
-        Held[] items;
-        int overflow;
-        lock (_gate)
-        {
-            _armed = false;
-            if (_held.Count == 0 && _overflow == 0)
-            {
-                return;
-            }
-            items = [.. _held];
-            overflow = _overflow;
-            _held.Clear();
-            _overflow = 0;
-        }
+        await _digestLock.WaitAsync(cancellationToken);
         try
         {
-            await SendDigestAsync(items, overflow, cancellationToken);
-        }
-        catch
-        {
+            Held[] items;
             lock (_gate)
             {
-                _held.InsertRange(0, items);
-                _overflow += overflow;
-                Trim();
-                Arm(DigestRetry);
+                if (_held.Count == 0)
+                {
+                    _armed = false;
+                    return;
+                }
+                items = [.. _held];
             }
-            throw;
+            try
+            {
+                using var timeout =
+                    CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken
+                    );
+                timeout.CancelAfter(DigestTimeout);
+                await SendDigestAsync(items, timeout.Token);
+            }
+            catch
+            {
+                lock (_gate)
+                {
+                    _armed = false;
+                    Arm(DigestRetry);
+                }
+                throw;
+            }
+            lock (_gate)
+            {
+                long window = Window(_time.GetUtcNow());
+                foreach (Held item in items)
+                {
+                    _digested[item.Key] = window;
+                    _heldKeys.Remove(item.Key);
+                }
+                // Alerts are only appended elsewhere, so the digested ones
+                // are exactly the first items.Length entries.
+                _held.RemoveRange(0, items.Length);
+                _armed = false;
+                if (_held.Count > 0)
+                {
+                    _heldSince = window;
+                    Arm(WindowEnd(window) - _time.GetUtcNow());
+                }
+            }
+        }
+        finally
+        {
+            _digestLock.Release();
         }
     }
 
-    private bool TryAdmit(SecurityAlert alert, out long window)
+    private static long Window(DateTimeOffset instant) =>
+        instant.UtcTicks / TimeSpan.TicksPerHour;
+
+    private static DateTimeOffset WindowEnd(long window) =>
+        new((window + 1) * TimeSpan.TicksPerHour, TimeSpan.Zero);
+
+    // The key of a delivery: the alert id, plus the update identity so an
+    // update is not taken for its first alert.
+    private static string Key(SecurityAlert alert) =>
+        alert.Update
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{alert.Id:N}:u:{alert.Count}:{alert.LastSeenAt.UtcTicks}"
+            )
+            : alert.Id.ToString("N");
+
+    private Admission Admit(
+        SecurityAlert alert,
+        out long window,
+        out TimeSpan wait
+    )
     {
         DateTimeOffset now = _time.GetUtcNow();
         lock (_gate)
         {
-            window = now.UtcTicks / TimeSpan.TicksPerHour;
+            window = Window(now);
+            // The retry lands just after the hour, when the digest is out.
+            wait =
+                WindowEnd(window)
+                - now
+                + TimeSpan.FromSeconds(RandomNumberGenerator.GetInt32(3, 11));
+            long current = window;
             if (window != _window)
             {
                 _window = window;
                 _sent = 0;
+                foreach (
+                    string stale in _digested
+                        .Where(entry => entry.Value < current - 1)
+                        .Select(entry => entry.Key)
+                        .ToList()
+                )
+                {
+                    _digested.Remove(stale);
+                }
+            }
+            string key = Key(alert);
+            if (_digested.ContainsKey(key))
+            {
+                return Admission.AlreadyDigested;
+            }
+            if (_heldKeys.Contains(key))
+            {
+                return Admission.Held;
             }
             if (_sent < _settings.MaxMailsPerHour)
             {
                 _sent++;
-                return true;
+                return Admission.Send;
             }
-            _held.Add(new Held(alert, _settings.IncludeSourceAddress));
-            Trim();
-            Arm(
-                new DateTimeOffset(
-                    (window + 1) * TimeSpan.TicksPerHour,
-                    TimeSpan.Zero
-                ) - now
-            );
-            return false;
+            // Past the bound nothing more is held; the retry takes the normal
+            // path in a later hour.
+            if (_held.Count < MaxHeld)
+            {
+                if (_held.Count == 0)
+                {
+                    _heldSince = window;
+                }
+                _held.Add(new Held(alert, key));
+                _heldKeys.Add(key);
+                Arm(WindowEnd(window) - now);
+            }
+            return Admission.Held;
         }
     }
 
@@ -236,11 +328,11 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     // A failure is left to the timer; it must not fail the alert at hand.
     private async Task FlushEndedHourAsync(CancellationToken cancellationToken)
     {
-        long current = _time.GetUtcNow().UtcTicks / TimeSpan.TicksPerHour;
+        long current = Window(_time.GetUtcNow());
         bool ended;
         lock (_gate)
         {
-            ended = (_held.Count > 0 || _overflow > 0) && _window < current;
+            ended = _held.Count > 0 && _heldSince < current;
         }
         if (!ended)
         {
@@ -250,19 +342,14 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         {
             await FlushDigestAsync(cancellationToken);
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error)
+            when (!(
+                    error is OperationCanceledException
+                    && cancellationToken.IsCancellationRequested
+                )
+            )
         {
             // Retried by the timer armed in FlushDigestAsync.
-        }
-    }
-
-    // Caller holds the gate.
-    private void Trim()
-    {
-        if (_held.Count > MaxDigestEntries)
-        {
-            _overflow += _held.Count - MaxDigestEntries;
-            _held.RemoveRange(MaxDigestEntries, _held.Count - MaxDigestEntries);
         }
     }
 
@@ -274,8 +361,11 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             return;
         }
         _armed = true;
-        TimeSpan wait =
-            due < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : due;
+        TimeSpan wait = due + TimeSpan.FromSeconds(1);
+        if (wait < TimeSpan.FromSeconds(1))
+        {
+            wait = TimeSpan.FromSeconds(1);
+        }
         if (_timer is null)
         {
             _timer = _time.CreateTimer(
@@ -338,39 +428,40 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
 
     private Task SendDigestAsync(
         Held[] items,
-        int overflow,
         CancellationToken cancellationToken
     )
     {
-        int total = items.Length + overflow;
         string lines = string.Join(
             '\n',
-            items.Select(item =>
-                string.Join(
-                    ' ',
-                    new[]
-                    {
-                        "[" + item.Alert.Severity + "]",
-                        Text(item.Alert.Rule, 128),
-                        "x"
-                            + item.Alert.Count.ToString(
-                                CultureInfo.InvariantCulture
-                            ),
-                        Instant(item.Alert.FirstSeenAt),
-                        Text(item.Alert.PlacementKey, 128),
-                        item.IncludeSource
-                            ? Text(item.Alert.SourceAddress, 128)
-                            : "",
-                    }.Where(part => part.Length > 0)
+            items
+                .Take(MaxDigestEntries)
+                .Select(item =>
+                    string.Join(
+                        ' ',
+                        new[]
+                        {
+                            "[" + item.Alert.Severity + "]",
+                            Text(item.Alert.Rule, 128),
+                            "x"
+                                + item.Alert.Count.ToString(
+                                    CultureInfo.InvariantCulture
+                                ),
+                            Instant(item.Alert.FirstSeenAt),
+                            Text(item.Alert.PlacementKey, 128),
+                            _settings.IncludeSourceAddress
+                                ? Text(item.Alert.SourceAddress, 128)
+                                : "",
+                        }.Where(part => part.Length > 0)
+                    )
                 )
-            )
         );
+        int overflow = Math.Max(0, items.Length - MaxDigestEntries);
         (string subject, string body) = MailAlertTemplates.Render(
             "digest",
             _settings.Culture,
             new Dictionary<string, string>
             {
-                ["total"] = total.ToString(CultureInfo.InvariantCulture),
+                ["total"] = items.Length.ToString(CultureInfo.InvariantCulture),
                 ["lines"] = lines,
                 ["more"] =
                     overflow > 0
@@ -418,8 +509,8 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         }
     }
 
-    // Control characters become spaces so a value cannot add a header or a
-    // line to the mail; the length is bounded.
+    // Unsafe characters become spaces so a value cannot add a header, a line or
+    // a bidirectional override to the mail; the length is bounded.
     private static string Text(string? value, int max)
     {
         if (string.IsNullOrEmpty(value))
@@ -431,10 +522,19 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         {
             for (int i = 0; i < source.Length; i++)
             {
-                span[i] = char.IsControl(source[i]) ? ' ' : source[i];
+                span[i] = Unsafe(source[i]) ? ' ' : source[i];
             }
         });
     }
+
+    // Control characters, Unicode format characters (such as U+202E) and the
+    // line and paragraph separators.
+    private static bool Unsafe(char c) =>
+        char.IsControl(c)
+        || CharUnicodeInfo.GetUnicodeCategory(c)
+            is UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator;
 
     private static string Instant(DateTimeOffset value) =>
         value.UtcDateTime.ToString(
@@ -442,8 +542,12 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             CultureInfo.InvariantCulture
         );
 
-    private readonly record struct Held(
-        SecurityAlert Alert,
-        bool IncludeSource
-    );
+    private readonly record struct Held(SecurityAlert Alert, string Key);
+
+    private enum Admission
+    {
+        Send,
+        Held,
+        AlreadyDigested,
+    }
 }

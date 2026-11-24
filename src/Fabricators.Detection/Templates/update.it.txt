@@ -1,4 +1,4 @@
-Aggiornamento allarme di sicurezza [{{severity}}]: {{rule}}
+Aggiornamento allarme di sicurezza [{{severity}}]
 
 Un allarme di sicurezza già inviato ha nuove occorrenze.
 Gravità: {{severity}}

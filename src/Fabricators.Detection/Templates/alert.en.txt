@@ -1,4 +1,4 @@
-Security alert [{{severity}}]: {{rule}}
+Security alert [{{severity}}]
 
 A security alert was raised.
 Severity: {{severity}}

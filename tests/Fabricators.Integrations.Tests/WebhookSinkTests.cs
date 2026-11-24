@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Fabricators.Application.Security.Detection;
@@ -35,7 +36,7 @@ public sealed class WebhookSinkTests
             WebhookSigning.Sign(key, VectorId, VectorTimestamp, body)
         );
         Assert.True(
-            WebhookSigning.Verify(
+            WebhookVerifier.Verify(
                 [key],
                 VectorId,
                 VectorTimestamp.ToString(
@@ -126,7 +127,7 @@ public sealed class WebhookSinkTests
         );
         Assert.False(Verify(key, VectorId, VectorTimestamp, body, "", now));
         Assert.False(
-            WebhookSigning.Verify(
+            WebhookVerifier.Verify(
                 [key],
                 VectorId,
                 "not-a-number",
@@ -452,34 +453,31 @@ public sealed class WebhookSinkTests
     }
 
     [Fact]
-    public void TheRegisteredHandlerChainNeverFollowsRedirects()
+    public async Task FactoryDefaultHandlersAreNotInThePath()
     {
+        using var defaults = new CountingHandler();
         var services = new ServiceCollection();
+        services.ConfigureHttpClientDefaults(builder =>
+            builder.AddHttpMessageHandler(() => defaults)
+        );
         new SecurityAlertsBuilder(services).AddWebhookSink("ops", options =>
         {
-            options.Endpoint = new Uri("https://alerts.example.test/hook");
+            // Nothing listens here: the request fails to connect.
+            options.Endpoint = new Uri("https://127.0.0.1:1/hook");
             options.Secrets = [Secret(1)];
         });
         using ServiceProvider provider = services.BuildServiceProvider();
-        HttpMessageHandler handler = provider
-            .GetRequiredService<IHttpMessageHandlerFactory>()
-            .CreateHandler(WebhookSinkHook.ClientName("ops"));
-        try
-        {
-            HttpMessageHandler inner = handler;
-            while (inner is DelegatingHandler delegating)
-            {
-                inner = delegating.InnerHandler!;
-            }
-            SocketsHttpHandler primary = Assert.IsType<SocketsHttpHandler>(
-                inner
+        ISecurityAlertSink sink = provider
+            .GetServices<ISecurityAlertSink>()
+            .Single();
+        AlertDeliveryRetryException error =
+            await Assert.ThrowsAsync<AlertDeliveryRetryException>(() =>
+                sink.DeliverAsync(Alert(), default)
             );
-            Assert.False(primary.AllowAutoRedirect);
-        }
-        finally
-        {
-            handler.Dispose();
-        }
+        // A connection failure, not the 500 the default handler would answer.
+        Assert.Null(error.StatusCode);
+        Assert.Equal(0, defaults.Calls);
+        ((IDisposable)sink).Dispose();
     }
 
     [Fact]
@@ -647,16 +645,51 @@ public sealed class WebhookSinkTests
     [Fact]
     public void TheSinkIsOneSingletonWithItsName()
     {
-        using Harness sink = Build();
-        Assert.Equal("ops", sink.Sink.Name);
-        Assert.Same(
-            sink.Sink,
-            sink.Provider.GetServices<ISecurityAlertSink>().Single()
+        var services = new ServiceCollection();
+        new SecurityAlertsBuilder(services).AddWebhookSink("ops", options =>
+        {
+            options.Endpoint = new Uri("https://alerts.example.test/hook");
+            options.Secrets = [Secret(1)];
+        });
+        using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
         );
+        ISecurityAlertSink sink = provider
+            .GetServices<ISecurityAlertSink>()
+            .Single();
+        Assert.Equal("ops", sink.Name);
+        Assert.Same(sink, provider.GetServices<ISecurityAlertSink>().Single());
         Assert.Equal(
             "[webhook sink options]",
             new WebhookSinkOptions().ToString()
         );
+    }
+
+    [Fact]
+    public void TheTimeoutStaysBelowTheDispatcherCancellation()
+    {
+        static void Configure(WebhookSinkOptions options)
+        {
+            options.Endpoint = new Uri("https://alerts.example.test/hook");
+            options.Secrets = [Secret(1)];
+        }
+
+        var fifty = WebhookSinkSettings.From(
+            Options(o => o.Timeout = TimeSpan.FromSeconds(50))
+        );
+        Assert.Equal(TimeSpan.FromSeconds(50), fifty.Timeout);
+        ArgumentOutOfRangeException error =
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                new SecurityAlertsBuilder(
+                    new ServiceCollection()
+                ).AddWebhookSink("t", options =>
+                {
+                    Configure(options);
+                    options.Timeout = TimeSpan.FromSeconds(51);
+                })
+            );
+        Assert.Contains("50 seconds", error.Message, StringComparison.Ordinal);
+        Assert.Contains("60 seconds", error.Message, StringComparison.Ordinal);
     }
 
     private static string Secret(byte seed) =>
@@ -683,31 +716,30 @@ public sealed class WebhookSinkTests
             Detail = "wrong password",
         };
 
+    private static WebhookSinkOptions Options(
+        Action<WebhookSinkOptions>? configure = null
+    )
+    {
+        var options = new WebhookSinkOptions
+        {
+            Endpoint = new Uri("https://alerts.example.test/hook"),
+            Secrets = [Secret(1)],
+        };
+        configure?.Invoke(options);
+        return options;
+    }
+
     private static Harness Build(
         Action<WebhookSinkOptions>? configure = null,
         Func<HttpRequestMessage, Task<HttpResponseMessage>>? respond = null,
         Func<CancellationToken, Task>? wait = null
-    )
-    {
-        var harness = new Harness(
+    ) =>
+        new(
+            WebhookSinkSettings.From(Options(configure)),
             DetectionTestTime.Clock(),
             respond ?? (_ => Task.FromResult(new HttpResponseMessage())),
             wait
         );
-        var services = new ServiceCollection();
-        services.AddSingleton<TimeProvider>(harness.Clock);
-        new SecurityAlertsBuilder(services).AddWebhookSink("ops", options =>
-        {
-            options.Endpoint = new Uri("https://alerts.example.test/hook");
-            options.Secrets = [Secret(1)];
-            configure?.Invoke(options);
-        });
-        services
-            .AddHttpClient(WebhookSinkHook.ClientName("ops"))
-            .ConfigurePrimaryHttpMessageHandler(() => harness.Handler);
-        harness.Start(services.BuildServiceProvider(validateScopes: true));
-        return harness;
-    }
 
     private static bool Verify(
         byte[] key,
@@ -717,7 +749,7 @@ public sealed class WebhookSinkTests
         string header,
         DateTimeOffset now
     ) =>
-        WebhookSigning.Verify(
+        WebhookVerifier.Verify(
             [key],
             id,
             timestamp.ToString(
@@ -731,9 +763,9 @@ public sealed class WebhookSinkTests
 
     private sealed class Harness : IDisposable
     {
-        private ServiceProvider? _provider;
-
+#pragma warning disable CA2000 // the sink owns and disposes the client
         public Harness(
+            WebhookSinkSettings settings,
             TestClock clock,
             Func<HttpRequestMessage, Task<HttpResponseMessage>> respond,
             Func<CancellationToken, Task>? wait
@@ -741,24 +773,44 @@ public sealed class WebhookSinkTests
         {
             Clock = clock;
             Handler = new FakeHandler(respond) { Wait = wait };
+            Sink = new WebhookAlertSink(
+                "ops",
+                settings,
+                new HttpClient(Handler, disposeHandler: false)
+                {
+                    Timeout = settings.Timeout,
+                },
+                clock
+            );
         }
+#pragma warning restore CA2000
 
-        public ServiceProvider Provider =>
-            _provider ?? throw new InvalidOperationException();
-
-        public ISecurityAlertSink Sink =>
-            Provider.GetServices<ISecurityAlertSink>().Single();
+        public WebhookAlertSink Sink { get; }
 
         public FakeHandler Handler { get; }
 
         public TestClock Clock { get; }
 
-        public void Start(ServiceProvider provider) => _provider = provider;
-
         public void Dispose()
         {
-            _provider?.Dispose();
+            Sink.Dispose();
             Handler.Dispose();
+        }
+    }
+
+    private sealed class CountingHandler : DelegatingHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            );
         }
     }
 
@@ -805,5 +857,76 @@ public sealed class WebhookSinkTests
             }
             return await respond(request);
         }
+    }
+}
+
+// The receiver side of the signature, kept in the tests: the sink only signs.
+// Every candidate is compared in constant time and none is skipped after a
+// match.
+internal static class WebhookVerifier
+{
+    public static bool Verify(
+        IEnumerable<byte[]> keys,
+        string id,
+        string timestampHeader,
+        ReadOnlySpan<byte> body,
+        string signatureHeader,
+        DateTimeOffset now,
+        TimeSpan tolerance
+    )
+    {
+        if (
+            !long.TryParse(
+                timestampHeader,
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out long timestamp
+            )
+            || Math.Abs(now.ToUnixTimeSeconds() - timestamp)
+                > tolerance.TotalSeconds
+        )
+        {
+            return false;
+        }
+        List<byte[]> candidates = [];
+        foreach (
+            string token in signatureHeader.Split(
+                ' ',
+                StringSplitOptions.RemoveEmptyEntries
+            )
+        )
+        {
+            if (!token.StartsWith("v1,", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            byte[] decoded = new byte[token.Length];
+            if (
+                Convert.TryFromBase64Chars(
+                    token.AsSpan(3),
+                    decoded,
+                    out int written
+                )
+                && written == SHA256.HashSizeInBytes
+            )
+            {
+                candidates.Add(decoded[..written]);
+            }
+        }
+        bool match = false;
+        foreach (byte[] key in keys)
+        {
+            byte[] mac = Convert.FromBase64String(
+                WebhookSigning.Sign(key, id, timestamp, body)["v1,".Length..]
+            );
+            foreach (byte[] candidate in candidates)
+            {
+                match |= CryptographicOperations.FixedTimeEquals(
+                    mac,
+                    candidate
+                );
+            }
+        }
+        return match;
     }
 }
