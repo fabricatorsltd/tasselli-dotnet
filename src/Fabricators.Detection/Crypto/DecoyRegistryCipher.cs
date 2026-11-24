@@ -46,7 +46,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
         StringComparer.Ordinal
     );
     private readonly byte[] _shard;
-    private bool _disposed;
+    private readonly KeyLease _lease = new();
 
     public DecoyRegistryCipher(
         ImmutableArray<byte> key,
@@ -76,12 +76,21 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
     public int ShardOf(string placementKey)
     {
         ArgumentNullException.ThrowIfNull(placementKey);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var fields = new CryptoFields();
-        fields.Add(placementKey);
-        Span<byte> mac = stackalloc byte[32];
-        HMACSHA256.HashData(_shard, fields.Written, mac);
-        return (int)(BinaryPrimitives.ReadUInt64BigEndian(mac) % ShardCount);
+        _lease.Enter(this);
+        try
+        {
+            var fields = new CryptoFields();
+            fields.Add(placementKey);
+            Span<byte> mac = stackalloc byte[32];
+            HMACSHA256.HashData(_shard, fields.Written, mac);
+            return (int)(
+                BinaryPrimitives.ReadUInt64BigEndian(mac) % ShardCount
+            );
+        }
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     // Always under the current key; keyId must be CurrentKeyId.
@@ -92,45 +101,57 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
         ReadOnlySpan<byte> canonicalJson
     )
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (
-            shardId is < 0 or >= ShardCount
-            || !string.Equals(keyId, CurrentKeyId, StringComparison.Ordinal)
-        )
-        {
-            throw new ArgumentException("The shard or key id is invalid.");
-        }
-        int bucket = BucketOf(canonicalJson.Length);
-        byte[] plaintext = new byte[bucket];
+        _lease.Enter(this);
         try
         {
-            BinaryPrimitives.WriteInt32BigEndian(
-                plaintext,
-                canonicalJson.Length
-            );
-            canonicalJson.CopyTo(plaintext.AsSpan(4));
-            RandomNumberGenerator.Fill(
-                plaintext.AsSpan(4 + canonicalJson.Length)
-            );
-            byte[] sealedValue = new byte[DetectionCrypto.Overhead + bucket];
-            Span<byte> nonce = sealedValue.AsSpan(
-                0,
-                DetectionCrypto.NonceBytes
-            );
-            RandomNumberGenerator.Fill(nonce);
-            using var aes = new AesGcm(_keys[keyId], DetectionCrypto.TagBytes);
-            aes.Encrypt(
-                nonce,
-                plaintext,
-                sealedValue.AsSpan(DetectionCrypto.NonceBytes, bucket),
-                sealedValue.AsSpan(DetectionCrypto.NonceBytes + bucket),
-                Aad(shardId, keyId, version)
-            );
-            return sealedValue;
+            if (
+                shardId is < 0 or >= ShardCount
+                || !string.Equals(keyId, CurrentKeyId, StringComparison.Ordinal)
+            )
+            {
+                throw new ArgumentException("The shard or key id is invalid.");
+            }
+            int bucket = BucketOf(canonicalJson.Length);
+            byte[] plaintext = new byte[bucket];
+            try
+            {
+                BinaryPrimitives.WriteInt32BigEndian(
+                    plaintext,
+                    canonicalJson.Length
+                );
+                canonicalJson.CopyTo(plaintext.AsSpan(4));
+                RandomNumberGenerator.Fill(
+                    plaintext.AsSpan(4 + canonicalJson.Length)
+                );
+                byte[] sealedValue = new byte[
+                    DetectionCrypto.Overhead + bucket
+                ];
+                Span<byte> nonce = sealedValue.AsSpan(
+                    0,
+                    DetectionCrypto.NonceBytes
+                );
+                RandomNumberGenerator.Fill(nonce);
+                using var aes = new AesGcm(
+                    _keys[keyId],
+                    DetectionCrypto.TagBytes
+                );
+                aes.Encrypt(
+                    nonce,
+                    plaintext,
+                    sealedValue.AsSpan(DetectionCrypto.NonceBytes, bucket),
+                    sealedValue.AsSpan(DetectionCrypto.NonceBytes + bucket),
+                    Aad(shardId, keyId, version)
+                );
+                return sealedValue;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(plaintext);
+            _lease.Exit();
         }
     }
 
@@ -142,46 +163,58 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
         ReadOnlySpan<byte> ciphertext
     )
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        int bucket = ciphertext.Length - DetectionCrypto.Overhead;
-        if (
-            shardId is < 0 or >= ShardCount
-            || keyId is null
-            || !_keys.TryGetValue(keyId, out byte[]? key)
-            || !Buckets.Contains(bucket)
-        )
-        {
-            throw new CryptographicException("The registry shard is rejected.");
-        }
-        byte[] plaintext = new byte[bucket];
+        _lease.Enter(this);
         try
         {
-            using var aes = new AesGcm(key, DetectionCrypto.TagBytes);
-            aes.Decrypt(
-                ciphertext[..DetectionCrypto.NonceBytes],
-                ciphertext.Slice(DetectionCrypto.NonceBytes, bucket),
-                ciphertext[(DetectionCrypto.NonceBytes + bucket)..],
-                plaintext,
-                Aad(shardId, keyId, version)
-            );
-            int length = BinaryPrimitives.ReadInt32BigEndian(plaintext);
-            if (length < 0 || length > bucket - 4)
+            int bucket = ciphertext.Length - DetectionCrypto.Overhead;
+            if (
+                shardId is < 0 or >= ShardCount
+                || keyId is null
+                || !_keys.TryGetValue(keyId, out byte[]? key)
+                || !Buckets.Contains(bucket)
+            )
             {
                 throw new CryptographicException(
                     "The registry shard is rejected."
                 );
             }
-            return plaintext.AsSpan(4, length).ToArray();
+            byte[] plaintext = new byte[bucket];
+            try
+            {
+                using var aes = new AesGcm(key, DetectionCrypto.TagBytes);
+                aes.Decrypt(
+                    ciphertext[..DetectionCrypto.NonceBytes],
+                    ciphertext.Slice(DetectionCrypto.NonceBytes, bucket),
+                    ciphertext[(DetectionCrypto.NonceBytes + bucket)..],
+                    plaintext,
+                    Aad(shardId, keyId, version)
+                );
+                int length = BinaryPrimitives.ReadInt32BigEndian(plaintext);
+                if (length < 0 || length > bucket - 4)
+                {
+                    throw new CryptographicException(
+                        "The registry shard is rejected."
+                    );
+                }
+                return plaintext.AsSpan(4, length).ToArray();
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+            }
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(plaintext);
+            _lease.Exit();
         }
     }
 
     public void Dispose()
     {
-        _disposed = true;
+        if (!_lease.Close())
+        {
+            return;
+        }
         CryptographicOperations.ZeroMemory(_shard);
         foreach (byte[] key in _keys.Values)
         {

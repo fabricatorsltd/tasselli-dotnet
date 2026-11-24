@@ -39,7 +39,7 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
     private readonly byte[] _tag;
     private readonly byte[] _dedup;
     private readonly long _bucketTicks;
-    private bool _disposed;
+    private readonly KeyLease _lease = new();
 
     public DetectionCrypto(ImmutableArray<byte> key, TimeSpan bucketSize)
     {
@@ -69,12 +69,19 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
     {
         ArgumentNullException.ThrowIfNull(purpose);
         ArgumentNullException.ThrowIfNull(value);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var fields = new CryptoFields();
-        fields.Add(purpose).Add(value).Add(bucket);
-        return Convert.ToHexStringLower(
-            HMACSHA256.HashData(_tag, fields.Written)
-        );
+        _lease.Enter(this);
+        try
+        {
+            var fields = new CryptoFields();
+            fields.Add(purpose).Add(value).Add(bucket);
+            return Convert.ToHexStringLower(
+                HMACSHA256.HashData(_tag, fields.Written)
+            );
+        }
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     public string RandomTag() =>
@@ -88,17 +95,24 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
     )
     {
         ArgumentNullException.ThrowIfNull(purpose);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var fields = new CryptoFields();
-        fields.Add(purpose).Add(parts.Length);
-        foreach (string part in parts)
+        _lease.Enter(this);
+        try
         {
-            fields.Add(part);
+            var fields = new CryptoFields();
+            fields.Add(purpose).Add(parts.Length);
+            foreach (string part in parts)
+            {
+                fields.Add(part);
+            }
+            fields.Add(bucket);
+            return Convert.ToHexStringLower(
+                HMACSHA256.HashData(_dedup, fields.Written)
+            );
         }
-        fields.Add(bucket);
-        return Convert.ToHexStringLower(
-            HMACSHA256.HashData(_dedup, fields.Written)
-        );
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     public byte[] Seal(
@@ -114,27 +128,39 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
 
     public byte[] Unseal(string table, Guid id, ReadOnlySpan<byte> sealedValue)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        int size = PlaintextBytes(table);
-        if (sealedValue.Length != Overhead + size)
+        _lease.Enter(this);
+        try
         {
-            throw new CryptographicException("The sealed value is rejected.");
+            int size = PlaintextBytes(table);
+            if (sealedValue.Length != Overhead + size)
+            {
+                throw new CryptographicException(
+                    "The sealed value is rejected."
+                );
+            }
+            byte[] plaintext = new byte[size];
+            using var aes = new AesGcm(_seal, TagBytes);
+            aes.Decrypt(
+                sealedValue[..NonceBytes],
+                sealedValue.Slice(NonceBytes, size),
+                sealedValue[(NonceBytes + size)..],
+                plaintext,
+                Aad(table, id)
+            );
+            return plaintext;
         }
-        byte[] plaintext = new byte[size];
-        using var aes = new AesGcm(_seal, TagBytes);
-        aes.Decrypt(
-            sealedValue[..NonceBytes],
-            sealedValue.Slice(NonceBytes, size),
-            sealedValue[(NonceBytes + size)..],
-            plaintext,
-            Aad(table, id)
-        );
-        return plaintext;
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     public void Dispose()
     {
-        _disposed = true;
+        if (!_lease.Close())
+        {
+            return;
+        }
         CryptographicOperations.ZeroMemory(_seal);
         CryptographicOperations.ZeroMemory(_tag);
         CryptographicOperations.ZeroMemory(_dedup);
@@ -148,25 +174,32 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
         ReadOnlySpan<byte> nonce
     )
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        int size = PlaintextBytes(table);
-        if (paddedPlaintext.Length != size || nonce.Length != NonceBytes)
+        _lease.Enter(this);
+        try
         {
-            throw new ArgumentException(
-                "The plaintext is not the size class of its table."
+            int size = PlaintextBytes(table);
+            if (paddedPlaintext.Length != size || nonce.Length != NonceBytes)
+            {
+                throw new ArgumentException(
+                    "The plaintext is not the size class of its table."
+                );
+            }
+            byte[] sealedValue = new byte[Overhead + size];
+            nonce.CopyTo(sealedValue);
+            using var aes = new AesGcm(_seal, TagBytes);
+            aes.Encrypt(
+                nonce,
+                paddedPlaintext,
+                sealedValue.AsSpan(NonceBytes, size),
+                sealedValue.AsSpan(NonceBytes + size),
+                Aad(table, id)
             );
+            return sealedValue;
         }
-        byte[] sealedValue = new byte[Overhead + size];
-        nonce.CopyTo(sealedValue);
-        using var aes = new AesGcm(_seal, TagBytes);
-        aes.Encrypt(
-            nonce,
-            paddedPlaintext,
-            sealedValue.AsSpan(NonceBytes, size),
-            sealedValue.AsSpan(NonceBytes + size),
-            Aad(table, id)
-        );
-        return sealedValue;
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     private static int PlaintextBytes(string table) =>
@@ -264,5 +297,62 @@ internal sealed class CryptoFields
             Encoding.ASCII.GetBytes(label)
         );
         return subkey;
+    }
+}
+
+// Counts the operations that read a subkey, so Dispose waits for them
+// before zeroing it and no operation ever runs on a zeroed key. The sign
+// bit marks disposal; Enter then throws ObjectDisposedException. The hot
+// path is one compare-exchange and one decrement.
+internal sealed class KeyLease
+{
+    private int _state;
+
+    public void Enter(object owner)
+    {
+        while (true)
+        {
+            int state = Volatile.Read(ref _state);
+            ObjectDisposedException.ThrowIf(state < 0, owner);
+            if (
+                Interlocked.CompareExchange(ref _state, state + 1, state)
+                == state
+            )
+            {
+                return;
+            }
+        }
+    }
+
+    public void Exit() => Interlocked.Decrement(ref _state);
+
+    // True for the one caller that closes the lease, once every operation
+    // in flight has left; false when it was already closed.
+    public bool Close()
+    {
+        while (true)
+        {
+            int state = Volatile.Read(ref _state);
+            if (state < 0)
+            {
+                return false;
+            }
+            if (
+                Interlocked.CompareExchange(
+                    ref _state,
+                    state | int.MinValue,
+                    state
+                ) == state
+            )
+            {
+                break;
+            }
+        }
+        var spin = new SpinWait();
+        while (Volatile.Read(ref _state) != int.MinValue)
+        {
+            spin.SpinOnce();
+        }
+        return true;
     }
 }

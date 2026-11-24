@@ -65,14 +65,7 @@ internal static class RegistryEscrow
         try
         {
             key.ImportFromPem(pem);
-            ECCurve curve = key.ExportParameters(false).Curve;
-            if (
-                key.KeySize != 256
-                || !curve.IsNamed
-                || curve.Oid.Value != P256Oid
-                    && curve.Oid.FriendlyName
-                        is not ("nistP256" or "ECDSA_P256" or "secp256r1")
-            )
+            if (!IsP256(key))
             {
                 throw new ArgumentException(
                     "An escrow recipient is not a P-256 key."
@@ -169,6 +162,12 @@ internal static class RegistryEscrow
     )
     {
         ArgumentNullException.ThrowIfNull(identity);
+        if (!IsP256(identity))
+        {
+            throw new CryptographicException(
+                "The escrow private key is not a P-256 key."
+            );
+        }
         (int headerEnd, int covered) = Header(file);
         ReadOnlySpan<byte> headerBytes = file[..headerEnd];
         string[] lines = Encoding
@@ -339,6 +338,23 @@ internal static class RegistryEscrow
         {
             CryptographicOperations.ZeroMemory(wrapKey);
         }
+    }
+
+    private static bool IsP256(ECDiffieHellman key)
+    {
+        if (key.KeySize != 256)
+        {
+            return false;
+        }
+        ECCurve curve = key.ExportParameters(false).Curve;
+        return curve.IsNamed
+            && (
+                curve.Oid.Value == P256Oid
+                || curve.Oid.FriendlyName
+                    is "nistP256"
+                        or "ECDSA_P256"
+                        or "secp256r1"
+            );
     }
 
     // An off-curve or malformed point is a rejected file.

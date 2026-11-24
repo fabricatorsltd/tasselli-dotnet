@@ -391,6 +391,28 @@ public sealed class RegistryEscrowTests
     }
 
     [Fact]
+    public void NonP256PrivateKeyIsRefused()
+    {
+        using var recipient = ECDiffieHellman.Create(
+            ECCurve.NamedCurves.nistP256
+        );
+        using var p384 = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP384);
+        byte[] file = RegistryEscrow.Encrypt(
+            Plaintext,
+            [recipient.ExportSubjectPublicKeyInfoPem()]
+        );
+
+        CryptographicException exception =
+            Assert.Throws<CryptographicException>(() =>
+                DecoyRegistryEscrow.Decrypt(file, p384)
+            );
+        Assert.Contains("P-256", exception.Message, StringComparison.Ordinal);
+        Assert.Throws<CryptographicException>(() =>
+            RegistryEscrow.Decrypt(file, p384)
+        );
+    }
+
+    [Fact]
     public void PublicRecoveryReturnsTheEntries()
     {
         using var recipient = ECDiffieHellman.Create(

@@ -552,6 +552,86 @@ public sealed class DetectionCryptoTests
         );
     }
 
+    // Dispose waits for operations in flight: every result computed while
+    // another thread disposes equals the result under the intact key, and
+    // the rest refuse with ObjectDisposedException.
+    [Fact]
+    public async Task ConcurrentDisposeNeverUsesAZeroedKey()
+    {
+        using DetectionCrypto reference = Crypto();
+        using var referenceCipher = new DecoyRegistryCipher(DecoyKey, []);
+        using var referenceValues = new DecoyValueGenerator(
+            DecoyKey,
+            DefaultPolicy()
+        );
+        string tag = reference.Tag("subject", "acct-1", 0);
+        byte[] seed = referenceValues.Seed("p", "account", 1, 0);
+        byte[] json = RegistryPlaintext.Encode(Entries());
+        int total = 0;
+
+        for (int round = 0; round < 20; round++)
+        {
+            DetectionCrypto crypto = Crypto();
+            var cipher = new DecoyRegistryCipher(DecoyKey, []);
+            var values = new DecoyValueGenerator(DecoyKey, DefaultPolicy());
+            using var start = new Barrier(5);
+            int completed = 0;
+            Task[] workers =
+            [
+                .. Enumerable
+                    .Range(0, 4)
+                    .Select(_ =>
+                        Task.Run(() =>
+                        {
+                            start.SignalAndWait();
+                            try
+                            {
+                                while (true)
+                                {
+                                    Assert.Equal(
+                                        tag,
+                                        crypto.Tag("subject", "acct-1", 0)
+                                    );
+                                    Assert.Equal(
+                                        seed,
+                                        values.Seed("p", "account", 1, 0)
+                                    );
+                                    byte[] sealedValue = cipher.Encrypt(
+                                        1,
+                                        cipher.CurrentKeyId,
+                                        1,
+                                        json
+                                    );
+                                    Assert.Equal(
+                                        json,
+                                        referenceCipher.Decrypt(
+                                            1,
+                                            referenceCipher.CurrentKeyId,
+                                            1,
+                                            sealedValue
+                                        )
+                                    );
+                                    Interlocked.Increment(ref completed);
+                                }
+                            }
+                            catch (ObjectDisposedException) { }
+                        })
+                    ),
+            ];
+            start.SignalAndWait();
+            await Task.Delay(1);
+            crypto.Dispose();
+            values.Dispose();
+            cipher.Dispose();
+            cipher.Dispose();
+
+            await Task.WhenAll(workers);
+            total += completed;
+        }
+
+        Assert.True(total > 0);
+    }
+
     [Fact]
     public void DisposeZeroesSubkeysAndRefusesUse()
     {
@@ -1026,17 +1106,19 @@ public sealed class DetectionCryptoTests
                 PasswordPolicyChecker.Measure(password, policy)
             );
         }
-        Assert.Equal(
-            DetectionErrors.CrackableUnavailable,
-            Assert
-                .Throws<InvalidOperationException>(() =>
-                    new DecoyValueGenerator(
-                        DecoyKey,
-                        new PasswordPolicy(12, 11)
-                    ).RandomPassword()
-                )
-                .Message
+        using var unsatisfiable = new DecoyValueGenerator(
+            DecoyKey,
+            new PasswordPolicy(12, 11)
         );
+        string message = Assert
+            .Throws<InvalidOperationException>(unsatisfiable.RandomPassword)
+            .Message;
+        Assert.StartsWith(
+            DetectionErrors.CrackableUnavailable + ":",
+            message,
+            StringComparison.Ordinal
+        );
+        Assert.Contains("MaximumLength", message, StringComparison.Ordinal);
     }
 
     [Fact]

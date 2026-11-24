@@ -47,7 +47,7 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
 
     private readonly byte[] _values;
     private readonly PasswordPolicy _policy;
-    private bool _disposed;
+    private readonly KeyLease _lease = new();
 
     public DecoyValueGenerator(ImmutableArray<byte> key, PasswordPolicy policy)
     {
@@ -74,10 +74,17 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
     {
         ArgumentNullException.ThrowIfNull(placementKey);
         ArgumentNullException.ThrowIfNull(kind);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var fields = new CryptoFields();
-        fields.Add(placementKey).Add(kind).Add(generation).Add(index);
-        return HMACSHA256.HashData(_values, fields.Written);
+        _lease.Enter(this);
+        try
+        {
+            var fields = new CryptoFields();
+            fields.Add(placementKey).Add(kind).Add(generation).Add(index);
+            return HMACSHA256.HashData(_values, fields.Written);
+        }
+        finally
+        {
+            _lease.Exit();
+        }
     }
 
     // At least 24 characters, more when the policy minimum is higher, at
@@ -91,9 +98,7 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
         );
         if (length < 4)
         {
-            throw new InvalidOperationException(
-                DetectionErrors.CrackableUnavailable
-            );
+            throw PolicyUnsatisfiable();
         }
         for (int attempt = 0; attempt < MaximumAttempts; attempt++)
         {
@@ -110,9 +115,7 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
                 return password;
             }
         }
-        throw new InvalidOperationException(
-            DetectionErrors.CrackableUnavailable
-        );
+        throw PolicyUnsatisfiable();
     }
 
     public string CrackablePassword(ReadOnlySpan<byte> seed)
@@ -150,7 +153,10 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
+        if (!_lease.Close())
+        {
+            return;
+        }
         CryptographicOperations.ZeroMemory(_values);
     }
 
@@ -221,6 +227,15 @@ internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
             _ => builder + digits,
         };
     }
+
+    // The message starts with the error code, as every detection error.
+    private static InvalidOperationException PolicyUnsatisfiable() =>
+        new(
+            DetectionErrors.CrackableUnavailable
+                + ": the password policy admits no random decoy password;"
+                + " check MinimumLength, MaximumLength and"
+                + " MinimumCharacterClasses."
+        );
 
     private static string Capitalize(string word) =>
         char.ToUpperInvariant(word[0]) + word[1..];
