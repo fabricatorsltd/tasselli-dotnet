@@ -22,7 +22,7 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
         Guid
     > _accounts = new();
     private readonly ConcurrentDictionary<string, Guid> _logins = new(
-        StringComparer.OrdinalIgnoreCase
+        StringComparer.Ordinal
     );
     private readonly ConcurrentDictionary<string, DecoyEntry> _credentials =
         new(StringComparer.Ordinal);
@@ -138,6 +138,44 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
             ]
         );
     }
+}
+
+// Every lookup throws, as a broken catalog would.
+internal sealed class ThrowingDecoyCatalog : IDecoyCatalog
+{
+    public bool IsDecoySubject(AuthenticationSubject subject) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public bool TryFindAccount(
+        AuthenticationSubject subject,
+        out Guid entryId
+    ) => throw new InvalidOperationException("Catalog failure.");
+
+    public bool IsDecoyLogin(string login) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public bool TryFindLogin(string login, out Guid entryId) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public bool IsDecoyAccountKey(string accountKey) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public DecoyEntry? FindCredential(string selector) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public DecoyExclusions GetExclusions(string placementKey) =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public DecoyExclusions GetAllExclusions() =>
+        throw new InvalidOperationException("Catalog failure.");
+
+    public int Count(
+        DecoyKind kind,
+        Func<string, bool>? placementFilter = null
+    ) => throw new InvalidOperationException("Catalog failure.");
+
+    public Task RefreshAsync(CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("Catalog failure.");
 }
 
 internal sealed class RecordingAttemptObserver : IAuthenticationAttemptObserver

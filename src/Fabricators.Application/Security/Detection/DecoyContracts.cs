@@ -91,8 +91,9 @@ public sealed record DecoyEntry(
 }
 
 /// <summary>
-/// The in-memory decoy catalog. Lookups never perform I/O and allocate
-/// nothing on a miss.
+/// The in-memory decoy catalog. Register it as a singleton. Lookups never
+/// perform I/O and allocate nothing on a miss. A lookup that throws is
+/// counted and treated as no decoy by the login paths.
 /// </summary>
 public interface IDecoyCatalog
 {
@@ -102,10 +103,14 @@ public interface IDecoyCatalog
     /// <summary>Finds the registry entry of a decoy account.</summary>
     bool TryFindAccount(AuthenticationSubject subject, out Guid entryId);
 
-    /// <summary>True when the normalized login belongs to a decoy account.</summary>
+    /// <summary>True when the login belongs to a decoy account; same matching as TryFindLogin.</summary>
     bool IsDecoyLogin(string login);
 
-    /// <summary>Finds the registry entry of a decoy login.</summary>
+    /// <summary>
+    /// Finds the registry entry of a decoy login. login arrives exactly as
+    /// the calling path normalized it (trimmed); the catalog does no further
+    /// normalization and compares ordinally.
+    /// </summary>
     bool TryFindLogin(string login, out Guid entryId);
 
     /// <summary>True when the account key (AuthenticationRules.SubjectKey) is a decoy's.</summary>

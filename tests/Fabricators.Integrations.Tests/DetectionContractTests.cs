@@ -409,12 +409,58 @@ public sealed class DetectionContractTests
         var gate = DecoyGate.Create(catalog, [throwing, recording]);
         Assert.True(gate.TryMatchSubject(new("cloud", "decoy-1"), out Guid id));
         Assert.Equal(entry.Id, id);
-        Assert.True(gate.TryMatchLogin("DECOY@example.test", out id));
+        Assert.True(gate.TryMatchLogin("decoy@example.test", out id));
         Assert.Equal(entry.Id, id);
+        // The catalog compares the login as the path normalized it.
+        Assert.False(gate.TryMatchLogin("DECOY@example.test", out _));
         Assert.False(gate.TryMatchSubject(null, out _));
         gate.Report(Attempt());
         Assert.Single(throwing.Attempts);
         Assert.Single(recording.Attempts);
+    }
+
+    [Fact]
+    public void ACatalogThatThrowsIsTreatedAsNoDecoy()
+    {
+        var gate = DecoyGate.Create(new ThrowingDecoyCatalog(), []);
+        Assert.True(gate.Enabled);
+        Assert.False(gate.TryMatchSubject(new("cloud", "user-1"), out Guid id));
+        Assert.Equal(Guid.Empty, id);
+        Assert.False(gate.TryMatchLogin("alice@example.com", out id));
+        Assert.Equal(Guid.Empty, id);
+        Assert.Null(gate.MatchCredential("selector"));
+    }
+
+    [Fact]
+    public void SinkNamesAreValidatedAndUniqueAcrossSinkPackages()
+    {
+        var services = new ServiceCollection();
+        var builder = new SecurityAlertsBuilder(services);
+        builder.AddMailSink("ops.mail", MailSink);
+        builder.AddWebhookSink("ops-hook", WebhookSink);
+        Assert.Throws<InvalidOperationException>(() =>
+            builder.AddWebhookSink("ops.mail", WebhookSink)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            new SecurityAlertsBuilder(services).AddMailSink(
+                "ops-hook",
+                MailSink
+            )
+        );
+        Assert.Throws<ArgumentException>(() =>
+            builder.AddMailSink("Ops", MailSink)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            builder.AddWebhookSink(new string('a', 65), WebhookSink)
+        );
+        Assert.Throws<ArgumentException>(() =>
+            builder.AddMailSink("", MailSink)
+        );
+        // Another host keeps its own names.
+        new SecurityAlertsBuilder(new ServiceCollection()).AddMailSink(
+            "ops.mail",
+            MailSink
+        );
     }
 
     [Theory]
@@ -631,6 +677,18 @@ public sealed class DetectionContractTests
             DetectionRegistrationState.For(services),
             DetectionRegistrationState.For(new ServiceCollection())
         );
+    }
+
+    private static void MailSink(MailSinkOptions options)
+    {
+        options.Recipients = ["security@example.test"];
+        options.Sender = "alerts@example.test";
+    }
+
+    private static void WebhookSink(WebhookSinkOptions options)
+    {
+        options.Endpoint = new Uri("https://alerts.example.test/hook");
+        options.Secrets = ["whsec_" + Convert.ToBase64String(new byte[32])];
     }
 
     private static AuthenticationAttempt Attempt() =>

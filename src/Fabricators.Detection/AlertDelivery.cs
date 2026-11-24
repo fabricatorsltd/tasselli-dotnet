@@ -2,7 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Fabricators.Detection;
 
-/// <summary>Adds alert sinks to AddFoundationSecurityAlerts.</summary>
+/// <summary>
+/// Adds alert sinks to AddFoundationSecurityAlerts. Each sink is registered
+/// as one singleton ISecurityAlertSink; the dispatcher and the default router
+/// read every registered sink and match ISecurityAlertSink.Name ordinally.
+/// Names are 1 to 64 characters of [a-z0-9._-] and unique per host.
+/// </summary>
 public sealed class SecurityAlertsBuilder
 {
     /// <summary>The host's service collection.</summary>
@@ -13,6 +18,33 @@ public sealed class SecurityAlertsBuilder
         ArgumentNullException.ThrowIfNull(services);
         Services = services;
     }
+
+    // Every Add...Sink calls it first: a malformed name is an argument
+    // error, a name another sink already took fails the registration.
+    internal void RegisterSinkName(string name)
+    {
+        if (!ValidSinkName(name))
+        {
+            throw new ArgumentException(
+                "A sink name is 1 to 64 characters of [a-z0-9._-].",
+                nameof(name)
+            );
+        }
+        if (!DetectionRegistrationState.For(Services).SinkNames.Add(name))
+        {
+            throw new InvalidOperationException(
+                "An alert sink named '" + name + "' is already registered."
+            );
+        }
+    }
+
+    private static bool ValidSinkName(string? name) =>
+        name is { Length: > 0 and <= 64 }
+        && name.All(c =>
+            char.IsAsciiLetterLower(c)
+            || char.IsAsciiDigit(c)
+            || c is '.' or '_' or '-'
+        );
 }
 
 /// <summary>The state of one alert delivery, stored as int in security_alert_deliveries.State.</summary>

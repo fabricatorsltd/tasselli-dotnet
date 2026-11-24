@@ -11,6 +11,9 @@ internal sealed class DetectionRegistrationState
 
     public Type? IdentityContext { get; set; }
 
+    // Alert sink names, unique per collection.
+    public HashSet<string> SinkNames { get; } = new(StringComparer.Ordinal);
+
     // The collection's single instance, added on first use.
     public static DetectionRegistrationState For(IServiceCollection services)
     {

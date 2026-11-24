@@ -17,6 +17,7 @@ internal interface IDetectionCrypto
 
     string MarkerKey(string purpose, ReadOnlySpan<string> parts, long bucket);
 
+    // table is a DetectionTableNames value, the plain name without schema.
     byte[] Seal(string table, Guid id, ReadOnlySpan<byte> paddedPlaintext);
 
     // Throws CryptographicException on any tamper.

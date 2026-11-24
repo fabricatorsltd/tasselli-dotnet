@@ -110,10 +110,14 @@ public sealed record SecurityAlert(
     public override string ToString() => "[security alert]";
 }
 
-/// <summary>A named alert destination.</summary>
+/// <summary>
+/// A named alert destination. Each sink is registered as one singleton
+/// ISecurityAlertSink; the dispatcher and the default router read every
+/// registered sink and match Name ordinally.
+/// </summary>
 public interface ISecurityAlertSink
 {
-    /// <summary>The unique sink name, at most 64 characters.</summary>
+    /// <summary>The unique sink name: 1 to 64 characters of [a-z0-9._-].</summary>
     string Name { get; }
 
     /// <summary>

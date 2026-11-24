@@ -71,7 +71,7 @@ internal sealed class SecurityAlertDeliveryRecord
 
 internal sealed class DecoyRegistryShardConfiguration(
     string? schema = null,
-    string table = "security_decoy_registry"
+    string table = DetectionTableNames.Registry
 ) : IEntityTypeConfiguration<DecoyRegistryShardRecord>
 {
     public void Configure(EntityTypeBuilder<DecoyRegistryShardRecord> builder)
@@ -94,7 +94,7 @@ internal sealed class DecoyRegistryShardConfiguration(
 
 internal sealed class SecuritySignalConfiguration(
     string? schema = null,
-    string table = "security_signals"
+    string table = DetectionTableNames.Signals
 ) : IEntityTypeConfiguration<SecuritySignalRecord>
 {
     public void Configure(EntityTypeBuilder<SecuritySignalRecord> builder)
@@ -122,7 +122,7 @@ internal sealed class SecuritySignalConfiguration(
 
 internal sealed class SecurityAlertMarkerConfiguration(
     string? schema = null,
-    string table = "security_alert_markers"
+    string table = DetectionTableNames.Markers
 ) : IEntityTypeConfiguration<SecurityAlertMarkerRecord>
 {
     public void Configure(EntityTypeBuilder<SecurityAlertMarkerRecord> builder)
@@ -142,7 +142,7 @@ internal sealed class SecurityAlertMarkerConfiguration(
 
 internal sealed class SecurityAlertDeliveryConfiguration(
     string? schema = null,
-    string table = "security_alert_deliveries"
+    string table = DetectionTableNames.Deliveries
 ) : IEntityTypeConfiguration<SecurityAlertDeliveryRecord>
 {
     public void Configure(

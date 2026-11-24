@@ -23,24 +23,3 @@ public sealed class MailSinkOptions
     /// <summary>Redacted.</summary>
     public override string ToString() => "[mail sink options]";
 }
-
-/// <summary>Adds the mail alert sink.</summary>
-public static class MailSinkExtensions
-{
-    /// <summary>
-    /// Adds a sink named name that sends alerts through the host's
-    /// IMailTransport, never through the mail outbox.
-    /// </summary>
-    public static SecurityAlertsBuilder AddMailSink(
-        this SecurityAlertsBuilder builder,
-        string name,
-        Action<MailSinkOptions> configure
-    )
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(configure);
-        MailSinkRegistration.Add(builder, name, configure);
-        return builder;
-    }
-}
