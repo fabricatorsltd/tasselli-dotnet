@@ -199,11 +199,14 @@ internal sealed class SecurityAlertDispatcher<TContext>(
         Guid token
     )
     {
-        long now = Now();
-        long until = now + Lease.Ticks;
+        // One attempt, with the times read inside it: a retry would spend
+        // the lease it is renewing.
         int changed = await MarkAsync(
             (set, mark) =>
-                set.Where(item =>
+            {
+                long now = Now();
+                long until = now + Lease.Ticks;
+                return set.Where(item =>
                         item.Id == row.Id
                         && item.LeaseToken == token
                         && item.State == AlertDeliveryState.Leased
@@ -216,7 +219,9 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                                 (long?)until
                             ),
                         mark
-                    )
+                    );
+            },
+            1
         );
         return changed == 1;
     }
@@ -571,7 +576,8 @@ internal sealed class SecurityAlertDispatcher<TContext>(
             DbSet<SecurityAlertDeliveryRecord>,
             CancellationToken,
             Task<int>
-        > mark
+        > mark,
+        int attempts = MarkAttempts
     )
     {
         for (int attempt = 1; ; attempt++)
@@ -593,7 +599,7 @@ internal sealed class SecurityAlertDispatcher<TContext>(
                             or OperationCanceledException
                 )
             {
-                if (attempt >= MarkAttempts)
+                if (attempt >= attempts)
                 {
                     logger.LogError(
                         "Alert delivery mark failed with {ErrorType}.",
