@@ -367,6 +367,66 @@ public sealed class MailSinkTests
     }
 
     [Fact]
+    public async Task ARetryDuringTheDigestWaitsAndSendsNoSecondMail()
+    {
+        using Harness harness = Build(options => options.MaxMailsPerHour = 1);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        await Hold(harness, Alert(2));
+        harness.Clock.Advance(TimeSpan.FromHours(1));
+
+        var started = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        harness.Transport.Behavior = async (mail, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return new MailSubmission(mail.MessageId, DateTimeOffset.UnixEpoch);
+        };
+        Task digest = harness.Flush();
+        await started.Task;
+        Task retry = harness.Sink.DeliverAsync(Alert(2), default);
+        await Task.Delay(100);
+        Assert.False(retry.IsCompleted);
+
+        release.SetResult();
+        await Task.WhenAll(digest, retry);
+        Assert.Equal(2, harness.Transport.Sent.Count);
+        Assert.StartsWith(
+            "Security alerts digest",
+            harness.Transport.Sent.Last().Subject,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task TheDigestListsTheHighestSeverityFirst()
+    {
+        using Harness harness = Build(options => options.MaxMailsPerHour = 1);
+        await harness.Sink.DeliverAsync(Alert(1), default);
+        for (int i = 2; i <= 101; i++)
+        {
+            await Hold(
+                harness,
+                Alert(i) with
+                {
+                    Severity = SecuritySeverity.Low,
+                }
+            );
+        }
+        await Hold(
+            harness,
+            Alert(200) with
+            {
+                Severity = SecuritySeverity.Critical,
+            }
+        );
+        await harness.Flush();
+        string body = harness.Transport.Sent.Last().TextBody;
+        Assert.Contains("[Critical]", body, StringComparison.Ordinal);
+        Assert.Equal(100, body.Split('\n').Count(line => line.StartsWith('[')));
+    }
+
+    [Fact]
     public async Task TheDigestListsAtMostOneHundredAlertsAndCountsTheRest()
     {
         using Harness harness = Build(options => options.MaxMailsPerHour = 1);

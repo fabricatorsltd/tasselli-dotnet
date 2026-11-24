@@ -173,7 +173,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
             _timer?.Dispose();
             _timer = null;
         }
-        _digestLock.Dispose();
+        // _digestLock is not disposed: a flush may still be running.
     }
 
     // Sends the held alerts as one digest. The timer calls it at the end of
@@ -434,6 +434,8 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         string lines = string.Join(
             '\n',
             items
+                .OrderByDescending(item => item.Alert.Severity)
+                .ThenBy(item => item.Alert.FirstSeenAt)
                 .Take(MaxDigestEntries)
                 .Select(item =>
                     string.Join(
