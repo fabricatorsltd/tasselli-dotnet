@@ -20,10 +20,16 @@ using Fabricators.Authentication.OpenIdConnect;
 using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Documentation;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Detection;
+using Fabricators.Detection.AspNetCore;
+using Fabricators.Detection.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using ModelContextProtocol.Client;
@@ -33,7 +39,7 @@ using Fabricators.Kernel.Common;
 using Fabricators.Application.Localization;
 
 FoundationRuntime.UseInvariantCulture();
-var builder = WebApplication.CreateBuilder();
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Staging" });
 builder.Services.AddFoundationRuntimeDefaults();
 builder.Services.AddFoundationPresentation(options =>
 {
@@ -142,8 +148,40 @@ builder.Services.AddFabricatorsRealtime<ConsumerHub>();
 builder.Services.AddAuthorization();
 builder.Services.AddFoundationAuthorization();
 builder.Services.AddFoundationDiagnosticDisclosure();
+builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = TimeSpan.FromSeconds(90));
+builder.Services.AddDbContextFactory<ConsumerDetectionContext>(_ => { });
+builder.Services.AddFoundationSecurityAlerts<ConsumerDetectionContext>(
+    x => x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 1))],
+    sinks => sinks
+        .AddWebhookSink("ops-webhook", x =>
+        {
+            x.Endpoint = new Uri("https://alerts.example.test/hook");
+            x.Secrets = ["whsec_" + Convert.ToBase64String(new byte[32].Select((_, index) => (byte)(index + 1)).ToArray())];
+        })
+        .AddMailSink("ops-mail", x =>
+        {
+            x.Recipients = ["security@example.test"];
+            x.Sender = "alerts@example.test";
+        }));
+builder.Services.AddSingleton<IDecoyAccountWriter, ConsumerDecoyWriter>();
+builder.Services.AddSingleton<IDecoyPersonaSource, ConsumerPersonaSource>();
+builder.Services.AddFoundationDecoys<ConsumerContext>(x =>
+{
+    x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 33))];
+    x.EscrowRecipients = [System.Security.Cryptography.ECDiffieHellman.Create(
+        System.Security.Cryptography.ECCurve.NamedCurves.nistP256).ExportSubjectPublicKeyInfoPem()];
+    x.ProvisioningActorKey = "package-consumer-decoys";
+});
+builder.Services.AddFoundationSecurityDrill(x =>
+{
+    x.Enabled = true;
+    x.AllowedEnvironments = ["Staging"];
+    x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 65))];
+});
 await using var app = builder.Build();
 app.UseFoundationPresentation();
+app.UseFoundationHoneypots();
+app.MapFoundationSecurityDrill();
 using (var permissionScope = app.Services.CreateScope())
 {
     var checker = permissionScope.ServiceProvider.GetRequiredService<PermissionChecker>();
@@ -154,6 +192,9 @@ app.MapGet("/capability", () => "protected").RequireFoundationPermission(Foundat
 app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
     .LogInformation("sole-console-marker");
 app.UseFoundationRequestDiagnostics();
+_ = app.Services.GetRequiredService<ISecuritySignalWriter>();
+_ = app.Services.GetRequiredService<ISecurityDrill>();
+_ = app.Services.GetRequiredService<IDecoyCatalog>();
 app.MapFabricatorsOpenApi();
 _ = new RequestTimingDbInterceptor();
 _ = app.Services.GetRequiredService<IMailTransport>();
@@ -219,4 +260,26 @@ public sealed class ConsumerContext(Microsoft.EntityFrameworkCore.DbContextOptio
 public sealed class ConsumerModel : IModuleModel
 {
     public void Configure(Microsoft.EntityFrameworkCore.ModelBuilder builder) { }
+}
+public sealed class ConsumerDetectionContext(DbContextOptions<ConsumerDetectionContext> options)
+    : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder builder) =>
+        builder.AddFoundationSecurityAlertTables().AddFoundationDecoyRegistryTable();
+}
+public sealed class ConsumerDecoyWriter : IDecoyAccountWriter
+{
+    public string FormatUserId(ReadOnlySpan<byte> seed, DateTimeOffset createdAt) =>
+        "decoy-" + Convert.ToHexString(seed[..8]);
+    public Task CreateAsync(DecoyAccountSpec spec, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+    public Task DeleteAsync(DecoyAccountSpec spec, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+}
+public sealed class ConsumerPersonaSource : IDecoyPersonaSource
+{
+    public DecoyPersona Create(ReadOnlySpan<byte> seed, string placementKey) =>
+        new("Alex", "Rossi", "alex.rossi" + seed[0]);
+    public string Domain(ReadOnlySpan<byte> seed, string placementKey, DecoyDomainMode mode) =>
+        "example.test";
 }
