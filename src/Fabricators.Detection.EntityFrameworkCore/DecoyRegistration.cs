@@ -151,7 +151,6 @@ internal sealed class DecoyStartup<TDetection, TIdentity>(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        await DecoyOptionsValidation.StartAsync(services, cancellationToken);
         IDbContextFactory<TDetection> factory = services.GetService<
             IDbContextFactory<TDetection>
         >()
@@ -170,6 +169,7 @@ internal sealed class DecoyStartup<TDetection, TIdentity>(
                 "Decoys need AddFoundationDecoyRegistryTable in the detection context's model."
             );
         }
+        await DecoyOptionsValidation.StartAsync(services, cancellationToken);
         if (await SharesDatabaseAsync(detection, cancellationToken))
         {
             logger.LogWarning(

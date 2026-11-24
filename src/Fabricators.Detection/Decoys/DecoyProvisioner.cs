@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Credentials;
@@ -22,35 +23,48 @@ namespace Fabricators.Detection.Decoys;
 // key (an unknown key or tampering), applies the change, seals it under
 // the current key for Version + 1 and swaps it in with the store's CAS,
 // retrying a lost race a bounded number of times
-// (Detection.RegistryConflict). Writes of this process run one at a time;
-// lookups always scan the whole snapshot, never only ShardOf.
+// (Detection.RegistryConflict). Only the CAS result decides an outcome,
+// never a value a lost attempt computed. Writes of this process run one at
+// a time; lookups always scan the whole snapshot, never only ShardOf.
+//
+// Entry states (DecoyGeneration): Planned, Created, Retiring, Detached.
 //
 // Accounts: EnsureAccountsAsync writes the missing entries at once, each
 // planned at a random time within ProvisionSpread and never earlier than
 // one RefreshInterval from now, so every node knows a decoy before its
-// product rows exist. A planned entry carries Generation 0 and its planned
-// time as CreatedAt; the provisioning job claims a due entry with a CAS
-// that sets Generation 1 and CreatedAt to the real creation time (one node
-// wins), then creates the product rows and the password with the
-// provisioning actor key. Nothing is backdated. A decoy's values come from
-// the seed of (placement, "account", 1, index), the index taken from the
-// entry id, so its persona can be derived again when it is retired.
+// product rows exist. The user id is formatted for that planned time, so
+// the product rows must appear at it: the provisioning job wakes at the
+// earliest planned time and claims an entry by CAS only within
+// ClaimTolerance of it; a later claim plans the decoy again with a new id,
+// new values and a new future time, so no row is ever created with an
+// older time inside its id. Nothing is backdated. A decoy's values come
+// from the seed of (placement, "account", 1, index), the index taken from
+// the entry id, so its persona can be derived again when it is retired.
 //
 // Credentials: the selector and secret are drawn at random, stored only
-// inside the registry entry and returned once per call. The optional
-// product row stores the hash of a different random secret, so a catalog
-// miss never lets the planted secret authenticate.
+// inside the registry entry and returned once per call. With
+// CreateCredentialRow the product row is created by the job one
+// RefreshInterval later; it stores the hash of a different random secret,
+// so a catalog miss never lets the planted secret authenticate.
+//
+// Retirement marks the entry Retiring by CAS, deletes the product rows,
+// then removes the entry. A node that created rows reads its shard again
+// afterwards and, when the entry is retiring or gone, deletes the rows it
+// just created itself, so a retirement that overlaps a creation never
+// leaves rows behind. The job also resumes retirements and retires
+// accounts left without a password (a node stopped mid creation).
 //
 // Rekey: only after every node ran one RefreshInterval with the new key
-// current and the old one retired (this process checks its own uptime).
-// It copies each entry into the shard of the new key before it removes the
+// current and the old one retired (this process checks its own uptime; the
+// operator confirms the fleet and pauses provisioning and retirement). It
+// copies each entry into the shard of the new key before it removes the
 // old copy, so no refresh ever misses a decoy, then refreshes and refuses
 // unless every shard is under the current key; only then may the old key
 // be dropped.
 internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
 {
-    public const int PlannedGeneration = 0;
-    public const int CreatedGeneration = 1;
+    // How late after its planned time a decoy account may still be created.
+    public static readonly TimeSpan ClaimTolerance = TimeSpan.FromSeconds(1);
 
     private const int ValueGeneration = 1;
     private const string AccountSeed = "account";
@@ -61,6 +75,10 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
     private const int MaximumLabelLength = 200;
 
     private static readonly TimeSpan OrphanGrace = TimeSpan.FromHours(1);
+    private static readonly TimeSpan OrphanWindow = TimeSpan.FromDays(1);
+    private static readonly TimeSpan MaintenanceInterval = TimeSpan.FromMinutes(
+        10
+    );
 
     private static readonly SearchValues<char> PlacementCharacters =
         SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789._-");
@@ -71,6 +89,20 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         90,
         180,
         365,
+    ];
+
+    private static readonly ImmutableArray<string> CredentialNames =
+    [
+        "ci-deploy",
+        "build-agent",
+        "backup-job",
+        "data-sync",
+        "reporting",
+        "monitoring",
+        "integration",
+        "release-pipeline",
+        "nightly-export",
+        "service-account",
     ];
 
     private readonly DecoyCatalog _catalog;
@@ -85,6 +117,8 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
     private readonly DecoyValueGenerator _values;
     private readonly DateTimeOffset _started;
     private readonly SemaphoreSlim _writes = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, bool> _confirmed = new();
+    private DateTimeOffset _maintained = DateTimeOffset.MinValue;
 
     public DecoyProvisioner(
         DecoyCatalog catalog,
@@ -145,22 +179,20 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
             scope.ServiceProvider.GetRequiredService<IDecoyPersonaSource>();
         IDecoyAccountWriter writer =
             scope.ServiceProvider.GetRequiredService<IDecoyAccountWriter>();
-        DecoyDomainMode mode = persona.ModeFor(placementKey)
-            ?? options.DomainMode;
-        if (!Enum.IsDefined(mode))
-        {
-            throw new InvalidOperationException(
-                "IDecoyPersonaSource.ModeFor returned an unknown domain mode."
-            );
-        }
-        if (mode == DecoyDomainMode.TenantDomain && !options.AllNodesConfirmed)
-        {
-            throw new InvalidOperationException(
-                DetectionErrors.NodesNotConfirmed
-            );
-        }
+        DecoyDomainMode mode = Mode(persona, placementKey);
         await _catalog.RefreshAsync(cancellationToken);
-        await RetireOrphansAsync(placementKey, scope, cancellationToken);
+        DateTimeOffset limit = _clock.GetUtcNow() - OrphanGrace;
+        await RetireOrphansAsync(
+            [
+                .. _catalog
+                    .Snapshot.EntriesOf(placementKey)
+                    .Where(entry =>
+                        Orphan(entry, DateTimeOffset.MinValue, limit)
+                    ),
+            ],
+            scope,
+            cancellationToken
+        );
         await _writes.WaitAsync(cancellationToken);
         try
         {
@@ -234,12 +266,16 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         DecoyOptions options = _options.Value;
         (string selector, string secret) = _values.Credential(kind);
         DateTimeOffset now = _clock.GetUtcNow();
+        // With a product row, the row follows one RefreshInterval later,
+        // once every node knows the selector.
         var entry = new DecoyEntry(
             Guid.NewGuid(),
             DecoyKind.Credential,
             placementKey,
-            CreatedGeneration,
-            now
+            options.CreateCredentialRow
+                ? DecoyGeneration.Planned
+                : DecoyGeneration.Detached,
+            options.CreateCredentialRow ? now + options.RefreshInterval : now
         )
         {
             CredentialSelector = selector,
@@ -265,24 +301,6 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         finally
         {
             _writes.Release();
-        }
-        if (options.CreateCredentialRow)
-        {
-            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
-            IDecoyAccountWriter writer =
-                scope.ServiceProvider.GetRequiredService<IDecoyAccountWriter>();
-            try
-            {
-                await writer.CreateCredentialAsync(
-                    CredentialRow(entry, kind, writer, now),
-                    cancellationToken
-                );
-            }
-            catch (Exception)
-            {
-                await RemoveAsync(entry.Id, CancellationToken.None);
-                throw;
-            }
         }
         return new PlantedCredential(entry.Id, secret);
     }
@@ -404,15 +422,33 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         }
     }
 
-    // One pass of the provisioning job: claims every due planned account
-    // and creates its product rows. A decoy that fails is retired.
+    // The earliest planned time of any entry; the job wakes then.
+    public DateTimeOffset? NextDue()
+    {
+        DateTimeOffset? next = null;
+        foreach (DecoyEntry entry in _catalog.Snapshot.Entries)
+        {
+            if (
+                entry.Generation == DecoyGeneration.Planned
+                && (next is null || entry.CreatedAt < next)
+            )
+            {
+                next = entry.CreatedAt;
+            }
+        }
+        return next;
+    }
+
+    // One pass of the provisioning job: creates the rows of every due
+    // planned entry, plans late accounts again, then (every few minutes)
+    // resumes stopped retirements and retires accounts left without a
+    // password.
     public async Task RunDueAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock.GetUtcNow();
         foreach (
             DecoyEntry entry in _catalog.Snapshot.Entries.Where(entry =>
-                entry.Kind == DecoyKind.Account
-                && entry.Generation == PlannedGeneration
+                entry.Generation == DecoyGeneration.Planned
                 && entry.CreatedAt <= now
             )
         )
@@ -420,16 +456,30 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await CreateAsync(entry, cancellationToken);
+                if (
+                    entry.Kind == DecoyKind.Account
+                    && _clock.GetUtcNow() - entry.CreatedAt > ClaimTolerance
+                )
+                {
+                    await ReplanAsync(entry, cancellationToken);
+                }
+                else
+                {
+                    await CreateAsync(entry, cancellationToken);
+                }
             }
             catch (Exception exception)
                 when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.LogWarning(
-                    "A decoy account could not be provisioned ({Failure}).",
+                    "A decoy could not be provisioned ({Failure}).",
                     exception.GetType().Name
                 );
             }
+        }
+        if (_clock.GetUtcNow() - _maintained >= MaintenanceInterval)
+        {
+            await MaintainAsync(cancellationToken);
         }
     }
 
@@ -449,23 +499,193 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         return BinaryPrimitives.ReadInt32LittleEndian(bytes) & int.MaxValue;
     }
 
+    private async Task MaintainAsync(CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = _clock.GetUtcNow();
+        _maintained = now;
+        DateTimeOffset limit = now - OrphanGrace;
+        foreach (
+            DecoyEntry entry in _catalog.Snapshot.Entries.Where(entry =>
+                entry.Generation == DecoyGeneration.Retiring
+                && entry.CreatedAt < limit
+            )
+        )
+        {
+            try
+            {
+                await RetireAsync(entry, cancellationToken);
+            }
+            catch (Exception exception)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "A decoy retirement could not be resumed ({Failure}).",
+                    exception.GetType().Name
+                );
+            }
+        }
+        DecoyEntry[] candidates =
+        [
+            .. _catalog.Snapshot.Entries.Where(entry =>
+                Orphan(entry, now - OrphanWindow, limit)
+            ),
+        ];
+        if (candidates.Length > 0)
+        {
+            await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+            await RetireOrphansAsync(candidates, scope, cancellationToken);
+        }
+    }
+
+    private bool Orphan(
+        DecoyEntry entry,
+        DateTimeOffset after,
+        DateTimeOffset before
+    ) =>
+        entry.Kind == DecoyKind.Account
+        && entry.Generation == DecoyGeneration.Created
+        && entry.UserId is not null
+        && entry.CreatedAt >= after
+        && entry.CreatedAt < before
+        && !_confirmed.ContainsKey(entry.Id);
+
+    // Created accounts that still have no password an hour after their
+    // creation time: a node stopped between the claim and the password.
+    private async Task RetireOrphansAsync(
+        DecoyEntry[] candidates,
+        AsyncServiceScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        if (candidates.Length == 0)
+        {
+            return;
+        }
+        PasswordCredentialService passwords =
+            scope.ServiceProvider.GetRequiredService<PasswordCredentialService>();
+        foreach (DecoyEntry entry in candidates)
+        {
+            if (
+                await passwords.HasPasswordAsync(
+                    Subject(entry.UserId!),
+                    cancellationToken
+                )
+            )
+            {
+                _confirmed.TryAdd(entry.Id, true);
+            }
+            else
+            {
+                await RetireAsync(entry, cancellationToken);
+            }
+        }
+    }
+
+    // A planned account found too late: its id carries a time that has
+    // passed, so it is replaced by a new plan (new id, values and time).
+    private async Task ReplanAsync(
+        DecoyEntry late,
+        CancellationToken cancellationToken
+    )
+    {
+        await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+        IDecoyPersonaSource persona =
+            scope.ServiceProvider.GetRequiredService<IDecoyPersonaSource>();
+        IDecoyAccountWriter writer =
+            scope.ServiceProvider.GetRequiredService<IDecoyAccountWriter>();
+        bool replanned = false;
+        try
+        {
+            DecoyDomainMode mode = Mode(persona, late.PlacementKey);
+            await _writes.WaitAsync(cancellationToken);
+            try
+            {
+                ImmutableArray<int> shards = ShardsHolding(late.Id);
+                if (shards.IsEmpty)
+                {
+                    return;
+                }
+                DateTimeOffset now = _clock.GetUtcNow();
+                replanned = await UpdateShardAsync(
+                    shards[0],
+                    entries =>
+                    {
+                        int index = IndexOf(
+                            entries,
+                            late.Id,
+                            DecoyGeneration.Planned
+                        );
+                        return index < 0
+                            ? null
+                            : entries
+                                .RemoveAt(index)
+                                .Add(
+                                    Plan(
+                                        late.PlacementKey,
+                                        mode,
+                                        now,
+                                        persona,
+                                        writer,
+                                        new HashSet<string>(
+                                            StringComparer.Ordinal
+                                        )
+                                    )
+                                );
+                    },
+                    cancellationToken
+                );
+                if (replanned)
+                {
+                    foreach (int shardId in shards.Skip(1))
+                    {
+                        await UpdateShardAsync(
+                            shardId,
+                            entries =>
+                                IndexOf(
+                                    entries,
+                                    late.Id,
+                                    DecoyGeneration.Planned
+                                )
+                                    is var index
+                                && index >= 0
+                                    ? entries.RemoveAt(index)
+                                    : null,
+                            cancellationToken
+                        );
+                    }
+                }
+            }
+            finally
+            {
+                _writes.Release();
+            }
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A plan that can no longer be made (a refused domain, a mode
+            // that now needs AllNodesConfirmed) is dropped, not retried.
+            await RetireAsync(late, CancellationToken.None);
+            throw;
+        }
+    }
+
     private async Task CreateAsync(
         DecoyEntry planned,
         CancellationToken cancellationToken
     )
     {
         DecoyEntry? claimed = null;
+        ImmutableArray<int> shards;
         await _writes.WaitAsync(cancellationToken);
         try
         {
-            ImmutableArray<int> shards = ShardsHolding(planned.Id);
+            shards = ShardsHolding(planned.Id);
             if (shards.IsEmpty)
             {
                 return;
             }
-            // The CAS of the first copy decides, never a value a lost
-            // attempt computed; a copy a rekey left in another shard then
-            // takes the same claim.
+            // The CAS of the first copy decides; a copy a rekey left in
+            // another shard then takes the same claim.
             DateTimeOffset now = _clock.GetUtcNow();
             DecoyEntry? candidate = null;
             bool won = await UpdateShardAsync(
@@ -473,14 +693,18 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 entries =>
                 {
                     candidate = null;
-                    int index = PlannedIndex(entries, planned.Id);
+                    int index = IndexOf(
+                        entries,
+                        planned.Id,
+                        DecoyGeneration.Planned
+                    );
                     if (index < 0)
                     {
                         return null;
                     }
                     candidate = entries[index] with
                     {
-                        Generation = CreatedGeneration,
+                        Generation = DecoyGeneration.Created,
                         CreatedAt = now,
                     };
                     return entries.SetItem(index, candidate);
@@ -497,7 +721,8 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 await UpdateShardAsync(
                     shardId,
                     entries =>
-                        PlannedIndex(entries, planned.Id) is var index
+                        IndexOf(entries, planned.Id, DecoyGeneration.Planned)
+                            is var index
                         && index >= 0
                             ? entries.SetItem(index, claimed)
                             : null,
@@ -513,26 +738,79 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         {
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
             IServiceProvider services = scope.ServiceProvider;
-            await services
-                .GetRequiredService<IDecoyAccountWriter>()
-                .CreateAsync(
+            IDecoyAccountWriter writer =
+                services.GetRequiredService<IDecoyAccountWriter>();
+            if (claimed.Kind == DecoyKind.Account)
+            {
+                await writer.CreateAsync(
                     Spec(
                         claimed,
                         services.GetRequiredService<IDecoyPersonaSource>()
                     ),
                     cancellationToken
                 );
-            await SetPasswordAsync(
-                services,
-                Subject(claimed.UserId!),
-                cancellationToken
-            );
+                await SetPasswordAsync(
+                    services,
+                    Subject(claimed.UserId!),
+                    cancellationToken
+                );
+                _confirmed.TryAdd(claimed.Id, true);
+            }
+            else
+            {
+                await writer.CreateCredentialAsync(
+                    CredentialRow(claimed, writer, claimed.CreatedAt),
+                    cancellationToken
+                );
+            }
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            await RetireAsync(claimed, CancellationToken.None);
+            if (claimed.Kind == DecoyKind.Account)
+            {
+                await RetireAsync(claimed, CancellationToken.None);
+            }
+            else
+            {
+                // The secret may already be planted: keep recognizing it,
+                // without a product row.
+                await DetachAsync(claimed, CancellationToken.None);
+            }
             throw;
         }
+        // A retirement that overlapped the creation already deleted what
+        // existed then; delete what this node created after it.
+        if (!await StillCreatedAsync(claimed.Id, shards, cancellationToken))
+        {
+            await DeleteRowsAsync(claimed, CancellationToken.None);
+        }
+    }
+
+    private async Task<bool> StillCreatedAsync(
+        Guid entryId,
+        ImmutableArray<int> shards,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (
+            RegistryShard row in await _store.ReadShardsAsync(
+                shards,
+                cancellationToken
+            )
+        )
+        {
+            if (
+                Open(row)
+                    .Any(entry =>
+                        entry.Id == entryId
+                        && entry.Generation == DecoyGeneration.Created
+                    )
+            )
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private async Task SetPasswordAsync(
@@ -585,73 +863,32 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         }
     }
 
-    // Revokes the decoy's intents, deletes its product rows, then removes
-    // its entry from every shard that holds it.
+    // Marks the entry Retiring, deletes its product rows, then removes it.
+    // A planned or detached entry has no rows; marking it first stops any
+    // claim of it.
     private async Task RetireAsync(
         DecoyEntry entry,
         CancellationToken cancellationToken
     )
     {
-        // A planned account has no product rows: it is removed only while
-        // every copy is still planned. When another node claimed it in the
-        // meantime, its rows are deleted like any created decoy's.
-        if (entry is { Kind: DecoyKind.Account, Generation: PlannedGeneration })
+        (int? previous, DecoyEntry? marked) = await MarkRetiringAsync(
+            entry.Id,
+            cancellationToken
+        );
+        if (previous is null || marked is null)
         {
-            if (await RemovePlannedAsync(entry.Id, cancellationToken))
-            {
-                return;
-            }
-            await RefreshAfterWriteAsync(cancellationToken);
-            if (_catalog.Snapshot.Find(entry.Id) is not { } claimed)
-            {
-                return;
-            }
-            entry = claimed;
+            return;
         }
-        await using (AsyncServiceScope scope = _scopes.CreateAsyncScope())
+        if (previous is DecoyGeneration.Created or DecoyGeneration.Retiring)
         {
-            IServiceProvider services = scope.ServiceProvider;
-            IDecoyAccountWriter writer =
-                services.GetRequiredService<IDecoyAccountWriter>();
-            if (entry is { Kind: DecoyKind.Account, UserId: { } userId })
-            {
-                AuthenticationSubject subject = Subject(userId);
-                if (services.GetService<OneTimeIntentService>() is { } intents)
-                {
-                    try
-                    {
-                        await intents.RevokeForSubjectAsync(
-                            subject,
-                            null,
-                            cancellationToken
-                        );
-                    }
-                    catch (NotSupportedException)
-                    {
-                        DetectionTelemetry.RetireRevocationUnsupported.Add(1);
-                    }
-                }
-                await writer.DeleteAsync(
-                    Spec(
-                        entry,
-                        services.GetRequiredService<IDecoyPersonaSource>()
-                    ),
-                    cancellationToken
-                );
-            }
-            else if (
-                entry is
-                { Kind: DecoyKind.Credential, CredentialSelector: { } selector }
-            )
-            {
-                await writer.DeleteCredentialAsync(selector, cancellationToken);
-            }
+            await DeleteRowsAsync(marked, cancellationToken);
         }
         await RemoveAsync(entry.Id, cancellationToken);
     }
 
-    // False when a copy was already claimed; nothing is removed then.
-    private async Task<bool> RemovePlannedAsync(
+    // The state the entry had before (from the first copy written), or
+    // null when no copy exists any more.
+    private async Task<(int? Previous, DecoyEntry? Marked)> MarkRetiringAsync(
         Guid entryId,
         CancellationToken cancellationToken
     )
@@ -659,35 +896,131 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         await _writes.WaitAsync(cancellationToken);
         try
         {
-            bool claimed = false;
+            int? previous = null;
+            DecoyEntry? marked = null;
+            DateTimeOffset now = _clock.GetUtcNow();
             foreach (int shardId in ShardsHolding(entryId))
             {
-                await UpdateShardAsync(
+                int? seen = null;
+                DecoyEntry? next = null;
+                bool written = await UpdateShardAsync(
                     shardId,
                     entries =>
                     {
-                        claimed |= entries.Any(entry =>
-                            entry.Id == entryId
-                            && entry.Generation != PlannedGeneration
-                        );
-                        return
-                            claimed
-                            || !entries.Any(entry => entry.Id == entryId)
-                            ? null
-                            : entries.RemoveAll(entry => entry.Id == entryId);
+                        seen = null;
+                        next = null;
+                        int index = IndexOf(entries, entryId, null);
+                        if (index < 0)
+                        {
+                            return null;
+                        }
+                        seen = entries[index].Generation;
+                        next = entries[index] with
+                        {
+                            Generation = DecoyGeneration.Retiring,
+                            CreatedAt = now,
+                        };
+                        return entries.SetItem(index, next);
                     },
                     cancellationToken
                 );
-                if (claimed)
+                if (written)
                 {
-                    return false;
+                    previous ??= seen;
+                    marked ??= next;
                 }
             }
-            return true;
+            return (previous, marked);
         }
         finally
         {
             _writes.Release();
+        }
+    }
+
+    // Revokes the account's intents and deletes the product rows; may run
+    // twice for the same rows (port obligation).
+    private async Task DeleteRowsAsync(
+        DecoyEntry entry,
+        CancellationToken cancellationToken
+    )
+    {
+        await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
+        IServiceProvider services = scope.ServiceProvider;
+        IDecoyAccountWriter writer =
+            services.GetRequiredService<IDecoyAccountWriter>();
+        if (entry is { Kind: DecoyKind.Account, UserId: { } userId })
+        {
+            AuthenticationSubject subject = Subject(userId);
+            if (services.GetService<OneTimeIntentService>() is { } intents)
+            {
+                try
+                {
+                    await intents.RevokeForSubjectAsync(
+                        subject,
+                        null,
+                        cancellationToken
+                    );
+                }
+                catch (NotSupportedException)
+                {
+                    DetectionTelemetry.RetireRevocationUnsupported.Add(1);
+                }
+            }
+            await writer.DeleteAsync(
+                Spec(entry, services.GetRequiredService<IDecoyPersonaSource>()),
+                cancellationToken
+            );
+        }
+        else if (
+            entry is
+            { Kind: DecoyKind.Credential, CredentialSelector: { } selector }
+        )
+        {
+            await writer.DeleteCredentialAsync(selector, cancellationToken);
+        }
+    }
+
+    // A credential whose product row failed: the row is deleted if any
+    // part of it was written and the entry stays, without a row.
+    private async Task DetachAsync(
+        DecoyEntry entry,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await DeleteRowsAsync(entry, cancellationToken);
+        }
+        finally
+        {
+            await _writes.WaitAsync(cancellationToken);
+            try
+            {
+                foreach (int shardId in ShardsHolding(entry.Id))
+                {
+                    await UpdateShardAsync(
+                        shardId,
+                        entries =>
+                            IndexOf(entries, entry.Id, DecoyGeneration.Created)
+                                is var index
+                            && index >= 0
+                                ? entries.SetItem(
+                                    index,
+                                    entries[index] with
+                                    {
+                                        Generation = DecoyGeneration.Detached,
+                                    }
+                                )
+                                : null,
+                        cancellationToken
+                    );
+                }
+            }
+            finally
+            {
+                _writes.Release();
+            }
         }
     }
 
@@ -717,44 +1050,27 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         }
     }
 
-    // Created accounts that still have no password an hour after their
-    // creation time: a node stopped between the claim and the password.
-    private async Task RetireOrphansAsync(
-        string placementKey,
-        AsyncServiceScope scope,
-        CancellationToken cancellationToken
+    private DecoyDomainMode Mode(
+        IDecoyPersonaSource persona,
+        string placementKey
     )
     {
-        DateTimeOffset limit = _clock.GetUtcNow() - OrphanGrace;
-        DecoyEntry[] candidates =
-        [
-            .. _catalog
-                .Snapshot.EntriesOf(placementKey)
-                .Where(entry =>
-                    entry.Kind == DecoyKind.Account
-                    && entry.Generation != PlannedGeneration
-                    && entry.CreatedAt < limit
-                    && entry.UserId is not null
-                ),
-        ];
-        if (candidates.Length == 0)
+        DecoyOptions options = _options.Value;
+        DecoyDomainMode mode = persona.ModeFor(placementKey)
+            ?? options.DomainMode;
+        if (!Enum.IsDefined(mode))
         {
-            return;
+            throw new InvalidOperationException(
+                "IDecoyPersonaSource.ModeFor returned an unknown domain mode."
+            );
         }
-        PasswordCredentialService passwords =
-            scope.ServiceProvider.GetRequiredService<PasswordCredentialService>();
-        foreach (DecoyEntry entry in candidates)
+        if (mode == DecoyDomainMode.TenantDomain && !options.AllNodesConfirmed)
         {
-            if (
-                !await passwords.HasPasswordAsync(
-                    Subject(entry.UserId!),
-                    cancellationToken
-                )
-            )
-            {
-                await RetireAsync(entry, cancellationToken);
-            }
+            throw new InvalidOperationException(
+                DetectionErrors.NodesNotConfirmed
+            );
         }
+        return mode;
     }
 
     private DecoyEntry Plan(
@@ -822,7 +1138,7 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                     id,
                     DecoyKind.Account,
                     placementKey,
-                    PlannedGeneration,
+                    DecoyGeneration.Planned,
                     at
                 )
                 {
@@ -840,18 +1156,25 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         );
     }
 
-    // The optional product row of a planted credential, owned by a created
-    // decoy account of the placement when a personal token has one, and
-    // sealed with the hash of another random secret. The writer gives Name,
-    // Audience and Scopes product-plausible values before storing it.
+    // The optional product row of a planted credential, shaped as
+    // CredentialService.IssueAsync would store it: a personal token owned
+    // by a created decoy account of the placement when one exists, a
+    // machine secret by a workload whose id comes from FormatUserId, a
+    // plausible name, owner version 0, and the hash of another random
+    // secret. The writer sets Audience and Scopes (and may set the owner's
+    // current version) before storing it.
     private CredentialRecord CredentialRow(
         DecoyEntry entry,
-        CredentialKind kind,
         IDecoyAccountWriter writer,
         DateTimeOffset now
     )
     {
         string authority = _authentication.Value.Authority;
+        string prefix = entry.PlantedSecret![..5];
+        CredentialKind kind =
+            prefix == "fpat_"
+                ? CredentialKind.PersonalAccessToken
+                : CredentialKind.MachineClientSecret;
         CredentialOwner? owner = null;
         if (kind == CredentialKind.PersonalAccessToken)
         {
@@ -859,7 +1182,7 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 .Snapshot.EntriesOf(entry.PlacementKey)
                 .Where(account =>
                     account.Kind == DecoyKind.Account
-                    && account.Generation != PlannedGeneration
+                    && account.Generation == DecoyGeneration.Created
                     && account.UserId is not null
                 )
                 .Select(account => new CredentialOwner(
@@ -887,7 +1210,6 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 CryptographicOperations.ZeroMemory(seed);
             }
         }
-        string prefix = entry.PlantedSecret![..5];
         int days = CredentialDays[
             RandomNumberGenerator.GetInt32(CredentialDays.Length)
         ];
@@ -898,7 +1220,9 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
             kind,
             owner,
             0,
-            "",
+            CredentialNames[
+                RandomNumberGenerator.GetInt32(CredentialNames.Length)
+            ],
             "",
             [],
             new CredentialNetworkPolicy(CredentialNetworkMode.Unrestricted, []),
@@ -969,16 +1293,21 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         return ids.Count;
     }
 
-    private static int PlannedIndex(
+    // The index of the entry, in the given state when one is given.
+    private static int IndexOf(
         ImmutableArray<DecoyEntry> entries,
-        Guid entryId
+        Guid entryId,
+        int? generation
     )
     {
         for (int index = 0; index < entries.Length; index++)
         {
             if (
                 entries[index].Id == entryId
-                && entries[index].Generation == PlannedGeneration
+                && (
+                    generation is null
+                    || entries[index].Generation == generation
+                )
             )
             {
                 return index;

@@ -249,6 +249,8 @@ internal sealed class DecoySnapshot
             )
             : _all;
 
+    // Only decoys whose product rows exist (DecoyGeneration.Created): a
+    // planned, retiring or detached entry has no row a product count sees.
     public int Count(DecoyKind kind, Func<string, bool>? placementFilter)
     {
         int count = 0;
@@ -258,7 +260,10 @@ internal sealed class DecoySnapshot
             {
                 foreach (DecoyEntry entry in placement.Entries)
                 {
-                    if (entry.Kind == kind)
+                    if (
+                        entry.Kind == kind
+                        && entry.Generation == DecoyGeneration.Created
+                    )
                     {
                         count++;
                     }
@@ -352,4 +357,21 @@ internal sealed class DecoySnapshot
     {
         public override string ToString() => "[decoy placement]";
     }
+}
+
+// The state a registry entry's Generation carries. The values a decoy
+// derives from its seed always use generation 1, whatever the state.
+internal static class DecoyGeneration
+{
+    // Product rows not created yet; CreatedAt is the planned time.
+    public const int Planned = 0;
+
+    // Product rows exist; CreatedAt is their creation time.
+    public const int Created = 1;
+
+    // Retirement started; CreatedAt is when it started.
+    public const int Retiring = 2;
+
+    // A planted credential without a product row.
+    public const int Detached = 3;
 }

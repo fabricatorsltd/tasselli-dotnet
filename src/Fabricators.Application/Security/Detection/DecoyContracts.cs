@@ -51,6 +51,17 @@ public enum DecoyEnvironmentUse
 }
 
 /// <summary>One registry entry; lives only inside the encrypted registry. ToString is redacted.</summary>
+/// <param name="Id">The random entry id.</param>
+/// <param name="Kind">What the entry stands for.</param>
+/// <param name="PlacementKey">The placement (usually a tenant) the decoy lives in.</param>
+/// <param name="Generation">
+/// The entry's provisioning state: 0 planned (no product rows yet;
+/// CreatedAt is the planned time), 1 created (product rows exist), 2
+/// retiring (rows being deleted; CreatedAt is when retirement started), 3 a
+/// planted credential without a product row. Product counts see state 1
+/// only.
+/// </param>
+/// <param name="CreatedAt">See Generation.</param>
 public sealed record DecoyEntry(
     Guid Id,
     DecoyKind Kind,
@@ -198,19 +209,35 @@ public interface IDecoyAccountWriter
         CancellationToken cancellationToken
     );
 
-    /// <summary>Deletes the product rows of a decoy account.</summary>
+    /// <summary>
+    /// Deletes the product rows of a decoy account. It may be called again
+    /// for rows already deleted, when a retirement overlaps the creation;
+    /// treat a missing row as deleted.
+    /// </summary>
     Task DeleteAsync(
         DecoyAccountSpec spec,
         CancellationToken cancellationToken
     );
 
-    /// <summary>Optional product row of a planted credential.</summary>
+    /// <summary>
+    /// Optional product row of a planted credential, shaped as
+    /// CredentialService stores an issued one: kind, owner, a plausible
+    /// Name, the expiry, an unrestricted network policy and the hash of a
+    /// secret that is not the planted one. Before storing it the writer sets
+    /// Audience and Scopes (1 to 64) to values the product issues, and may
+    /// set OwnerVersion (0 here) to the owner's current version. A
+    /// workload owner's SubjectId comes from FormatUserId, so its format is
+    /// the product's.
+    /// </summary>
     Task CreateCredentialAsync(
         CredentialRecord record,
         CancellationToken cancellationToken
     ) => Task.CompletedTask;
 
-    /// <summary>Deletes the optional product row of a planted credential.</summary>
+    /// <summary>
+    /// Deletes the optional product row of a planted credential; a missing
+    /// row counts as deleted.
+    /// </summary>
     Task DeleteCredentialAsync(
         string selector,
         CancellationToken cancellationToken
