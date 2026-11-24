@@ -35,7 +35,8 @@ namespace Fabricators.Detection.Decoys;
 // product rows exist. The user id is formatted for that planned time, so
 // the product rows must appear at it: the provisioning job wakes at the
 // earliest planned time and claims an entry by CAS only within
-// ClaimTolerance of it; a later claim plans the decoy again with a new id,
+// ClaimTolerance of it (from ClaimLead before it, then waiting for the exact
+// time before writing a row); a later claim plans the decoy again with a new id,
 // new values and a new future time, so no row is ever created with an
 // older time inside its id. Nothing is backdated. A decoy's values come
 // from the seed of (placement, "account", 1, index), the index taken from
@@ -65,6 +66,10 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
 {
     // How late after its planned time a decoy account may still be created.
     public static readonly TimeSpan ClaimTolerance = TimeSpan.FromSeconds(1);
+
+    // How early a decoy is claimed, so its rows can be written at the
+    // planned time itself.
+    public static readonly TimeSpan ClaimLead = TimeSpan.FromSeconds(1);
 
     private const int ValueGeneration = 1;
     private const string AccountSeed = "account";
@@ -120,6 +125,13 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
     private readonly ConcurrentDictionary<Guid, bool> _confirmed = new();
     private DateTimeOffset _maintained = DateTimeOffset.MinValue;
 
+    // Waits until the instant on this provisioner's clock; a seam for tests.
+    internal Func<
+        DateTimeOffset,
+        CancellationToken,
+        Task
+    > WaitUntil { get; set; }
+
     public DecoyProvisioner(
         DecoyCatalog catalog,
         IDecoyRegistryStore store,
@@ -159,6 +171,10 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
             )
         );
         _started = clock.GetUtcNow();
+        WaitUntil = (instant, token) =>
+            instant > _clock.GetUtcNow()
+                ? Task.Delay(instant - _clock.GetUtcNow(), _clock, token)
+                : Task.CompletedTask;
     }
 
     public async Task<ImmutableArray<DecoyEntry>> EnsureAccountsAsync(
@@ -449,7 +465,7 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         foreach (
             DecoyEntry entry in _catalog.Snapshot.Entries.Where(entry =>
                 entry.Generation == DecoyGeneration.Planned
-                && entry.CreatedAt <= now
+                && entry.CreatedAt <= now + ClaimLead
             )
         )
         {
@@ -705,7 +721,10 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                     candidate = entries[index] with
                     {
                         Generation = DecoyGeneration.Created,
-                        CreatedAt = now,
+                        CreatedAt =
+                            entries[index].CreatedAt > now
+                                ? entries[index].CreatedAt
+                                : now,
                     };
                     return entries.SetItem(index, candidate);
                 },
@@ -734,6 +753,9 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         {
             _writes.Release();
         }
+        // Claimed up to ClaimLead early: the rows appear at the planned
+        // time, the time inside the user id.
+        await WaitUntil(claimed.CreatedAt, cancellationToken);
         try
         {
             await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
@@ -780,7 +802,9 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
         }
         // A retirement that overlapped the creation already deleted what
         // existed then; delete what this node created after it.
-        if (!await StillCreatedAsync(claimed.Id, shards, cancellationToken))
+        if (
+            !await StillCreatedAsync(claimed.Id, shards, CancellationToken.None)
+        )
         {
             await DeleteRowsAsync(claimed, CancellationToken.None);
         }
@@ -926,7 +950,11 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 );
                 if (written)
                 {
-                    previous ??= seen;
+                    // Rows may exist when any copy was created.
+                    previous =
+                        previous == DecoyGeneration.Created ? previous
+                        : seen == DecoyGeneration.Created ? seen
+                        : previous ?? seen;
                     marked ??= next;
                 }
             }

@@ -20,7 +20,8 @@ internal sealed class DecoyProvisioningJob(
 {
     private static readonly TimeSpan AfterFailure = TimeSpan.FromSeconds(1);
 
-    // Until the earliest planned time, at most half a RefreshInterval; a
+    // Until ClaimLead before the earliest planned time (the claim then waits
+    // for the time itself), at most half a RefreshInterval; a
     // planned time already past (a decoy that failed this pass) waits a
     // second so a failure never spins.
     internal TimeSpan Wait()
@@ -30,7 +31,7 @@ internal sealed class DecoyProvisioningJob(
         {
             return rescan;
         }
-        TimeSpan until = due - clock.GetUtcNow();
+        TimeSpan until = due - DecoyProvisioner.ClaimLead - clock.GetUtcNow();
         return until <= TimeSpan.Zero ? AfterFailure
             : until < rescan ? until
             : rescan;

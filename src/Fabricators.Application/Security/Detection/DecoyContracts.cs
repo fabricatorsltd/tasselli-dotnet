@@ -224,8 +224,9 @@ public interface IDecoyAccountWriter
     /// CredentialService stores an issued one: kind, owner, a plausible
     /// Name, the expiry, an unrestricted network policy and the hash of a
     /// secret that is not the planted one. Before storing it the writer sets
-    /// Audience and Scopes (1 to 64) to values the product issues, and may
-    /// set OwnerVersion (0 here) to the owner's current version. A
+    /// Audience and Scopes (1 to 64) to values the product issues, and must
+    /// set OwnerVersion (0 here) to the owner's current version, the value
+    /// ICredentialAuthority.AuthorizeCreationAsync returns for it. A
     /// workload owner's SubjectId comes from FormatUserId, so its format is
     /// the product's.
     /// </summary>

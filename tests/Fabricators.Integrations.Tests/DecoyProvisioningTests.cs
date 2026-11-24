@@ -428,11 +428,11 @@ public sealed class DecoyProvisioningTests
             host.Catalog.Snapshot.Find(token.EntryId)!.Generation
         );
         host.Clock.Advance(
-            host.Options.RefreshInterval - TimeSpan.FromSeconds(1)
+            host.Options.RefreshInterval - TimeSpan.FromSeconds(2)
         );
         await host.Provisioner.RunDueAsync(default);
         Assert.Empty(host.Writer.Credentials);
-        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        host.Clock.Advance(TimeSpan.FromSeconds(2));
         await host.Provisioner.RunDueAsync(default);
 
         DecoyEntry entry = host.Catalog.Snapshot.Find(token.EntryId)!;
@@ -453,7 +453,7 @@ public sealed class DecoyProvisioningTests
             record.Id == entry.CredentialSelector
         );
         Assert.Equal(issued + host.Options.RefreshInterval, row.CreatedAt);
-        Assert.Equal(0, row.OwnerVersion);
+        Assert.Equal(RecordingDecoyWriter.OwnerVersion, row.OwnerVersion);
         Assert.False(string.IsNullOrWhiteSpace(row.Name));
         Assert.Equal(entry.CredentialSelector, row.Id);
         Assert.Equal(CredentialKind.PersonalAccessToken, row.Kind);
@@ -546,8 +546,9 @@ public sealed class DecoyProvisioningTests
         Assert.Equal(2, host.Writer.Credentials.Count);
         foreach (CredentialRecord row in host.Writer.Credentials)
         {
+            // The product's authority answers the owner's current version.
             var issuer = new IssuingCredentialStore(
-                row.OwnerVersion,
+                RecordingDecoyWriter.OwnerVersion,
                 row.Scopes
             );
             IssuedCredential issued = await new CredentialService(
@@ -570,6 +571,7 @@ public sealed class DecoyProvisioningTests
                 )
             );
             CredentialRecord real = issuer.Created.Single();
+            Assert.Equal(RecordingDecoyWriter.OwnerVersion, real.OwnerVersion);
             Assert.Equal(real.OwnerVersion, row.OwnerVersion);
             Assert.Equal(real.Network, row.Network);
             Assert.Equal(real.SecretHash.Length, row.SecretHash.Length);
@@ -589,7 +591,10 @@ public sealed class DecoyProvisioningTests
             host.Services.GetRequiredService<DecoyProvisioningJob>();
         host.AdvanceTo(planned.CreatedAt - TimeSpan.FromSeconds(10));
 
-        Assert.Equal(TimeSpan.FromSeconds(10), job.Wait());
+        Assert.Equal(
+            TimeSpan.FromSeconds(10) - DecoyProvisioner.ClaimLead,
+            job.Wait()
+        );
         host.AdvanceTo(planned.CreatedAt);
         await host.Provisioner.RunDueAsync(default);
 
@@ -601,6 +606,44 @@ public sealed class DecoyProvisioningTests
         Assert.Equal(
             planned.CreatedAt,
             host.Writer.RowTimes[created.Subject.UserId]
+        );
+    }
+
+    [Fact]
+    public async Task AnEarlyClaimWaitsForThePlannedTimeBeforeWritingRows()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        host.AdvanceTo(planned.CreatedAt - TimeSpan.FromMilliseconds(500));
+        var waits = new List<(DateTimeOffset Now, DateTimeOffset Until)>();
+        host.Provisioner.WaitUntil = (until, _) =>
+        {
+            waits.Add((host.Clock.GetUtcNow(), until));
+            host.AdvanceTo(until);
+            return Task.CompletedTask;
+        };
+
+        await host.Provisioner.RunDueAsync(default);
+
+        (DateTimeOffset claimedAt, DateTimeOffset until) = Assert.Single(waits);
+        Assert.True(claimedAt < planned.CreatedAt);
+        Assert.Equal(planned.CreatedAt, until);
+        DecoyAccountSpec created = Assert.Single(host.Writer.Created);
+        Assert.Equal(
+            host.Writer.Formatted[created.Subject.UserId],
+            host.Writer.RowTimes[created.Subject.UserId]
+        );
+        Assert.Equal(
+            planned.CreatedAt,
+            host.Catalog.Snapshot.Find(planned.Id)!.CreatedAt
+        );
+        Assert.Equal(
+            planned.CreatedAt.UtcTicks,
+            Assert
+                .Single(await host.AuditAsync("Authentication.PasswordSet"))
+                .OccurredUtcTicks
         );
     }
 
@@ -1016,7 +1059,8 @@ internal sealed class DecoyHost : IAsyncDisposable
         Action<IServiceCollection>? more,
         bool revocation,
         TestClock? clock,
-        string? identityPath
+        string? identityPath,
+        IAuthenticationStateProtector? protector
     )
     {
         Path = path;
@@ -1036,11 +1080,12 @@ internal sealed class DecoyHost : IAsyncDisposable
         services.AddLogging(logging => logging.AddProvider(Logs));
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IDbContextFactory<DecoyHostContext>>(Factory);
-        services.AddSingleton<IAuthenticationStateProtector>(
-            new DataProtectionAuthenticationStateProtector(
+        // Nodes of one database share the protection key, as in production.
+        Protector = protector
+            ?? new DataProtectionAuthenticationStateProtector(
                 new EphemeralDataProtectionProvider()
-            )
-        );
+            );
+        services.AddSingleton(Protector);
         services.AddSingleton<IPasswordHasher>(new Argon2idPasswordHasher());
         services.AddSingleton<IStrongAuthenticationAuthority>(
             new PasswordAuthority(
@@ -1116,6 +1161,7 @@ internal sealed class DecoyHost : IAsyncDisposable
 
     public string Path { get; }
     public TestClock Clock { get; }
+    public IAuthenticationStateProtector Protector { get; }
     public DecoyHostContextFactory Factory { get; }
     public List<string> Log { get; } = [];
     public RecordingIntentStore Intents { get; }
@@ -1155,7 +1201,8 @@ internal sealed class DecoyHost : IAsyncDisposable
             more,
             revocation,
             shared is null ? null : new TestClock(shared.Clock.GetUtcNow()),
-            identityPath
+            identityPath,
+            shared?.Protector
         );
         try
         {
@@ -1339,6 +1386,10 @@ internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
     public ConcurrentQueue<DecoyAccountSpec> Created { get; } = new();
     public ConcurrentQueue<DecoyAccountSpec> Deleted { get; } = new();
     public ConcurrentQueue<CredentialRecord> Credentials { get; } = new();
+
+    // The owner version the product's authority reports.
+    public const long OwnerVersion = 7;
+
     public bool FailCreate { get; set; }
     public Action? OnCreate { get; set; }
 
@@ -1392,10 +1443,12 @@ internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
         CancellationToken cancellationToken
     )
     {
-        // As a product writer does: its own audience and scopes.
+        // As a product writer does: its own audience, scopes and the
+        // owner's current version.
         Credentials.Enqueue(
             record with
             {
+                OwnerVersion = OwnerVersion,
                 Audience = "https://api.example.test",
                 Scopes = ["reports.read"],
             }
