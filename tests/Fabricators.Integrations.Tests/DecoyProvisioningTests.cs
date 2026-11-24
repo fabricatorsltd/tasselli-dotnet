@@ -1122,7 +1122,7 @@ internal sealed class DecoyHost : IAsyncDisposable
         services.AddFoundationSecurityAlerts<DecoyHostContext>(value =>
             value.Key = DetectionTestTime.Key(20)
         );
-        Action<DecoyOptions> decoys = value =>
+        void decoys(DecoyOptions value)
         {
             value.Key = Key;
             value.EscrowRecipients =
@@ -1131,7 +1131,7 @@ internal sealed class DecoyHost : IAsyncDisposable
             ];
             value.ProvisioningActorKey = ActorKey;
             configure?.Invoke(value);
-        };
+        }
         if (identityPath is null)
         {
             services.AddFoundationDecoys<DecoyHostContext>(decoys);

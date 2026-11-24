@@ -61,7 +61,7 @@ public static class HoneypotRegistration
                 options.Threshold,
                 DrillSamplePath(options.Paths)
             );
-        Func<IEnumerable<EndpointDataSource>> sources = () => DataSources(app);
+        IEnumerable<EndpointDataSource> sources() => DataSources(app);
         IInlineConstraintResolver? constraints =
             services.GetService<IInlineConstraintResolver>();
         ILogger logger = services

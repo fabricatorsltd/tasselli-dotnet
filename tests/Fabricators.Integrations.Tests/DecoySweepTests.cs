@@ -570,7 +570,7 @@ public sealed class DecoySweepTests
         private readonly Dictionary<
             string,
             DbContextOptions<SweepIdentityContext>
-        > _identities = new();
+        > _identities = [];
         private readonly ServiceProvider? _provider;
         private readonly DecoySnapshot _snapshot;
         private readonly IIdentityDatabases _databases;

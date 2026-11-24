@@ -45,7 +45,7 @@ internal sealed class DrillNetwork(TimeProvider clock)
                 }
             }
         }
-        (byte Host, long Expires) assigned = _runs.AddOrUpdate(
+        (byte Host, long Expires) = _runs.AddOrUpdate(
             runId,
             _ =>
                 (
@@ -62,6 +62,6 @@ internal sealed class DrillNetwork(TimeProvider clock)
                     )
                     : current
         );
-        return assigned.Host;
+        return Host;
     }
 }

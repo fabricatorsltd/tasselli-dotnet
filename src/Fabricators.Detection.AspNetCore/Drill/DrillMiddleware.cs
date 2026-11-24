@@ -72,7 +72,7 @@ internal sealed class DrillMiddleware(
             context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
             return;
         }
-        byte[] key = gate.Options.Key.ToArray();
+        byte[] key = [.. gate.Options.Key];
         bool valid;
         Guid run;
         string nonce;

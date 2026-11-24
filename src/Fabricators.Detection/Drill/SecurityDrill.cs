@@ -614,7 +614,7 @@ internal sealed class SecurityDrill(
         {
             throw Step("the drill client has no base address");
         }
-        byte[] key = options.Value.Key.ToArray();
+        byte[] key = [.. options.Value.Key];
         try
         {
             for (int hit = 0; hit < info.Threshold; hit++)

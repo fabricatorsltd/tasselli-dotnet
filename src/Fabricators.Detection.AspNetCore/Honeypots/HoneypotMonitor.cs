@@ -26,7 +26,7 @@ internal sealed class HoneypotMonitor : IDisposable
     private readonly ILogger _logger;
     private readonly HashSet<string> _ignored;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, LinkedListNode<Source>> _byKey = new(
         StringComparer.Ordinal
     );

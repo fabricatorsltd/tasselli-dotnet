@@ -295,11 +295,8 @@ public sealed class DecoySessionBackstopTests
             );
         }
 
-        (
-            HttpStatusCode Status,
-            string Body,
-            Dictionary<string, int> Writes
-        ) real = await GarbageLoginAsync(host, Real);
+        (HttpStatusCode Status, string Body, Dictionary<string, int> Writes) =
+            await GarbageLoginAsync(host, Real);
         Assert.Empty(observer.Attempts);
         (
             HttpStatusCode Status,
@@ -307,10 +304,10 @@ public sealed class DecoySessionBackstopTests
             Dictionary<string, int> Writes
         ) decoy = await GarbageLoginAsync(host, Decoy);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, real.Status);
-        Assert.Equal(real.Status, decoy.Status);
-        Assert.Equal(real.Body, decoy.Body);
-        Assert.Equal(real.Writes, decoy.Writes);
+        Assert.Equal(HttpStatusCode.Unauthorized, Status);
+        Assert.Equal(Status, decoy.Status);
+        Assert.Equal(Body, decoy.Body);
+        Assert.Equal(Writes, decoy.Writes);
         AuthenticationAttempt attempt = Assert.Single(observer.Attempts);
         Assert.Equal(AuthenticationAttemptMethod.SessionStart, attempt.Method);
         Assert.Equal(AuthenticationAttemptOutcome.Rejected, attempt.Outcome);

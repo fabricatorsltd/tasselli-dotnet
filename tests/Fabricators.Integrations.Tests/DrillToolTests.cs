@@ -27,9 +27,7 @@ namespace Fabricators.Integrations.Tests;
 // the token are never printed are checked on every run.
 public sealed class DrillToolTests
 {
-    private static readonly byte[] KeyBytes = DetectionTestTime
-        .Key(130)
-        .ToArray();
+    private static readonly byte[] KeyBytes = [.. DetectionTestTime.Key(130)];
 
     private static readonly string KeyHex = Convert.ToHexStringLower(KeyBytes);
 
@@ -104,9 +102,9 @@ public sealed class DrillToolTests
             string[] option in new[]
             {
                 new[] { "--key", KeyHex },
-                new[] { "--key=" + KeyHex },
-                new[] { "--key-value=" + KeyBase64 },
-                new[] { "--secret=" + KeyHex },
+                ["--key=" + KeyHex],
+                ["--key-value=" + KeyBase64],
+                ["--secret=" + KeyHex],
             }
         )
         {
@@ -566,7 +564,7 @@ public sealed class DrillToolTests
         ToolResult result = await RunToolAsync(
             ["run", "--url", host.Url],
             host,
-            key: Convert.ToHexStringLower(DetectionTestTime.Key(5).ToArray())
+            key: Convert.ToHexStringLower([.. DetectionTestTime.Key(5)])
         );
 
         Assert.Equal(4, result.ExitCode);
