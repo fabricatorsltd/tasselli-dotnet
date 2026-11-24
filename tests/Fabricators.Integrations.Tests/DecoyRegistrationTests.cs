@@ -632,7 +632,7 @@ public sealed class DecoyAttemptObserverTests
             Assert.Equal("tenant-a", signal.PlacementKey);
             Assert.Equal(key, signal.SubjectKey);
             Assert.Equal(Entry.Id, signal.DecoyEntryId);
-            Assert.True(signal.Drill);
+            Assert.False(signal.Drill);
             Assert.Null(signal.Detail);
             Assert.Null(signal.DrillRunId);
             Assert.Equal(4, signal.Id.Version);

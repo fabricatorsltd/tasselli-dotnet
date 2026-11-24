@@ -1505,7 +1505,8 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
     {
         ArgumentNullException.ThrowIfNull(placementKey);
         if (
-            placementKey.Length is 0 or > 128
+            placementKey == DrillPlacement
+            || placementKey.Length is 0 or > 128
             || placementKey.AsSpan().ContainsAnyExcept(PlacementCharacters)
         )
         {

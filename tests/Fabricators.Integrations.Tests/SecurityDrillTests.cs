@@ -878,6 +878,111 @@ public sealed class SecurityDrillTests
         }
     }
 
+    [Fact]
+    public void AStaleDrillEntryRaisesARealSignalOutsideARun()
+    {
+        var inner = new RecordingSignalWriter();
+        var entry = new DecoyEntry(
+            Guid.NewGuid(),
+            DecoyKind.Account,
+            "drill",
+            1,
+            DateTimeOffset.UtcNow
+        )
+        {
+            UserId = "u",
+            Drill = true,
+        };
+        var observer = new Fabricators.Detection.Decoys.DecoyAttemptObserver(
+            inner,
+            _ => entry,
+            () => "cloud"
+        );
+
+        observer.OnAttempt(
+            new(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.Rejected,
+                DateTimeOffset.UtcNow
+            )
+            {
+                Decoy = true,
+                DecoyEntryId = entry.Id,
+            }
+        );
+
+        SecuritySignal signal = Assert.Single(inner.Signals);
+        Assert.False(signal.Drill);
+        Assert.Null(signal.DrillRunId);
+        // The always-on writer also refuses a drill flag without a run.
+        var writer = new Fabricators.Detection.Signals.SecuritySignalWriter(
+            Microsoft.Extensions.Options.Options.Create(
+                new DetectionOptions { Key = DetectionTestTime.Key(20) }
+            )
+        );
+        Assert.True(writer.TryWrite(signal with { Drill = true }));
+        var drained = new List<SecuritySignal>();
+        writer.Drain(drained, 10);
+        Assert.False(Assert.Single(drained).Drill);
+    }
+
+    [Fact]
+    public async Task TheDrillPlacementIsReservedForTheDrill()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+
+        InvalidOperationException account =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.EnsureAccountsAsync("drill", 1, default)
+            );
+        InvalidOperationException credential =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.Provisioner.IssueCredentialAsync(
+                    "drill",
+                    CredentialKind.PersonalAccessToken,
+                    "label",
+                    default
+                )
+            );
+
+        Assert.Equal(DetectionErrors.InvalidPlacement, account.Message);
+        Assert.Equal(DetectionErrors.InvalidPlacement, credential.Message);
+    }
+
+    [Fact]
+    public async Task ABodyOverTheLimitIsRefusedWithoutRunningAnything()
+    {
+        await using DrillWebHost host = await DrillWebHost.StartAsync();
+        var run = Guid.NewGuid();
+        byte[] big = new byte[DrillMiddleware.MaximumBodyBytes + 1];
+
+        using var sized = new HttpRequestMessage(
+            HttpMethod.Post,
+            SecurityDrillRegistration.RoutePath
+        );
+        sized.Content = new ByteArrayContent(big);
+        sized.Headers.TryAddWithoutValidation(
+            "Authorization",
+            host.Token("POST", SecurityDrillRegistration.RoutePath, big, run)
+        );
+        using HttpResponseMessage first = await host.Client.SendAsync(sized);
+
+        using var chunked = new HttpRequestMessage(
+            HttpMethod.Post,
+            SecurityDrillRegistration.RoutePath
+        );
+        chunked.Content = new StreamContent(new MemoryStream(big));
+        chunked.Headers.TransferEncodingChunked = true;
+        chunked.Headers.TryAddWithoutValidation(
+            "Authorization",
+            host.Token("POST", SecurityDrillRegistration.RoutePath, big, run)
+        );
+        using HttpResponseMessage second = await host.Client.SendAsync(chunked);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, first.StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, second.StatusCode);
+    }
+
     private static string Describe(DrillReport report) =>
         string.Join(
             "; ",

@@ -74,7 +74,16 @@ internal sealed class SecuritySignalWriter : ISecuritySignalWriter
             Dropped(signal.Severity, "invalid");
             return false;
         }
-        SecuritySignal clean = Sanitize(signal);
+        // A drill flag without a run is never trusted: such a signal would
+        // share the drill cap and be mailed as a drill alert.
+        SecuritySignal clean = Sanitize(
+            signal.Drill && signal.DrillRunId is null
+                ? signal with
+                {
+                    Drill = false,
+                }
+                : signal
+        );
         if (!_queues[(int)clean.Severity].Writer.TryWrite(clean))
         {
             Dropped(clean.Severity, "full");

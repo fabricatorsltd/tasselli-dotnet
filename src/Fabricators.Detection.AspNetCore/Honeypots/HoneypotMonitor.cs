@@ -68,8 +68,13 @@ internal sealed class HoneypotMonitor : IDisposable
             StringComparer.Ordinal
         );
         _global = new Source(options.Threshold);
-        _budgetLoop = Task.Run(() => RunBudgetsAsync(_stop.Token));
-        _summaryLoop = Task.Run(() => RunSummaryAsync(_stop.Token));
+        // The loops never inherit the ambient drill run of whatever call
+        // created the monitor.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _budgetLoop = Task.Run(() => RunBudgetsAsync(_stop.Token));
+            _summaryLoop = Task.Run(() => RunSummaryAsync(_stop.Token));
+        }
     }
 
     // Whether source partitions are trusted, so hits count per source and

@@ -196,7 +196,9 @@ public sealed record DecoyExclusions(
 /// directory-sync or domain-claim ownership of the row; actor key
 /// DecoyOptions.ProvisioningActorKey; when the product audits its user
 /// entity, create and delete under the same IAuditScope actor and
-/// AuditReason it uses for real system-created accounts.
+/// AuditReason it uses for real system-created accounts. The placement
+/// "drill" belongs to the security drill: treat it as a throwaway placement
+/// that is not a real tenant.
 /// </summary>
 public interface IDecoyAccountWriter
 {
@@ -257,7 +259,11 @@ public sealed record DecoyAccountSpec(
     public override string ToString() => "[decoy account spec]";
 }
 
-/// <summary>Product port: plausible names and the login domain for a placement.</summary>
+/// <summary>
+/// Product port: plausible names and the login domain for a placement. The
+/// placement "drill" belongs to the security drill: treat it as a throwaway
+/// placement that is not a real tenant.
+/// </summary>
 public interface IDecoyPersonaSource
 {
     /// <summary>A plausible person, derived from the seed.</summary>

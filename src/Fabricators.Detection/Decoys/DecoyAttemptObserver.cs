@@ -17,7 +17,8 @@ namespace Fabricators.Detection.Decoys;
 // authentication_audit rows, so the sweep finds the signal of a
 // PasswordRejected row and does not recover it again. Without a known
 // entry the reported subject is used. Attempts that are not decoy matches
-// are ignored.
+// are ignored. The drill flag is never copied from the entry: the drill's
+// signal writer decorator stamps it, with the run id, inside a run only.
 internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
 {
     private readonly ISecuritySignalWriter _writer;
@@ -65,7 +66,6 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
                     SubjectKey = SubjectKey(attempt.Subject, entry),
                     ActorKey = attempt.ActorKey,
                     DecoyEntryId = attempt.DecoyEntryId,
-                    Drill = entry?.Drill ?? false,
                 }
             );
         }
