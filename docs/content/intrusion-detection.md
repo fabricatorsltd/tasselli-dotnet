@@ -1019,12 +1019,13 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 `ISecuritySignalEraser.EraseSubjectAsync` computes the subject's tags for every
 bucket inside the retention, reads the matching signals in chunks of 1,000 and
 rewrites each sealed body without source, detail and actor. It also rewrites
-every delivery of the alerts those signals raised, in any state. The rule and the time stay. It
-returns the number of rows changed. A decoy is not a data subject. A real person
-who tripped a decoy is, but the signals carry the decoy account as their subject,
-so that person's source address and actor key sit in signals keyed to the decoy.
-They are bounded by `SignalRetention`, or you can remove them by erasing by the
-decoy's subject.
+every delivery of the alerts those signals raised, in any state. The rule and
+the time stay. It returns the number of rows changed. A decoy is not a data
+subject. A real person who tripped a decoy is, but the signals carry the decoy
+as their subject, so that person's source address and actor key sit in signals
+keyed to the decoy. They are bounded by `SignalRetention`, or you can remove
+them by erasing by the decoy's subject, which also clears every other attempt
+on that decoy.
 
 `EraseSubjectAsync` matches the subject tag only. Actor keys and source addresses
 inside sealed bodies of other signals are not erasable by subject; they are

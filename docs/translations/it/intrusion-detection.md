@@ -1087,13 +1087,14 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 `ISecuritySignalEraser.EraseSubjectAsync` calcola i tag del soggetto per ogni
 bucket dentro la conservazione, legge i segnali corrispondenti in blocchi da
 1.000 e riscrive ogni corpo sigillato senza origine, dettaglio e attore.
-Riscrive anche ogni consegna degli alert che quei segnali hanno generato, in qualsiasi stato. La regola e
-l'orario restano. Restituisce il numero di righe modificate. Un decoy non è un
-interessato. Una persona reale che ha fatto scattare un decoy lo è, ma i segnali
-riportano come soggetto l'account decoy, quindi l'indirizzo di origine e la
-chiave dell'attore di quella persona stanno in segnali indicizzati sul decoy.
-Sono limitati da `SignalRetention`, oppure si rimuovono cancellando per il
-soggetto del decoy.
+Riscrive anche ogni consegna degli alert che quei segnali hanno generato, in
+qualsiasi stato. La regola e l'orario restano. Restituisce il numero di righe
+modificate. Un decoy non è un interessato. Una persona reale che ha fatto
+scattare un decoy lo è, ma i segnali riportano come soggetto il decoy, quindi
+l'indirizzo di origine e la chiave dell'attore di quella persona si trovano in
+segnali associati al decoy. Sono limitati da `SignalRetention`, oppure puoi
+rimuoverli cancellando i dati del soggetto del decoy, il che cancella anche
+ogni altro tentativo su quel decoy.
 
 `EraseSubjectAsync` cerca i segnali solo tramite il tag del soggetto. Le chiavi
 dell'attore e gli indirizzi di origine dentro i corpi sigillati di altri segnali
