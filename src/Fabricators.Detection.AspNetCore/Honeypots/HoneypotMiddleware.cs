@@ -17,7 +17,7 @@ internal sealed class HoneypotMiddleware(
     {
         if (guard.Failure is { } failure)
         {
-            throw failure;
+            throw new InvalidOperationException(failure.Message, failure);
         }
         string? entry = paths.Match(context.Request.Path);
         if (entry is not null)

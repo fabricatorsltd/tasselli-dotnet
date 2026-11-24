@@ -44,6 +44,8 @@ internal sealed class HoneypotMonitor : IDisposable
     private readonly Task _summaryLoop;
 
     private long _dropped;
+    private long _lastDropWarning = long.MinValue;
+    private volatile bool _stopping;
     private long _summaryHits;
     private long _summaryFlagged;
 
@@ -140,9 +142,25 @@ internal sealed class HoneypotMonitor : IDisposable
         if (dropped)
         {
             Interlocked.Increment(ref _dropped);
-            _logger.LogWarning(
-                "A honeypot budget job was dropped: the queue is full or the monitor is stopping."
-            );
+            // One Warning per Window; none while shutting down.
+            long last = Interlocked.Read(ref _lastDropWarning);
+            if (
+                !_stopping
+                && (
+                    last == long.MinValue
+                    || now.UtcTicks - last >= _options.Window.Ticks
+                )
+                && Interlocked.CompareExchange(
+                    ref _lastDropWarning,
+                    now.UtcTicks,
+                    last
+                ) == last
+            )
+            {
+                _logger.LogWarning(
+                    "A honeypot budget job was dropped because the queue is full; further drops in this window are only counted."
+                );
+            }
         }
         if (signal)
         {
@@ -157,6 +175,7 @@ internal sealed class HoneypotMonitor : IDisposable
 
     public void Dispose()
     {
+        _stopping = true;
         _stop.Cancel();
         _jobs.Writer.TryComplete();
         try

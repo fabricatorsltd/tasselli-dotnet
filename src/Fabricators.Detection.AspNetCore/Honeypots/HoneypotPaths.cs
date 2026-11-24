@@ -139,6 +139,11 @@ internal sealed class HoneypotPaths
         }
         foreach (RoutePatternParameterPart parameter in pattern.Parameters)
         {
+            // An optional parameter left out of the path has nothing to check.
+            if (parameter.IsOptional && !values.ContainsKey(parameter.Name))
+            {
+                continue;
+            }
             foreach (
                 RoutePatternParameterPolicyReference policy in parameter.ParameterPolicies
             )

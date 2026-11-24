@@ -298,6 +298,18 @@ public sealed class HoneypotTests
     }
 
     [Fact]
+    public async Task AnOptionalConstrainedParameterLeftOutStillConflicts()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Host.StartAsync(
+                trusted: false,
+                configure: o => o.Paths = ["/.env"],
+                map: app => app.MapGet("/.env/{v:int?}", () => "mapped")
+            )
+        );
+    }
+
+    [Fact]
     public async Task TheLeastRecentlyUsedSourceIsEvicted()
     {
         var signals = new RecordingSignalWriter();
