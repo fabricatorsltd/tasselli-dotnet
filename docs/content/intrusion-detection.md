@@ -180,9 +180,9 @@ separately, delivers the rows with at-least-once semantics: it retries with a
 backoff that starts at 1 second and doubles up to 15 minutes, and marks a delivery failed after
 `MaxDeliveryAge`.
 
-Signals that are queued and not yet written, normally under one second of them,
-are lost when the process crashes. For the password path the decoy sweep
-recovers them (see [the decoy sweep](doc:intrusion-detection#the-decoy-sweep)).
+Signals that are queued and not yet written are lost when the process crashes.
+Normally that is less than one second of signals. For the password path the
+decoy sweep recovers them (see [the decoy sweep](doc:intrusion-detection#the-decoy-sweep)).
 
 A signal field has a byte limit: `Detail` 400 bytes, the rule 64, the placement
 128, the source 64 and the subject and actor keys 128. `TryWrite` cuts
@@ -190,8 +190,8 @@ attacker-influenced text at a UTF-8 boundary and never drops the signal for it.
 
 ### Set the host shutdown timeout
 
-The dispatcher gives a sink call up to 60 seconds and the final database marks up
-to 30 more. Set the host shutdown timeout to **at least 90 seconds**, or a
+The dispatcher gives a sink call up to 60 seconds and the final delivery-state
+updates in the database up to 30 more. Set the host shutdown timeout to **at least 90 seconds**, or a
 delivery that is in flight when the host stops can be cut off and sent again:
 
 ```csharp
@@ -216,7 +216,7 @@ Webhooks layout.
   service discovery, URL logging) are not in its path, and a POST is never
   retried behind the dispatcher's back. It never follows redirects: a redirect
   is a permanent failure.
-- The timeout stays below 50 seconds because the dispatcher cancels a sink call
+- The timeout is at most 50 seconds because the dispatcher cancels a sink call
   after 60. A larger value fails registration.
 - A `2xx` answer is delivered. `408`, `429`, `5xx`, a timeout and a connection
   failure are retried, and `Retry-After` is honoured (at most one hour). Any
