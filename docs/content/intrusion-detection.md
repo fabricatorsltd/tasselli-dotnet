@@ -1121,6 +1121,17 @@ These are known and accepted. Plan around them:
   an attacker who can send many requests from close to the host could tell a
   planted credential apart. Every request that measures it presents the planted
   secret and raises `decoy.credential.presented`.
+- **Password timing differences follow the account.** Under option A a wrong
+  or correct decoy password runs the same statements as a wrong password for a
+  real account: three attempt-limit locks and updates, the account and password
+  reads, one Argon2id verification against the stored hash and one
+  `Authentication.PasswordRejected` row. It adds only an in-memory queue write.
+  Small differences between two particular accounts, tens of microseconds on a
+  login of about 5 milliseconds (SQLite, loopback, one keep-alive connection),
+  followed the account when the decoy and real roles were swapped, and also
+  appeared between two ordinary accounts. They are not a decoy tell: decoy user
+  ids and logins use your own format, so their rows are stored like those of any
+  real account.
 - **`xmin` ordering on a shared PostgreSQL database.** PostgreSQL stamps every row
   with its transaction id, which orders rows across tables even though Foundation
   stores no exact time. A reader with live access or a file-level copy of a shared

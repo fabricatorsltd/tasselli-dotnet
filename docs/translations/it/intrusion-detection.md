@@ -1196,6 +1196,19 @@ Sono note e accettate. Pianifica tenendone conto:
   ma chi può inviare molte richieste da vicino all'host potrebbe distinguere una
   credenziale piantata. Ogni richiesta che la misura presenta il segreto
   piantato e solleva `decoy.credential.presented`.
+- **Le differenze di tempo sulla password seguono l'account.** Con l'opzione A
+  una password decoy sbagliata o corretta esegue le stesse istruzioni di una
+  password sbagliata per un account reale: tre blocchi e aggiornamenti dei
+  limiti di tentativi, la lettura dell'account e della password, una verifica
+  Argon2id contro l'hash memorizzato e una riga
+  `Authentication.PasswordRejected`. In più c'è solo una scrittura in una coda
+  in memoria. Le piccole differenze tra due account specifici, decine di
+  microsecondi su un login di circa 5 millisecondi (SQLite, loopback, una sola
+  connessione keep-alive), hanno seguito l'account quando i ruoli di decoy e di
+  account reale sono stati scambiati, e sono comparse anche tra due account
+  normali. Non sono un indizio di decoy: gli id utente e i login dei decoy usano
+  il tuo formato, quindi le loro righe sono memorizzate come quelle di qualsiasi
+  account reale.
 - **Ordinamento `xmin` su un database PostgreSQL condiviso.** PostgreSQL marca
   ogni riga con il proprio id di transazione, che ordina le righe tra le tabelle
   anche se Foundation non salva alcun orario esatto. Chi ha un accesso attivo o
