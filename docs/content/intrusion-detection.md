@@ -1121,8 +1121,8 @@ These are known and accepted. Plan around them:
   an attacker who can send many requests from close to the host could tell a
   planted credential apart. Every request that measures it presents the planted
   secret and raises `decoy.credential.presented`.
-- **Password timing differences follow the account.** Under option A a wrong
-  or correct decoy password runs the same statements as a wrong password for a
+- **Password timing differences follow the account.** A wrong or correct
+  decoy password, answered like a wrong one, runs the same statements as a wrong password for a
   real account: three attempt-limit locks and updates, the account and password
   reads, one Argon2id verification against the stored hash and one
   `Authentication.PasswordRejected` row. It adds only an in-memory queue write.

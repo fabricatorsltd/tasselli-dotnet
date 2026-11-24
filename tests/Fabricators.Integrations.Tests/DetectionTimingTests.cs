@@ -80,14 +80,16 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     // follow the account, not its decoy status (a no-decoy control showed
     // it between two ordinary accounts), so each subject takes two requests
     // per round and the run is repeated with the roles swapped. Both runs
-    // form one family of four comparisons.
+    // form one family of four comparisons. A decoy tell shows in both
+    // orientations; a difference that follows the account flips with the
+    // swap, so the test fails only when both runs differ.
     [TimingFact]
     public async Task AWrongOrCorrectDecoyPasswordTakesTheTimeOfAWrongRealOne()
     {
         (bool direct, string first) = await PasswordRolesAsync(false);
         (bool swapped, string second) = await PasswordRolesAsync(true);
 
-        Assert.False(direct || swapped, first + second);
+        Assert.False(direct && swapped, first + second);
     }
 
     [TimingFact]

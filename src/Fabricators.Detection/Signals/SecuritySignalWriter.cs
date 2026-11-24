@@ -14,8 +14,8 @@ namespace Fabricators.Detection.Signals;
 // codec limits (attacker-influenced values are never a reason to lose a
 // signal), cuts IPv4 sources to /24 when SourcePrecision is Truncated and
 // counts the signal, before anything is sealed. A text field longer than its
-// byte limit in characters is cut to that length when queued, so a queued
-// signal never holds more text than it can keep.
+// byte limit in characters is cut to that length by TryWrite; raw signals
+// from the decoy observer carry inputs bounded upstream and are cut at drain.
 internal sealed class SecuritySignalWriter
     : ISecuritySignalWriter,
         IRawSignalWriter

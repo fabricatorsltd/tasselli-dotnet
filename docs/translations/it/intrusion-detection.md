@@ -1196,8 +1196,8 @@ Sono note e accettate. Pianifica tenendone conto:
   ma chi può inviare molte richieste da vicino all'host potrebbe distinguere una
   credenziale piantata. Ogni richiesta che la misura presenta il segreto
   piantato e solleva `decoy.credential.presented`.
-- **Le differenze di tempo sulla password seguono l'account.** Con l'opzione A
-  una password decoy sbagliata o corretta esegue le stesse istruzioni di una
+- **Le differenze di tempo sulla password seguono l'account.** Una password
+  decoy sbagliata o corretta, a cui si risponde come a una sbagliata, esegue le stesse istruzioni di una
   password sbagliata per un account reale: tre blocchi e aggiornamenti dei
   limiti di tentativi, la lettura dell'account e della password, una verifica
   Argon2id contro l'hash memorizzato e una riga
