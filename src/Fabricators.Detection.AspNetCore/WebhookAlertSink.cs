@@ -18,10 +18,10 @@ internal sealed record WebhookSinkSettings(
     bool IncludeSourceAddress
 )
 {
-    public override string ToString() => "[webhook sink settings]";
-
     // The dispatcher cancels a sink at 60 seconds.
     public static readonly TimeSpan MaximumTimeout = TimeSpan.FromSeconds(50);
+
+    public override string ToString() => "[webhook sink settings]";
 
     public static WebhookSinkSettings From(WebhookSinkOptions options)
     {
@@ -95,6 +95,8 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
     private readonly HttpClient _client;
     private readonly TimeProvider _time;
 
+    public string Name { get; }
+
     public WebhookAlertSink(
         string name,
         WebhookSinkSettings settings,
@@ -107,8 +109,6 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
         _client = client;
         _time = time;
     }
-
-    public string Name { get; }
 
     public void Dispose() => _client.Dispose();
 

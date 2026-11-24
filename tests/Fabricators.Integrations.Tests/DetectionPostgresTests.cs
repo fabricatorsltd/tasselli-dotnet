@@ -269,6 +269,19 @@ internal sealed class PostgresDecoyNode : IAsyncDisposable
     private readonly string? _database;
     private readonly DbContextOptions<DecoyHostContext> _options;
 
+    public TestClock Clock { get; }
+
+    public DecoyHostContextFactory Factory { get; }
+
+    public RecordingDecoyWriter Writer { get; }
+
+    public IAuthenticationStateProtector Protector { get; }
+
+    public DecoyCatalog Catalog => _provider.GetRequiredService<DecoyCatalog>();
+
+    public DecoyProvisioner Provisioner =>
+        _provider.GetRequiredService<DecoyProvisioner>();
+
     private PostgresDecoyNode(
         DbContextOptions<DecoyHostContext> options,
         string? database,
@@ -348,19 +361,6 @@ internal sealed class PostgresDecoyNode : IAsyncDisposable
             }
         );
     }
-
-    public TestClock Clock { get; }
-
-    public DecoyHostContextFactory Factory { get; }
-
-    public RecordingDecoyWriter Writer { get; }
-
-    public IAuthenticationStateProtector Protector { get; }
-
-    public DecoyCatalog Catalog => _provider.GetRequiredService<DecoyCatalog>();
-
-    public DecoyProvisioner Provisioner =>
-        _provider.GetRequiredService<DecoyProvisioner>();
 
     // Creates the database (first node only), then runs the decoy start gates
     // and the registry's first load, as host start does.

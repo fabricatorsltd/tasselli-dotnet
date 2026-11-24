@@ -417,6 +417,27 @@ public sealed class DetectionDumpTests
 
         private readonly ServiceProvider _provider;
 
+        public string Path { get; } =
+            System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "foundation-dump-" + Guid.NewGuid().ToString("N") + ".db"
+            );
+
+        public TestClock Clock { get; }
+        public DumpContextFactory Factory { get; }
+        public TestResolver Resolver { get; } = new();
+
+        public long BucketTicks =>
+            _provider
+                .GetRequiredService<Microsoft.Extensions.Options.IOptions<DetectionOptions>>()
+                .Value.BucketSize.Ticks;
+
+        private DecoyCatalog Catalog =>
+            _provider.GetRequiredService<DecoyCatalog>();
+
+        private DecoyProvisioner Provisioner =>
+            _provider.GetRequiredService<DecoyProvisioner>();
+
         private DumpHost()
         {
             // Off the hour, so no exact time equals a bucket by chance.
@@ -516,27 +537,6 @@ public sealed class DetectionDumpTests
                 }
             );
         }
-
-        public string Path { get; } =
-            System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(),
-                "foundation-dump-" + Guid.NewGuid().ToString("N") + ".db"
-            );
-
-        public TestClock Clock { get; }
-        public DumpContextFactory Factory { get; }
-        public TestResolver Resolver { get; } = new();
-
-        public long BucketTicks =>
-            _provider
-                .GetRequiredService<Microsoft.Extensions.Options.IOptions<DetectionOptions>>()
-                .Value.BucketSize.Ticks;
-
-        private DecoyCatalog Catalog =>
-            _provider.GetRequiredService<DecoyCatalog>();
-
-        private DecoyProvisioner Provisioner =>
-            _provider.GetRequiredService<DecoyProvisioner>();
 
         public static async Task<DumpHost> StartAsync()
         {

@@ -430,6 +430,14 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         private HttpClient _http = null!;
         private string _csrf = "";
 
+        public LoginHost Login { get; private set; } = null!;
+        public EmailLinkLoginTests.LinkMailer EmailLinks { get; } = new();
+        public string PlantedSecret { get; private set; } = "";
+        public string WrongRealSecret { get; private set; } = "";
+        public int AllAttempts => Counting.Total;
+        private CountingObserver Counting { get; }
+        private SecuritySignalWriter Writer { get; }
+
         private TimingHost(
             CountingObserver attempts,
             SecuritySignalWriter writer
@@ -438,14 +446,6 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             Counting = attempts;
             Writer = writer;
         }
-
-        public LoginHost Login { get; private set; } = null!;
-        public EmailLinkLoginTests.LinkMailer EmailLinks { get; } = new();
-        public string PlantedSecret { get; private set; } = "";
-        public string WrongRealSecret { get; private set; } = "";
-        public int AllAttempts => Counting.Total;
-        private CountingObserver Counting { get; }
-        private SecuritySignalWriter Writer { get; }
 
         public static async Task<TimingHost> StartAsync()
         {

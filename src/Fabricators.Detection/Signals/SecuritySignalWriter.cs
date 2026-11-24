@@ -43,6 +43,12 @@ internal sealed class SecuritySignalWriter
     private readonly NetworkPrecision _precision;
     private int _pending;
 
+    // Signals queued and not yet drained.
+    internal int Pending => Volatile.Read(ref _pending);
+
+    // Completes a read when a flush is due early.
+    internal ChannelReader<bool> Wake => _wake.Reader;
+
     public SecuritySignalWriter(IOptions<DetectionOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -61,12 +67,6 @@ internal sealed class SecuritySignalWriter
             );
         }
     }
-
-    // Signals queued and not yet drained.
-    internal int Pending => Volatile.Read(ref _pending);
-
-    // Completes a read when a flush is due early.
-    internal ChannelReader<bool> Wake => _wake.Reader;
 
     public bool TryWrite(SecuritySignal signal)
     {

@@ -37,6 +37,9 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
     private readonly SemaphoreSlim _refresh = new(1, 1);
     private DecoySnapshot _snapshot = DecoySnapshot.Empty;
 
+    // The snapshot lookups read now.
+    public DecoySnapshot Snapshot => Volatile.Read(ref _snapshot);
+
     public DecoyCatalog(
         IDecoyRegistryStore store,
         IDecoyRegistryCipher cipher,
@@ -59,9 +62,6 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
         _sessions = sessions;
         _logger = logger;
     }
-
-    // The snapshot lookups read now.
-    public DecoySnapshot Snapshot => Volatile.Read(ref _snapshot);
 
     public bool IsDecoySubject(AuthenticationSubject subject) =>
         Snapshot.TryFindAccount(subject, out _);

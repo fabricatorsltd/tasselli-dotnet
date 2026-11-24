@@ -630,6 +630,25 @@ public sealed class DecoyRegistryTests
         );
     }
 
+    private static async Task<List<long>> StoredTicks(RegistryFixture fixture)
+    {
+        using RegistryContext context = fixture.CreateDbContext();
+        return await context
+            .Set<DecoyRegistryShardRecord>()
+            .Select(row => row.UpdatedUtcTicks)
+            .ToListAsync();
+    }
+
+    private static async Task<Dictionary<int, long>> StoredTicksByShard(
+        RegistryFixture fixture
+    )
+    {
+        using RegistryContext context = fixture.CreateDbContext();
+        return await context
+            .Set<DecoyRegistryShardRecord>()
+            .ToDictionaryAsync(row => row.ShardId, row => row.UpdatedUtcTicks);
+    }
+
     // A store that records shard reads and can be made to fail.
     internal sealed class CountingStore(IDecoyRegistryStore inner)
         : IDecoyRegistryStore
@@ -662,25 +681,6 @@ public sealed class DecoyRegistryTests
             long expectedVersion,
             CancellationToken cancellationToken
         ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
-    }
-
-    private static async Task<List<long>> StoredTicks(RegistryFixture fixture)
-    {
-        using RegistryContext context = fixture.CreateDbContext();
-        return await context
-            .Set<DecoyRegistryShardRecord>()
-            .Select(row => row.UpdatedUtcTicks)
-            .ToListAsync();
-    }
-
-    private static async Task<Dictionary<int, long>> StoredTicksByShard(
-        RegistryFixture fixture
-    )
-    {
-        using RegistryContext context = fixture.CreateDbContext();
-        return await context
-            .Set<DecoyRegistryShardRecord>()
-            .ToDictionaryAsync(row => row.ShardId, row => row.UpdatedUtcTicks);
     }
 
     // registry_reloads measurements by outcome; the registry test classes
@@ -763,6 +763,12 @@ internal sealed class RegistryFixture
         "foundation-registry-" + Guid.NewGuid().ToString("N") + ".db"
     );
 
+    public IOptions<DecoyOptions> Options { get; }
+
+    public DecoyRegistryCipher Cipher { get; }
+
+    public TestClock Clock { get; } = DetectionTestTime.Clock();
+
     public RegistryFixture(
         TimeSpan? refreshInterval = null,
         bool postgres = false
@@ -805,12 +811,6 @@ internal sealed class RegistryFixture
         using RegistryContext context = CreateDbContext();
         context.Database.EnsureCreated();
     }
-
-    public IOptions<DecoyOptions> Options { get; }
-
-    public DecoyRegistryCipher Cipher { get; }
-
-    public TestClock Clock { get; } = DetectionTestTime.Clock();
 
     public RegistryContext CreateDbContext() => new(_options);
 

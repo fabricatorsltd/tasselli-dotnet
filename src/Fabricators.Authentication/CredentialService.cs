@@ -28,6 +28,13 @@ public sealed class CredentialService(
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; } = DecoyGate.Disabled;
 
+    // Never equal to a lower-case hex SHA-256, and as long as one.
+    private static readonly string NoSecretHash = new('x', 64);
+
+    // Never a valid credential, and as long as one, so it takes the
+    // full-value compare a planted value takes.
+    private static readonly string NoPlantedSecret = new('x', 81);
+
     /// <summary>Also receives the optional decoy catalog and attempt observers of intrusion detection; the container uses it when an IDecoyCatalog is registered.</summary>
     public CredentialService(
         ICredentialAuthority authority,
@@ -322,13 +329,6 @@ public sealed class CredentialService(
         ValidateRecord(found, audience, address);
         return found;
     }
-
-    // Never equal to a lower-case hex SHA-256, and as long as one.
-    private static readonly string NoSecretHash = new('x', 64);
-
-    // Never a valid credential, and as long as one, so it takes the
-    // full-value compare a planted value takes.
-    private static readonly string NoPlantedSecret = new('x', 81);
 
     // The registry holds either the presented value or its secret part. A
     // plain fixed-time compare: hashing the planted value would be a second

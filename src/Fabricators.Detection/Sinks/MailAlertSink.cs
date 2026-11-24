@@ -119,6 +119,8 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
     private ITimer? _timer;
     private bool _disposed;
 
+    public string Name { get; }
+
     public MailAlertSink(
         string name,
         MailSinkSettings settings,
@@ -131,8 +133,6 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         _scopes = scopes;
         _time = time;
     }
-
-    public string Name { get; }
 
     public async Task DeliverAsync(
         SecurityAlert alert,

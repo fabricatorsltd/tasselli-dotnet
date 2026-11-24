@@ -763,6 +763,12 @@ public sealed class WebhookSinkTests
 
     private sealed class Harness : IDisposable
     {
+        public WebhookAlertSink Sink { get; }
+
+        public FakeHandler Handler { get; }
+
+        public TestClock Clock { get; }
+
 #pragma warning disable CA2000 // the sink owns and disposes the client
         public Harness(
             WebhookSinkSettings settings,
@@ -784,12 +790,6 @@ public sealed class WebhookSinkTests
             );
         }
 #pragma warning restore CA2000
-
-        public WebhookAlertSink Sink { get; }
-
-        public FakeHandler Handler { get; }
-
-        public TestClock Clock { get; }
 
         public void Dispose()
         {

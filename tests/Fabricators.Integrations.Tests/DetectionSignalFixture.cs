@@ -34,6 +34,38 @@ internal sealed class SignalFixture
 {
     private readonly DbContextOptions<SignalTestContext> _contextOptions;
 
+    public string Path { get; } =
+        System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            "foundation-signals-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+
+    public DetectionOptions Options { get; }
+
+    public TestClock Clock { get; } = DetectionTestTime.Clock();
+
+    public NamedSink[] Sinks { get; }
+
+    public DetectionCrypto Crypto { get; }
+
+    public SignalPlaintextCodec SignalCodec { get; } = new();
+
+    public AlertPlaintextCodec AlertCodec { get; } = new();
+
+    public SecuritySignalWriter Writer { get; }
+
+    public AlertAdmission Admission { get; }
+
+    public EfSignalStore<SignalTestContext> Store { get; }
+
+    public SignalFlushService Flush { get; }
+
+    public EfSecuritySignalEraser<SignalTestContext> Eraser { get; }
+
+    public SignalRetentionService<SignalTestContext> Retention { get; }
+
+    public long Hour => AlertKeys.HourStart(Clock.GetUtcNow().UtcTicks);
+
     public SignalFixture(
         Action<DetectionOptions>? configure = null,
         Func<ISecurityAlertSink[], ISecurityAlertRouter>? router = null,
@@ -99,38 +131,6 @@ internal sealed class SignalFixture
             NullLogger<SignalRetentionService<SignalTestContext>>.Instance
         );
     }
-
-    public string Path { get; } =
-        System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            "foundation-signals-" + Guid.NewGuid().ToString("N") + ".db"
-        );
-
-    public DetectionOptions Options { get; }
-
-    public TestClock Clock { get; } = DetectionTestTime.Clock();
-
-    public NamedSink[] Sinks { get; }
-
-    public DetectionCrypto Crypto { get; }
-
-    public SignalPlaintextCodec SignalCodec { get; } = new();
-
-    public AlertPlaintextCodec AlertCodec { get; } = new();
-
-    public SecuritySignalWriter Writer { get; }
-
-    public AlertAdmission Admission { get; }
-
-    public EfSignalStore<SignalTestContext> Store { get; }
-
-    public SignalFlushService Flush { get; }
-
-    public EfSecuritySignalEraser<SignalTestContext> Eraser { get; }
-
-    public SignalRetentionService<SignalTestContext> Retention { get; }
-
-    public long Hour => AlertKeys.HourStart(Clock.GetUtcNow().UtcTicks);
 
     public SignalTestContext CreateDbContext() => new(_contextOptions);
 

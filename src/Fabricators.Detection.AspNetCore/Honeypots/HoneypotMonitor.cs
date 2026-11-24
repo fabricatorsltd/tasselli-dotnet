@@ -50,6 +50,25 @@ internal sealed class HoneypotMonitor : IDisposable
     private long _summaryHits;
     private long _summaryFlagged;
 
+    // Whether source partitions are trusted, so hits count per source and
+    // may spend budgets.
+    public bool Trusted => _options.TrustedClientAddress;
+
+    // The sources currently tracked, for tests.
+    internal int TrackedSources
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _byKey.Count;
+            }
+        }
+    }
+
+    // Budget jobs refused because the queue was full, for tests.
+    internal long DroppedJobs => Interlocked.Read(ref _dropped);
+
     public HoneypotMonitor(
         HoneypotOptions options,
         TimeProvider time,
@@ -76,25 +95,6 @@ internal sealed class HoneypotMonitor : IDisposable
             _summaryLoop = Task.Run(() => RunSummaryAsync(_stop.Token));
         }
     }
-
-    // Whether source partitions are trusted, so hits count per source and
-    // may spend budgets.
-    public bool Trusted => _options.TrustedClientAddress;
-
-    // The sources currently tracked, for tests.
-    internal int TrackedSources
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _byKey.Count;
-            }
-        }
-    }
-
-    // Budget jobs refused because the queue was full, for tests.
-    internal long DroppedJobs => Interlocked.Read(ref _dropped);
 
     // Records one hit. partition is null for the global aggregate; an
     // anonymous partition is treated the same way.

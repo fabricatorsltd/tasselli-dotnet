@@ -1011,6 +1011,8 @@ public sealed class DecoyProvisioningTests
         private readonly MeterListener _listener = new();
         private long _total;
 
+        public long Total => Interlocked.Read(ref _total);
+
         public CounterRecorder(string name)
         {
             _listener.InstrumentPublished = (instrument, listener) =>
@@ -1028,8 +1030,6 @@ public sealed class DecoyProvisioningTests
             );
             _listener.Start();
         }
-
-        public long Total => Interlocked.Read(ref _total);
 
         public void Dispose() => _listener.Dispose();
     }
@@ -1051,6 +1051,27 @@ internal sealed class DecoyHost : IAsyncDisposable
 
     private readonly ServiceProvider _provider;
     private readonly bool _owner;
+
+    public string Path { get; }
+    public TestClock Clock { get; }
+    public IAuthenticationStateProtector Protector { get; }
+    public DecoyHostContextFactory Factory { get; }
+    public List<string> Log { get; } = [];
+    public RecordingIntentStore Intents { get; }
+    public RecordingDecoyWriter Writer { get; }
+    public TestPersonaSource Persona { get; } = new();
+    public TestResolver Resolver { get; } = new();
+    public RecordingSignalWriter Signals { get; } = new();
+    public RecordingLoggerProvider Logs { get; } = new();
+    public IServiceProvider Services => _provider;
+    public ECDiffieHellman Escrow => EscrowKey;
+    public DecoyOptions Options =>
+        _provider.GetRequiredService<IOptions<DecoyOptions>>().Value;
+    public DecoyCatalog Catalog => _provider.GetRequiredService<DecoyCatalog>();
+    public DecoyProvisioner Provisioner =>
+        _provider.GetRequiredService<DecoyProvisioner>();
+    public IDecoyRegistryCipher Cipher =>
+        _provider.GetRequiredService<IDecoyRegistryCipher>();
 
     private DecoyHost(
         string path,
@@ -1158,27 +1179,6 @@ internal sealed class DecoyHost : IAsyncDisposable
             }
         );
     }
-
-    public string Path { get; }
-    public TestClock Clock { get; }
-    public IAuthenticationStateProtector Protector { get; }
-    public DecoyHostContextFactory Factory { get; }
-    public List<string> Log { get; } = [];
-    public RecordingIntentStore Intents { get; }
-    public RecordingDecoyWriter Writer { get; }
-    public TestPersonaSource Persona { get; } = new();
-    public TestResolver Resolver { get; } = new();
-    public RecordingSignalWriter Signals { get; } = new();
-    public RecordingLoggerProvider Logs { get; } = new();
-    public IServiceProvider Services => _provider;
-    public ECDiffieHellman Escrow => EscrowKey;
-    public DecoyOptions Options =>
-        _provider.GetRequiredService<IOptions<DecoyOptions>>().Value;
-    public DecoyCatalog Catalog => _provider.GetRequiredService<DecoyCatalog>();
-    public DecoyProvisioner Provisioner =>
-        _provider.GetRequiredService<DecoyProvisioner>();
-    public IDecoyRegistryCipher Cipher =>
-        _provider.GetRequiredService<IDecoyRegistryCipher>();
 
     // Creates the database (first host only), then runs the decoy start
     // gates and the registry's first load, as host start does.

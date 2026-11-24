@@ -41,6 +41,19 @@ internal sealed class DecoySnapshot
     private readonly int _allParameters;
     private readonly int _maxGlobalExclusion;
 
+    // Increases with every snapshot a catalog publishes.
+    public long Generation { get; }
+
+    // The 64 shards in ShardId order, as read: key id, version and entries.
+    public ImmutableArray<Shard> Shards { get; }
+
+    // Every entry once, ordered by Id.
+    public ImmutableArray<DecoyEntry> Entries { get; }
+
+    // Every decoy account key (one per configured authority and account),
+    // ordinal order; the sweep reads authentication_audit by these.
+    public ImmutableArray<string> AccountKeys { get; }
+
     private DecoySnapshot(
         ImmutableArray<Shard> shards,
         ImmutableArray<string> authorities,
@@ -126,19 +139,6 @@ internal sealed class DecoySnapshot
             + PaddedParameters(_all.CredentialSelectors.Length)
             + PaddedParameters(_all.RecordKeys.Length);
     }
-
-    // Increases with every snapshot a catalog publishes.
-    public long Generation { get; }
-
-    // The 64 shards in ShardId order, as read: key id, version and entries.
-    public ImmutableArray<Shard> Shards { get; }
-
-    // Every entry once, ordered by Id.
-    public ImmutableArray<DecoyEntry> Entries { get; }
-
-    // Every decoy account key (one per configured authority and account),
-    // ordinal order; the sweep reads authentication_audit by these.
-    public ImmutableArray<string> AccountKeys { get; }
 
     // authorities: the configured authorities a decoy subject may carry
     // (empty and duplicate values are dropped).

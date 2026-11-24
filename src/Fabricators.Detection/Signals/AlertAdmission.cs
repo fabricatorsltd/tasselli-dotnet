@@ -281,23 +281,6 @@ internal sealed class AlertAdmission(
         return new MarkerSpec(key, windowEnd, basis + retention.Ticks, run);
     }
 
-    private readonly record struct Cap(string Class, string? Value, int Limit)
-    {
-        public override string ToString() => "[cap]";
-    }
-
-    private readonly record struct Suppression(
-        SecuritySeverity Severity,
-        string Class,
-        bool Drill,
-        Guid? Run,
-        string? Placement,
-        Guid? Decoy
-    )
-    {
-        public override string ToString() => "[suppression]";
-    }
-
     private static IEnumerable<Cap> CapsFor(
         SecuritySignal signal,
         DetectionOptions settings
@@ -490,5 +473,22 @@ internal sealed class AlertAdmission(
                 .Distinct(StringComparer.Ordinal),
         ];
         return new AdmittedAlert(alert, routed);
+    }
+
+    private readonly record struct Cap(string Class, string? Value, int Limit)
+    {
+        public override string ToString() => "[cap]";
+    }
+
+    private readonly record struct Suppression(
+        SecuritySeverity Severity,
+        string Class,
+        bool Drill,
+        Guid? Run,
+        string? Placement,
+        Guid? Decoy
+    )
+    {
+        public override string ToString() => "[suppression]";
     }
 }

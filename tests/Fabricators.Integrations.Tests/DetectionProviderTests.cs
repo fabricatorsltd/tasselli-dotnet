@@ -1940,6 +1940,30 @@ internal sealed class ConcurrentSink(string name) : ISecurityAlertSink
 // over the shared database.
 internal sealed class SignalNode : IDisposable
 {
+    public CountingLogger<EfSignalStore<SignalTestContext>> StoreLog { get; } =
+        new();
+
+    // Attempts the store itself retried after the database refused a flush
+    // (a lost insert race on a marker or a deadlock).
+    public int StoreRetries => StoreLog.Warnings;
+
+    public DetectionCrypto Crypto { get; }
+
+    public SignalPlaintextCodec SignalCodec { get; } = new();
+
+    public AlertPlaintextCodec AlertCodec { get; } = new();
+
+    public SecuritySignalWriter Writer { get; }
+
+    public EfSignalStore<SignalTestContext> Store { get; }
+
+    public SignalFlushService Flush { get; }
+
+    // Flush attempts the database refused (a lost insert race or a deadlock
+    // that outlasted the store's own retries); the batch is kept and the
+    // next attempt writes it, as the hosted loop does.
+    public int Failures { get; private set; }
+
     public SignalNode(ProviderSignalRig rig)
     {
         Crypto = new DetectionCrypto(rig.Options.Key, rig.Options.BucketSize);
@@ -1971,30 +1995,6 @@ internal sealed class SignalNode : IDisposable
             NullLogger<SignalFlushService>.Instance
         );
     }
-
-    public CountingLogger<EfSignalStore<SignalTestContext>> StoreLog { get; } =
-        new();
-
-    // Attempts the store itself retried after the database refused a flush
-    // (a lost insert race on a marker or a deadlock).
-    public int StoreRetries => StoreLog.Warnings;
-
-    public DetectionCrypto Crypto { get; }
-
-    public SignalPlaintextCodec SignalCodec { get; } = new();
-
-    public AlertPlaintextCodec AlertCodec { get; } = new();
-
-    public SecuritySignalWriter Writer { get; }
-
-    public EfSignalStore<SignalTestContext> Store { get; }
-
-    public SignalFlushService Flush { get; }
-
-    // Flush attempts the database refused (a lost insert race or a deadlock
-    // that outlasted the store's own retries); the batch is kept and the
-    // next attempt writes it, as the hosted loop does.
-    public int Failures { get; private set; }
 
     public async Task<int> DrainAsync()
     {
@@ -2035,6 +2035,16 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
 {
     private readonly List<SignalNode> _nodes = [];
 
+    public DetectionOptions Options { get; }
+
+    public NamedSink[] Sinks { get; }
+
+    public TestClock Clock { get; } = DetectionTestTime.Clock();
+
+    public ProviderDatabase<SignalTestContext> Database { get; }
+
+    public long Hour => AlertKeys.HourStart(Clock.GetUtcNow().UtcTicks);
+
     public ProviderSignalRig(DetectionProvider kind)
     {
         Options = new DetectionOptions { Key = DetectionTestTime.Key(1) };
@@ -2045,22 +2055,12 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
         );
     }
 
-    public DetectionOptions Options { get; }
-
-    public NamedSink[] Sinks { get; }
-
-    public TestClock Clock { get; } = DetectionTestTime.Clock();
-
-    public ProviderDatabase<SignalTestContext> Database { get; }
-
     public SignalNode AddNode()
     {
         var node = new SignalNode(this);
         _nodes.Add(node);
         return node;
     }
-
-    public long Hour => AlertKeys.HourStart(Clock.GetUtcNow().UtcTicks);
 
     public SecuritySignal Signal(
         string rule,

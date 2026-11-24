@@ -49,6 +49,8 @@ internal sealed class SecurityDrill(
 
     private readonly SemaphoreSlim _one = new(1, 1);
 
+    private const string StepPrefix = "drill: ";
+
     public async Task<DrillReport> RunAsync(
         DrillRequest request,
         HttpClient client,
@@ -298,8 +300,6 @@ internal sealed class SecurityDrill(
             step.Reason = "the step failed: " + Describe(exception);
         }
     }
-
-    private const string StepPrefix = "drill: ";
 
     // A service the host did not wire completely fails its factory with an
     // InvalidOperationException; for the drill that is "not registered".

@@ -22,16 +22,6 @@ internal sealed class UserSessionSqliteDatabase : IDisposable
 {
     private readonly SqliteConnection _keepAlive;
 
-    public UserSessionSqliteDatabase()
-    {
-        ConnectionString =
-            $"Data Source=sessions-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Default Timeout=30";
-        _keepAlive = new SqliteConnection(ConnectionString);
-        _keepAlive.Open();
-        using UserSessionContext context = CreateContext();
-        context.Database.EnsureCreated();
-    }
-
     public string ConnectionString { get; }
 
     public IDbContextFactory<UserSessionContext> Factory =>
@@ -41,6 +31,16 @@ internal sealed class UserSessionSqliteDatabase : IDisposable
         new DbContextOptionsBuilder<UserSessionContext>()
             .UseSqlite(ConnectionString)
             .Options;
+
+    public UserSessionSqliteDatabase()
+    {
+        ConnectionString =
+            $"Data Source=sessions-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Default Timeout=30";
+        _keepAlive = new SqliteConnection(ConnectionString);
+        _keepAlive.Open();
+        using UserSessionContext context = CreateContext();
+        context.Database.EnsureCreated();
+    }
 
     public UserSessionContext CreateContext() => new(Options);
 

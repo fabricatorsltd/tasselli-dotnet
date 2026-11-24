@@ -20,16 +20,6 @@ public sealed class DecoySweepTests
     private const string Authority = "auth";
     private const string Rejected = "Authentication.PasswordRejected";
 
-    private sealed class SweepIdentityContext(
-        DbContextOptions<SweepIdentityContext> options
-    ) : DbContext(options)
-    {
-        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.ApplyConfiguration(
-                new AuthenticationAuditConfiguration()
-            );
-    }
-
     [Fact]
     public async Task ARowWhoseSignalWasLostInACrashIsRecovered()
     {
@@ -468,6 +458,16 @@ public sealed class DecoySweepTests
     private static string[] Names(int count) =>
         [.. Enumerable.Range(0, count).Select(i => "d" + i)];
 
+    private sealed class SweepIdentityContext(
+        DbContextOptions<SweepIdentityContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+    }
+
     private sealed class FakeCatalog(string[] tenants)
         : IDetectionDatabaseCatalog
     {
@@ -575,6 +575,14 @@ public sealed class DecoySweepTests
         private readonly DecoySnapshot _snapshot;
         private readonly IIdentityDatabases _databases;
 
+        public SignalFixture Fixture { get; }
+
+        public Dictionary<string, DecoyEntry> Entries { get; }
+
+        public FakeCatalog? Catalog { get; }
+
+        public DecoySweep<SignalTestContext> Sweep { get; }
+
         public SweepRig(
             string[] names,
             int tenants = 0,
@@ -653,14 +661,6 @@ public sealed class DecoySweepTests
             }
             Sweep = NewSweep();
         }
-
-        public SignalFixture Fixture { get; }
-
-        public Dictionary<string, DecoyEntry> Entries { get; }
-
-        public FakeCatalog? Catalog { get; }
-
-        public DecoySweep<SignalTestContext> Sweep { get; }
 
         public DateTimeOffset Ago(TimeSpan by) =>
             Fixture.Clock.GetUtcNow() - by;

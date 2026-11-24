@@ -10,6 +10,9 @@ internal sealed class HoneypotGuard
 {
     private readonly Lazy<InvalidOperationException?> _failure;
 
+    // The stored conflict, or null.
+    public InvalidOperationException? Failure => _failure.Value;
+
     public HoneypotGuard(
         HoneypotPaths paths,
         Func<IEnumerable<EndpointDataSource>> sources,
@@ -37,9 +40,6 @@ internal sealed class HoneypotGuard
             LazyThreadSafetyMode.ExecutionAndPublication
         );
     }
-
-    // The stored conflict, or null.
-    public InvalidOperationException? Failure => _failure.Value;
 
     // Runs the check now.
     public void Verify() => _ = _failure.Value;

@@ -775,22 +775,6 @@ public sealed partial class DecoySeamPathTests
         Assert.Empty(detection.Attempts.Attempts);
     }
 
-    // Hosts register this through their services hook; the gate reads the
-    // catalog by reference, so a decoy can be added after the host started.
-    private sealed class Detection
-    {
-        public FakeDecoyCatalog Catalog { get; } = new();
-        public RecordingAttemptObserver Attempts { get; } = new();
-
-        public void Register(IServiceCollection services)
-        {
-            services.AddSingleton<IDecoyCatalog>(Catalog);
-            services.AddSingleton<IAuthenticationAttemptObserver>(Attempts);
-        }
-    }
-
-    private sealed record Answer(HttpStatusCode Status, string Body);
-
     private static async Task<Answer> ReadAsync(HttpResponseMessage response)
     {
         using (response)
@@ -895,116 +879,6 @@ public sealed partial class DecoySeamPathTests
             new { token, requestId = InteractiveSessionService.NewRequestId() }
         );
 
-    private sealed class EventSink : ISecurityEventObserver
-    {
-        public ConcurrentQueue<SecurityEvent> Events { get; } = new();
-
-        public Task OnEventAsync(
-            SecurityEvent securityEvent,
-            CancellationToken cancellationToken
-        )
-        {
-            Events.Enqueue(securityEvent);
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class Credentials
-        : TimeProvider,
-            ICredentialAuthority,
-            ICredentialStore
-    {
-        private readonly ConcurrentDictionary<
-            string,
-            CredentialRecord
-        > _records = new(StringComparer.Ordinal);
-
-        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
-        public IPAddress Ip { get; } = IPAddress.Parse("192.0.2.17");
-
-        public CredentialService Service(Detection? detection = null) =>
-            detection is null
-                ? new(
-                    this,
-                    this,
-                    this,
-                    Microsoft.Extensions.Options.Options.Create(
-                        new CredentialOptions()
-                    )
-                )
-                : new(
-                    this,
-                    this,
-                    this,
-                    Microsoft.Extensions.Options.Options.Create(
-                        new CredentialOptions()
-                    ),
-                    detection.Catalog,
-                    [detection.Attempts]
-                );
-
-        public Task<IssuedCredential> IssueAsync(
-            CredentialService service,
-            CredentialKind kind
-        ) =>
-            service.IssueAsync(
-                new("test", "admin", Guid.NewGuid()),
-                new(
-                    kind,
-                    new(CredentialOwnerKind.User, "test", "owner"),
-                    "integration",
-                    "api",
-                    ["read"],
-                    Now.AddDays(1),
-                    new(CredentialNetworkMode.AllowList, ["192.0.2.0/24"])
-                )
-            );
-
-        public override DateTimeOffset GetUtcNow() => Now;
-
-        public Task<CredentialAdmission?> AuthorizeCreationAsync(
-            CredentialActor actor,
-            CredentialIssueRequest request,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<CredentialAdmission?>(new(1, ["read"]));
-
-        public Task<CredentialAdmission?> ResolveAsync(
-            CredentialOwner owner,
-            string audience,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<CredentialAdmission?>(new(1, ["read"]));
-
-        public Task<bool> TryCreateAsync(
-            CredentialActor actor,
-            CredentialRecord record,
-            int maximumActive,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(_records.TryAdd(record.Id, record));
-
-        public Task<CredentialRecord?> FindAsync(
-            string id,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(_records.GetValueOrDefault(id));
-
-        public Task<bool> TryAddAccessAsync(
-            MachineAccessRecord access,
-            long ownerVersion,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(false);
-
-        public Task<MachineAccessRecord?> FindAccessAsync(
-            string hash,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<MachineAccessRecord?>(null);
-
-        public Task<bool> RevokeAsync(
-            CredentialActor actor,
-            string id,
-            DateTimeOffset now,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(false);
-    }
-
     private static string CookieName(string? setCookie) =>
         setCookie!.Split('=', 2)[0];
 
@@ -1054,20 +928,6 @@ public sealed partial class DecoySeamPathTests
         );
         await FoundationOidcLogin.CompleteLoginAsync(http, login);
         return http;
-    }
-
-    private sealed class Links(AccountResolution? resolution)
-        : ILoginProviderLinks
-    {
-        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
-            AuthenticationSubject subject,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<ImmutableArray<string>>(["test-provider"]);
-
-        public Task<AccountResolution?> ResolveAsync(
-            OidcExternalIdentity identity,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(resolution);
     }
 
     private static async Task<LoginHost> PasskeyHostAsync(Detection detection)
@@ -1205,4 +1065,144 @@ public sealed partial class DecoySeamPathTests
 
     [System.Text.RegularExpressions.GeneratedRegex("\"traceId\":\"[0-9a-f]+\"")]
     private static partial System.Text.RegularExpressions.Regex TraceIdPattern();
+
+    // Hosts register this through their services hook; the gate reads the
+    // catalog by reference, so a decoy can be added after the host started.
+    private sealed class Detection
+    {
+        public FakeDecoyCatalog Catalog { get; } = new();
+        public RecordingAttemptObserver Attempts { get; } = new();
+
+        public void Register(IServiceCollection services)
+        {
+            services.AddSingleton<IDecoyCatalog>(Catalog);
+            services.AddSingleton<IAuthenticationAttemptObserver>(Attempts);
+        }
+    }
+
+    private sealed record Answer(HttpStatusCode Status, string Body);
+
+    private sealed class EventSink : ISecurityEventObserver
+    {
+        public ConcurrentQueue<SecurityEvent> Events { get; } = new();
+
+        public Task OnEventAsync(
+            SecurityEvent securityEvent,
+            CancellationToken cancellationToken
+        )
+        {
+            Events.Enqueue(securityEvent);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class Credentials
+        : TimeProvider,
+            ICredentialAuthority,
+            ICredentialStore
+    {
+        private readonly ConcurrentDictionary<
+            string,
+            CredentialRecord
+        > _records = new(StringComparer.Ordinal);
+
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public IPAddress Ip { get; } = IPAddress.Parse("192.0.2.17");
+
+        public CredentialService Service(Detection? detection = null) =>
+            detection is null
+                ? new(
+                    this,
+                    this,
+                    this,
+                    Microsoft.Extensions.Options.Options.Create(
+                        new CredentialOptions()
+                    )
+                )
+                : new(
+                    this,
+                    this,
+                    this,
+                    Microsoft.Extensions.Options.Options.Create(
+                        new CredentialOptions()
+                    ),
+                    detection.Catalog,
+                    [detection.Attempts]
+                );
+
+        public Task<IssuedCredential> IssueAsync(
+            CredentialService service,
+            CredentialKind kind
+        ) =>
+            service.IssueAsync(
+                new("test", "admin", Guid.NewGuid()),
+                new(
+                    kind,
+                    new(CredentialOwnerKind.User, "test", "owner"),
+                    "integration",
+                    "api",
+                    ["read"],
+                    Now.AddDays(1),
+                    new(CredentialNetworkMode.AllowList, ["192.0.2.0/24"])
+                )
+            );
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public Task<CredentialAdmission?> AuthorizeCreationAsync(
+            CredentialActor actor,
+            CredentialIssueRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(new(1, ["read"]));
+
+        public Task<CredentialAdmission?> ResolveAsync(
+            CredentialOwner owner,
+            string audience,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(new(1, ["read"]));
+
+        public Task<bool> TryCreateAsync(
+            CredentialActor actor,
+            CredentialRecord record,
+            int maximumActive,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(_records.TryAdd(record.Id, record));
+
+        public Task<CredentialRecord?> FindAsync(
+            string id,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(_records.GetValueOrDefault(id));
+
+        public Task<bool> TryAddAccessAsync(
+            MachineAccessRecord access,
+            long ownerVersion,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<MachineAccessRecord?> FindAccessAsync(
+            string hash,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<MachineAccessRecord?>(null);
+
+        public Task<bool> RevokeAsync(
+            CredentialActor actor,
+            string id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+    }
+
+    private sealed class Links(AccountResolution? resolution)
+        : ILoginProviderLinks
+    {
+        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ImmutableArray<string>>(["test-provider"]);
+
+        public Task<AccountResolution?> ResolveAsync(
+            OidcExternalIdentity identity,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(resolution);
+    }
 }

@@ -384,6 +384,14 @@ public sealed class HoneypotTests
         private readonly WebApplication _app;
         private readonly HttpClient _client;
 
+        public RecordingSignalWriter Signals { get; }
+
+        public RecordingLimiter Limiter { get; }
+
+        public TestClock Clock { get; }
+
+        public LoginNetworkKeys Keys { get; }
+
         private Host(
             WebApplication app,
             RecordingSignalWriter signals,
@@ -399,14 +407,6 @@ public sealed class HoneypotTests
             Clock = clock;
             Keys = keys;
         }
-
-        public RecordingSignalWriter Signals { get; }
-
-        public RecordingLimiter Limiter { get; }
-
-        public TestClock Clock { get; }
-
-        public LoginNetworkKeys Keys { get; }
 
         public static async Task<Host> StartAsync(
             bool trusted,

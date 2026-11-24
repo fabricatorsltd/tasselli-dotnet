@@ -16,6 +16,8 @@ internal sealed class HoneypotPaths
     );
     private readonly List<string> _prefixes = [];
 
+    public bool IsEmpty => _exact.Count == 0 && _prefixes.Count == 0;
+
     public HoneypotPaths(ImmutableArray<string> paths)
     {
         if (paths.IsDefaultOrEmpty)
@@ -41,8 +43,6 @@ internal sealed class HoneypotPaths
             }
         }
     }
-
-    public bool IsEmpty => _exact.Count == 0 && _prefixes.Count == 0;
 
     // The configured entry the request path matches, or null.
     public string? Match(PathString path)

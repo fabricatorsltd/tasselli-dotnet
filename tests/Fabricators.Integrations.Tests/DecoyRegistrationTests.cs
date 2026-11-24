@@ -28,6 +28,65 @@ public sealed class DecoyRegistrationTests
         .Create(ECCurve.NamedCurves.nistP256)
         .ExportSubjectPublicKeyInfoPem();
 
+    private static readonly ImmutableArray<(
+        string Name,
+        string Expected
+    )> Expected =
+    [
+        ("short key", DetectionErrors.KeyMissing),
+        ("short retired key", DetectionErrors.KeyMissing),
+        ("no recipient", "Invalid decoy options: EscrowRecipients"),
+        (
+            "private key recipient",
+            "Invalid decoy options: every EscrowRecipients"
+        ),
+        ("bad recipient", "Invalid decoy options: every EscrowRecipients"),
+        ("no actor key", "Invalid decoy options: ProvisioningActorKey"),
+        ("bad actor key", "Invalid decoy options: ProvisioningActorKey"),
+        (
+            "second factor",
+            "Invalid decoy options: EnrollSecondFactor is reserved"
+        ),
+        ("crackable", DetectionErrors.NodesNotConfirmed),
+        ("tenant domain", DetectionErrors.NodesNotConfirmed),
+        ("placement size", "Invalid decoy options: MaxPerPlacement"),
+        ("global size", "Invalid decoy options: MaxGlobalExclusion"),
+        ("refresh", "Invalid decoy options: RefreshInterval"),
+        ("spread", "Invalid decoy options: ProvisionSpread"),
+    ];
+
+    private static readonly Dictionary<string, Action<DecoyOptions>> Breaks =
+        new()
+        {
+            ["short key"] = options => options.Key = [.. new byte[31]],
+            ["short retired key"] = options =>
+                options.RetiredKeys = [
+                    [.. new byte[16]],
+                ],
+            ["no recipient"] = options => options.EscrowRecipients = [],
+            ["private key recipient"] = options =>
+            {
+                using var key = ECDiffieHellman.Create(
+                    ECCurve.NamedCurves.nistP256
+                );
+                options.EscrowRecipients = [key.ExportPkcs8PrivateKeyPem()];
+            },
+            ["bad recipient"] = options =>
+                options.EscrowRecipients = ["not a key"],
+            ["no actor key"] = options => options.ProvisioningActorKey = "",
+            ["bad actor key"] = options =>
+                options.ProvisioningActorKey = "svc provisioning",
+            ["second factor"] = options => options.EnrollSecondFactor = true,
+            ["crackable"] = options => options.Crackable = true,
+            ["tenant domain"] = options =>
+                options.DomainMode = DecoyDomainMode.TenantDomain,
+            ["placement size"] = options => options.MaxPerPlacement = 65,
+            ["global size"] = options => options.MaxGlobalExclusion = 1501,
+            ["refresh"] = options => options.RefreshInterval = TimeSpan.Zero,
+            ["spread"] = options =>
+                options.ProvisionSpread = TimeSpan.FromDays(-1),
+        };
+
     [Fact]
     public async Task RegistersOneCatalogForBothServiceTypesAndTheObserver()
     {
@@ -356,65 +415,6 @@ public sealed class DecoyRegistrationTests
         }
         return data;
     }
-
-    private static readonly ImmutableArray<(
-        string Name,
-        string Expected
-    )> Expected =
-    [
-        ("short key", DetectionErrors.KeyMissing),
-        ("short retired key", DetectionErrors.KeyMissing),
-        ("no recipient", "Invalid decoy options: EscrowRecipients"),
-        (
-            "private key recipient",
-            "Invalid decoy options: every EscrowRecipients"
-        ),
-        ("bad recipient", "Invalid decoy options: every EscrowRecipients"),
-        ("no actor key", "Invalid decoy options: ProvisioningActorKey"),
-        ("bad actor key", "Invalid decoy options: ProvisioningActorKey"),
-        (
-            "second factor",
-            "Invalid decoy options: EnrollSecondFactor is reserved"
-        ),
-        ("crackable", DetectionErrors.NodesNotConfirmed),
-        ("tenant domain", DetectionErrors.NodesNotConfirmed),
-        ("placement size", "Invalid decoy options: MaxPerPlacement"),
-        ("global size", "Invalid decoy options: MaxGlobalExclusion"),
-        ("refresh", "Invalid decoy options: RefreshInterval"),
-        ("spread", "Invalid decoy options: ProvisionSpread"),
-    ];
-
-    private static readonly Dictionary<string, Action<DecoyOptions>> Breaks =
-        new()
-        {
-            ["short key"] = options => options.Key = [.. new byte[31]],
-            ["short retired key"] = options =>
-                options.RetiredKeys = [
-                    [.. new byte[16]],
-                ],
-            ["no recipient"] = options => options.EscrowRecipients = [],
-            ["private key recipient"] = options =>
-            {
-                using var key = ECDiffieHellman.Create(
-                    ECCurve.NamedCurves.nistP256
-                );
-                options.EscrowRecipients = [key.ExportPkcs8PrivateKeyPem()];
-            },
-            ["bad recipient"] = options =>
-                options.EscrowRecipients = ["not a key"],
-            ["no actor key"] = options => options.ProvisioningActorKey = "",
-            ["bad actor key"] = options =>
-                options.ProvisioningActorKey = "svc provisioning",
-            ["second factor"] = options => options.EnrollSecondFactor = true,
-            ["crackable"] = options => options.Crackable = true,
-            ["tenant domain"] = options =>
-                options.DomainMode = DecoyDomainMode.TenantDomain,
-            ["placement size"] = options => options.MaxPerPlacement = 65,
-            ["global size"] = options => options.MaxGlobalExclusion = 1501,
-            ["refresh"] = options => options.RefreshInterval = TimeSpan.Zero,
-            ["spread"] = options =>
-                options.ProvisionSpread = TimeSpan.FromDays(-1),
-        };
 
     private static void Valid(DecoyOptions options)
     {

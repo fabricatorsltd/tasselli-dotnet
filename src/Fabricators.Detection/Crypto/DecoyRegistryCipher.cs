@@ -48,6 +48,8 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
     private readonly byte[] _shard;
     private readonly KeyLease _lease = new();
 
+    public string CurrentKeyId { get; }
+
     public DecoyRegistryCipher(
         ImmutableArray<byte> key,
         ImmutableArray<ImmutableArray<byte>> retiredKeys
@@ -70,8 +72,6 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
             );
         }
     }
-
-    public string CurrentKeyId { get; }
 
     public int ShardOf(string placementKey)
     {

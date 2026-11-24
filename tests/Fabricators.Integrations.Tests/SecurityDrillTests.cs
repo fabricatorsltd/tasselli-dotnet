@@ -33,28 +33,6 @@ public sealed class SecurityDrillTests
         90
     );
 
-    internal readonly record struct DrillResidue(int Rows)
-    {
-        public static DrillResidue None => new(0);
-    }
-
-    internal sealed class FakeEnvironment(string name) : IHostEnvironment
-    {
-        public string Name { get; set; } = name;
-        public string EnvironmentName
-        {
-            get => Name;
-            set => Name = value;
-        }
-        public string ApplicationName { get; set; } = "test";
-        public string ContentRootPath { get; set; } = "/";
-        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider
-        {
-            get => new Microsoft.Extensions.FileProviders.NullFileProvider();
-            set { }
-        }
-    }
-
     // The gate.
 
     [Theory]
@@ -789,115 +767,6 @@ public sealed class SecurityDrillTests
         );
     }
 
-    private sealed class EmptyCredentials
-        : ICredentialStore,
-            ICredentialAuthority
-    {
-        public Task<bool> TryCreateAsync(
-            CredentialActor actor,
-            CredentialRecord record,
-            int maximumActive,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(false);
-
-        public Task<CredentialRecord?> FindAsync(
-            string id,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<CredentialRecord?>(null);
-
-        public Task<bool> TryAddAccessAsync(
-            MachineAccessRecord access,
-            long ownerVersion,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(false);
-
-        public Task<MachineAccessRecord?> FindAccessAsync(
-            string hash,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<MachineAccessRecord?>(null);
-
-        public Task<bool> RevokeAsync(
-            CredentialActor actor,
-            string id,
-            DateTimeOffset now,
-            CancellationToken cancellationToken
-        ) => Task.FromResult(false);
-
-        public Task<CredentialAdmission?> AuthorizeCreationAsync(
-            CredentialActor actor,
-            CredentialIssueRequest request,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<CredentialAdmission?>(null);
-
-        public Task<CredentialAdmission?> ResolveAsync(
-            CredentialOwner owner,
-            string audience,
-            CancellationToken cancellationToken
-        ) => Task.FromResult<CredentialAdmission?>(null);
-    }
-
-    // A real staff session for the impersonation step, minted on demand.
-    private sealed class StaffSource : IDrillStaffSessionSource
-    {
-        private IServiceProvider? _services;
-        private AuthenticationSubject? _staff;
-
-        public void Attach(
-            IServiceProvider services,
-            AuthenticationSubject staff
-        )
-        {
-            _services = services;
-            _staff = staff;
-        }
-
-        public async ValueTask<(
-            SessionIdentity Actor,
-            ImpersonationGrant Grant,
-            string ActorKey
-        )> GetAsync(CancellationToken cancellationToken)
-        {
-            await using AsyncServiceScope scope = _services!.CreateAsyncScope();
-            IServiceProvider provider = scope.ServiceProvider;
-            var client = new SessionClient(
-                SessionProfile.Native,
-                "ios",
-                AuthenticationRules.Token()
-            );
-            AuthenticationTicket proof = await provider
-                .GetRequiredService<AuthenticationActorScope>()
-                .RunAsAsync(
-                    new AuthenticationActor(
-                        _staff,
-                        client.Binding,
-                        _services!
-                            .GetRequiredService<TimeProvider>()
-                            .GetUtcNow(),
-                        AuthenticationAssurance.Primary,
-                        null
-                    ),
-                    () =>
-                        provider
-                            .GetRequiredService<StrongAuthenticationService>()
-                            .CompletePrimaryLoginAsync(cancellationToken)
-                );
-            SessionGrant grant = await provider
-                .GetRequiredService<InteractiveSessionService>()
-                .LoginAsync(
-                    _staff!,
-                    proof.Token,
-                    InteractiveSessionService.NewRequestId(),
-                    client,
-                    cancellationToken
-                );
-            return (
-                new SessionIdentity(grant.Session, ["staff"]),
-                new ImpersonationGrant(TimeSpan.FromHours(1)),
-                AuthenticationRules.SubjectKey(_staff!)
-            );
-        }
-    }
-
     [Fact]
     public void AStaleDrillEntryRaisesARealSignalOutsideARun()
     {
@@ -1017,6 +886,137 @@ public sealed class SecurityDrillTests
     private static byte[] Body(Guid run) =>
         JsonSerializer.SerializeToUtf8Bytes(new { runId = run });
 
+    internal readonly record struct DrillResidue(int Rows)
+    {
+        public static DrillResidue None => new(0);
+    }
+
+    internal sealed class FakeEnvironment(string name) : IHostEnvironment
+    {
+        public string Name { get; set; } = name;
+        public string EnvironmentName
+        {
+            get => Name;
+            set => Name = value;
+        }
+        public string ApplicationName { get; set; } = "test";
+        public string ContentRootPath { get; set; } = "/";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider
+        {
+            get => new Microsoft.Extensions.FileProviders.NullFileProvider();
+            set { }
+        }
+    }
+
+    private sealed class EmptyCredentials
+        : ICredentialStore,
+            ICredentialAuthority
+    {
+        public Task<bool> TryCreateAsync(
+            CredentialActor actor,
+            CredentialRecord record,
+            int maximumActive,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<CredentialRecord?> FindAsync(
+            string id,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialRecord?>(null);
+
+        public Task<bool> TryAddAccessAsync(
+            MachineAccessRecord access,
+            long ownerVersion,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<MachineAccessRecord?> FindAccessAsync(
+            string hash,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<MachineAccessRecord?>(null);
+
+        public Task<bool> RevokeAsync(
+            CredentialActor actor,
+            string id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(false);
+
+        public Task<CredentialAdmission?> AuthorizeCreationAsync(
+            CredentialActor actor,
+            CredentialIssueRequest request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(null);
+
+        public Task<CredentialAdmission?> ResolveAsync(
+            CredentialOwner owner,
+            string audience,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<CredentialAdmission?>(null);
+    }
+
+    // A real staff session for the impersonation step, minted on demand.
+    private sealed class StaffSource : IDrillStaffSessionSource
+    {
+        private IServiceProvider? _services;
+        private AuthenticationSubject? _staff;
+
+        public void Attach(
+            IServiceProvider services,
+            AuthenticationSubject staff
+        )
+        {
+            _services = services;
+            _staff = staff;
+        }
+
+        public async ValueTask<(
+            SessionIdentity Actor,
+            ImpersonationGrant Grant,
+            string ActorKey
+        )> GetAsync(CancellationToken cancellationToken)
+        {
+            await using AsyncServiceScope scope = _services!.CreateAsyncScope();
+            IServiceProvider provider = scope.ServiceProvider;
+            var client = new SessionClient(
+                SessionProfile.Native,
+                "ios",
+                AuthenticationRules.Token()
+            );
+            AuthenticationTicket proof = await provider
+                .GetRequiredService<AuthenticationActorScope>()
+                .RunAsAsync(
+                    new AuthenticationActor(
+                        _staff,
+                        client.Binding,
+                        _services!
+                            .GetRequiredService<TimeProvider>()
+                            .GetUtcNow(),
+                        AuthenticationAssurance.Primary,
+                        null
+                    ),
+                    () =>
+                        provider
+                            .GetRequiredService<StrongAuthenticationService>()
+                            .CompletePrimaryLoginAsync(cancellationToken)
+                );
+            SessionGrant grant = await provider
+                .GetRequiredService<InteractiveSessionService>()
+                .LoginAsync(
+                    _staff!,
+                    proof.Token,
+                    InteractiveSessionService.NewRequestId(),
+                    client,
+                    cancellationToken
+                );
+            return (
+                new SessionIdentity(grant.Session, ["staff"]),
+                new ImpersonationGrant(TimeSpan.FromHours(1)),
+                AuthenticationRules.SubjectKey(_staff!)
+            );
+        }
+    }
+
     private sealed class RecordingSink : ISecurityAlertSink
     {
         public ConcurrentQueue<SecurityAlert> Alerts { get; } = new();
@@ -1085,6 +1085,15 @@ public sealed class SecurityDrillTests
             "foundation-drill-" + Guid.NewGuid().ToString("N") + ".db"
         );
         private readonly DrillContextFactory _factory;
+
+        public WebApplication App { get; }
+
+        public RecordingSink Sink { get; } = new();
+
+        public HttpClient Client => App.GetTestClient();
+
+        public DetectionOptions Detection =>
+            App.Services.GetRequiredService<IOptions<DetectionOptions>>().Value;
 
         private DrillWebHost(
             string environment,
@@ -1157,15 +1166,6 @@ public sealed class SecurityDrillTests
                 );
             }
         }
-
-        public WebApplication App { get; }
-
-        public RecordingSink Sink { get; } = new();
-
-        public HttpClient Client => App.GetTestClient();
-
-        public DetectionOptions Detection =>
-            App.Services.GetRequiredService<IOptions<DetectionOptions>>().Value;
 
         public static async Task<DrillWebHost> StartAsync(
             string environment = "Development",

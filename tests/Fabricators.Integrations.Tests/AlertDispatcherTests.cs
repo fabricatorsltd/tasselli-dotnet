@@ -656,18 +656,6 @@ public sealed class AlertDispatcherTests
             SecurityAlertDispatcher<DispatcherContext>
         > _dispatchers = [];
 
-        public DispatcherFixture(TimeSpan? maxAge = null)
-        {
-            _maxAge = maxAge;
-            _options = new DbContextOptionsBuilder<DispatcherContext>()
-                .UseSqlite(
-                    "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
-                )
-                .Options;
-            using DispatcherContext context = CreateDbContext();
-            context.Database.EnsureCreated();
-        }
-
         public string Path { get; } =
             System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
@@ -680,6 +668,18 @@ public sealed class AlertDispatcherTests
         public TestClock Clock { get; } = DetectionTestTime.Clock();
 
         public PlainDetectionCrypto Crypto { get; } = new();
+
+        public DispatcherFixture(TimeSpan? maxAge = null)
+        {
+            _maxAge = maxAge;
+            _options = new DbContextOptionsBuilder<DispatcherContext>()
+                .UseSqlite(
+                    "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
+                )
+                .Options;
+            using DispatcherContext context = CreateDbContext();
+            context.Database.EnsureCreated();
+        }
 
         public DispatcherContext CreateDbContext() => new(_options);
 

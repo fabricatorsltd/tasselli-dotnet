@@ -24,6 +24,8 @@ internal sealed class DrillReplayMemory(TimeProvider clock)
     > _seen = new();
     private int _calls;
 
+    internal int Count => _seen.Count;
+
     // True the first time a pair is presented within the retention.
     public bool TryUse(Guid runId, string nonce)
     {
@@ -44,8 +46,6 @@ internal sealed class DrillReplayMemory(TimeProvider clock)
     }
 
     public override string ToString() => "[drill replay memory]";
-
-    internal int Count => _seen.Count;
 
     private void Prune(long now)
     {
