@@ -261,6 +261,23 @@ public sealed partial class InteractiveSessionService(
             target,
             cancellationToken
         );
+        if (Decoys.TryMatchSubject(target, out Guid decoyEntry))
+        {
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.Impersonation,
+                    AuthenticationAttemptOutcome.Rejected,
+                    clock.GetUtcNow()
+                )
+                {
+                    Subject = target,
+                    Decoy = true,
+                    DecoyEntryId = decoyEntry,
+                    ActorKey = AuthenticationRules.SubjectKey(staff),
+                }
+            );
+            throw Invalid();
+        }
         SessionGrant started = await store.StartImpersonationAsync(
             new(
                 actor.Session,
@@ -748,29 +765,71 @@ public sealed partial class InteractiveSessionService(
         TimeSpan absolute = persistent
             ? _options.AbsoluteLifetime
             : _options.EffectiveTransientLifetime;
-        SessionGrant grant = await store.StartSessionAsync(
-            new(
-                subject,
-                _options.ApplicationId,
-                client,
-                SecretHash(proof),
-                SecretHash(requestId),
-                NewCredentials(),
-                principal.Policy,
-                clock.GetUtcNow(),
-                _options.AccessLifetime,
-                _options.RefreshLifetime,
-                absolute,
-                _options.RetryWindow,
-                _options.MaximumSessions
+        SessionGrant grant;
+        try
+        {
+            grant = await store.StartSessionAsync(
+                new(
+                    subject,
+                    _options.ApplicationId,
+                    client,
+                    SecretHash(proof),
+                    SecretHash(requestId),
+                    NewCredentials(),
+                    principal.Policy,
+                    clock.GetUtcNow(),
+                    _options.AccessLifetime,
+                    _options.RefreshLifetime,
+                    absolute,
+                    _options.RetryWindow,
+                    _options.MaximumSessions
+                )
+                {
+                    LoginInformation = loginInformation,
+                    Restriction = principal.Restriction,
+                    Persistent = persistent,
+                },
+                cancellationToken
+            );
+        }
+        catch (StrongAuthenticationException) when (Probe(subject))
+        {
+            // Unreachable: Probe only reports and returns false, so the
+            // store's own refusal propagates unchanged.
+            throw;
+        }
+        // The backstop: a session the store returned for a decoy, a replayed
+        // grant included, is revoked at once and answered as a refused
+        // proof. It throws before AfterLoginAsync, so no post-login hook
+        // runs, and emits no SecurityEvent.
+        if (
+            Decoys.TryMatchSubject(
+                grant.Session.Authentication.Subject,
+                out Guid decoyEntry
             )
-            {
-                LoginInformation = loginInformation,
-                Restriction = principal.Restriction,
-                Persistent = persistent,
-            },
-            cancellationToken
-        );
+        )
+        {
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.SessionStart,
+                    AuthenticationAttemptOutcome.ProofVerified,
+                    clock.GetUtcNow()
+                )
+                {
+                    Subject = grant.Session.Authentication.Subject,
+                    Decoy = true,
+                    DecoyEntryId = decoyEntry,
+                }
+            );
+            await store.RevokeSessionAsync(
+                grant.Session,
+                grant.Session.Id,
+                clock.GetUtcNow(),
+                false,
+                cancellationToken
+            );
+            throw Invalid();
+        }
         // A store that drops the restriction or the transient cap must not
         // yield a full session. The transient cap is judged only on a new
         // session: a replay returns the one the first call started, whose
@@ -1119,6 +1178,28 @@ public sealed partial class InteractiveSessionService(
             throw Invalid();
         }
         return AuthenticationRules.Hash(token);
+    }
+
+    // An exception filter of the session start: a refused proof naming a
+    // decoy subject queues a probe report. Always false.
+    private bool Probe(AuthenticationSubject subject)
+    {
+        if (Decoys.TryMatchSubject(subject, out Guid decoyEntry))
+        {
+            Decoys.Report(
+                new(
+                    AuthenticationAttemptMethod.SessionStart,
+                    AuthenticationAttemptOutcome.Rejected,
+                    clock.GetUtcNow()
+                )
+                {
+                    Subject = subject,
+                    Decoy = true,
+                    DecoyEntryId = decoyEntry,
+                }
+            );
+        }
+        return false;
     }
 
     private static StrongAuthenticationException Invalid() =>

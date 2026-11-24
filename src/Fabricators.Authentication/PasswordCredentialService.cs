@@ -668,13 +668,44 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             return Throttled(1);
         }
+        // An in-memory lookup taken for every account. Under option A a
+        // correct decoy password takes the wrong-password branch below
+        // exactly: same rejection row, same answer, no release, rehash or
+        // recheck.
+        bool decoy = subject is null
+            ? Decoys.TryMatchLogin(login, out Guid decoyEntry)
+            : Decoys.TryMatchSubject(subject, out decoyEntry);
         if (
             verified == PasswordVerification.Failed
             || subject is null
             || credential is null
             || account is null
+            || decoy
         )
         {
+            if (decoy)
+            {
+                bool rejected =
+                    verified == PasswordVerification.Failed
+                    || credential is null
+                    || account is null
+                    || subject is null;
+                Decoys.Report(
+                    new(
+                        AuthenticationAttemptMethod.Password,
+                        rejected
+                            ? AuthenticationAttemptOutcome.Rejected
+                            : AuthenticationAttemptOutcome.ProofVerified,
+                        now
+                    )
+                    {
+                        Subject = subject,
+                        Decoy = true,
+                        DecoyEntryId = decoyEntry,
+                        NetworkPartition = network,
+                    }
+                );
+            }
             await _passwords.RecordRejectionAsync(
                 _strong.Authority,
                 subject,
