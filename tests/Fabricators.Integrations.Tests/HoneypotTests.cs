@@ -204,6 +204,170 @@ public sealed class HoneypotTests
         Assert.Empty(signals.Signals);
     }
 
+    [Fact]
+    public async Task NoAwaitedIoRunsOnTheRequestThread()
+    {
+        await using Host host = await Host.StartAsync(
+            trusted: true,
+            blockLimiter: true
+        );
+        for (int i = 0; i < 6; i++)
+        {
+            using HttpResponseMessage response = await host.GetAsync("/.env")
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        await host.Limiter.NextAsync();
+        Assert.Single(host.Limiter.Calls);
+    }
+
+    [Fact]
+    public async Task ConcurrentHitsFromOneSourceSpendOnce()
+    {
+        await using Host host = await Host.StartAsync(trusted: true);
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, 60)
+                .Select(async _ =>
+                {
+                    using HttpResponseMessage response = await host.GetAsync(
+                        "/.env"
+                    );
+                })
+        );
+
+        await host.Limiter.NextAsync();
+        await Task.Delay(200);
+        Assert.Single(host.Limiter.Calls);
+        Assert.Single(host.Signals.Signals);
+    }
+
+    [Fact]
+    public async Task AConflictFoundAfterStartupFailsEveryRequest()
+    {
+        await using Host host = await Host.StartAsync(
+            trusted: true,
+            mapAfter: app => app.MapGet("/.env", () => "mapped")
+        );
+
+        for (int i = 0; i < 5; i++)
+        {
+            using HttpResponseMessage response = await host.GetAsync("/.env");
+            Assert.Equal(
+                HttpStatusCode.InternalServerError,
+                response.StatusCode
+            );
+        }
+        using HttpResponseMessage other = await host.GetAsync("/about");
+        Assert.Equal(HttpStatusCode.InternalServerError, other.StatusCode);
+        Assert.Empty(host.Signals.Signals);
+        await Task.Delay(100);
+        Assert.Empty(host.Limiter.Calls);
+    }
+
+    [Theory]
+    [InlineData("/{tenant}/{**rest}")]
+    [InlineData("/{id:int}")]
+    public async Task ParameterAndConstrainedEndpointsDoNotConflict(
+        string pattern
+    )
+    {
+        await using Host host = await Host.StartAsync(
+            trusted: false,
+            map: app => app.MapGet(pattern, () => "mapped")
+        );
+
+        using HttpResponseMessage response = await host.GetAsync("/.env");
+        Assert.NotEqual(
+            HttpStatusCode.InternalServerError,
+            response.StatusCode
+        );
+    }
+
+    [Fact]
+    public async Task AnUnconstrainedParameterOnAHoneypotPathFailsAtStartup()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Host.StartAsync(
+                trusted: false,
+                configure: o => o.Paths = ["/.env"],
+                map: app => app.MapGet("/{file}", () => "mapped")
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TheLeastRecentlyUsedSourceIsEvicted()
+    {
+        var signals = new RecordingSignalWriter();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions
+            {
+                TrustedClientAddress = true,
+                MaxTrackedSources = 2,
+                Threshold = 3,
+            },
+            DetectionTestTime.Clock(),
+            signals,
+            null,
+            NullLogger.Instance
+        );
+        monitor.Record("/.env", "ip:a");
+        monitor.Record("/.env", "ip:b");
+        monitor.Record("/.env", "ip:a");
+        monitor.Record("/.env", "ip:c");
+        monitor.Record("/.env", "ip:a");
+        monitor.Record("/.env", "ip:b");
+        monitor.Record("/.env", "ip:b");
+
+        SecuritySignal signal = Assert.Single(signals.Signals);
+        Assert.Equal("ip:a", signal.SourcePartition);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task AFullQueueDropsAJobAndTheNextHitTriesAgain()
+    {
+        var limiter = new RecordingLimiter(block: true);
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuthenticationAttemptLimiter>(limiter);
+        services.AddSingleton(
+            new LoginNetworkKeys(
+                Options.Create(new PasswordCredentialOptions()),
+                Options.Create(new FoundationIdentityOptions())
+            )
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        using var monitor = new HoneypotMonitor(
+            new HoneypotOptions
+            {
+                TrustedClientAddress = true,
+                MaxTrackedSources = 5_000,
+                Threshold = 1,
+            },
+            DetectionTestTime.Clock(),
+            new RecordingSignalWriter(),
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger.Instance
+        );
+        // The worker takes the first job and blocks; 1,024 more fill the queue.
+        monitor.Record("/.env", "ip:first");
+        await limiter.NextAsync();
+        for (int i = 0; i < 1_024; i++)
+        {
+            monitor.Record("/.env", $"ip:fill-{i}");
+        }
+        monitor.Record("/.env", "ip:late");
+        Assert.Equal(1, monitor.DroppedJobs);
+
+        limiter.Release.SetResult();
+        await limiter.NextAsync(1_025);
+        monitor.Record("/.env", "ip:late");
+        await limiter.NextAsync(1_026);
+        Assert.Equal(1, monitor.DroppedJobs);
+    }
+
     private sealed class Host : IAsyncDisposable
     {
         private readonly WebApplication _app;
@@ -237,13 +401,15 @@ public sealed class HoneypotTests
             bool trusted,
             Action<HoneypotOptions>? configure = null,
             Action<WebApplication>? map = null,
-            bool honeypots = true
+            bool honeypots = true,
+            Action<WebApplication>? mapAfter = null,
+            bool blockLimiter = false
         )
         {
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             var signals = new RecordingSignalWriter();
-            var limiter = new RecordingLimiter();
+            var limiter = new RecordingLimiter(blockLimiter);
             TestClock clock = DetectionTestTime.Clock();
             var keys = new LoginNetworkKeys(
                 Options.Create(new PasswordCredentialOptions()),
@@ -265,6 +431,19 @@ public sealed class HoneypotTests
                     return next(context);
                 }
             );
+            app.Use(
+                async (context, next) =>
+                {
+                    try
+                    {
+                        await next(context);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        context.Response.StatusCode = 500;
+                    }
+                }
+            );
             map?.Invoke(app);
             if (honeypots)
             {
@@ -274,6 +453,7 @@ public sealed class HoneypotTests
                     configure?.Invoke(options);
                 });
             }
+            mapAfter?.Invoke(app);
             await app.StartAsync();
             return new Host(app, signals, limiter, clock, keys);
         }
@@ -288,19 +468,26 @@ public sealed class HoneypotTests
         }
     }
 
-    private sealed class RecordingLimiter : IAuthenticationAttemptLimiter
+    private sealed class RecordingLimiter(bool block = false)
+        : IAuthenticationAttemptLimiter
     {
         public ConcurrentQueue<IReadOnlyList<ActionLimitKey>> Calls { get; } =
             new();
 
-        public Task<Result> TryAcquireAsync(
+        public TaskCompletionSource Release { get; } = new();
+
+        public async Task<Result> TryAcquireAsync(
             IReadOnlyList<ActionLimitKey> keys,
             DateTimeOffset now,
             CancellationToken cancellationToken
         )
         {
             Calls.Enqueue(keys);
-            return Task.FromResult(Result.Success());
+            if (block)
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return Result.Success();
         }
 
         public Task ReleaseAsync(

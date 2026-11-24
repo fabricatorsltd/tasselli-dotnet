@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
@@ -62,9 +63,14 @@ internal sealed class HoneypotPaths
     }
 
     // Throws when a mapped endpoint answers a honeypot path. Fallback and
-    // catch-all endpoints (a catch-all first segment) are ignored: an unknown
-    // path reaches them like any other.
-    public void EnsureNoMappedEndpoint(IEnumerable<EndpointDataSource> sources)
+    // catch-all endpoints (a catch-all parameter preceded only by parameter
+    // segments) are ignored: an unknown path reaches them like any other.
+    // A parameter constraint is evaluated with the resolved constraint; a
+    // constraint that cannot be resolved or evaluated counts as not matching.
+    public void EnsureNoMappedEndpoint(
+        IEnumerable<EndpointDataSource> sources,
+        IInlineConstraintResolver? constraints = null
+    )
     {
         foreach (EndpointDataSource source in sources)
         {
@@ -77,7 +83,7 @@ internal sealed class HoneypotPaths
                 {
                     continue;
                 }
-                string? entry = Conflict(route.RoutePattern);
+                string? entry = Conflict(route.RoutePattern, constraints);
                 if (entry is not null)
                 {
                     throw new InvalidOperationException(
@@ -88,26 +94,29 @@ internal sealed class HoneypotPaths
         }
     }
 
-    private string? Conflict(RoutePattern pattern)
+    private string? Conflict(
+        RoutePattern pattern,
+        IInlineConstraintResolver? constraints
+    )
     {
         var matcher = new TemplateMatcher(
-            TemplateParser.Parse(pattern.RawText ?? string.Empty),
-            []
+            new RouteTemplate(pattern),
+            new RouteValueDictionary(pattern.Defaults)
         );
         foreach ((string path, string entry) in _exact)
         {
-            if (matcher.TryMatch(new PathString(path), []))
+            if (Matches(pattern, matcher, path, constraints))
             {
                 return entry;
             }
         }
-        string raw = pattern.RawText ?? string.Empty;
+        string literal = LiteralLead(pattern);
         foreach (string prefix in _prefixes)
         {
             if (
-                raw.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                || matcher.TryMatch(new PathString(prefix), [])
-                || matcher.TryMatch(new PathString(prefix + "x"), [])
+                literal.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || Matches(pattern, matcher, prefix, constraints)
+                || Matches(pattern, matcher, prefix + "x", constraints)
             )
             {
                 return prefix + "*";
@@ -116,13 +125,100 @@ internal sealed class HoneypotPaths
         return null;
     }
 
-    private static bool IsCatchAll(RoutePattern pattern) =>
-        pattern.PathSegments.Count > 0
-        && pattern
-            .PathSegments[0]
-            .Parts.Any(part =>
-                part is RoutePatternParameterPart { IsCatchAll: true }
-            );
+    private static bool Matches(
+        RoutePattern pattern,
+        TemplateMatcher matcher,
+        string path,
+        IInlineConstraintResolver? constraints
+    )
+    {
+        var values = new RouteValueDictionary();
+        if (!matcher.TryMatch(new PathString(path), values))
+        {
+            return false;
+        }
+        foreach (RoutePatternParameterPart parameter in pattern.Parameters)
+        {
+            foreach (
+                RoutePatternParameterPolicyReference policy in parameter.ParameterPolicies
+            )
+            {
+                IRouteConstraint? constraint =
+                    policy.ParameterPolicy as IRouteConstraint
+                    ?? (
+                        policy.Content is { } content
+                            ? constraints?.ResolveConstraint(content)
+                            : null
+                    );
+                try
+                {
+                    if (
+                        constraint is null
+                        || !constraint.Match(
+                            null,
+                            null,
+                            parameter.Name,
+                            values,
+                            RouteDirection.IncomingRequest
+                        )
+                    )
+                    {
+                        return false;
+                    }
+                }
+                catch (Exception exception)
+                    when (exception is not OutOfMemoryException)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // The leading literal segments of the pattern, as a path.
+    private static string LiteralLead(RoutePattern pattern)
+    {
+        var lead = new StringBuilder();
+        foreach (RoutePatternPathSegment segment in pattern.PathSegments)
+        {
+            if (segment.Parts.Any(part => part is not RoutePatternLiteralPart))
+            {
+                break;
+            }
+            lead.Append('/')
+                .Append(
+                    string.Concat(
+                        segment
+                            .Parts.Cast<RoutePatternLiteralPart>()
+                            .Select(p => p.Content)
+                    )
+                );
+        }
+        return lead.ToString();
+    }
+
+    private static bool IsCatchAll(RoutePattern pattern)
+    {
+        foreach (RoutePatternPathSegment segment in pattern.PathSegments)
+        {
+            if (
+                segment.Parts.Any(part =>
+                    part is RoutePatternParameterPart { IsCatchAll: true }
+                )
+            )
+            {
+                return true;
+            }
+            if (
+                segment.Parts.Any(part => part is not RoutePatternParameterPart)
+            )
+            {
+                return false;
+            }
+        }
+        return false;
+    }
 
     private static string Trim(string path) =>
         path.Length > 1 ? path.TrimEnd('/') : path;

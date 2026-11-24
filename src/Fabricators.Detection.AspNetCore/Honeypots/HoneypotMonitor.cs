@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Threading.Channels;
 using Fabricators.Application.Security.ActionLimits;
 using Fabricators.Application.Security.Detection;
@@ -34,7 +35,7 @@ internal sealed class HoneypotMonitor : IDisposable
     private readonly Channel<string> _jobs = Channel.CreateBounded<string>(
         new BoundedChannelOptions(QueueCapacity)
         {
-            FullMode = BoundedChannelFullMode.DropWrite,
+            FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
         }
     );
@@ -42,6 +43,7 @@ internal sealed class HoneypotMonitor : IDisposable
     private readonly Task _budgetLoop;
     private readonly Task _summaryLoop;
 
+    private long _dropped;
     private long _summaryHits;
     private long _summaryFlagged;
 
@@ -83,6 +85,9 @@ internal sealed class HoneypotMonitor : IDisposable
         }
     }
 
+    // Budget jobs refused because the queue was full, for tests.
+    internal long DroppedJobs => Interlocked.Read(ref _dropped);
+
     // Records one hit. partition is null for the global aggregate; an
     // anonymous partition is treated the same way.
     public void Record(string path, string? partition)
@@ -98,6 +103,7 @@ internal sealed class HoneypotMonitor : IDisposable
         DetectionTelemetry.HoneypotHits.Add(1);
         DateTimeOffset now = _time.GetUtcNow();
         bool signal;
+        bool dropped = false;
         lock (_gate)
         {
             _summaryHits++;
@@ -117,11 +123,26 @@ internal sealed class HoneypotMonitor : IDisposable
             if (
                 partition is not null
                 && source.BudgetDue(now.UtcTicks, _options.Window.Ticks)
-                && _jobs.Writer.TryWrite(partition)
             )
             {
-                source.BudgetQueued(now.UtcTicks);
+                // A full queue refuses the job; the source is not stamped, so
+                // its next hit tries again.
+                if (_jobs.Writer.TryWrite(partition))
+                {
+                    source.BudgetQueued(now.UtcTicks);
+                }
+                else
+                {
+                    dropped = true;
+                }
             }
+        }
+        if (dropped)
+        {
+            Interlocked.Increment(ref _dropped);
+            _logger.LogWarning(
+                "A honeypot budget job was dropped: the queue is full or the monitor is stopping."
+            );
         }
         if (signal)
         {
@@ -176,9 +197,10 @@ internal sealed class HoneypotMonitor : IDisposable
         string detail
     )
     {
-        if (detail.Length > MaxDetailBytes)
+        while (Encoding.UTF8.GetByteCount(detail) > MaxDetailBytes)
         {
-            detail = detail[..MaxDetailBytes];
+            // Drop a whole character: both halves of a surrogate pair.
+            detail = detail[..^(char.IsLowSurrogate(detail[^1]) ? 2 : 1)];
         }
         _signals.TryWrite(
             new SecuritySignal(Guid.NewGuid(), rule, SecuritySeverity.Low, now)

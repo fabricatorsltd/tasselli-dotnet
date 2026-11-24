@@ -51,22 +51,29 @@ public static class HoneypotRegistration
             return app;
         }
         Func<IEnumerable<EndpointDataSource>> sources = () => DataSources(app);
-        paths.EnsureNoMappedEndpoint(sources());
+        IInlineConstraintResolver? constraints =
+            services.GetService<IInlineConstraintResolver>();
+        ILogger logger = services
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger("Fabricators.Detection.Honeypots");
+        paths.EnsureNoMappedEndpoint(sources(), constraints);
 
         var monitor = new HoneypotMonitor(
             options,
             services.GetService<TimeProvider>() ?? TimeProvider.System,
             signals,
             services.GetService<IServiceScopeFactory>(),
-            services
-                .GetRequiredService<ILoggerFactory>()
-                .CreateLogger("Fabricators.Detection.Honeypots")
+            logger
         );
+        // Endpoints mapped after this call are checked once every endpoint
+        // exists; a conflict fails every request.
+        var guard = new HoneypotGuard(paths, sources, constraints, logger);
         IHostApplicationLifetime? lifetime =
             services.GetService<IHostApplicationLifetime>();
+        lifetime?.ApplicationStarted.Register(guard.Verify);
         lifetime?.ApplicationStopping.Register(monitor.Dispose);
 
-        return app.UseMiddleware<HoneypotMiddleware>(paths, monitor, sources);
+        return app.UseMiddleware<HoneypotMiddleware>(paths, monitor, guard);
     }
 
     private static IEnumerable<EndpointDataSource> DataSources(
@@ -102,10 +109,11 @@ public static class HoneypotRegistration
         if (
             options.Window <= TimeSpan.Zero
             || options.AggregateWindow <= TimeSpan.Zero
+            || options.AggregateWindow > TimeSpan.FromHours(24)
         )
         {
             throw new ArgumentException(
-                "Window and AggregateWindow must be positive.",
+                "Window must be positive and AggregateWindow between zero and 24 hours.",
                 nameof(options)
             );
         }
