@@ -76,47 +76,18 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             ? runs
             : 10_000;
 
+    // Two accounts can differ by tens of microseconds for reasons that
+    // follow the account, not its decoy status (a no-decoy control showed
+    // it between two ordinary accounts), so each subject takes two requests
+    // per round and the run is repeated with the roles swapped. Both runs
+    // form one family of four comparisons.
     [TimingFact]
     public async Task AWrongOrCorrectDecoyPasswordTakesTheTimeOfAWrongRealOne()
     {
-        await using TimingHost host = await TimingHost.StartAsync();
-        Arm real = host.Post(
-            "real wrong",
-            "/auth/identity/login/browser/password",
-            () => Password(LoginHostDefaults.Login, WrongPassword)
-        );
-        Arm wrong = host.Post(
-            "decoy wrong",
-            "/auth/identity/login/browser/password",
-            () => Password(DecoyLogin, WrongPassword)
-        );
-        Arm right = host.Post(
-            "decoy correct",
-            "/auth/identity/login/browser/password",
-            () => Password(DecoyLogin, DecoyPassword)
-        );
+        (bool direct, string first) = await PasswordRolesAsync(false);
+        (bool swapped, string second) = await PasswordRolesAsync(true);
 
-        await RunAsync(
-            host,
-            [real, wrong, right],
-            [(wrong, real), (right, real)]
-        );
-
-        Assert.Equal(
-            wrong.Sent,
-            host.Attempts(
-                AuthenticationAttemptMethod.Password,
-                AuthenticationAttemptOutcome.Rejected
-            )
-        );
-        Assert.Equal(
-            right.Sent,
-            host.Attempts(
-                AuthenticationAttemptMethod.Password,
-                AuthenticationAttemptOutcome.ProofVerified
-            )
-        );
-        Assert.Equal(wrong.Sent + right.Sent, host.AllAttempts);
+        Assert.False(direct || swapped, first + second);
     }
 
     [TimingFact]
@@ -265,13 +236,82 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             requestId = InteractiveSessionService.NewRequestId(),
         };
 
-    // Interleaved rounds, then one KS test per comparison. Every arm of a
-    // path must get one and the same status, or the arms differ in more
-    // than time.
+    // One password run: swapped makes alice the decoy and dana the real
+    // account. The real arm is sent twice per round, so both subjects take
+    // the same number of requests.
+    private async Task<(bool Failed, string Report)> PasswordRolesAsync(
+        bool swapped
+    )
+    {
+        await using TimingHost host = await TimingHost.StartAsync(swapped);
+        string decoyLogin = swapped ? LoginHostDefaults.Login : DecoyLogin;
+        string decoyPassword = swapped ? RealPassword : DecoyPassword;
+        string realLogin = swapped ? DecoyLogin : LoginHostDefaults.Login;
+        Arm real = host.Post(
+            "real wrong (" + realLogin + ")",
+            "/auth/identity/login/browser/password",
+            () => Password(realLogin, WrongPassword)
+        );
+        real.PerRound = 2;
+        Arm wrong = host.Post(
+            "decoy wrong (" + decoyLogin + ")",
+            "/auth/identity/login/browser/password",
+            () => Password(decoyLogin, WrongPassword)
+        );
+        Arm right = host.Post(
+            "decoy correct (" + decoyLogin + ")",
+            "/auth/identity/login/browser/password",
+            () => Password(decoyLogin, decoyPassword)
+        );
+
+        (bool failed, string report) = await MeasureAsync(
+            host,
+            [real, wrong, right],
+            [(wrong, real), (right, real)],
+            4
+        );
+
+        Assert.Equal(
+            wrong.Sent,
+            host.Attempts(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.Rejected
+            )
+        );
+        Assert.Equal(
+            right.Sent,
+            host.Attempts(
+                AuthenticationAttemptMethod.Password,
+                AuthenticationAttemptOutcome.ProofVerified
+            )
+        );
+        Assert.Equal(wrong.Sent + right.Sent, host.AllAttempts);
+        return (failed, report);
+    }
+
     private async Task RunAsync(
         TimingHost host,
         Arm[] arms,
         (Arm Decoy, Arm Real)[] comparisons
+    )
+    {
+        (bool failed, string report) = await MeasureAsync(
+            host,
+            arms,
+            comparisons,
+            comparisons.Length
+        );
+        Assert.False(failed, report);
+    }
+
+    // Interleaved rounds, then one KS test per comparison, at 0.01 divided
+    // by the comparisons of the whole family. Every arm of a path must get
+    // one and the same status, or the arms differ in more than time.
+    private async Task<(bool Failed, string Report)> MeasureAsync(
+        TimingHost host,
+        Arm[] arms,
+        (Arm Decoy, Arm Real)[] comparisons,
+        int family
     )
     {
         int runs = Runs;
@@ -287,7 +327,10 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             bool record =
                 warmUp >= WarmUp
                 && Stopwatch.GetElapsedTime(started) >= MinimumWarmUp;
-            Arm[] order = [.. arms];
+            Arm[] order =
+            [
+                .. arms.SelectMany(arm => Enumerable.Repeat(arm, arm.PerRound)),
+            ];
             for (int i = order.Length - 1; i > 0; i--)
             {
                 int j = RandomNumberGenerator.GetInt32(i + 1);
@@ -323,7 +366,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         }
         Assert.Single(arms.SelectMany(arm => arm.Statuses).Distinct());
         // Bonferroni: the test fails at 0.01 overall, not per comparison.
-        double alpha = 0.01 / comparisons.Length;
+        double alpha = 0.01 / family;
         bool failed = false;
         foreach ((Arm decoy, Arm real) in comparisons)
         {
@@ -352,7 +395,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             );
         }
         output.WriteLine(report.ToString());
-        Assert.False(failed, report.ToString());
+        return (failed, report.ToString());
     }
 
     private static string Load()
@@ -397,6 +440,9 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         public List<double> Samples { get; } = [];
         public HashSet<HttpStatusCode> Statuses { get; } = [];
         public int Sent { get; set; }
+
+        // Requests of this arm per round, in the shuffled order.
+        public int PerRound { get; set; } = 1;
 
         public string Summary()
         {
@@ -447,7 +493,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             Writer = writer;
         }
 
-        public static async Task<TimingHost> StartAsync()
+        // swapped: the decoy account is alice (user-1) instead of dana.
+        public static async Task<TimingHost> StartAsync(bool swapped = false)
         {
             var writer = new SecuritySignalWriter(
                 Microsoft.Extensions.Options.Options.Create(
@@ -470,8 +517,8 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                         DateTimeOffset.UnixEpoch
                     )
                     {
-                        UserId = Decoy.UserId,
-                        Login = DecoyLogin,
+                        UserId = swapped ? Real.UserId : Decoy.UserId,
+                        Login = swapped ? LoginHostDefaults.Login : DecoyLogin,
                     },
                     new DecoyEntry(
                         Guid.NewGuid(),
