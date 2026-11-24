@@ -41,7 +41,7 @@ internal sealed class EfDecoyRegistryStore<TContext>(
                 return;
             }
             byte[] empty = RegistryPlaintext.Encode([]);
-            long now = clock.GetUtcNow().UtcTicks;
+            long now = HourTicks();
             string keyId = cipher.CurrentKeyId;
             for (int id = 0; id < DecoyRegistryCipher.ShardCount; id++)
             {
@@ -149,7 +149,7 @@ internal sealed class EfDecoyRegistryStore<TContext>(
         string keyId = shard.KeyId;
         byte[] ciphertext = shard.Ciphertext;
         long next = shard.Version;
-        long now = clock.GetUtcNow().UtcTicks;
+        long now = HourTicks();
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
@@ -168,5 +168,13 @@ internal sealed class EfDecoyRegistryStore<TContext>(
                 cancellationToken
             );
         return updated == 1;
+    }
+
+    // Hour bucket only: an exact time would let a dump correlate a shard
+    // update with a decoy creation.
+    private long HourTicks()
+    {
+        long ticks = clock.GetUtcNow().UtcTicks;
+        return ticks - ticks % TimeSpan.TicksPerHour;
     }
 }

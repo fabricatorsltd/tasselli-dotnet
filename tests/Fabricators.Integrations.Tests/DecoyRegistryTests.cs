@@ -97,6 +97,44 @@ public sealed class DecoyRegistryTests
     }
 
     [Fact]
+    public async Task TheStoredUpdateTimeIsAnHourBucketOnInsertAndOnUpdate()
+    {
+        await using var fixture = new RegistryFixture();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(25));
+        EfDecoyRegistryStore<RegistryContext> store = fixture.Store();
+        await store.EnsureShardsAsync(default);
+        long expected = DetectionTestTime.Start.UtcTicks;
+
+        Assert.All(await StoredTicks(fixture), ticks =>
+            Assert.Equal(expected, ticks)
+        );
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(7));
+        string keyId = fixture.Cipher.CurrentKeyId;
+        Assert.True(
+            await store.TryUpdateAsync(
+                new RegistryShard(
+                    5,
+                    keyId,
+                    fixture.Cipher.Encrypt(
+                        5,
+                        keyId,
+                        1,
+                        RegistryPlaintext.Encode([])
+                    ),
+                    1
+                ),
+                0,
+                default
+            )
+        );
+
+        Assert.All(await StoredTicks(fixture), ticks =>
+            Assert.Equal(expected, ticks)
+        );
+    }
+
+    [Fact]
     public async Task TheStoredVersionOpensTheShardAndTheCasWritesExpectedPlusOne()
     {
         await using var fixture = new RegistryFixture();
@@ -621,6 +659,15 @@ public sealed class DecoyRegistryTests
             long expectedVersion,
             CancellationToken cancellationToken
         ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
+    }
+
+    private static async Task<List<long>> StoredTicks(RegistryFixture fixture)
+    {
+        using RegistryContext context = fixture.CreateDbContext();
+        return await context
+            .Set<DecoyRegistryShardRecord>()
+            .Select(row => row.UpdatedUtcTicks)
+            .ToListAsync();
     }
 
     // registry_reloads measurements by outcome; the registry test classes
