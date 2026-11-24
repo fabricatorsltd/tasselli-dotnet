@@ -74,7 +74,11 @@ internal static class RegistryEscrow
             return key;
         }
         catch (Exception exception)
-            when (exception is ArgumentException or CryptographicException)
+            when (exception
+                    is ArgumentException
+                        or CryptographicException
+                        or PlatformNotSupportedException
+            )
         {
             key.Dispose();
             throw new ArgumentException(
@@ -357,7 +361,8 @@ internal static class RegistryEscrow
             );
     }
 
-    // An off-curve or malformed point is a rejected file.
+    // An off-curve or malformed point is a rejected file. Windows CNG reports
+    // an invalid point as PlatformNotSupportedException.
     private static ECDiffieHellman Import(byte[] point)
     {
         try
@@ -370,7 +375,11 @@ internal static class RegistryEscrow
                 }
             );
         }
-        catch (CryptographicException)
+        catch (Exception exception)
+            when (exception
+                    is CryptographicException
+                        or PlatformNotSupportedException
+            )
         {
             throw Rejected();
         }
