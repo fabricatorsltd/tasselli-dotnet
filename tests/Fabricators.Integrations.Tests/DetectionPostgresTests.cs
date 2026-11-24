@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Fabricators.Application.Security;
-using Fabricators.Application.Security.Credentials;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OneTimeIntents;
 using Fabricators.Application.Security.Passwords;
@@ -8,7 +7,6 @@ using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Authentication.AspNetCore;
 using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
 using Fabricators.Detection.Decoys;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;

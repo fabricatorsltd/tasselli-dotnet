@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.OpenIdConnect;
 using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;

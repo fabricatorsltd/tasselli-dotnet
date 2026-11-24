@@ -8,7 +8,6 @@ using Fabricators.Detection.AspNetCore;
 using Fabricators.Detection.AspNetCore.Honeypots;
 using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;

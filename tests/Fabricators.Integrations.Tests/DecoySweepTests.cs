@@ -7,13 +7,11 @@ using Fabricators.Detection;
 using Fabricators.Detection.Drill;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace Fabricators.Integrations.Tests;
 

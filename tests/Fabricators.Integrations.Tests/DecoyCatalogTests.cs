@@ -3,7 +3,6 @@ using System.Globalization;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
-using Fabricators.Detection;
 using Fabricators.Detection.Crypto;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;

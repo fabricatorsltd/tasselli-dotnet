@@ -1,7 +1,6 @@
 using Fabricators.Application.Auditing;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Detection;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;

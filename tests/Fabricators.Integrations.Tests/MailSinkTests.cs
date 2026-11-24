@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Fabricators.Application.Mailing;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Detection;

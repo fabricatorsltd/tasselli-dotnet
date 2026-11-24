@@ -4,7 +4,6 @@ using System.Text;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Detection;
 using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 
 namespace Fabricators.Integrations.Tests;

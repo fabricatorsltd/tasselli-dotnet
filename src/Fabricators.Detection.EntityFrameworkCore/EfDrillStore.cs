@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Crypto;
 using Fabricators.Detection.Drill;
 using Microsoft.EntityFrameworkCore;
 

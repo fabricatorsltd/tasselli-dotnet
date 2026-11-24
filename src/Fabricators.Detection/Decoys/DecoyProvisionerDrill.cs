@@ -1,14 +1,11 @@
-using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Credentials;
 using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Detection.Crypto;
 using Fabricators.Detection.Registry;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Fabricators.Detection.Decoys;
 

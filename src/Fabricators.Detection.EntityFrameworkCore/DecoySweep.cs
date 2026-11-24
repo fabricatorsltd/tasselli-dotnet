@@ -3,7 +3,6 @@ using Fabricators.Application.Security.Detection;
 using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Detection.Drill;
 using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
