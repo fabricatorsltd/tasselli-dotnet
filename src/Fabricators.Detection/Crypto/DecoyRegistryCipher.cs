@@ -265,6 +265,7 @@ internal static class RegistryPlaintext
         catch (Exception exception)
             when (exception
                     is JsonException
+                        or ArgumentException
                         or InvalidOperationException
                         or FormatException
                         or KeyNotFoundException

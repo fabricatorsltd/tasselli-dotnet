@@ -12,6 +12,19 @@ public sealed class RegistryEscrowTests
         "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"plantedSecret\":\"x\"}]"
     );
 
+    private const string KnownScalar =
+        "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721";
+
+    private const string KnownFile =
+        "ZmFiLWRlY295LWVzY3Jvdy8xCi0+IHAyNTYgQktlZU1haFV0TGE0V09scGlt"
+        + "cDYyS0xKZHlZajJDMkw1MDdKZnh1elJCaTZSaFNaZXlaTEZGdTJ2QzBLaWhK"
+        + "Q0tvRkFPKy8xb0N5cFdiWUVZQWFuOFVJPQp1Vjgxc1d0VU1idU5zbUtEd1BJ"
+        + "a0ZIV0Q0WHdaVnh4elUzUFJ6U0xDVjZBcWc5NlRKUk52UCttUk1KUlJSSlVW"
+        + "RDFneDRPMDk3ZWlGQWsyMgotLS0gZDhmWnZjSzhhblg4Y2tGWVpVZFM1NnRD"
+        + "OXlYQUl3NDIyOGZlTnZmcHpYRT0KtntYGqRizcoaDYc+esg/mqD3rR1CW14z"
+        + "J7Jmzx1dmWnTdLvCEL5C8w6j9sMu1BYaaJ+nycaMrouMYz3nX3i2ODxFox+2"
+        + "DAeH+PazE/M1x0/og479hayRKVezfi7570Q=";
+
     [Fact]
     public void EveryRecipientDecrypts()
     {
@@ -225,6 +238,24 @@ public sealed class RegistryEscrowTests
         Assert.Equal(
             Plaintext,
             RegistryEscrow.Decrypt(output.ToArray(), recipient)
+        );
+    }
+
+    // A file written by this version must keep opening: the recipient
+    // private scalar is a test value, the file was produced once.
+    [Fact]
+    public void KnownFileStillOpens()
+    {
+        using ECDiffieHellman recipient = ScalarKey(
+            Convert.FromHexString(KnownScalar)
+        );
+
+        Assert.Equal(
+            Plaintext,
+            RegistryEscrow.Decrypt(
+                Convert.FromBase64String(KnownFile),
+                recipient
+            )
         );
     }
 

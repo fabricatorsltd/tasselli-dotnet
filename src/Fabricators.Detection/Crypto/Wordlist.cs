@@ -3,9 +3,10 @@ using System.Collections.Immutable;
 namespace Fabricators.Detection.Crypto;
 
 // The packaged dictionary of crackable decoy passwords: common English
-// words, 4 to 10 lowercase ASCII letters, one per line, written for this
-// package (no third-party list, so no license terms) and kept free of
-// given names and surnames. Loaded once from the embedded resource.
+// words, 4 to 10 lowercase ASCII letters, one per line. The list was
+// written for this package (no third-party list, so no license terms) and
+// words that are common given names were removed. Loaded once from the
+// embedded resource.
 internal static class Wordlist
 {
     public const string ResourceName = "Fabricators.Detection.decoy-words.txt";

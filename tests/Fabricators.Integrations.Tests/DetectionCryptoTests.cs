@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -238,45 +240,199 @@ public sealed class DetectionCryptoTests
         );
     }
 
-    // The table name is in the associated data, not only implied by size.
+    // Opens a seal with the documented key and hand-built associated data:
+    // length-prefixed "security_signals" and the id in RFC byte order. A
+    // copy of the row under another table name does not open.
     [Fact]
-    public void TableNameIsBoundIntoTheSeal()
+    public void SealOpensWithTheDocumentedLayout()
     {
-        DetectionCrypto crypto = Crypto();
-        byte[] plaintext = new byte[1024];
-        byte[] nonce = new byte[12];
-        byte[] signal = crypto.Seal(
-            DetectionTableNames.Signals,
-            SignalId,
-            plaintext,
-            nonce
-        );
+        byte[] plaintext = new SignalPlaintextCodec().Encode(FullSignal());
+        byte[] signal = Crypto()
+            .Seal(DetectionTableNames.Signals, SignalId, plaintext);
         using var aes = new AesGcm(
-            CryptoFields.Subkey(DetectionKey.AsSpan(), "fab-detect/1/seal"),
+            Convert.FromHexString(
+                "dfee31141d5d5cda0fc65ef7569f775f2f8129803db24b81598630a3cff05d80"
+            ),
             16
         );
-        var aad = new CryptoFields();
-        aad.Add(DetectionTableNames.Signals).Add(SignalId);
         byte[] opened = new byte[1024];
 
         aes.Decrypt(
-            nonce,
+            signal.AsSpan(0, 12),
             signal.AsSpan(12, 1024),
             signal.AsSpan(1036),
             opened,
-            aad.Written
+            TableAad("security_signals")
         );
 
-        var other = new CryptoFields();
-        other.Add("security_signals_copy").Add(SignalId);
+        Assert.Equal(plaintext, opened);
         Assert.ThrowsAny<CryptographicException>(() =>
             aes.Decrypt(
-                nonce,
+                signal.AsSpan(0, 12),
                 signal.AsSpan(12, 1024),
                 signal.AsSpan(1036),
                 opened,
-                other.Written
+                TableAad("security_signals_copy")
             )
+        );
+    }
+
+    [Fact]
+    public void SealedDeliveryMatchesKnownAnswer()
+    {
+        DetectionCrypto crypto = Crypto();
+        var codec = new AlertPlaintextCodec();
+        SecurityAlert alert = FullAlert();
+        byte[] nonce = [.. Enumerable.Range(0, 12).Select(i => (byte)(i + 12))];
+
+        byte[] sealedValue = crypto.Seal(
+            DetectionTableNames.Deliveries,
+            alert.Id,
+            codec.Encode(alert),
+            nonce
+        );
+
+        Assert.Equal(4124, sealedValue.Length);
+        Assert.Equal(
+            "620913d390e49a96553ea92f01d61922c0734b8f4ad47018822a5e1878c92f00",
+            Convert.ToHexStringLower(SHA256.HashData(sealedValue))
+        );
+    }
+
+    // Every frozen rule name fits the Rule limit, and the plaintexts keep
+    // their size at minimum and maximum fields for each of them.
+    [Fact]
+    public void EveryRuleKeepsTheSizeClasses()
+    {
+        var signals = new SignalPlaintextCodec();
+        var alerts = new AlertPlaintextCodec();
+        string[] rules =
+        [
+            .. typeof(SecurityRules)
+                .GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+                .Select(f => (string)f.GetRawConstantValue()!),
+        ];
+
+        Assert.True(rules.Length >= 15);
+        foreach (string rule in rules)
+        {
+            SecuritySignal minimum = new(
+                Guid.NewGuid(),
+                rule,
+                SecuritySeverity.Info,
+                Instant
+            );
+            SecuritySignal maximum = MaximumSignal() with { Rule = rule };
+            SecurityAlert alert = FullAlert() with
+            {
+                Rule = rule,
+                Detail = new string('d', 400),
+            };
+
+            Assert.Equal(1024, signals.Encode(minimum).Length);
+            Assert.Equal(1024, signals.Encode(maximum).Length);
+            Assert.Equal(maximum, signals.Decode(signals.Encode(maximum)));
+            Assert.Equal(4096, alerts.Encode(alert).Length);
+        }
+    }
+
+    // Opens a shard with the documented key, layout and hand-built
+    // associated data: "fab-decoy/1", int32 shard, key id, int64 version,
+    // each length-prefixed.
+    [Fact]
+    public void RegistryShardOpensWithTheDocumentedLayout()
+    {
+        var cipher = new DecoyRegistryCipher(DecoyKey, []);
+        byte[] json = RegistryPlaintext.Encode(Entries());
+        byte[] sealedValue = cipher.Encrypt(7, cipher.CurrentKeyId, 3, json);
+        byte[] aad =
+        [
+            0,
+            0,
+            0,
+            11,
+            .. "fab-decoy/1"u8,
+            0,
+            0,
+            0,
+            4,
+            0,
+            0,
+            0,
+            7,
+            0,
+            0,
+            0,
+            32,
+            .. "4bb9ddd417f8eed99681877a1c7e437d"u8,
+            0,
+            0,
+            0,
+            8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            3,
+        ];
+        using var aes = new AesGcm(
+            Convert.FromHexString(
+                "5ce369da65463499673fbe2a3afa7595e12179982c546ef260741031c4931a5f"
+            ),
+            16
+        );
+        byte[] plaintext = new byte[4096];
+
+        aes.Decrypt(
+            sealedValue.AsSpan(0, 12),
+            sealedValue.AsSpan(12, 4096),
+            sealedValue.AsSpan(12 + 4096),
+            plaintext,
+            aad
+        );
+
+        Assert.Equal(
+            json.Length,
+            BinaryPrimitives.ReadInt32BigEndian(plaintext)
+        );
+        Assert.Equal(json, plaintext.AsSpan(4, json.Length).ToArray());
+    }
+
+    [Fact]
+    public void RegistryJsonMatchesKnownAnswer()
+    {
+        const string Expected =
+            "[{\"createdAt\":639311122200001234,"
+            + "\"credentialSelector\":\""
+            + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            + "\","
+            + "\"drill\":true,\"environment\":3,\"environmentRetired\":true,"
+            + "\"generation\":2,\"id\":\"3b0f6c1e-7a52-4d0e-9a41-5c2d8e7f6a10\","
+            + "\"kind\":2,\"label\":\"ci-variables\",\"placementKey\":\"tenant-b\","
+            + "\"plantedSecret\":\"fpat_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+            + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"recordKey\":\"rk\"},"
+            + "{\"createdAt\":639311122200001234,\"generation\":1,"
+            + "\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":1,"
+            + "\"label\":\"vault\",\"login\":\"river42.stone@example.test\","
+            + "\"placementKey\":\"tenant-a\",\"userId\":\"u-1\"}]";
+        DecoyEntry[] entries =
+        [
+            Entries()[0] with
+            {
+                UserId = "u-1",
+                Login = "river42.stone@example.test",
+                Label = "vault",
+            },
+            Entries()[1],
+        ];
+
+        Assert.Equal(
+            Expected,
+            Encoding.UTF8.GetString(RegistryPlaintext.Encode(entries))
         );
     }
 
@@ -738,6 +894,8 @@ public sealed class DetectionCryptoTests
             "[{\"id\":\"x\",\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
             "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":9,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
             "[",
+            "[{\"id\":null,\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":0}]",
+            "[{\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":1,\"placementKey\":\"p\",\"generation\":1,\"createdAt\":-1}]",
         ];
 
         foreach (string json in malformed)
@@ -940,6 +1098,31 @@ public sealed class DetectionCryptoTests
             );
         }
     }
+
+    private static byte[] TableAad(string table) =>
+        [
+            0,
+            0,
+            0,
+            (byte)table.Length,
+            .. Encoding.ASCII.GetBytes(table),
+            0,
+            0,
+            0,
+            16,
+            .. SignalId.ToByteArray(bigEndian: true),
+        ];
+
+    private static SecuritySignal MaximumSignal() =>
+        FullSignal() with
+        {
+            Rule = new string('r', 64),
+            PlacementKey = new string('p', 128),
+            SourcePartition = new string('s', 64),
+            SubjectKey = new string('k', 128),
+            ActorKey = new string('a', 128),
+            Detail = new string('d', 400),
+        };
 
     private static DetectionCrypto Crypto() =>
         new(DetectionKey, TimeSpan.FromHours(1));
