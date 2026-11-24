@@ -1,5 +1,89 @@
 # Changelog
 
+## 0.28.0 (unreleased)
+
+- Schema: no schema change for hosts that map nothing. A host that maps the
+  detection tables generates a migration: `AddFoundationSecurityAlertTables`
+  (`security_signals`, `security_alert_markers`, `security_alert_deliveries`)
+  and `AddFoundationDecoyRegistryTable` (`security_decoy_registry`) on the
+  context passed to `AddFoundationSecurityAlerts<TContext>`. The detection
+  entities are internal, so a host cannot query them through its own model.
+- Add three opt-in packages, `Fabricators.Detection`,
+  `Fabricators.Detection.EntityFrameworkCore` and
+  `Fabricators.Detection.AspNetCore`, and the `Fabricators.Detection.Drill.Tool`
+  dotnet tool (`fab-drill`). A host that references none of them is unchanged.
+- Add decoy accounts and decoy API credentials with
+  `AddFoundationDecoys<TIdentityContext>`. The product implements
+  `IDecoyAccountWriter` and `IDecoyPersonaSource`, and uses `IDecoyCatalog`
+  (`GetExclusions`, `GetAllExclusions`) to keep decoys out of its own lists,
+  counts and exports. `IDecoyProvisioner` creates accounts
+  (`EnsureAccountsAsync`), plants credentials (`IssueCredentialAsync`,
+  `RedisplayCredentialAsync`), retires a decoy (`RetireAsync`), rekeys the
+  registry (`RekeyAsync`) and exports the escrow (`ExportRegistryAsync`). The
+  registry is sealed in `security_decoy_registry` under `DecoyOptions.Key`.
+- A decoy never gets a session. A correct decoy password answers exactly like
+  a wrong one (option A), on every path: password login, second factor, email
+  link, reset, passkey, OIDC, API credential and impersonation. A session
+  backstop in `InteractiveSessionService` refuses and revokes any session for a
+  decoy subject that a store or hook let through. Every refusal raises a
+  signal; `fabricators.authentication.decoy_revoke_failures` counts the
+  sessions the backstop could not revoke.
+- Add the attempt seam: `IAuthenticationAttemptObserver` receives an
+  `AuthenticationAttempt` (`Method`, `Outcome`, `Subject`, `Decoy`,
+  `DecoyEntryId`, `NetworkPartition`, `ActorKey`, `SecretMatched`) for
+  decoy matches. `AuthenticationAttemptMethod` and
+  `AuthenticationAttemptOutcome` name the paths and results, including the new
+  `AuthenticationAttemptMethod.ResetComplete` for a redeemed reset link. An
+  observer must do no I/O; one that throws is swallowed and counted on
+  `fabricators.authentication.attempt_observer_failures`.
+- `CredentialService` and `InteractiveSessionService` gain public constructor
+  overloads that take an optional `IDecoyCatalog` and the attempt observers; the
+  existing constructors are unchanged and keep decoys off. The other
+  authentication services receive both through dependency injection.
+- A staff reset issued for a decoy (`IssueForSubjectAsync`) sends no link and no
+  mail.
+- Add honeypot routes with `UseFoundationHoneypots` and `HoneypotOptions`:
+  paths no product route serves (including `/wp-admin*` and `/phpmyadmin*`
+  prefixes), a per-source threshold and window, an aggregate summary, and
+  optional login budget spending behind `TrustedClientAddress`. A mapped
+  endpoint that matches a honeypot path fails startup or every request.
+- Add `LoginNetworkKeys`, the public helper that returns the network attempt
+  keys the login paths use for a partition, registered by
+  `AddFoundationIdentity`.
+- Add security alerts with `AddFoundationSecurityAlerts<TContext>` and
+  `DetectionOptions`: a bounded queue and a sealed signal store, per-source,
+  per-placement and per-decoy caps, deduplication into one updated alert,
+  `ISecurityAlertRouter` and a durable delivery outbox with a dispatcher that
+  leases rows and retries. `ISecuritySignalWriter.TryWrite` truncates
+  attacker-influenced text at a UTF-8 boundary. Retention purges old signals and
+  `ISecuritySignalEraser` removes a person's data. Set
+  `HostOptions.ShutdownTimeout` to at least 90 seconds.
+- Add two alert sinks. `AddWebhookSink` posts alerts signed with Standard
+  Webhooks (`whsec_` secrets, up to three for rotation) over a client it owns
+  outside `IHttpClientFactory`. `AddMailSink` sends through `IMailTransport`,
+  never the mail outbox, and folds alerts above `MaxMailsPerHour` into an hourly
+  digest.
+- Add the decoy sweep, which recovers decoy login attempts from
+  `authentication_audit` after a lost signal, and `AddFoundationDetectionDatabases`
+  for database-per-tenant identity. Recoveries are counted on
+  `fabricators.detection.sweep_recovered`.
+- Add the security drill for test environments only: `AddFoundationSecurityDrill`
+  and `MapFoundationSecurityDrill` (`POST /security/drill`) fire every drillable
+  rule through the real pipeline and report which sinks delivered it.
+  `AddFoundationSecurityDrill` registers nothing and `MapFoundationSecurityDrill`
+  throws `Detection.DrillRefused` outside the gate. `fab-drill run` calls the
+  route from CI.
+- Add `DecoyRegistryEscrow.Decrypt` to recover the registry with an escrow
+  recipient's private key when the decoy key is lost.
+- Add the `Fabricators.Detection` meter: `fabricators.detection.signals`,
+  `signals_dropped`, `alerts_suppressed`, `deliveries`, `delivery_lag`,
+  `honeypot_hits`, `registry_reloads`, `sweep_recovered` and
+  `retire_revocation_unsupported`. Add
+  `fabricators.authentication.attempt_observer_failures` and
+  `fabricators.authentication.decoy_revoke_failures` to the
+  `Fabricators.Authentication` meter. No metric tag carries a source, login,
+  subject or decoy rule name.
+
 ## 0.27.0 (2026-11-23)
 
 - Schema: generate a migration before deploying 0.27.0 only if you map the new

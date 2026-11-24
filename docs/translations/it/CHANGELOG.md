@@ -1,5 +1,98 @@
 # Changelog
 
+## 0.28.0 (non rilasciata)
+
+- Schema: nessuna modifica allo schema per gli host che non mappano nulla. Un
+  host che mappa le tabelle di rilevamento genera una migrazione:
+  `AddFoundationSecurityAlertTables` (`security_signals`,
+  `security_alert_markers`, `security_alert_deliveries`) e
+  `AddFoundationDecoyRegistryTable` (`security_decoy_registry`) sul contesto
+  passato a `AddFoundationSecurityAlerts<TContext>`. Le entità di rilevamento
+  sono interne, quindi un host non può interrogarle dal proprio modello.
+- Aggiunti tre pacchetti facoltativi, `Fabricators.Detection`,
+  `Fabricators.Detection.EntityFrameworkCore` e
+  `Fabricators.Detection.AspNetCore`, e lo strumento dotnet
+  `Fabricators.Detection.Drill.Tool` (`fab-drill`). Un host che non ne
+  referenzia nessuno resta invariato.
+- Aggiunti account esca e credenziali API esca con
+  `AddFoundationDecoys<TIdentityContext>`. Il prodotto implementa
+  `IDecoyAccountWriter` e `IDecoyPersonaSource`, e usa `IDecoyCatalog`
+  (`GetExclusions`, `GetAllExclusions`) per tenere le esche fuori da elenchi,
+  conteggi ed esportazioni. `IDecoyProvisioner` crea gli account
+  (`EnsureAccountsAsync`), pianta le credenziali (`IssueCredentialAsync`,
+  `RedisplayCredentialAsync`), ritira un'esca (`RetireAsync`), cambia la chiave
+  del registro (`RekeyAsync`) ed esporta l'escrow (`ExportRegistryAsync`). Il
+  registro è cifrato in `security_decoy_registry` con `DecoyOptions.Key`.
+- Un'esca non ottiene mai una sessione. Una password corretta di un'esca riceve
+  la stessa risposta di una errata (opzione A), su ogni percorso: login con
+  password, secondo fattore, link via email, reimpostazione, passkey, OIDC,
+  credenziale API e impersonazione. Una rete di sicurezza in
+  `InteractiveSessionService` rifiuta e revoca ogni sessione per un soggetto
+  esca che uno store o un hook abbia lasciato passare. Ogni rifiuto genera un
+  segnale; `fabricators.authentication.decoy_revoke_failures` conta le sessioni
+  che la rete di sicurezza non ha potuto revocare.
+- Aggiunto il punto di osservazione dei tentativi:
+  `IAuthenticationAttemptObserver` riceve un `AuthenticationAttempt` (`Method`,
+  `Outcome`, `Subject`, `Decoy`, `DecoyEntryId`, `NetworkPartition`,
+  `ActorKey`, `SecretMatched`) per le corrispondenze con esche.
+  `AuthenticationAttemptMethod` e `AuthenticationAttemptOutcome` nominano i
+  percorsi e gli esiti, incluso il nuovo `AuthenticationAttemptMethod.ResetComplete`
+  per un link di reimpostazione riscattato. Un osservatore non deve fare I/O;
+  uno che solleva un'eccezione viene ignorato e contato in
+  `fabricators.authentication.attempt_observer_failures`.
+- `CredentialService` e `InteractiveSessionService` ottengono nuovi overload
+  pubblici del costruttore che accettano un `IDecoyCatalog` facoltativo e gli
+  osservatori dei tentativi; i costruttori esistenti non cambiano e lasciano le
+  esche disattivate. Gli altri servizi di autenticazione ricevono entrambi
+  tramite dependency injection.
+- Una reimpostazione dello staff emessa per un'esca (`IssueForSubjectAsync`) non
+  invia alcun link né email.
+- Aggiunte le rotte honeypot con `UseFoundationHoneypots` e `HoneypotOptions`:
+  percorsi che nessuna rotta del prodotto serve (inclusi i prefissi `/wp-admin*`
+  e `/phpmyadmin*`), soglia e finestra per sorgente, un riepilogo aggregato e
+  la spesa facoltativa dei budget di login dietro `TrustedClientAddress`. Un
+  endpoint mappato che coincide con un percorso honeypot fa fallire l'avvio o
+  ogni richiesta.
+- Aggiunto `LoginNetworkKeys`, l'helper pubblico che restituisce le chiavi di
+  tentativo di rete usate dai percorsi di login per una partizione, registrato
+  da `AddFoundationIdentity`.
+- Aggiunti gli avvisi di sicurezza con `AddFoundationSecurityAlerts<TContext>` e
+  `DetectionOptions`: una coda limitata e un archivio di segnali cifrato, limiti
+  per sorgente, per placement e per esca, deduplicazione in un unico avviso
+  aggiornato, `ISecurityAlertRouter` e un outbox di consegna durevole con un
+  dispatcher che prende in carico le righe e riprova. `ISecuritySignalWriter.TryWrite`
+  tronca il testo influenzabile da un attaccante a un confine UTF-8. La
+  conservazione elimina i segnali vecchi e `ISecuritySignalEraser` rimuove i
+  dati di una persona. Imposta `HostOptions.ShutdownTimeout` ad almeno 90
+  secondi.
+- Aggiunti due destinatari di avvisi. `AddWebhookSink` invia avvisi firmati con
+  Standard Webhooks (segreti `whsec_`, fino a tre per la rotazione) con un
+  client proprio fuori da `IHttpClientFactory`. `AddMailSink` invia tramite
+  `IMailTransport`, mai tramite l'outbox della posta, e raccoglie gli avvisi
+  oltre `MaxMailsPerHour` in un riepilogo orario.
+- Aggiunta la scansione delle esche, che recupera da `authentication_audit` i
+  tentativi di login su esche dopo un segnale perso, e
+  `AddFoundationDetectionDatabases` per l'identità con un database per tenant. I
+  recuperi sono contati in `fabricators.detection.sweep_recovered`.
+- Aggiunta l'esercitazione di sicurezza solo per ambienti di test:
+  `AddFoundationSecurityDrill` e `MapFoundationSecurityDrill`
+  (`POST /security/drill`) attivano ogni regola esercitabile nella pipeline
+  reale e riportano quali destinatari l'hanno consegnata.
+  `AddFoundationSecurityDrill` non registra nulla e `MapFoundationSecurityDrill`
+  solleva `Detection.DrillRefused` fuori dal cancello. `fab-drill run` chiama
+  la rotta dalla CI.
+- Aggiunto `DecoyRegistryEscrow.Decrypt` per recuperare il registro con la
+  chiave privata di un destinatario dell'escrow quando la chiave delle esche è
+  persa.
+- Aggiunto il meter `Fabricators.Detection`: `fabricators.detection.signals`,
+  `signals_dropped`, `alerts_suppressed`, `deliveries`, `delivery_lag`,
+  `honeypot_hits`, `registry_reloads`, `sweep_recovered` e
+  `retire_revocation_unsupported`. Aggiunti
+  `fabricators.authentication.attempt_observer_failures` e
+  `fabricators.authentication.decoy_revoke_failures` al meter
+  `Fabricators.Authentication`. Nessun tag di metrica contiene una sorgente, un
+  login, un soggetto o il nome di una regola esca.
+
 ## 0.27.0 (2026-11-23)
 
 - Schema: genera una migrazione prima di distribuire 0.27.0 solo se mappi le
