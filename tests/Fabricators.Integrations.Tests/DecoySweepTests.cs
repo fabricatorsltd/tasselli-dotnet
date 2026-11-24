@@ -4,6 +4,7 @@ using Fabricators.Application.Security.Detection;
 using Fabricators.Authentication;
 using Fabricators.Authentication.EntityFrameworkCore;
 using Fabricators.Detection;
+using Fabricators.Detection.Drill;
 using Fabricators.Detection.EntityFrameworkCore;
 using Fabricators.Detection.Registry;
 using Fabricators.Detection.Signals;
@@ -207,12 +208,48 @@ public sealed class DecoySweepTests
     }
 
     [Fact]
-    public async Task ADrillDecoyIsNotRecovered()
+    public async Task AStaleDrillEntryWithNoDrillRegisteredIsRecoveredAsARealAlert()
     {
         await using var rig = new SweepRig(["a"], drill: "drill");
         await rig.AddRowAsync("drill", rig.Ago(TimeSpan.FromMinutes(10)));
 
-        Assert.Equal(0, await rig.RunAsync());
+        Assert.Equal(1, await rig.RunAsync());
+        await rig.FlushAsync();
+
+        SecuritySignal signal = Assert.Single(await rig.Fixture.SignalsAsync());
+        Assert.False(signal.Drill);
+        Assert.Null(signal.DrillRunId);
+        Assert.Equal(rig.Entries["drill"].Id, signal.DecoyEntryId);
+    }
+
+    [Fact]
+    public async Task ADrillEntryIsSkippedWhileADrillIsRegisteredWithItsGateOpen()
+    {
+        await using var rig = new SweepRig(["a"], drill: "drill");
+        await rig.AddRowAsync("drill", rig.Ago(TimeSpan.FromMinutes(10)));
+        var options = new DrillOptions
+        {
+            Enabled = true,
+            Key = DetectionTestTime.Key(90),
+        };
+        var environment = new SecurityDrillTests.FakeEnvironment("Development");
+        var presence = new DrillPresence(
+            new DrillGateState(
+                Microsoft.Extensions.Options.Options.Create(options),
+                environment
+            )
+        );
+        using DecoySweep<SignalTestContext> open = rig.NewSweep(
+            drill: presence
+        );
+
+        Assert.Equal(0, await open.RunOnceAsync());
+        // The gate closes with the environment: the entry is swept again.
+        environment.Name = "Production";
+        using DecoySweep<SignalTestContext> closed = rig.NewSweep(
+            drill: presence
+        );
+        Assert.Equal(1, await closed.RunOnceAsync());
     }
 
     [Fact]
@@ -635,7 +672,8 @@ public sealed class DecoySweepTests
 
         public DecoySweep<SignalTestContext> NewSweep(
             ISecuritySignalWriter? writer = null,
-            TimeSpan? tenantTimeout = null
+            TimeSpan? tenantTimeout = null,
+            DrillPresence? drill = null
         ) =>
             new(
                 _databases,
@@ -646,7 +684,8 @@ public sealed class DecoySweepTests
                 Fixture,
                 Microsoft.Extensions.Options.Options.Create(Fixture.Options),
                 Fixture.Clock,
-                NullLogger<DecoySweep<SignalTestContext>>.Instance
+                NullLogger<DecoySweep<SignalTestContext>>.Instance,
+                drill
             )
             {
                 TenantTimeout = tenantTimeout ?? TimeSpan.FromMinutes(2),

@@ -75,6 +75,7 @@ public static class SecurityDrillRegistration
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<DrillGateState>();
+        services.TryAddSingleton<DrillPresence>();
         services.TryAddSingleton<DrillReplayMemory>();
         services.TryAddSingleton<DrillNetwork>();
         services.TryAddSingleton<DrillHoneypotProbe>();

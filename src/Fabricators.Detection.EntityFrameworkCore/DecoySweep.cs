@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Detection.Drill;
 using Fabricators.Detection.Registry;
 using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
@@ -107,7 +108,8 @@ internal sealed class DecoySweep<TContext>(
     IDbContextFactory<TContext> detection,
     IOptions<DetectionOptions> options,
     TimeProvider clock,
-    ILogger<DecoySweep<TContext>> logger
+    ILogger<DecoySweep<TContext>> logger,
+    DrillPresence? drill = null
 ) : BackgroundService
     where TContext : DbContext
 {
@@ -416,10 +418,12 @@ internal sealed class DecoySweep<TContext>(
                 continue;
             }
             DecoyEntry? entry = current.FindAccountKey(row.AccountKey);
-            if (entry is null || entry.Drill)
+            if (entry is null || entry.Drill && drill?.IsOpen == true)
             {
-                // A decoy the snapshot no longer holds, or the drill's own,
-                // whose attempts the drill reports itself.
+                // A decoy the snapshot no longer holds, or the drill's own
+                // while a drill is registered with its gate open, whose
+                // attempts the drill reports itself. Without a drill a drill
+                // entry is swept like any decoy.
                 continue;
             }
             var signal = new SecuritySignal(

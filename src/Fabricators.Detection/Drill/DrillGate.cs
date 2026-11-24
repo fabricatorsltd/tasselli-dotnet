@@ -133,6 +133,16 @@ internal static class DrillGate
         );
 }
 
+// Whether a drill is registered on this host and its gate open: the decoy
+// sweep leaves the drill's own entries to the run and its cleanup then, and
+// sweeps them like any decoy everywhere else.
+internal sealed class DrillPresence(DrillGateState gate)
+{
+    public bool IsOpen => gate.IsOpen;
+
+    public override string ToString() => "[drill presence]";
+}
+
 // The gate as the registered services see it: the options and the host
 // environment, read on every call so a refusal never depends on a value
 // captured at registration.

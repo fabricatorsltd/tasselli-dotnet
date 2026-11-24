@@ -35,6 +35,28 @@ public sealed class SecurityDrillTests
         90
     );
 
+    internal readonly record struct DrillResidue(int Rows)
+    {
+        public static DrillResidue None => new(0);
+    }
+
+    internal sealed class FakeEnvironment(string name) : IHostEnvironment
+    {
+        public string Name { get; set; } = name;
+        public string EnvironmentName
+        {
+            get => Name;
+            set => Name = value;
+        }
+        public string ApplicationName { get; set; } = "test";
+        public string ContentRootPath { get; set; } = "/";
+        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider
+        {
+            get => new Microsoft.Extensions.FileProviders.NullFileProvider();
+            set { }
+        }
+    }
+
     // The gate.
 
     [Theory]
@@ -996,28 +1018,6 @@ public sealed class SecurityDrillTests
 
     private static byte[] Body(Guid run) =>
         JsonSerializer.SerializeToUtf8Bytes(new { runId = run });
-
-    internal readonly record struct DrillResidue(int Rows)
-    {
-        public static DrillResidue None => new(0);
-    }
-
-    private sealed class FakeEnvironment(string name) : IHostEnvironment
-    {
-        public string Name { get; set; } = name;
-        public string EnvironmentName
-        {
-            get => Name;
-            set => Name = value;
-        }
-        public string ApplicationName { get; set; } = "test";
-        public string ContentRootPath { get; set; } = "/";
-        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider
-        {
-            get => new Microsoft.Extensions.FileProviders.NullFileProvider();
-            set { }
-        }
-    }
 
     private sealed class RecordingSink : ISecurityAlertSink
     {
