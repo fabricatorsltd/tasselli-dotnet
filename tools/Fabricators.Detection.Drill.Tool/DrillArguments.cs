@@ -34,8 +34,9 @@ internal sealed record DrillArguments(
           -h, --help            Show this text.
 
         Key: the bytes the host configured as DrillOptions.Key (at least 32),
-        written as hex or base64 text, surrounding whitespace ignored. It is
-        never accepted as an argument. The drill runs only in a test
+        written as hex or base64 text, whitespace ignored (wrapped lines are
+        fine), with an optional "hex:" or "base64:" prefix. It is never
+        accepted as an argument. The drill runs only in a test
         environment; never give this tool a production host.
         """;
 

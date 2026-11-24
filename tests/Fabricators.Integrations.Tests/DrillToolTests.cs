@@ -354,6 +354,173 @@ public sealed class DrillToolTests
         Assert.Equal(5, wrong.ExitCode);
     }
 
+    [Fact]
+    public async Task AWrappedKeyAndBothPrefixesAreAccepted()
+    {
+        await using ToolHost host = await ToolHost.StartAsync();
+        string[] args = ["run", "--url", host.Url];
+        // xxd -p wraps at 60 characters.
+        string wrapped = string.Join(
+            "\n",
+            Enumerable
+                .Range(0, (KeyHex.Length + 29) / 30)
+                .Select(i =>
+                    KeyHex.Substring(
+                        i * 30,
+                        Math.Min(30, KeyHex.Length - i * 30)
+                    )
+                )
+        );
+
+        ToolResult lines = await RunToolAsync(args, host, key: wrapped + "\n");
+        ToolResult hex = await RunToolAsync(args, host, key: "hex:" + KeyHex);
+        ToolResult base64 = await RunToolAsync(
+            args,
+            host,
+            key: "base64:" + KeyBase64
+        );
+        ToolResult wrongPrefix = await RunToolAsync(
+            args,
+            host,
+            key: "base64:" + KeyHex
+        );
+        ToolResult badHex = await RunToolAsync(
+            args,
+            host,
+            key: "hex:" + KeyBase64
+        );
+
+        Assert.Equal(0, lines.ExitCode);
+        Assert.Equal(0, hex.ExitCode);
+        Assert.Equal(0, base64.ExitCode);
+        // A prefix forces the encoding: hex text read as base64 is another
+        // key, so the host refuses it; base64 text read as hex is no key.
+        Assert.Equal(4, wrongPrefix.ExitCode);
+        Assert.Equal(2, badHex.ExitCode);
+    }
+
+    [Fact]
+    public async Task AFailedStepFailsTheRunEvenWhenTheReportSaysPassed()
+    {
+        await using ToolHost host = await ToolHost.StartAsync(
+            intercept: async http =>
+            {
+                http.Response.ContentType = "application/json";
+                await http.Response.WriteAsync(
+                    "{\"runId\":\""
+                        + Guid.ParseExact(
+                                http
+                                    .Request.Headers.Authorization.ToString()
+                                    .Split(' ')[1][..32],
+                                "N"
+                            )
+                            .ToString("D")
+                        + "\",\"passed\":true,\"steps\":[{\"rule\":\"r\",\"status\":\"Failed\"}]}"
+                );
+                return true;
+            }
+        );
+
+        ToolResult result = await RunToolAsync(
+            ["run", "--url", host.Url],
+            host,
+            key: KeyHex
+        );
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("FAILED", result.Error);
+    }
+
+    [Fact]
+    public async Task AStalledBodyIsCutAtTheDeadlineAndACutConnectionExitsThree()
+    {
+        await using ToolHost stalled = await ToolHost.StartAsync(
+            intercept: async http =>
+            {
+                http.Response.ContentLength = 1000;
+                await http.Response.WriteAsync("{");
+                await http.Response.Body.FlushAsync();
+                try
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(30),
+                        http.RequestAborted
+                    );
+                }
+                catch (OperationCanceledException) { }
+                return true;
+            }
+        );
+        await using ToolHost cut = await ToolHost.StartAsync(
+            intercept: async http =>
+            {
+                http.Response.ContentLength = 1000;
+                await http.Response.WriteAsync("{");
+                await http.Response.Body.FlushAsync();
+                http.Abort();
+                return true;
+            }
+        );
+
+        ToolResult late = await RunToolAsync(
+            ["run", "--url", stalled.Url, "--timeout", "1"],
+            stalled,
+            key: KeyHex
+        );
+        ToolResult broken = await RunToolAsync(
+            ["run", "--url", cut.Url],
+            cut,
+            key: KeyHex
+        );
+
+        Assert.Equal(3, late.ExitCode);
+        Assert.Contains("timed out", late.Error);
+        Assert.Equal(3, broken.ExitCode);
+    }
+
+    [Fact]
+    public async Task AKeyFileOpenToOthersWarnsButStillRuns()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        await using ToolHost host = await ToolHost.StartAsync();
+        using var open = new TempKey(KeyHex);
+        File.SetUnixFileMode(
+            open.Path,
+            UnixFileMode.UserRead
+                | UnixFileMode.UserWrite
+                | UnixFileMode.GroupRead
+        );
+        using var closed = new TempKey(KeyHex);
+        File.SetUnixFileMode(
+            closed.Path,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite
+        );
+        using var large = new TempKey(new string('a', 5000));
+
+        ToolResult warned = await RunToolAsync(
+            ["run", "--url", host.Url, "--key-file", open.Path],
+            host
+        );
+        ToolResult quiet = await RunToolAsync(
+            ["run", "--url", host.Url, "--key-file", closed.Path],
+            host
+        );
+        ToolResult tooLarge = await RunToolAsync(
+            ["run", "--url", host.Url, "--key-file", large.Path],
+            host
+        );
+
+        Assert.Equal(0, warned.ExitCode);
+        Assert.Contains("accessible to group or others", warned.Error);
+        Assert.Equal(0, quiet.ExitCode);
+        Assert.DoesNotContain("accessible to group", quiet.Error);
+        Assert.Equal(2, tooLarge.ExitCode);
+        Assert.Contains("too large", tooLarge.Error);
+    }
+
     // A failing run and the refusals.
 
     [Fact]
@@ -530,7 +697,7 @@ public sealed class DrillToolTests
         );
 
         Assert.Equal(3, result.ExitCode);
-        Assert.Contains("cannot be reached", result.Error);
+        Assert.Contains("connection failed", result.Error);
     }
 
     [Fact]

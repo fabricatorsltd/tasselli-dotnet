@@ -92,19 +92,50 @@ internal static class DrillRunner
         {
             try
             {
-                var info = new FileInfo(keyFile);
-                if (info.Length > MaximumKeyFileBytes)
+                if (
+                    !OperatingSystem.IsWindows()
+                    && (
+                        File.GetUnixFileMode(keyFile)
+                        & (
+                            UnixFileMode.GroupRead
+                            | UnixFileMode.GroupWrite
+                            | UnixFileMode.OtherRead
+                            | UnixFileMode.OtherWrite
+                        )
+                    ) != 0
+                )
                 {
+                    await stderr.WriteLineAsync(
+                        "fab-drill: warning: the key file is accessible to "
+                            + "group or others; restrict it (chmod 600)."
+                    );
+                }
+                await using FileStream stream = File.OpenRead(keyFile);
+                byte[] content = new byte[MaximumKeyFileBytes + 1];
+                int total = 0;
+                int read;
+                while (
+                    total < content.Length
+                    && (
+                        read = await stream.ReadAsync(
+                            content.AsMemory(total),
+                            cancellationToken
+                        )
+                    ) > 0
+                )
+                {
+                    total += read;
+                }
+                if (total > MaximumKeyFileBytes)
+                {
+                    Array.Clear(content);
                     await stderr.WriteLineAsync(
                         "fab-drill: the key file is too large."
                     );
                     return null;
                 }
-                text = await File.ReadAllTextAsync(
-                    keyFile,
-                    Encoding.UTF8,
-                    cancellationToken
-                );
+                text = Encoding.UTF8.GetString(content, 0, total);
+                Array.Clear(content);
             }
             catch (Exception error)
                 when (error
@@ -145,23 +176,38 @@ internal static class DrillRunner
         return key;
     }
 
-    // Hex when the text is all hex digits of even length, else base64.
+    // Whitespace anywhere is ignored (xxd -p wraps lines), an optional
+    // "hex:" or "base64:" prefix picks the encoding, else all hex digits of
+    // even length mean hex and anything else base64.
     private static byte[]? DecodeKey(string text)
     {
-        string trimmed = text.Trim();
-        byte[]? key = null;
-        if (
-            trimmed.Length % 2 == 0
-            && trimmed.All(char.IsAsciiHexDigit)
-            && trimmed.Length > 0
+        string compact = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
+        bool? hex = null;
+        if (compact.StartsWith("hex:", StringComparison.OrdinalIgnoreCase))
+        {
+            compact = compact[4..];
+            hex = true;
+        }
+        else if (
+            compact.StartsWith("base64:", StringComparison.OrdinalIgnoreCase)
         )
         {
-            key = Convert.FromHexString(trimmed);
+            compact = compact[7..];
+            hex = false;
         }
-        else
+        hex ??= compact.Length % 2 == 0 && compact.All(char.IsAsciiHexDigit);
+        byte[]? key = null;
+        if (compact.Length > 0 && hex is true)
         {
-            byte[] buffer = new byte[trimmed.Length * 3 / 4 + 3];
-            if (Convert.TryFromBase64String(trimmed, buffer, out int written))
+            if (compact.Length % 2 == 0 && compact.All(char.IsAsciiHexDigit))
+            {
+                key = Convert.FromHexString(compact);
+            }
+        }
+        else if (compact.Length > 0)
+        {
+            byte[] buffer = new byte[compact.Length * 3 / 4 + 3];
+            if (Convert.TryFromBase64String(compact, buffer, out int written))
             {
                 key = buffer[..written];
             }
@@ -201,8 +247,13 @@ internal static class DrillRunner
         };
         using var client = new HttpClient(handler)
         {
-            Timeout = arguments.Timeout,
+            Timeout = Timeout.InfiniteTimeSpan,
         };
+        // One deadline for the whole exchange, the body read included.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        deadline.CancelAfter(arguments.Timeout);
         using var request = new HttpRequestMessage(HttpMethod.Post, target)
         {
             Content = new ByteArrayContent(body),
@@ -226,18 +277,22 @@ internal static class DrillRunner
             using HttpResponseMessage response = await client.SendAsync(
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken
+                deadline.Token
             );
             return await HandleAsync(
                 response,
                 arguments.RunId,
                 stdout,
                 stderr,
-                cancellationToken
+                deadline.Token
             );
         }
         catch (Exception error)
-            when (error is HttpRequestException or OperationCanceledException)
+            when (error
+                    is HttpRequestException
+                        or IOException
+                        or OperationCanceledException
+            )
         {
             // The message of a network error can quote the address, never
             // the headers; still only a class is shown.
@@ -249,7 +304,7 @@ internal static class DrillRunner
                             CultureInfo.InvariantCulture
                         )
                         + " s"
-                : "the host cannot be reached";
+                : "the connection failed or was cut";
             await stderr.WriteLineAsync("fab-drill: " + reason + ".");
             return ExitCodes.Network;
         }
@@ -270,7 +325,7 @@ internal static class DrillRunner
             case HttpStatusCode.Unauthorized:
                 await stderr.WriteLineAsync(
                     "fab-drill: the host refused the token (401): wrong key, "
-                        + "a clock more than 5 minutes off, or a replay."
+                        + "a clock more than 5 minutes off, a replay, or a proxy that rewrites the path."
                 );
                 return ExitCodes.Unauthorized;
             case HttpStatusCode.NotFound:
@@ -313,7 +368,7 @@ internal static class DrillRunner
                     )
             );
         }
-        return report.Passed ? ExitCodes.Passed : ExitCodes.Failed;
+        return Passed(report) ? ExitCodes.Passed : ExitCodes.Failed;
     }
 
     // At most MaximumReportBytes, parsed into the tool's own shape.
@@ -370,6 +425,13 @@ internal static class DrillRunner
         }
     }
 
+    // A report that says passed with a failed step is a failure.
+    private static bool Passed(Report report) =>
+        report.Passed
+        && !report.Steps.Any(step =>
+            string.Equals(step.Status, "Failed", StringComparison.Ordinal)
+        );
+
     private static bool NeedsAttention(Step step) =>
         !string.Equals(step.Status, "Passed", StringComparison.Ordinal);
 
@@ -380,7 +442,7 @@ internal static class DrillRunner
                 string.Equals(step.Status, status, StringComparison.Ordinal)
             );
         return "fab-drill: "
-            + (report.Passed ? "PASSED" : "FAILED")
+            + (Passed(report) ? "PASSED" : "FAILED")
             + ", "
             + report.Steps.Count.ToString(CultureInfo.InvariantCulture)
             + " steps ("
@@ -399,7 +461,12 @@ internal static class DrillRunner
         var text = new StringBuilder(Math.Min(value.Length, limit));
         foreach (char c in value.Take(limit))
         {
-            text.Append(char.IsControl(c) ? '?' : c);
+            text.Append(
+                char.IsControl(c)
+                || char.GetUnicodeCategory(c) == UnicodeCategory.Format
+                    ? '?'
+                    : c
+            );
         }
         return text.ToString();
     }
