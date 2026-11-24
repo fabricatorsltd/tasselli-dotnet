@@ -47,6 +47,7 @@ internal sealed class SignalFlushService(
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly List<SecuritySignal> _held = [];
     private int _poisonFailures;
+    private int _poisonPasses;
     private DateTimeOffset _nextWindows = DateTimeOffset.MinValue;
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -198,10 +199,14 @@ internal sealed class SignalFlushService(
                 or FormatException
                 or System.Security.Cryptography.CryptographicException;
 
-    // Writes the held signals one at a time. A signal that fails as poison is
-    // dropped only once a later signal of the batch has been written, which
-    // shows the database works; two failures in a row put everything left
-    // back and stop.
+    // Writes the held signals one at a time. A signal that fails as poison
+    // becomes a suspect; once any later signal is written, which shows the
+    // database works, every pending suspect is dropped and counted. A
+    // non-poison error puts the suspects and the rest back and rethrows.
+    // Suspects with nothing written after them are put back; when a whole
+    // pass writes nothing and every signal failed as poison, three such
+    // passes in a row drop them, so a batch of only poison cannot block the
+    // flush for ever.
     private async Task<int> WriteSeparatelyAsync(
         CancellationToken cancellationToken
     )
@@ -209,42 +214,66 @@ internal sealed class SignalFlushService(
         SecuritySignal[] batch = [.. _held];
         _held.Clear();
         int written = 0;
-        int suspect = -1;
+        List<int> suspects = [];
         for (int i = 0; i < batch.Length; i++)
         {
             try
             {
                 await store.WriteAsync([batch[i]], cancellationToken);
             }
-            catch (Exception error) when (IsPoison(error) && suspect < 0)
+            catch (Exception error) when (IsPoison(error))
             {
-                suspect = i;
+                suspects.Add(i);
                 continue;
             }
             catch
             {
-                _held.AddRange(batch.Skip(suspect < 0 ? i : suspect));
+                _held.AddRange(
+                    batch.Where(
+                        (_, index) => index >= i || suspects.Contains(index)
+                    )
+                );
                 throw;
             }
             written++;
-            if (suspect >= 0)
-            {
-                DetectionTelemetry.SignalsDropped.Add(
-                    1,
-                    new KeyValuePair<string, object?>("reason", "poison")
-                );
-                logger.LogError("A security signal was dropped as unwritable.");
-                suspect = -1;
-            }
+            Drop(suspects.Count);
+            suspects.Clear();
         }
-        if (suspect >= 0)
+        if (suspects.Count == 0)
         {
-            // Nothing after it proved the database works.
-            _held.Add(batch[suspect]);
+            _poisonFailures = 0;
+            _poisonPasses = 0;
             return written;
         }
-        _poisonFailures = 0;
+        if (written > 0)
+        {
+            _poisonPasses = 0;
+        }
+        else if (++_poisonPasses >= PoisonAfter)
+        {
+            Drop(suspects.Count);
+            _poisonFailures = 0;
+            _poisonPasses = 0;
+            return 0;
+        }
+        _held.AddRange(suspects.Select(index => batch[index]));
         return written;
+    }
+
+    private void Drop(int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+        DetectionTelemetry.SignalsDropped.Add(
+            count,
+            new KeyValuePair<string, object?>("reason", "poison")
+        );
+        logger.LogError(
+            "{Count} security signals were dropped as unwritable.",
+            count
+        );
     }
 
     // Returns at the flush interval, or at once when 500 are queued.

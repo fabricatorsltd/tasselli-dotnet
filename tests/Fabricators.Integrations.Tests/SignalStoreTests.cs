@@ -83,6 +83,90 @@ public sealed class SignalStoreTests
     }
 
     [Fact]
+    public async Task AdjacentPoisonSignalsAreBothDroppedOnceALaterOneIsWritten()
+    {
+        long dropped = 0;
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "fabricators.detection.signals_dropped")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag is { Key: "reason", Value: "poison" })
+                    {
+                        Interlocked.Add(ref dropped, value);
+                    }
+                }
+            }
+        );
+        listener.Start();
+        var store = new ScriptedStore { Poison = "test.poison" };
+        await using var fixture = new SignalFixture(store: store);
+        foreach (
+            string rule in new[]
+            {
+                "test.a",
+                "test.poison1",
+                "test.poison2",
+                "test.b",
+                "test.c",
+            }
+        )
+        {
+            Assert.True(fixture.Writer.TryWrite(fixture.Signal(rule)));
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+
+        Assert.Equal(3, await fixture.Flush.FlushOnceAsync());
+
+        Assert.Equal(
+            ["test.a", "test.b", "test.c"],
+            store.Batches.SelectMany(b => b).Select(s => s.Rule).Order()
+        );
+        Assert.True(Interlocked.Read(ref dropped) >= 2);
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+    }
+
+    [Fact]
+    public async Task ABatchOfOnlyPoisonIsDroppedAfterThreePassesAndLaterSignalsGoThrough()
+    {
+        var store = new ScriptedStore { Poison = "test.poison" };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison1")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison2")));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+
+        // Three passes in which nothing could be written: the third drops.
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.good")));
+
+        Assert.Equal(1, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal(
+            ["test.good"],
+            store.Batches.SelectMany(b => b).Select(s => s.Rule)
+        );
+    }
+
+    [Fact]
     public async Task AnErrorThatIsNotPoisonNeverDropsASignal()
     {
         var store = new ScriptedStore { Transient = "test.bad" };
@@ -493,7 +577,12 @@ public sealed class SignalStoreTests
                     new FakeDbException()
                 );
             }
-            if (Poison is not null && batch.Any(s => s.Rule == Poison))
+            if (
+                Poison is not null
+                && batch.Any(s =>
+                    s.Rule.StartsWith(Poison, StringComparison.Ordinal)
+                )
+            )
             {
                 throw new ArgumentException("Unwritable signal.");
             }
