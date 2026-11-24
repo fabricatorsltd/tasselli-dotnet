@@ -324,6 +324,10 @@ builder.Services.AddFoundationDecoys<AppDbContext>(options =>
 });
 ```
 
+Keep `HostOptions.ServicesStartConcurrently` at `false` (the default): decoy
+registration relies on hosted services starting one after another, so the gates
+and the first registry load finish before the provisioning job starts.
+
 `TIdentityContext` is the context that maps `authentication_audit`. The decoy
 sweep reads it through an `IDbContextFactory<TIdentityContext>` that you register
 (as above). Call `AddFoundationSecurityAlerts` first: the registry lives in the
@@ -1004,8 +1008,9 @@ deliveries are bounded by the caps and by `MaxDeliveryAge`.
 
 ### Erase a person's data
 
-An attacker's address is personal data. A real person can also appear in a
-signal, for example a staff actor key. To erase on request:
+An attacker's address is personal data. A real person can also be the subject of
+a signal: the signals your host writes through `ISecuritySignalWriter` for that
+person. To erase on request:
 
 ```csharp
 int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
@@ -1013,10 +1018,14 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 
 `ISecuritySignalEraser.EraseSubjectAsync` computes the subject's tags for every
 bucket inside the retention, reads the matching signals in chunks of 1,000 and
-rewrites each sealed body without source, detail and actor. It also rewrites the
-pending deliveries of those signals. The rule and the time stay. It returns the
-number of rows changed. A decoy is not a data subject; a real person who tripped
-a decoy is.
+rewrites each sealed body without source, detail and actor. It also rewrites
+every delivery of those alerts, in any state. The rule and the time stay. It
+returns the number of rows changed. A decoy is not a data subject; a real person
+who tripped a decoy is.
+
+`EraseSubjectAsync` matches the subject tag only. Actor keys and source addresses
+inside sealed bodies of other signals are not erasable by subject; they are
+bounded by `SignalRetention` and `SourcePrecision = Truncated`.
 
 ### Run several nodes
 

@@ -335,6 +335,11 @@ builder.Services.AddFoundationDecoys<AppDbContext>(options =>
 });
 ```
 
+Mantieni `HostOptions.ServicesStartConcurrently` a `false` (il valore
+predefinito): la registrazione dei decoy si basa sull'avvio sequenziale dei
+servizi ospitati, così i gate e il primo caricamento del registro finiscono
+prima che parta il job di provisioning.
+
 `TIdentityContext` è il contesto che mappa `authentication_audit`. Lo sweep dei
 decoy lo legge tramite un `IDbContextFactory<TIdentityContext>` che registri tu
 (come sopra). Chiama prima `AddFoundationSecurityAlerts`: il registro vive nel
@@ -1072,8 +1077,8 @@ dai limiti e da `MaxDeliveryAge`.
 ### Cancellare i dati di una persona
 
 L'indirizzo di un attaccante è un dato personale. Anche una persona reale può
-comparire in un segnale, per esempio una chiave dell'attore dello staff. Per
-cancellare su richiesta:
+essere il soggetto di un segnale: i segnali che il tuo host scrive tramite
+`ISecuritySignalWriter` per quella persona. Per cancellare su richiesta:
 
 ```csharp
 int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
@@ -1082,9 +1087,14 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 `ISecuritySignalEraser.EraseSubjectAsync` calcola i tag del soggetto per ogni
 bucket dentro la conservazione, legge i segnali corrispondenti in blocchi da
 1.000 e riscrive ogni corpo sigillato senza origine, dettaglio e attore.
-Riscrive anche le consegne in sospeso di quei segnali. La regola e l'orario
-restano. Restituisce il numero di righe modificate. Un decoy non è un
+Riscrive anche ogni consegna di quegli alert, in qualsiasi stato. La regola e
+l'orario restano. Restituisce il numero di righe modificate. Un decoy non è un
 interessato; una persona reale che ha fatto scattare un decoy lo è.
+
+`EraseSubjectAsync` corrisponde solo al tag del soggetto. Le chiavi dell'attore e
+gli indirizzi di origine dentro i corpi sigillati di altri segnali non sono
+cancellabili per soggetto; sono limitati da `SignalRetention` e
+`SourcePrecision = Truncated`.
 
 ### Eseguire più nodi
 
