@@ -17,8 +17,9 @@ namespace Fabricators.Detection.EntityFrameworkCore;
 // is recomputed from the decoded signal) and every delivery of that alert, in
 // any state, is re-sealed without source and detail, update alerts included.
 // A delivered row must go too: the update alert of a later window close is
-// rebuilt from it. Rows already erased change nothing, so a second call
-// returns 0.
+// rebuilt from it. For each signal the deliveries are cleared before the
+// signal is re-sealed, so an interrupted erasure is finished by calling it
+// again. Rows already erased change nothing, so a finished erasure returns 0.
 internal sealed class EfSecuritySignalEraser<TContext>(
     IDbContextFactory<TContext> factory,
     IDetectionCrypto crypto,
@@ -57,6 +58,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
+        // Alerts whose deliveries this call has already cleared.
         Dictionary<Guid, AlertWindow> alerts = [];
         int changed = 0;
         List<string> tags = new(TagChunk);
@@ -81,11 +83,6 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 tags.Clear();
             }
         }
-        changed += await EraseDeliveriesAsync(
-            context,
-            alerts,
-            cancellationToken
-        );
         return changed;
     }
 
@@ -153,9 +150,6 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 subjectKey,
                 StringComparison.Ordinal
             )
-            || signal.SourcePartition is null
-                && signal.Detail is null
-                && signal.ActorKey is null
         )
         {
             return 0;
@@ -172,12 +166,30 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 item.ExpiresBucket,
             })
             .FirstOrDefaultAsync(cancellationToken);
-        if (marker?.AlertId is { } found)
+        int changed = 0;
+        if (marker?.AlertId is { } found && !alerts.ContainsKey(found))
         {
-            alerts[found] = new AlertWindow(
+            var window = new AlertWindow(
                 marker.WindowEndBucket - AlertKeys.Window.Ticks,
                 marker.ExpiresBucket
             );
+            // The deliveries go first: once the signal is re-sealed its
+            // dedup key can no longer be recomputed, so an erasure that
+            // stops here is finished by calling it again.
+            changed += await EraseDeliveriesAsync(
+                context,
+                new Dictionary<Guid, AlertWindow> { [found] = window },
+                cancellationToken
+            );
+            alerts[found] = window;
+        }
+        if (
+            signal.SourcePartition is null
+            && signal.Detail is null
+            && signal.ActorKey is null
+        )
+        {
+            return changed;
         }
         byte[] resealed = crypto.Seal(
             DetectionTableNames.Signals,
@@ -192,13 +204,14 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             )
         );
         Guid id = row.Id;
-        return await context
-            .Set<SecuritySignalRecord>()
-            .Where(item => item.Id == id)
-            .ExecuteUpdateAsync(
-                update => update.SetProperty(item => item.Sealed, resealed),
-                cancellationToken
-            );
+        return changed
+            + await context
+                .Set<SecuritySignalRecord>()
+                .Where(item => item.Id == id)
+                .ExecuteUpdateAsync(
+                    update => update.SetProperty(item => item.Sealed, resealed),
+                    cancellationToken
+                );
     }
 
     // The rows of an alert have due times from its window start (a retry may

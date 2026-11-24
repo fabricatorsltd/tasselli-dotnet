@@ -1,9 +1,11 @@
+using System.Data.Common;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
 using Fabricators.Detection;
 using Fabricators.Detection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Fabricators.Integrations.Tests;
 
@@ -194,6 +196,41 @@ public sealed class SignalErasureTests
     }
 
     [Fact]
+    public async Task AnInterruptedErasureIsFinishedByCallingItAgain()
+    {
+        var interrupt = new FailNthUpdate();
+        await using var fixture = new SignalFixture(customize: builder =>
+            builder.AddInterceptors(interrupt)
+        );
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
+        );
+        // The delivery is cleared first, the signal second; stop between.
+        interrupt.Arm(2);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Eraser.EraseSubjectAsync(Subject, default)
+        );
+        Assert.Null((await fixture.AlertsAsync()).Single().SourceAddress);
+        Assert.Equal(
+            "ip:198.51.100.7",
+            (await fixture.SignalsAsync()).Single().SourcePartition
+        );
+
+        Assert.Equal(
+            1,
+            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+        );
+
+        Assert.Null((await fixture.SignalsAsync()).Single().SourcePartition);
+        Assert.Null((await fixture.AlertsAsync()).Single().Detail);
+        Assert.Equal(
+            0,
+            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+        );
+    }
+
+    [Fact]
     public async Task ASubjectWithoutSignalsChangesNothing()
     {
         await using var fixture = new SignalFixture();
@@ -221,5 +258,29 @@ public sealed class SignalErasureTests
                     AlertDeliveryState.Delivered
                 )
             );
+    }
+
+    private sealed class FailNthUpdate : DbCommandInterceptor
+    {
+        private int _remaining;
+
+        public void Arm(int nth) => _remaining = nth;
+
+        public override ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        ) =>
+            _remaining > 0 && --_remaining == 0
+                ? throw new InvalidOperationException("Interrupted.")
+                : base.NonQueryExecutingAsync(
+                    command,
+                    eventData,
+                    result,
+                    cancellationToken
+                );
     }
 }

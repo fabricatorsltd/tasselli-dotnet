@@ -24,7 +24,10 @@ internal interface ISignalStore
 // Flushes the signal queues every FlushInterval or at 500 queued signals
 // (design 7.2), highest severity first, and closes alert windows. A batch the
 // database refuses is kept and retried, never dropped; the queues behind it
-// fill and then refuse, which TryWrite counts. A graceful stop drains what is
+// fill and then refuse, which TryWrite counts. A batch that fails for any
+// other reason three times in a row is written one signal at a time and the
+// signal that still fails is dropped (counted, reason poison), so one
+// unwritable signal cannot hold the rest back. A graceful stop drains what is
 // queued within a short budget; a crash loses what has not been flushed.
 internal sealed class SignalFlushService(
     SecuritySignalWriter writer,
@@ -39,7 +42,11 @@ internal sealed class SignalFlushService(
     private static readonly TimeSpan StopBudget = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
+    private const int PoisonAfter = 3;
+
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly List<SecuritySignal> _held = [];
+    private int _poisonFailures;
     private DateTimeOffset _nextWindows = DateTimeOffset.MinValue;
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -62,23 +69,55 @@ internal sealed class SignalFlushService(
         }
     }
 
+    public override void Dispose()
+    {
+        _gate.Dispose();
+        base.Dispose();
+    }
+
     /// <summary>Flushes one batch; returns the signals written. The loop calls it; tests call it directly.</summary>
     internal async Task<int> FlushOnceAsync(
         CancellationToken cancellationToken = default
     )
     {
-        if (_held.Count == 0)
+        // The stop drain and the loop never flush the held batch at once.
+        await _gate.WaitAsync(cancellationToken);
+        try
         {
-            writer.Drain(_held, SecuritySignalWriter.FlushThreshold);
+            if (_held.Count == 0)
+            {
+                writer.Drain(_held, SecuritySignalWriter.FlushThreshold);
+            }
+            if (_held.Count == 0)
+            {
+                return 0;
+            }
+            try
+            {
+                await store.WriteAsync(_held, cancellationToken);
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    && !IsDatabaseFault(error)
+                    && ++_poisonFailures >= PoisonAfter
+                )
+            {
+                logger.LogError(
+                    "A signal batch failed {Count} times with {ErrorType}; writing it one by one.",
+                    _poisonFailures,
+                    error.GetType().Name
+                );
+                return await WriteSeparatelyAsync(cancellationToken);
+            }
+            _poisonFailures = 0;
+            int written = _held.Count;
+            _held.Clear();
+            return written;
         }
-        if (_held.Count == 0)
+        finally
         {
-            return 0;
+            _gate.Release();
         }
-        await store.WriteAsync(_held, cancellationToken);
-        int written = _held.Count;
-        _held.Clear();
-        return written;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -101,11 +140,6 @@ internal sealed class SignalFlushService(
                         await FlushOnceAsync(stoppingToken)
                         >= SecuritySignalWriter.FlushThreshold
                     ) { }
-                    if (clock.GetUtcNow() >= _nextWindows)
-                    {
-                        await store.CloseWindowsAsync(stoppingToken);
-                        _nextWindows = clock.GetUtcNow() + WindowInterval;
-                    }
                     failures = 0;
                 }
                 catch (Exception error)
@@ -123,6 +157,7 @@ internal sealed class SignalFlushService(
                     );
                     await Task.Delay(delay, clock, stoppingToken);
                 }
+                await CloseWindowsAsync(stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -130,6 +165,83 @@ internal sealed class SignalFlushService(
         {
             // Normal host shutdown.
         }
+    }
+
+    // Closing windows has its own failure handling: a database that cannot
+    // close them must not slow the flush down.
+    private async Task CloseWindowsAsync(CancellationToken stoppingToken)
+    {
+        if (clock.GetUtcNow() < _nextWindows)
+        {
+            return;
+        }
+        _nextWindows = clock.GetUtcNow() + WindowInterval;
+        try
+        {
+            await store.CloseWindowsAsync(stoppingToken);
+        }
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !stoppingToken.IsCancellationRequested
+            )
+        {
+            logger.LogError(
+                "Closing alert windows failed with {ErrorType}.",
+                error.GetType().Name
+            );
+        }
+    }
+
+    // A database error (EF wraps the provider's DbException) is the
+    // database's fault, never the signal's.
+    private static bool IsDatabaseFault(Exception error)
+    {
+        for (
+            Exception? inner = error;
+            inner is not null;
+            inner = inner.InnerException
+        )
+        {
+            if (inner is System.Data.Common.DbException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Writes the held signals one at a time and drops the ones that fail for
+    // a reason other than the database being unavailable.
+    private async Task<int> WriteSeparatelyAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        int written = 0;
+        while (_held.Count > 0)
+        {
+            try
+            {
+                await store.WriteAsync([_held[0]], cancellationToken);
+                written++;
+            }
+            catch (Exception error)
+                when (error is not OperationCanceledException
+                    && !IsDatabaseFault(error)
+                )
+            {
+                DetectionTelemetry.SignalsDropped.Add(
+                    1,
+                    new KeyValuePair<string, object?>("reason", "poison")
+                );
+                logger.LogError(
+                    "A security signal was dropped as unwritable ({ErrorType}).",
+                    error.GetType().Name
+                );
+            }
+            _held.RemoveAt(0);
+        }
+        _poisonFailures = 0;
+        return written;
     }
 
     // Returns at the flush interval, or at once when 500 are queued.

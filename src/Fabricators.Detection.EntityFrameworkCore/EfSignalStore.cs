@@ -58,15 +58,19 @@ internal sealed class EfSignalStore<TContext>(
                 return;
             }
             catch (Exception error)
-                when (attempt < Attempts
-                    && error is DbUpdateException or DbException
-                )
+                when (error is DbUpdateException or DbException)
             {
                 logger.LogWarning(
                     "Signal flush attempt {Attempt} failed with {ErrorType}.",
                     attempt,
                     error.GetType().Name
                 );
+                if (attempt >= Attempts)
+                {
+                    // The database, not the batch, is the problem; the caller
+                    // keeps the batch.
+                    throw;
+                }
                 await Task.Delay(
                     TimeSpan.FromMilliseconds(50 * attempt),
                     cancellationToken
@@ -146,6 +150,10 @@ internal sealed class EfSignalStore<TContext>(
             try
             {
                 row = SealSignal(signal, settings);
+                // Admission encodes the alert after it has changed markers,
+                // so a signal that cannot be encoded as an alert must fail
+                // here, before it does.
+                alertCodec.Encode(Probe(signal));
             }
             catch (ArgumentException)
             {
@@ -175,6 +183,22 @@ internal sealed class EfSignalStore<TContext>(
         await transaction.CommitAsync(cancellationToken);
         Report(suppressed, unencodable);
     }
+
+    private static SecurityAlert Probe(SecuritySignal signal) =>
+        new(
+            signal.Id,
+            signal.Rule,
+            signal.Severity,
+            signal.OccurredAt,
+            signal.OccurredAt,
+            1
+        )
+        {
+            PlacementKey = signal.PlacementKey,
+            SourceAddress = signal.SourcePartition,
+            Detail = signal.Detail,
+            DrillRunId = signal.DrillRunId,
+        };
 
     private SecuritySignalRecord SealSignal(
         SecuritySignal signal,
@@ -415,21 +439,19 @@ internal sealed class EfSignalStore<TContext>(
         return null;
     }
 
-    // The marker operations of one flush attempt. Hits and new keys are kept
-    // in memory so several signals of one batch never insert the same key
-    // twice, and a cap found full is not asked again.
+    // The marker operations of one flush attempt. Everything is counted in
+    // memory: a key is read from the database once, hits and takes only move
+    // the in-memory number, and FlushAsync writes the result with one
+    // statement per key in key order, so two nodes locking the same keys
+    // always lock them in the same order. Counts are exact per node and
+    // soft across nodes (two nodes can each admit up to a cap from the same
+    // starting value); a key another node inserted first fails the insert
+    // and the attempt runs again.
     private sealed class EfMarkerLedger(TContext context) : IMarkerLedger
     {
-        private readonly Dictionary<string, Guid> _alerts = new(
+        private readonly Dictionary<string, Entry> _entries = new(
             StringComparer.Ordinal
         );
-        private readonly Dictionary<string, int> _hits = new(
-            StringComparer.Ordinal
-        );
-        private readonly HashSet<string> _counters = new(
-            StringComparer.Ordinal
-        );
-        private readonly HashSet<string> _full = new(StringComparer.Ordinal);
 
         private DbSet<SecurityAlertMarkerRecord> Markers =>
             context.Set<SecurityAlertMarkerRecord>();
@@ -439,128 +461,154 @@ internal sealed class EfSignalStore<TContext>(
             CancellationToken cancellationToken
         )
         {
-            if (!_alerts.TryGetValue(key, out Guid alertId))
+            if (!_entries.TryGetValue(key, out Entry? entry))
             {
-                Guid? stored = await Markers
+                var stored = await Markers
                     .AsNoTracking()
                     .Where(marker => marker.Key == key)
-                    .Select(marker => marker.AlertId)
+                    .Select(marker => new { marker.AlertId, marker.Count })
                     .FirstOrDefaultAsync(cancellationToken);
-                if (stored is not { } found)
+                if (stored?.AlertId is not { } found)
                 {
                     return null;
                 }
-                alertId = found;
-                _alerts[key] = alertId;
+                entry = new Entry(null, found, true, stored.Count);
+                _entries[key] = entry;
             }
-            _hits[key] = _hits.GetValueOrDefault(key) + 1;
+            if (entry.AlertId is not { } alertId)
+            {
+                return null;
+            }
+            entry.Delta++;
             return alertId;
         }
 
-        public async Task CreateAsync(
+        public Task CreateAsync(
             MarkerSpec marker,
             Guid alertId,
             CancellationToken cancellationToken
         )
         {
-            Markers.Add(
-                new SecurityAlertMarkerRecord
-                {
-                    Key = marker.Key,
-                    AlertId = alertId,
-                    Count = 1,
-                    DeliveredCount = 1,
-                    WindowEndBucket = marker.WindowEndBucket,
-                    ExpiresBucket = marker.ExpiresBucket,
-                    DrillRunId = marker.DrillRunId,
-                }
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            _alerts[marker.Key] = alertId;
+            // Count 1 and already delivered once; later hits add to Delta.
+            _entries[marker.Key] = new Entry(marker, alertId, false, 0)
+            {
+                Delta = 1,
+            };
+            return Task.CompletedTask;
         }
 
-        public async Task<bool> TryTakeAsync(
-            MarkerSpec marker,
-            int cap,
+        public async Task<int> TryTakeAsync(
+            IReadOnlyList<CapTake> takes,
             CancellationToken cancellationToken
         )
         {
-            string key = marker.Key;
-            if (_full.Contains(key))
+            var entries = new Entry[takes.Count];
+            for (int i = 0; i < takes.Count; i++)
             {
-                return false;
+                entries[i] = await CounterAsync(takes[i], cancellationToken);
+                if (entries[i].Count + entries[i].Delta >= takes[i].Limit)
+                {
+                    return i;
+                }
             }
-            int taken = await Markers
-                .Where(row => row.Key == key && row.Count < cap)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.Count,
-                            row => row.Count + 1
-                        ),
-                    cancellationToken
-                );
-            if (taken == 1)
+            foreach (Entry entry in entries)
             {
-                return true;
+                entry.Delta++;
             }
-            if (
-                _counters.Contains(key)
-                || await Markers.AnyAsync(
-                    row => row.Key == key,
-                    cancellationToken
+            return -1;
+        }
+
+        // Writes the net change of every key, in key order.
+        public async Task FlushAsync(CancellationToken cancellationToken)
+        {
+            foreach (
+                KeyValuePair<string, Entry> pair in _entries.OrderBy(
+                    pair => pair.Key,
+                    StringComparer.Ordinal
                 )
             )
             {
-                _full.Add(key);
-                return false;
-            }
-            Markers.Add(
-                new SecurityAlertMarkerRecord
+                string key = pair.Key;
+                Entry entry = pair.Value;
+                if (entry.Delta == 0)
                 {
-                    Key = key,
-                    Count = 1,
-                    WindowEndBucket = marker.WindowEndBucket,
-                    ExpiresBucket = marker.ExpiresBucket,
-                    DrillRunId = marker.DrillRunId,
+                    continue;
                 }
-            );
-            await context.SaveChangesAsync(cancellationToken);
-            _counters.Add(key);
-            return true;
+                if (entry.Exists)
+                {
+                    int delta = entry.Delta;
+                    await Markers
+                        .Where(row => row.Key == key)
+                        .ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(
+                                    row => row.Count,
+                                    row => row.Count + delta
+                                ),
+                            cancellationToken
+                        );
+                    continue;
+                }
+                MarkerSpec spec = entry.Spec!.Value;
+                Markers.Add(
+                    new SecurityAlertMarkerRecord
+                    {
+                        Key = key,
+                        AlertId = entry.AlertId,
+                        Count = entry.Delta,
+                        DeliveredCount = entry.AlertId is null ? 0 : 1,
+                        WindowEndBucket = spec.WindowEndBucket,
+                        ExpiresBucket = spec.ExpiresBucket,
+                        DrillRunId = spec.DrillRunId,
+                    }
+                );
+                await context.SaveChangesAsync(cancellationToken);
+            }
         }
 
-        public async Task ReleaseAsync(
-            string key,
+        private async Task<Entry> CounterAsync(
+            CapTake take,
             CancellationToken cancellationToken
-        ) =>
-            await Markers
-                .Where(row => row.Key == key && row.Count > 0)
-                .ExecuteUpdateAsync(
-                    update =>
-                        update.SetProperty(
-                            row => row.Count,
-                            row => row.Count - 1
-                        ),
-                    cancellationToken
-                );
-
-        // Applies the summed hits, one UPDATE per key.
-        public async Task FlushAsync(CancellationToken cancellationToken)
+        )
         {
-            foreach ((string key, int hits) in _hits)
+            string key = take.Marker.Key;
+            if (_entries.TryGetValue(key, out Entry? entry))
             {
-                await Markers
-                    .Where(row => row.Key == key)
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update.SetProperty(
-                                row => row.Count,
-                                row => row.Count + hits
-                            ),
-                        cancellationToken
-                    );
+                return entry;
             }
+            int? stored = await Markers
+                .AsNoTracking()
+                .Where(marker => marker.Key == key)
+                .Select(marker => (int?)marker.Count)
+                .FirstOrDefaultAsync(cancellationToken);
+            entry = new Entry(
+                take.Marker,
+                null,
+                stored is not null,
+                stored ?? 0
+            );
+            _entries[key] = entry;
+            return entry;
+        }
+
+        // A marker as the flush knows it: Count is what the database held,
+        // Delta what this flush adds.
+        private sealed class Entry(
+            MarkerSpec? spec,
+            Guid? alertId,
+            bool exists,
+            int count
+        )
+        {
+            public MarkerSpec? Spec { get; } = spec;
+
+            public Guid? AlertId { get; } = alertId;
+
+            public bool Exists { get; } = exists;
+
+            public int Count { get; } = count;
+
+            public int Delta { get; set; }
         }
     }
 }

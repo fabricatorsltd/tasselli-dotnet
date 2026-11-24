@@ -31,15 +31,20 @@ internal interface IMarkerLedger
         CancellationToken cancellationToken
     );
 
-    // Atomically takes one unit of a counter while it is below cap.
-    Task<bool> TryTakeAsync(
-        MarkerSpec marker,
-        int cap,
+    // Takes one unit of every counter, or none: returns -1 when all were
+    // below their limit, else the index of the first that was full (nothing
+    // is taken then). Counted in memory for the flush and written by the
+    // ledger's own flush, so a refusal costs no round trip.
+    Task<int> TryTakeAsync(
+        IReadOnlyList<CapTake> takes,
         CancellationToken cancellationToken
     );
+}
 
-    // Gives back a unit taken by TryTakeAsync.
-    Task ReleaseAsync(string key, CancellationToken cancellationToken);
+// One counter of a TryTakeAsync and its limit.
+internal readonly record struct CapTake(MarkerSpec Marker, int Limit)
+{
+    public override string ToString() => "[cap take]";
 }
 
 // An alert admission let through and the sinks it goes to.
@@ -376,9 +381,11 @@ internal sealed class AlertAdmission(
     )
     {
         long windowEnd = hour + AlertKeys.Window.Ticks;
-        List<string> taken = [];
-        foreach (Cap cap in caps)
+        Cap[] list = [.. caps];
+        var takes = new CapTake[list.Length];
+        for (int i = 0; i < list.Length; i++)
         {
+            Cap cap = list[i];
             // Source, placement and decoy counters are per severity, so a
             // flood of one severity never spends another's quota.
             // A drill run's counter has no hour: the cap is per run.
@@ -390,24 +397,13 @@ internal sealed class AlertAdmission(
                         [cap.Class, severity.ToString(), cap.Value!],
                         hour
                     );
-            if (
-                await ledger.TryTakeAsync(
-                    Marker(key, windowEnd, hour, drillRun),
-                    cap.Limit,
-                    cancellationToken
-                )
-            )
-            {
-                taken.Add(key);
-                continue;
-            }
-            foreach (string given in taken)
-            {
-                await ledger.ReleaseAsync(given, cancellationToken);
-            }
-            return cap.Class;
+            takes[i] = new CapTake(
+                Marker(key, windowEnd, hour, drillRun),
+                cap.Limit
+            );
         }
-        return null;
+        int refused = await ledger.TryTakeAsync(takes, cancellationToken);
+        return refused < 0 ? null : list[refused].Class;
     }
 
     // The first suppression of an hour creates the summary alert; later ones

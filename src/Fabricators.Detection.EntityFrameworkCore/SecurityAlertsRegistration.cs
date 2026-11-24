@@ -19,7 +19,11 @@ public static class SecurityAlertsRegistration
     /// Requires the detection key and an IDbContextFactory of TContext;
     /// sinks are added through sinks. The options are checked here and on
     /// start: the key, the bucket size, and a MaxDeliveryAge of at least
-    /// BucketSize.
+    /// BucketSize. Caps for source, placement and decoy count per severity, so
+    /// one source can raise up to five times MaxAlertsPerSourcePerHour across
+    /// the severities; caps are exact per node and soft across nodes. The
+    /// ISecurityAlertRouter runs inside the flush transaction and must do no
+    /// I/O and not block.
     /// </summary>
     public static IServiceCollection AddFoundationSecurityAlerts<TContext>(
         this IServiceCollection services,

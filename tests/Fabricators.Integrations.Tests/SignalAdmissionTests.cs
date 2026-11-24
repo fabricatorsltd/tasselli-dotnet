@@ -293,8 +293,7 @@ public sealed class SignalAdmissionTests
         );
         Assert.Equal("cap:placement", summary.Detail);
         // One source's refused signals did not spend that source's quota.
-        Assert.Equal(
-            0,
+        Assert.Null(
             await fixture.CapCountAsync("source", "High", "ip:198.51.100.3")
         );
         Assert.Equal(
@@ -833,6 +832,7 @@ public sealed class SignalAdmissionTests
     [InlineData("key")]
     [InlineData("bucket")]
     [InlineData("queue")]
+    [InlineData("queuemax")]
     [InlineData("flush")]
     [InlineData("cap")]
     [InlineData("retention")]
@@ -850,6 +850,9 @@ public sealed class SignalAdmissionTests
                 break;
             case "queue":
                 options.QueueCapacity = 0;
+                break;
+            case "queuemax":
+                options.QueueCapacity = 100_001;
                 break;
             case "flush":
                 options.FlushInterval = TimeSpan.FromMinutes(5);

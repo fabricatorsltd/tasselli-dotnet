@@ -25,9 +25,9 @@ internal static class DetectionOptionsRules
         {
             return "BucketSize is a whole number of minutes from 5 minutes to 1 hour that divides an hour.";
         }
-        if (options.QueueCapacity is < 1 or > 1_000_000)
+        if (options.QueueCapacity is < 1 or > 100_000)
         {
-            return "QueueCapacity is 1 to 1,000,000.";
+            return "QueueCapacity is 1 to 100,000.";
         }
         if (
             options.FlushInterval < TimeSpan.FromMilliseconds(50)

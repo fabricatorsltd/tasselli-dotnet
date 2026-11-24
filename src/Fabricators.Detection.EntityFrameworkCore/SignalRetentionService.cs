@@ -1,6 +1,8 @@
+using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Fabricators.Detection.EntityFrameworkCore;
 
@@ -16,6 +18,7 @@ namespace Fabricators.Detection.EntityFrameworkCore;
 // batches and keeps what was deleted.
 internal sealed class SignalRetentionService<TContext>(
     IDbContextFactory<TContext> factory,
+    IOptions<DetectionOptions> options,
     TimeProvider clock,
     ILogger<SignalRetentionService<TContext>> logger
 ) : BackgroundService
@@ -25,6 +28,12 @@ internal sealed class SignalRetentionService<TContext>(
 
     // How long a finished delivery row is kept.
     internal static readonly TimeSpan FinishedRetention = TimeSpan.FromDays(1);
+
+    private static readonly AlertDeliveryState[] Unfinished =
+    [
+        AlertDeliveryState.Pending,
+        AlertDeliveryState.Leased,
+    ];
 
     private static readonly AlertDeliveryState[] Finished =
     [
@@ -77,6 +86,23 @@ internal sealed class SignalRetentionService<TContext>(
             deliveries.OrderBy(row => row.DueUtcTicks).ThenBy(row => row.Id),
             row => row.Id,
             ids => deliveries.Where(row => ids.Contains(row.Id)),
+            cancellationToken
+        );
+
+        // A row no dispatcher took up before its age limit would outlive its
+        // marker; the dispatcher fails such rows itself when it runs.
+        long unfinishedBefore =
+            now - (options.Value.MaxDeliveryAge + AlertKeys.Window).Ticks;
+        IQueryable<SecurityAlertDeliveryRecord> stale = context
+            .Set<SecurityAlertDeliveryRecord>()
+            .Where(row =>
+                Unfinished.Contains(row.State)
+                && row.CreatedBucket <= unfinishedBefore
+            );
+        deleted += await PurgeAsync(
+            stale.OrderBy(row => row.CreatedBucket).ThenBy(row => row.Id),
+            row => row.Id,
+            ids => stale.Where(row => ids.Contains(row.Id)),
             cancellationToken
         );
         return deleted;

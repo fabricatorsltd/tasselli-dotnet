@@ -63,6 +63,47 @@ public sealed class SignalStoreTests
     }
 
     [Fact]
+    public async Task AnUnwritableSignalIsDroppedAfterThreeFailuresAndTheRestIsWritten()
+    {
+        var store = new ScriptedStore { Poison = "test.poison" };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.poison")));
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.b")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Flush.FlushOnceAsync()
+        );
+        Assert.Equal(2, await fixture.Flush.FlushOnceAsync());
+
+        Assert.Equal(
+            ["test.a", "test.b"],
+            store.Batches.SelectMany(batch => batch).Select(s => s.Rule).Order()
+        );
+        Assert.Equal(0, await fixture.Flush.FlushOnceAsync());
+    }
+
+    [Fact]
+    public async Task ADatabaseFailureNeverDropsASignal()
+    {
+        var store = new ScriptedStore { DatabaseFailures = 6 };
+        await using var fixture = new SignalFixture(store: store);
+        Assert.True(fixture.Writer.TryWrite(fixture.Signal("test.a")));
+
+        for (int i = 0; i < 6; i++)
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(() =>
+                fixture.Flush.FlushOnceAsync()
+            );
+        }
+        Assert.Equal(1, await fixture.Flush.FlushOnceAsync());
+        Assert.Equal("test.a", store.Batches.Single().Single().Rule);
+    }
+
+    [Fact]
     public async Task AFlushTakesFiveHundredSignalsHighestSeverityFirst()
     {
         var store = new ScriptedStore();
@@ -140,11 +181,20 @@ public sealed class SignalStoreTests
             context.Add(
                 Delivery(AlertDeliveryState.Leased, now - retention - 30)
             );
+            // No dispatcher took this one up within MaxDeliveryAge plus an
+            // hour: it would outlive its marker.
+            context.Add(
+                Delivery(
+                    AlertDeliveryState.Pending,
+                    now - TimeSpan.FromHours(26).Ticks
+                )
+            );
             await context.SaveChangesAsync();
         }
         using var retentionService =
             new SignalRetentionService<SignalTestContext>(
                 fixture,
+                Microsoft.Extensions.Options.Options.Create(fixture.Options),
                 fixture.Clock,
                 NullLogger<SignalRetentionService<SignalTestContext>>.Instance
             )
@@ -152,7 +202,7 @@ public sealed class SignalStoreTests
                 BatchSize = 2,
             };
 
-        Assert.Equal(5 + 5 + 6, await retentionService.PurgeOnceAsync());
+        Assert.Equal(5 + 5 + 6 + 1, await retentionService.PurgeOnceAsync());
 
         Assert.Single(await fixture.SignalRowsAsync());
         Assert.StartsWith(
@@ -170,7 +220,7 @@ public sealed class SignalStoreTests
         );
         // 5 signals in batches of 2 take 3 statements, markers 3, finished
         // deliveries (6) 3.
-        Assert.Equal(9, counter.Deletes);
+        Assert.Equal(10, counter.Deletes);
         Assert.Equal(0, await retentionService.PurgeOnceAsync());
     }
 
@@ -344,6 +394,8 @@ public sealed class SignalStoreTests
             CreatedBucket = due,
         };
 
+    private sealed class FakeDbException : DbException;
+
     private sealed class OtherContext(DbContextOptions<OtherContext> options)
         : DbContext(options);
 
@@ -399,6 +451,11 @@ public sealed class SignalStoreTests
     {
         public int Failures { get; set; }
 
+        // A rule whose batches always fail with a non-database error.
+        public string? Poison { get; set; }
+
+        public int DatabaseFailures { get; set; }
+
         public List<SecuritySignal[]> Batches { get; } = [];
 
         public Task WriteAsync(
@@ -406,6 +463,18 @@ public sealed class SignalStoreTests
             CancellationToken cancellationToken
         )
         {
+            if (DatabaseFailures > 0)
+            {
+                DatabaseFailures--;
+                throw new DbUpdateException(
+                    "Database down.",
+                    new FakeDbException()
+                );
+            }
+            if (Poison is not null && batch.Any(s => s.Rule == Poison))
+            {
+                throw new InvalidOperationException("Unwritable signal.");
+            }
             if (Failures > 0)
             {
                 Failures--;

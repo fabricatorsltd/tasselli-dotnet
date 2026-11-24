@@ -94,6 +94,7 @@ internal sealed class SignalFixture
         );
         Retention = new SignalRetentionService<SignalTestContext>(
             this,
+            wrapped,
             Clock,
             NullLogger<SignalRetentionService<SignalTestContext>>.Instance
         );
