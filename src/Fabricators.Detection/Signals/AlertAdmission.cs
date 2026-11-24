@@ -1,0 +1,476 @@
+using System.Collections.Immutable;
+using Fabricators.Application.Security.Detection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Detection.Signals;
+
+// A deduplication or cap marker, as the ledger stores it.
+internal readonly record struct MarkerSpec(
+    string Key,
+    long WindowEndBucket,
+    long ExpiresBucket,
+    Guid? DrillRunId
+)
+{
+    public override string ToString() => "[marker spec]";
+}
+
+// The marker operations admission needs, implemented over the detection
+// database by the store. One ledger serves one flush attempt.
+internal interface IMarkerLedger
+{
+    // Counts one more hit on an existing dedup marker and returns its alert
+    // id, or null when the key is new.
+    Task<Guid?> HitAsync(string key, CancellationToken cancellationToken);
+
+    // Inserts the marker of a new alert: Count 1, already delivered once.
+    Task CreateAsync(
+        MarkerSpec marker,
+        Guid alertId,
+        CancellationToken cancellationToken
+    );
+
+    // Atomically takes one unit of a counter while it is below cap.
+    Task<bool> TryTakeAsync(
+        MarkerSpec marker,
+        int cap,
+        CancellationToken cancellationToken
+    );
+
+    // Gives back a unit taken by TryTakeAsync.
+    Task ReleaseAsync(string key, CancellationToken cancellationToken);
+}
+
+// An alert admission let through and the sinks it goes to.
+internal sealed record AdmittedAlert(
+    SecurityAlert Alert,
+    ImmutableArray<string> Sinks
+)
+{
+    public override string ToString() => "[admitted alert]";
+}
+
+// What admission decided for one signal or update. Suppressed names the cap
+// class that refused it (counted by the store).
+internal readonly record struct Admission(
+    AdmittedAlert? Alert,
+    string? Suppressed,
+    bool Duplicate
+)
+{
+    public override string ToString() => "[admission]";
+}
+
+// The marker keys, shared by admission and the eraser. Dedup windows are
+// whole hours of the signal's own time, so the key of a stored signal can be
+// recomputed from its decoded body.
+internal static class AlertKeys
+{
+    public static readonly TimeSpan Window = TimeSpan.FromHours(1);
+
+    public static long HourStart(long utcTicks) =>
+        utcTicks - utcTicks % TimeSpan.TicksPerHour;
+
+    // Absent parts are null, which MarkerKey keeps apart from an empty text.
+    public static string Dedup(IDetectionCrypto crypto, SecuritySignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(crypto);
+        ArgumentNullException.ThrowIfNull(signal);
+        return crypto.MarkerKey(
+            "dedup",
+            [
+                signal.Rule,
+                signal.PlacementKey!,
+                signal.SourcePartition!,
+                signal.DrillRunId?.ToString("N")!,
+                signal.DecoyEntryId?.ToString("N")!,
+            ],
+            HourStart(signal.OccurredAt.UtcTicks)
+        );
+    }
+}
+
+// Steps 2 and 3 of the signal path (design 7.2): deduplication, the caps and
+// the routing of what remains. Counters are taken in order and given back
+// when a later cap refuses, so a refused signal consumes no quota. A drill
+// signal touches only its run's counter and never a production one. An alert
+// over a cap is not created; one fab.alerts.suppressed summary per hour and
+// severity (per decoy for the decoy cap, fab.drill.cap per run) stands for
+// it and is itself a dedup marker, so its growth reaches the sinks as an
+// update alert.
+internal sealed class AlertAdmission(
+    IDetectionCrypto crypto,
+    ISecurityAlertRouter router,
+    IEnumerable<ISecurityAlertSink> sinks,
+    IOptions<DetectionOptions> options,
+    ILogger<AlertAdmission> logger
+)
+{
+    // Markers outlive their window by this much, so a window can still be
+    // closed after a dispatcher or node outage.
+    internal static readonly TimeSpan MarkerRetention = TimeSpan.FromDays(1);
+
+    private const string SourceClass = "source";
+    private const string PlacementClass = "placement";
+    private const string DecoyClass = "decoy";
+    private const string SeverityClass = "severity";
+    private const string DrillClass = "drill";
+
+    // Decides one signal. now is the flush time: caps count the hour in
+    // which the alert is raised, dedup counts the hour of the signal.
+    public async Task<Admission> AdmitAsync(
+        SecuritySignal signal,
+        IMarkerLedger ledger,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentNullException.ThrowIfNull(ledger);
+        string dedup = AlertKeys.Dedup(crypto, signal);
+        if (await ledger.HitAsync(dedup, cancellationToken) is not null)
+        {
+            return new Admission(null, null, true);
+        }
+        long hour = AlertKeys.HourStart(now.UtcTicks);
+        if (!Exempt(signal.Rule))
+        {
+            string? blocked = await TakeAsync(
+                CapsFor(signal, options.Value),
+                signal.Severity,
+                hour,
+                ledger,
+                cancellationToken
+            );
+            if (blocked is not null)
+            {
+                return await SuppressAsync(
+                    new Suppression(
+                        signal.Severity,
+                        blocked,
+                        signal.Drill,
+                        signal.DrillRunId,
+                        signal.PlacementKey,
+                        signal.DecoyEntryId
+                    ),
+                    hour,
+                    now,
+                    ledger,
+                    cancellationToken
+                );
+            }
+        }
+        var alert = new SecurityAlert(
+            Guid.NewGuid(),
+            signal.Rule,
+            signal.Severity,
+            signal.OccurredAt,
+            signal.OccurredAt,
+            1
+        )
+        {
+            PlacementKey = signal.PlacementKey,
+            SourceAddress = signal.SourcePartition,
+            Detail = signal.Detail,
+            Drill = signal.Drill,
+            DrillRunId = signal.DrillRunId,
+        };
+        long windowEnd =
+            AlertKeys.HourStart(signal.OccurredAt.UtcTicks)
+            + AlertKeys.Window.Ticks;
+        await ledger.CreateAsync(
+            Marker(dedup, windowEnd, signal.DrillRunId),
+            alert.Id,
+            cancellationToken
+        );
+        return new Admission(
+            await RouteAsync(alert, cancellationToken),
+            null,
+            false
+        );
+    }
+
+    // Decides an update alert at window close. It is exempt from the source
+    // and decoy caps (it adds no source) and counts against the severity and
+    // placement caps; a drill update counts against its run's cap.
+    public async Task<Admission> AdmitUpdateAsync(
+        SecurityAlert update,
+        IMarkerLedger ledger,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        ArgumentNullException.ThrowIfNull(ledger);
+        long hour = AlertKeys.HourStart(now.UtcTicks);
+        if (!Exempt(update.Rule))
+        {
+            IEnumerable<Cap> caps = update.Drill
+                ? DrillCaps(update.DrillRunId, options.Value)
+                : UpdateCaps(update, options.Value);
+            string? blocked = await TakeAsync(
+                caps,
+                update.Severity,
+                hour,
+                ledger,
+                cancellationToken
+            );
+            if (blocked is not null)
+            {
+                return await SuppressAsync(
+                    new Suppression(
+                        update.Severity,
+                        blocked,
+                        update.Drill,
+                        update.DrillRunId,
+                        null,
+                        null
+                    ),
+                    hour,
+                    now,
+                    ledger,
+                    cancellationToken
+                );
+            }
+        }
+        return new Admission(
+            await RouteAsync(update, cancellationToken),
+            null,
+            false
+        );
+    }
+
+    // Per-severity hourly caps (design 7.2). Info shares the Low cap.
+    internal static int SeverityCap(SecuritySeverity severity) =>
+        severity switch
+        {
+            SecuritySeverity.Info or SecuritySeverity.Low => 60,
+            SecuritySeverity.Medium => 120,
+            _ => 200,
+        };
+
+    private static bool Exempt(string rule) =>
+        rule is SecurityRules.AlertsSuppressed or SecurityRules.DrillCap;
+
+    private MarkerSpec Marker(string key, long windowEnd, Guid? run) =>
+        new(key, windowEnd, windowEnd + MarkerRetention.Ticks, run);
+
+    private readonly record struct Cap(string Class, string? Value, int Limit)
+    {
+        public override string ToString() => "[cap]";
+    }
+
+    private readonly record struct Suppression(
+        SecuritySeverity Severity,
+        string Class,
+        bool Drill,
+        Guid? Run,
+        string? Placement,
+        Guid? Decoy
+    )
+    {
+        public override string ToString() => "[suppression]";
+    }
+
+    private static IEnumerable<Cap> CapsFor(
+        SecuritySignal signal,
+        DetectionOptions settings
+    )
+    {
+        if (signal.Drill)
+        {
+            return DrillCaps(signal.DrillRunId, settings);
+        }
+        List<Cap> caps = [];
+        if (!string.IsNullOrEmpty(signal.SourcePartition))
+        {
+            caps.Add(
+                new Cap(
+                    SourceClass,
+                    signal.SourcePartition,
+                    settings.MaxAlertsPerSourcePerHour
+                )
+            );
+        }
+        if (!string.IsNullOrEmpty(signal.PlacementKey))
+        {
+            caps.Add(
+                new Cap(
+                    PlacementClass,
+                    signal.PlacementKey,
+                    settings.MaxAlertsPerPlacementPerHour
+                )
+            );
+        }
+        if (signal.DecoyEntryId is { } decoy)
+        {
+            caps.Add(
+                new Cap(
+                    DecoyClass,
+                    decoy.ToString("N"),
+                    settings.MaxSourcesPerDecoyPerHour
+                )
+            );
+        }
+        caps.Add(new Cap(SeverityClass, null, SeverityCap(signal.Severity)));
+        return caps;
+    }
+
+    private static IEnumerable<Cap> UpdateCaps(
+        SecurityAlert update,
+        DetectionOptions settings
+    )
+    {
+        if (!string.IsNullOrEmpty(update.PlacementKey))
+        {
+            yield return new Cap(
+                PlacementClass,
+                update.PlacementKey,
+                settings.MaxAlertsPerPlacementPerHour
+            );
+        }
+        yield return new Cap(SeverityClass, null, SeverityCap(update.Severity));
+    }
+
+    private static IEnumerable<Cap> DrillCaps(
+        Guid? run,
+        DetectionOptions settings
+    )
+    {
+        yield return new Cap(
+            DrillClass,
+            run?.ToString("N"),
+            settings.MaxDrillAlertsPerRun
+        );
+    }
+
+    // Takes every counter or none; returns the class that refused.
+    private async Task<string?> TakeAsync(
+        IEnumerable<Cap> caps,
+        SecuritySeverity severity,
+        long hour,
+        IMarkerLedger ledger,
+        CancellationToken cancellationToken
+    )
+    {
+        long windowEnd = hour + AlertKeys.Window.Ticks;
+        List<string> taken = [];
+        foreach (Cap cap in caps)
+        {
+            // Source, placement and decoy counters are per severity, so a
+            // flood of one severity never spends another's quota.
+            string key =
+                cap.Class == DrillClass
+                    ? crypto.MarkerKey("cap", [cap.Class, cap.Value!], hour)
+                    : crypto.MarkerKey(
+                        "cap",
+                        [cap.Class, severity.ToString(), cap.Value!],
+                        hour
+                    );
+            if (
+                await ledger.TryTakeAsync(
+                    Marker(key, windowEnd, null),
+                    cap.Limit,
+                    cancellationToken
+                )
+            )
+            {
+                taken.Add(key);
+                continue;
+            }
+            foreach (string given in taken)
+            {
+                await ledger.ReleaseAsync(given, cancellationToken);
+            }
+            return cap.Class;
+        }
+        return null;
+    }
+
+    // The first suppression of an hour creates the summary alert; later ones
+    // only count on its marker.
+    private async Task<Admission> SuppressAsync(
+        Suppression suppression,
+        long hour,
+        DateTimeOffset now,
+        IMarkerLedger ledger,
+        CancellationToken cancellationToken
+    )
+    {
+        string rule = suppression.Drill
+            ? SecurityRules.DrillCap
+            : SecurityRules.AlertsSuppressed;
+        SecuritySeverity severity = suppression.Drill
+            ? SecuritySeverity.Low
+            : suppression.Severity;
+        bool perDecoy = suppression.Class == DecoyClass;
+        string key = crypto.MarkerKey(
+            "suppressed",
+            [
+                rule,
+                severity.ToString(),
+                perDecoy ? suppression.Decoy?.ToString("N")! : null!,
+                suppression.Run?.ToString("N")!,
+            ],
+            hour
+        );
+        if (await ledger.HitAsync(key, cancellationToken) is not null)
+        {
+            return new Admission(null, suppression.Class, false);
+        }
+        var summary = new SecurityAlert(
+            Guid.NewGuid(),
+            rule,
+            severity,
+            now,
+            now,
+            1
+        )
+        {
+            PlacementKey = perDecoy ? suppression.Placement : null,
+            Detail = "cap:" + suppression.Class,
+            Drill = suppression.Drill,
+            DrillRunId = suppression.Run,
+        };
+        await ledger.CreateAsync(
+            Marker(key, hour + AlertKeys.Window.Ticks, suppression.Run),
+            summary.Id,
+            cancellationToken
+        );
+        return new Admission(
+            await RouteAsync(summary, cancellationToken),
+            suppression.Class,
+            false
+        );
+    }
+
+    // The router runs inside the flush transaction; a router that throws
+    // sends the alert to every sink instead of losing it.
+    private async Task<AdmittedAlert?> RouteAsync(
+        SecurityAlert alert,
+        CancellationToken cancellationToken
+    )
+    {
+        ImmutableArray<string> names;
+        try
+        {
+            names = await router.RouteAsync(alert, cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogError(
+                "The alert router failed with {ErrorType}; routing to every sink.",
+                error.GetType().Name
+            );
+            names = [.. sinks.Select(sink => sink.Name)];
+        }
+        ImmutableArray<string> routed =
+        [
+            .. (names.IsDefault ? [] : names)
+                .Where(name => name is { Length: > 0 and <= 64 })
+                .Distinct(StringComparer.Ordinal),
+        ];
+        return new AdmittedAlert(alert, routed);
+    }
+}
