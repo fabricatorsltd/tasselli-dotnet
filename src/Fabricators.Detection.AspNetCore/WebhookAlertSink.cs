@@ -19,6 +19,8 @@ internal sealed record WebhookSinkSettings(
     bool IncludeSourceAddress
 )
 {
+    public override string ToString() => "[webhook sink settings]";
+
     public static WebhookSinkSettings From(WebhookSinkOptions options)
     {
         Uri? endpoint = options.Endpoint;

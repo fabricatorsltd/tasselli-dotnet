@@ -451,6 +451,54 @@ public sealed class WebhookSinkTests
         Assert.False(handler.UseCookies);
     }
 
+    [Fact]
+    public void TheRegisteredHandlerChainNeverFollowsRedirects()
+    {
+        var services = new ServiceCollection();
+        new SecurityAlertsBuilder(services).AddWebhookSink("ops", options =>
+        {
+            options.Endpoint = new Uri("https://alerts.example.test/hook");
+            options.Secrets = [Secret(1)];
+        });
+        using ServiceProvider provider = services.BuildServiceProvider();
+        HttpMessageHandler handler = provider
+            .GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler(WebhookSinkHook.ClientName("ops"));
+        try
+        {
+            HttpMessageHandler inner = handler;
+            while (inner is DelegatingHandler delegating)
+            {
+                inner = delegating.InnerHandler!;
+            }
+            SocketsHttpHandler primary = Assert.IsType<SocketsHttpHandler>(
+                inner
+            );
+            Assert.False(primary.AllowAutoRedirect);
+        }
+        finally
+        {
+            handler.Dispose();
+        }
+    }
+
+    [Fact]
+    public void SettingsDoNotPrintTheEndpointOrSecrets()
+    {
+        var settings = WebhookSinkSettings.From(
+            new WebhookSinkOptions
+            {
+                Endpoint = new Uri(
+                    "https://alerts.example.test/hook?token=abc"
+                ),
+                Secrets = [Secret(1)],
+            }
+        );
+        string text = settings.ToString();
+        Assert.DoesNotContain("example.test", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc", text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(200, false)]
     [InlineData(201, false)]

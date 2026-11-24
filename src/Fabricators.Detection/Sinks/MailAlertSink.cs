@@ -17,6 +17,8 @@ internal sealed record MailSinkSettings(
     string Culture
 )
 {
+    public override string ToString() => "[mail sink settings]";
+
     public static MailSinkSettings From(MailSinkOptions options)
     {
         if (options.Recipients.IsDefaultOrEmpty)

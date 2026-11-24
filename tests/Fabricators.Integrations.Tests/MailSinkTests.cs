@@ -515,6 +515,20 @@ public sealed class MailSinkTests
         Assert.Equal("[mail sink options]", new MailSinkOptions().ToString());
     }
 
+    [Fact]
+    public void SettingsDoNotPrintAddresses()
+    {
+        var settings = MailSinkSettings.From(
+            new MailSinkOptions
+            {
+                Recipients = ["security@example.test"],
+                Sender = "alerts@example.test",
+            }
+        );
+        string text = settings.ToString();
+        Assert.DoesNotContain("example.test", text, StringComparison.Ordinal);
+    }
+
     private static SecurityAlert Alert(int n = 1) =>
         new(
             Guid.Parse("6f1c1f0e-5b1c-4a52-9a3f-0d3c2a9b7e11"),
