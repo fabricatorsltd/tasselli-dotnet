@@ -17,7 +17,10 @@ namespace Fabricators.Detection.Registry;
 // or decrypted keeps its previous entries and version (so the next refresh
 // tries it again) and is counted on registry_reloads with outcome failed.
 // The first load (InitializeAsync, at host start) refuses to start instead:
-// a node that cannot recognize every decoy must not serve logins.
+// a node that cannot recognize every decoy must not serve logins. A decoy
+// account's subject is its UserId under the strong authentication or the
+// interactive session authority (a host configures the same value for
+// both); account keys are AuthenticationRules.SubjectKey of each.
 internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
 {
     private const string Reloaded = "reloaded";
@@ -27,6 +30,7 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
     private readonly IDecoyRegistryCipher _cipher;
     private readonly IOptions<DecoyOptions> _options;
     private readonly IOptions<StrongAuthenticationOptions> _authentication;
+    private readonly IOptions<InteractiveSessionOptions> _sessions;
     private readonly ILogger<DecoyCatalog> _logger;
     private readonly SemaphoreSlim _refresh = new(1, 1);
     private DecoySnapshot _snapshot = DecoySnapshot.Empty;
@@ -36,6 +40,7 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
         IDecoyRegistryCipher cipher,
         IOptions<DecoyOptions> options,
         IOptions<StrongAuthenticationOptions> authentication,
+        IOptions<InteractiveSessionOptions> sessions,
         ILogger<DecoyCatalog> logger
     )
     {
@@ -43,11 +48,13 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
         ArgumentNullException.ThrowIfNull(cipher);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(authentication);
+        ArgumentNullException.ThrowIfNull(sessions);
         ArgumentNullException.ThrowIfNull(logger);
         _store = store;
         _cipher = cipher;
         _options = options;
         _authentication = authentication;
+        _sessions = sessions;
         _logger = logger;
     }
 
@@ -192,7 +199,10 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
                 ref _snapshot,
                 DecoySnapshot.Build(
                     shards.MoveToImmutable(),
-                    _authentication.Value.Authority,
+                    [
+                        _authentication.Value.Authority,
+                        _sessions.Value.Authority,
+                    ],
                     options.MaxPerPlacement,
                     options.MaxGlobalExclusion,
                     current.Generation + 1

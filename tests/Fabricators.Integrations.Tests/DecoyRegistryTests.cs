@@ -550,7 +550,8 @@ public sealed class DecoyRegistryTests
     }
 
     // registry_reloads measurements by outcome; the registry test classes
-    // share a collection, so no other catalog emits meanwhile.
+    // run in a collection without parallelization, so no other catalog
+    // emits meanwhile.
     private sealed class ReloadRecorder : IDisposable
     {
         private readonly MeterListener _listener = new();
@@ -592,8 +593,9 @@ public sealed class DecoyRegistryTests
     }
 }
 
-// The registry and catalog tests read the shared registry_reloads counter.
-[CollectionDefinition(Name)]
+// The registry and catalog tests read the process-wide registry_reloads
+// counter, so nothing else runs beside them.
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class DecoyRegistryCollection
 {
     public const string Name = "Decoy registry";
@@ -686,6 +688,9 @@ internal sealed class RegistryFixture
             options ?? Options,
             Microsoft.Extensions.Options.Options.Create(
                 new StrongAuthenticationOptions { Authority = Authority }
+            ),
+            Microsoft.Extensions.Options.Options.Create(
+                new InteractiveSessionOptions { Authority = Authority }
             ),
             NullLogger<DecoyCatalog>.Instance
         );

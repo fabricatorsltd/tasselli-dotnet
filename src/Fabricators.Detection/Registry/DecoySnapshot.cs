@@ -22,7 +22,7 @@ internal sealed class DecoySnapshot
                 .Range(0, DecoyRegistryCipher.ShardCount)
                 .Select(Shard.Unread),
         ],
-        "",
+        [],
         1,
         0,
         0
@@ -30,7 +30,7 @@ internal sealed class DecoySnapshot
 
     private static readonly DecoyExclusions None = new([], [], [], []);
 
-    private readonly string _authority;
+    private readonly ImmutableArray<string> _authorities;
     private readonly FrozenDictionary<string, Guid> _userIds;
     private readonly FrozenDictionary<string, Guid> _logins;
     private readonly FrozenSet<string> _accountKeys;
@@ -43,7 +43,7 @@ internal sealed class DecoySnapshot
 
     private DecoySnapshot(
         ImmutableArray<Shard> shards,
-        string authority,
+        ImmutableArray<string> authorities,
         int maxPerPlacement,
         int maxGlobalExclusion,
         long generation
@@ -51,7 +51,7 @@ internal sealed class DecoySnapshot
     {
         Shards = shards;
         Generation = generation;
-        _authority = authority;
+        _authorities = authorities;
         _maxGlobalExclusion = maxGlobalExclusion;
 
         // Mid rekey the same entry can be read from two shards; the first
@@ -78,9 +78,12 @@ internal sealed class DecoySnapshot
             if (entry.Kind == DecoyKind.Account && entry.UserId is { } userId)
             {
                 userIds.TryAdd(userId, entry.Id);
-                if (AccountKey(authority, userId) is { } key)
+                foreach (string authority in authorities)
                 {
-                    accountKeys.Add(key);
+                    if (AccountKey(authority, userId) is { } key)
+                    {
+                        accountKeys.Add(key);
+                    }
                 }
             }
             if (
@@ -130,9 +133,11 @@ internal sealed class DecoySnapshot
     // Every entry once, ordered by Id.
     public ImmutableArray<DecoyEntry> Entries { get; }
 
+    // authorities: the configured authorities a decoy subject may carry
+    // (empty and duplicate values are dropped).
     public static DecoySnapshot Build(
         ImmutableArray<Shard> shards,
-        string authority,
+        IEnumerable<string?> authorities,
         int maxPerPlacement,
         int maxGlobalExclusion,
         long generation
@@ -147,7 +152,12 @@ internal sealed class DecoySnapshot
         }
         return new(
             shards,
-            authority ?? "",
+            [
+                .. (authorities ?? [])
+                    .OfType<string>()
+                    .Where(value => value.Length > 0)
+                    .Distinct(StringComparer.Ordinal),
+            ],
             maxPerPlacement,
             maxGlobalExclusion,
             generation
@@ -162,11 +172,15 @@ internal sealed class DecoySnapshot
             entryId = Guid.Empty;
             return false;
         }
-        bool authority = string.Equals(
-            subject.Authority,
-            _authority,
-            StringComparison.Ordinal
-        );
+        bool authority = false;
+        foreach (string configured in _authorities)
+        {
+            authority |= string.Equals(
+                subject.Authority,
+                configured,
+                StringComparison.Ordinal
+            );
+        }
         bool found = _userIds.TryGetValue(userId, out entryId);
         if (found && authority)
         {

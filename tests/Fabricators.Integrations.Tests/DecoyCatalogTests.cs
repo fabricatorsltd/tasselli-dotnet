@@ -41,6 +41,36 @@ public sealed class DecoyCatalogTests
     }
 
     [Fact]
+    public void EitherConfiguredAuthorityMatchesAndEmptyOnesAreIgnored()
+    {
+        var snapshot = DecoySnapshot.Build(
+            [
+                .. Enumerable
+                    .Range(0, 64)
+                    .Select(id => new DecoySnapshot.Shard(
+                        id,
+                        "key",
+                        1,
+                        id == 0 ? [RegistryFixture.Account("t", "u-1")] : []
+                    )),
+            ],
+            ["strong", "sessions", "", null, "strong"],
+            16,
+            1000,
+            1
+        );
+
+        Assert.True(snapshot.TryFindAccount(new("strong", "u-1"), out _));
+        Assert.True(snapshot.TryFindAccount(new("sessions", "u-1"), out _));
+        Assert.False(snapshot.TryFindAccount(new("", "u-1"), out _));
+        Assert.True(
+            snapshot.IsDecoyAccountKey(
+                AuthenticationRules.SubjectKey(new("sessions", "u-1"))
+            )
+        );
+    }
+
+    [Fact]
     public void LoginsAreTrimmedWhenTheSnapshotIsBuiltAndComparedOrdinally()
     {
         DecoyEntry entry = RegistryFixture.Account(
@@ -107,7 +137,7 @@ public sealed class DecoyCatalogTests
     }
 
     [Fact]
-    public async Task LookupMissesAllocateNothing()
+    public async Task LookupsAllocateNothingOnAMissOrAHit()
     {
         DecoyEntry account = RegistryFixture.Account("tenant-a", "u-1");
         DecoyEntry credential = RegistryFixture.Credential(
@@ -121,17 +151,35 @@ public sealed class DecoyCatalogTests
         using DecoyCatalog catalog = fixture.Catalog();
         await catalog.InitializeAsync(default);
         Assert.True(catalog.IsDecoyLogin(account.Login!));
-        var subject = new AuthenticationSubject(Authority, "u-404");
-        string accountKey = AuthenticationRules.SubjectKey(subject);
+        var miss = new AuthenticationSubject(Authority, "u-404");
+        var hit = new AuthenticationSubject(Authority, "u-1");
+        string missKey = AuthenticationRules.SubjectKey(miss);
+        string hitKey = AuthenticationRules.SubjectKey(hit);
         for (int i = 0; i < 1000; i++)
         {
-            Misses(snapshot, catalog, subject, accountKey);
+            Lookups(
+                snapshot,
+                catalog,
+                miss,
+                missKey,
+                "nobody@example.test",
+                "fpat_missing"
+            );
+            Lookups(snapshot, catalog, hit, hitKey, account.Login!, "fpat_x");
         }
 
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 10_000; i++)
         {
-            Misses(snapshot, catalog, subject, accountKey);
+            Lookups(
+                snapshot,
+                catalog,
+                miss,
+                missKey,
+                "nobody@example.test",
+                "fpat_missing"
+            );
+            Lookups(snapshot, catalog, hit, hitKey, account.Login!, "fpat_x");
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
@@ -248,14 +296,14 @@ public sealed class DecoyCatalogTests
 
         Assert.True(
             DecoySnapshot
-                .Build(shards, Authority, 16, 1000, 1)
+                .Build(shards, [Authority], 16, 1000, 1)
                 .AllShardsUnder("new")
         );
         Assert.False(
             DecoySnapshot
                 .Build(
                     shards.SetItem(9, new(9, "old", 1, [])),
-                    Authority,
+                    [Authority],
                     16,
                     1000,
                     1
@@ -315,24 +363,26 @@ public sealed class DecoyCatalogTests
         Assert.Equal(2, parses);
     }
 
-    private static void Misses(
+    private static void Lookups(
         DecoySnapshot snapshot,
         DecoyCatalog catalog,
         AuthenticationSubject subject,
-        string accountKey
+        string accountKey,
+        string login,
+        string selector
     )
     {
         _ = snapshot.TryFindAccount(subject, out _);
-        _ = snapshot.TryFindLogin("nobody@example.test", out _);
+        _ = snapshot.TryFindLogin(login, out _);
         _ = snapshot.IsDecoyAccountKey(accountKey);
-        _ = snapshot.FindCredential("fpat_missing");
+        _ = snapshot.FindCredential(selector);
         _ = snapshot.GetExclusions("tenant-z");
         _ = catalog.IsDecoySubject(subject);
         _ = catalog.TryFindAccount(subject, out _);
-        _ = catalog.IsDecoyLogin("nobody@example.test");
-        _ = catalog.TryFindLogin("nobody@example.test", out _);
+        _ = catalog.IsDecoyLogin(login);
+        _ = catalog.TryFindLogin(login, out _);
         _ = catalog.IsDecoyAccountKey(accountKey);
-        _ = catalog.FindCredential("fpat_missing");
+        _ = catalog.FindCredential(selector);
         _ = catalog.GetExclusions("tenant-z");
     }
 
@@ -361,7 +411,7 @@ public sealed class DecoyCatalogTests
         }
         return DecoySnapshot.Build(
             [.. all],
-            Authority,
+            [Authority],
             maxPerPlacement,
             maxGlobalExclusion,
             1
