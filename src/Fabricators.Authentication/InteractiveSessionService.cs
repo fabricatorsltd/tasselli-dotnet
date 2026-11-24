@@ -63,6 +63,12 @@ public sealed partial class InteractiveSessionService(
             description: "Post-login hooks that threw or were cancelled; the login still succeeded."
         );
 
+    private static readonly Counter<long> DecoyRevokeFailures =
+        Telemetry.CreateCounter<long>(
+            "fabricators.authentication.decoy_revoke_failures",
+            description: "Decoy sessions the session backstop could not revoke; the login was refused all the same."
+        );
+
     private readonly IPostLoginHook[] _hooks = [];
 
     private readonly LoginFlowScope? _flow;
@@ -276,7 +282,8 @@ public sealed partial class InteractiveSessionService(
                     ActorKey = AuthenticationRules.SubjectKey(staff),
                 }
             );
-            throw Invalid();
+            // The answer the route gives a target the product denies.
+            throw AuthenticationPolicyEvaluator.Denied();
         }
         SessionGrant started = await store.StartImpersonationAsync(
             new(
@@ -821,13 +828,23 @@ public sealed partial class InteractiveSessionService(
                     DecoyEntryId = decoyEntry,
                 }
             );
-            await store.RevokeSessionAsync(
-                grant.Session,
-                grant.Session.Id,
-                clock.GetUtcNow(),
-                false,
-                cancellationToken
-            );
+            // Unlike the restriction check below, not cancellable and never
+            // failing open: a failed revoke is counted and the login is still
+            // refused, so the caller never receives the grant.
+            try
+            {
+                await store.RevokeSessionAsync(
+                    grant.Session,
+                    grant.Session.Id,
+                    clock.GetUtcNow(),
+                    false,
+                    CancellationToken.None
+                );
+            }
+            catch (Exception)
+            {
+                DecoyRevokeFailures.Add(1);
+            }
             throw Invalid();
         }
         // A store that drops the restriction or the transient cap must not

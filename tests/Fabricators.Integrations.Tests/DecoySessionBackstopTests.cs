@@ -223,6 +223,50 @@ public sealed class DecoySessionBackstopTests
         Assert.Null(Assert.Single(await SessionRowsAsync(f)).RevokedUtcTicks);
     }
 
+    [Fact]
+    public async Task AFailedRevokeStillRefusesTheDecoyLogin()
+    {
+        await using var f = new SessionFixture();
+        await f.InitializeAsync();
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(f.Base.Subject, "decoy@example.com");
+        var observer = new RecordingAttemptObserver();
+        var hook = new PostLoginHookTests.RecordingHook();
+        var store = new ReplayingStore(f.Base.Store) { FailRevoke = true };
+        InteractiveSessionService sessions = Service(
+            f,
+            store,
+            catalog,
+            observer,
+            hook,
+            new SecurityEventSink()
+        );
+        SessionClient client = f.NewClient();
+        AuthenticationTicket proof = await f.ProofAsync(client);
+        using var cancellation = new CancellationTokenSource();
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                sessions.LoginWithInformationAsync(
+                    f.Base.Subject,
+                    proof.Token,
+                    InteractiveSessionService.NewRequestId(),
+                    client,
+                    null,
+                    cancellation.Token
+                )
+            );
+
+        Assert.Equal("Authentication.InvalidSession", error.Code);
+        CancellationToken revoke = Assert.Single(store.RevokeTokens);
+        Assert.False(revoke.CanBeCanceled);
+        Assert.Empty(hook.Calls);
+        Assert.Equal(
+            AuthenticationAttemptOutcome.ProofVerified,
+            Assert.Single(observer.Attempts).Outcome
+        );
+    }
+
     // POST /login with a garbage proof: the decoy user id (whose principal
     // resolves with empty roles) takes the store path and gets the answer
     // and writes a real user id gets; only a probe attempt is reported.
@@ -386,6 +430,10 @@ public sealed class DecoySessionBackstopTests
 
         public bool Replayed { get; private set; }
 
+        public bool FailRevoke { get; init; }
+
+        public List<CancellationToken> RevokeTokens { get; } = [];
+
         public Task InvalidateSubjectAsync(
             AuthenticationSubject subject,
             Guid eventId,
@@ -442,14 +490,19 @@ public sealed class DecoySessionBackstopTests
             DateTimeOffset now,
             bool all,
             CancellationToken cancellationToken
-        ) =>
-            inner.RevokeSessionAsync(
-                initiator,
-                targetSessionId,
-                now,
-                all,
-                cancellationToken
-            );
+        )
+        {
+            RevokeTokens.Add(cancellationToken);
+            return FailRevoke
+                ? throw new InvalidOperationException("Revoke failure.")
+                : inner.RevokeSessionAsync(
+                    initiator,
+                    targetSessionId,
+                    now,
+                    all,
+                    cancellationToken
+                );
+        }
 
         public Task<int> PruneSessionsAsync(
             DateTimeOffset now,

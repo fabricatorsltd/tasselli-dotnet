@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Application.Security.StrongAuthentication;
 using Fabricators.Authentication;
@@ -41,31 +42,17 @@ public sealed partial class SessionHttpTests
         );
         int hooks = hook.Calls.Count;
 
-        // The service answers like an unresolvable target (401 InvalidSession
-        // in the envelope); the route refuses a target the product denies
-        // earlier, with 403 AccessDenied.
-        Assert.Equal(
-            "Authentication.InvalidSession",
-            await EnvelopeAsync(
-                await staff.SendAsync(
-                    Impersonation + "native",
-                    Start("user-2")
-                ),
-                HttpStatusCode.Unauthorized
-            )
-        );
-        await OkAsync(staff);
+        // A target the product denies, then the decoy the product allows:
+        // the same 403 envelope, and the staff member stays signed in.
         authorizer.Lifetime = null;
-        Assert.Equal(
-            "Authentication.AccessDenied",
-            await EnvelopeAsync(
-                await staff.SendAsync(
-                    Impersonation + "native",
-                    Start("user-2")
-                ),
-                HttpStatusCode.Forbidden
-            )
-        );
+        (HttpStatusCode Status, string Body) denied = await RefuseAsync(staff);
+        Assert.Empty(observer.Attempts);
+        authorizer.Lifetime = TimeSpan.FromHours(1);
+        (HttpStatusCode Status, string Body) decoy = await RefuseAsync(staff);
+
+        Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
+        Assert.Contains("Authentication.AccessDenied", denied.Body);
+        Assert.Equal(denied, decoy);
         await OkAsync(staff);
         AuthenticationAttempt attempt = Assert.Single(observer.Attempts);
         Assert.Equal(AuthenticationAttemptMethod.Impersonation, attempt.Method);
@@ -91,10 +78,10 @@ public sealed partial class SessionHttpTests
         );
     }
 
-    // At the service, a decoy target is answered as a target whose principal
-    // does not resolve.
+    // At the service, a decoy target gets the error the route throws for a
+    // target the product denies.
     [Fact]
-    public async Task DecoyImpersonationAnswersAsAnUnresolvableTarget()
+    public async Task DecoyImpersonationAnswersAsADeniedTarget()
     {
         await using var f = new SessionFixture();
         await f.InitializeAsync();
@@ -125,14 +112,21 @@ public sealed partial class SessionHttpTests
         SessionGrant staff = await f.LoginAsync();
         var actor = new SessionIdentity(staff.Session, ["staff"]);
 
-        principals.Target = false;
-        StrongAuthenticationException unresolvable = await StartAsync();
-        Assert.Empty(observer.Attempts);
-        principals.Target = true;
-        StrongAuthenticationException decoy = await StartAsync();
+        StrongAuthenticationException decoy =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                sessions.StartImpersonationAsync(
+                    actor,
+                    Target,
+                    "support",
+                    InteractiveSessionService.NewRequestId(),
+                    f.Client(staff),
+                    new(TimeSpan.FromHours(1))
+                )
+            );
 
-        Assert.Equal(unresolvable.Code, decoy.Code);
-        Assert.Equal("Authentication.InvalidSession", decoy.Code);
+        StrongAuthenticationException denied =
+            AuthenticationPolicyEvaluator.Denied();
+        Assert.Equal(denied.Code, decoy.Code);
         AuthenticationAttempt attempt = Assert.Single(observer.Attempts);
         Assert.Equal(entry.Id, attempt.DecoyEntryId);
         Assert.Equal(
@@ -148,18 +142,21 @@ public sealed partial class SessionHttpTests
         );
         Assert.Equal(staff.Session.Id, row.Id);
         Assert.Null(row.RevokedUtcTicks);
+    }
 
-        Task<StrongAuthenticationException> StartAsync() =>
-            Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                sessions.StartImpersonationAsync(
-                    actor,
-                    Target,
-                    "support",
-                    InteractiveSessionService.NewRequestId(),
-                    f.Client(staff),
-                    new(TimeSpan.FromHours(1))
-                )
-            );
+    private static async Task<(HttpStatusCode, string)> RefuseAsync(
+        Caller staff
+    )
+    {
+        using HttpResponseMessage response = await staff.SendAsync(
+            Impersonation + "native",
+            Start("user-2")
+        );
+        JsonObject json = JsonNode
+            .Parse(await response.Content.ReadAsStringAsync())!
+            .AsObject();
+        json.Remove("traceId");
+        return (response.StatusCode, json.ToJsonString());
     }
 
     private sealed class TwoPrincipals(
@@ -167,15 +164,13 @@ public sealed partial class SessionHttpTests
         AuthenticationSubject target
     ) : ISessionPrincipalSource
     {
-        public bool Target { get; set; } = true;
-
         public Task<SessionPrincipal?> ResolveAsync(
             AuthenticationSubject requested,
             string applicationId,
             CancellationToken cancellationToken
         ) =>
             Task.FromResult(
-                requested == staff || Target && requested == target
+                requested == staff || requested == target
                     ? new SessionPrincipal(
                         requested,
                         ["member"],
