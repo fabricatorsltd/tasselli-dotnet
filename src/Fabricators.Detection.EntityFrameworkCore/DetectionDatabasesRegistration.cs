@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Fabricators.Detection.EntityFrameworkCore;
 
@@ -13,6 +14,8 @@ public static class DetectionDatabasesRegistration
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(catalog);
-        throw new NotImplementedException();
+        services.RemoveAll<IDetectionDatabaseCatalog>();
+        services.AddSingleton(catalog);
+        return services;
     }
 }

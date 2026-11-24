@@ -33,7 +33,7 @@ internal sealed class DecoySnapshot
     private readonly ImmutableArray<string> _authorities;
     private readonly FrozenDictionary<string, Guid> _userIds;
     private readonly FrozenDictionary<string, Guid> _logins;
-    private readonly FrozenSet<string> _accountKeys;
+    private readonly FrozenDictionary<string, DecoyEntry> _accountKeys;
     private readonly FrozenDictionary<string, DecoyEntry> _credentials;
     private readonly FrozenDictionary<Guid, DecoyEntry> _entries;
     private readonly FrozenDictionary<string, Placement> _placements;
@@ -69,7 +69,9 @@ internal sealed class DecoySnapshot
 
         var userIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var logins = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        var accountKeys = new HashSet<string>(StringComparer.Ordinal);
+        var accountKeys = new Dictionary<string, DecoyEntry>(
+            StringComparer.Ordinal
+        );
         var credentials = new Dictionary<string, DecoyEntry>(
             StringComparer.Ordinal
         );
@@ -82,7 +84,7 @@ internal sealed class DecoySnapshot
                 {
                     if (AccountKey(authority, userId) is { } key)
                     {
-                        accountKeys.Add(key);
+                        accountKeys.TryAdd(key, entry);
                     }
                 }
             }
@@ -103,7 +105,8 @@ internal sealed class DecoySnapshot
         }
         _userIds = userIds.ToFrozenDictionary(StringComparer.Ordinal);
         _logins = logins.ToFrozenDictionary(StringComparer.Ordinal);
-        _accountKeys = accountKeys.ToFrozenSet(StringComparer.Ordinal);
+        _accountKeys = accountKeys.ToFrozenDictionary(StringComparer.Ordinal);
+        AccountKeys = [.. accountKeys.Keys.Order(StringComparer.Ordinal)];
         _credentials = credentials.ToFrozenDictionary(StringComparer.Ordinal);
         _entries = entries.ToFrozenDictionary();
         _placements = ordered
@@ -132,6 +135,10 @@ internal sealed class DecoySnapshot
 
     // Every entry once, ordered by Id.
     public ImmutableArray<DecoyEntry> Entries { get; }
+
+    // Every decoy account key (one per configured authority and account),
+    // ordinal order; the sweep reads authentication_audit by these.
+    public ImmutableArray<string> AccountKeys { get; }
 
     // authorities: the configured authorities a decoy subject may carry
     // (empty and duplicate values are dropped).
@@ -201,7 +208,14 @@ internal sealed class DecoySnapshot
     }
 
     public bool IsDecoyAccountKey(string? accountKey) =>
-        accountKey is not null && _accountKeys.Contains(accountKey);
+        accountKey is not null && _accountKeys.ContainsKey(accountKey);
+
+    // The decoy account behind an account key, or null.
+    public DecoyEntry? FindAccountKey(string? accountKey) =>
+        accountKey is not null
+        && _accountKeys.TryGetValue(accountKey, out DecoyEntry? entry)
+            ? entry
+            : null;
 
     public DecoyEntry? FindCredential(string? selector) =>
         selector is not null

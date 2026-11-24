@@ -1,0 +1,710 @@
+using System.Collections.Immutable;
+using System.Data.Common;
+using Fabricators.Application.Security.Detection;
+using Fabricators.Authentication;
+using Fabricators.Authentication.EntityFrameworkCore;
+using Fabricators.Detection;
+using Fabricators.Detection.EntityFrameworkCore;
+using Fabricators.Detection.Registry;
+using Fabricators.Detection.Signals;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Fabricators.Integrations.Tests;
+
+public sealed class DecoySweepTests
+{
+    private const string Authority = "auth";
+    private const string Rejected = "Authentication.PasswordRejected";
+
+    private sealed class SweepIdentityContext(
+        DbContextOptions<SweepIdentityContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAuditConfiguration()
+            );
+    }
+
+    [Fact]
+    public async Task ARowWhoseSignalWasLostInACrashIsRecovered()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at);
+
+        Assert.Equal(1, await rig.RunAsync());
+        await rig.FlushAsync();
+
+        SecuritySignal signal = Assert.Single(await rig.Fixture.SignalsAsync());
+        Assert.Equal(SecurityRules.DecoyLoginAttempt, signal.Rule);
+        Assert.Equal(SecuritySeverity.High, signal.Severity);
+        Assert.Equal(at, signal.OccurredAt);
+        Assert.Equal("tenant.one", signal.PlacementKey);
+        Assert.Equal(rig.Key("a"), signal.SubjectKey);
+        Assert.Equal(rig.Entries["a"].Id, signal.DecoyEntryId);
+        Assert.Null(signal.SourcePartition);
+        Assert.False(signal.Drill);
+    }
+
+    [Fact]
+    public async Task NoSignalIsDuplicatedAfterANormalFlush()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at);
+        // The live signal carries the attempt's time and the row the store's
+        // later one.
+        await rig.Fixture.WriteAsync(
+            rig.Live("a", at - TimeSpan.FromMilliseconds(40))
+        );
+
+        Assert.Equal(0, await rig.RunAsync());
+        await rig.FlushAsync();
+
+        Assert.Single(await rig.Fixture.SignalRowsAsync());
+    }
+
+    [Fact]
+    public async Task ASweepIsIdempotentAcrossPassesAndRestarts()
+    {
+        await using var rig = new SweepRig(["a"]);
+        await rig.AddRowAsync("a", rig.Ago(TimeSpan.FromMinutes(10)));
+
+        Assert.Equal(1, await rig.RunAsync());
+        await rig.FlushAsync();
+        Assert.Equal(0, await rig.RunAsync());
+
+        // A restart loses the high-water mark and scans the retention again.
+        using DecoySweep<SignalTestContext> restarted = rig.NewSweep();
+        Assert.Equal(0, await restarted.RunOnceAsync());
+        await rig.FlushAsync();
+        Assert.Single(await rig.Fixture.SignalRowsAsync());
+    }
+
+    [Fact]
+    public async Task ARowAndItsSignalOnTwoSidesOfABucketBoundaryAreMatched()
+    {
+        await using var rig = new SweepRig(["a"]);
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(90));
+        long hour = rig.Fixture.Hour;
+        var boundary = new DateTimeOffset(hour, TimeSpan.Zero);
+        // The signal is the last second of one bucket, the row the first of
+        // the next.
+        await rig.Fixture.WriteAsync(
+            rig.Live("a", boundary - TimeSpan.FromSeconds(1))
+        );
+        await rig.AddRowAsync("a", boundary + TimeSpan.FromSeconds(2));
+        // And the other way round, in the earlier bucket.
+        await rig.Fixture.WriteAsync(
+            rig.Live(
+                "a",
+                boundary - TimeSpan.FromMinutes(20) + TimeSpan.FromSeconds(1)
+            )
+        );
+        await rig.AddRowAsync(
+            "a",
+            boundary
+                - TimeSpan.FromMinutes(20)
+                - TimeSpan.FromSeconds(1)
+                + TimeSpan.Zero
+        );
+
+        Assert.Equal(0, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task ABucketBoundaryDoesNotHideARowWithoutASignal()
+    {
+        await using var rig = new SweepRig(["a"]);
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(90));
+        var boundary = new DateTimeOffset(rig.Fixture.Hour, TimeSpan.Zero);
+        // A signal of the previous bucket, but 30 seconds away.
+        await rig.Fixture.WriteAsync(
+            rig.Live("a", boundary - TimeSpan.FromSeconds(30))
+        );
+        await rig.AddRowAsync("a", boundary + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task OnlyAttemptRowsOfDecoysAreRecovered()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        foreach (
+            string code in new[]
+            {
+                "Authentication.PasswordSet",
+                "Authentication.SessionCreated",
+                "Authentication.SessionRevoked",
+                "Authentication.PasswordChanged",
+            }
+        )
+        {
+            await rig.AddRowAsync("a", at, code);
+        }
+        await rig.AddRowAsync(null, at, Rejected, accountKey: "not-a-decoy");
+        await rig.AddRowAsync(null, at, Rejected, accountKey: null);
+
+        Assert.Equal(0, await rig.RunAsync());
+
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(5));
+        await rig.AddRowAsync(
+            "a",
+            rig.Ago(TimeSpan.FromMinutes(3)),
+            "Authentication.LoginBlocked"
+        );
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task OtherRulesOfTheSubjectDoNotCoverAPasswordRow()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        var probe = new SecuritySignal(
+            Guid.NewGuid(),
+            SecurityRules.DecoySessionProbe,
+            SecuritySeverity.High,
+            at
+        )
+        {
+            SubjectKey = rig.Key("a"),
+            PlacementKey = "tenant.one",
+        };
+        await rig.Fixture.WriteAsync(probe);
+        await rig.AddRowAsync("a", at);
+
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task RowsYoungerThanTheSettleDelayAreLeftToTheLivePath()
+    {
+        await using var rig = new SweepRig(["a"]);
+        await rig.AddRowAsync("a", rig.Ago(TimeSpan.FromSeconds(20)));
+
+        Assert.Equal(0, await rig.RunAsync());
+
+        rig.Fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task RowsWithinFiveSecondsOfARecoveredSignalAreOneAttempt()
+    {
+        await using var rig = new SweepRig(["a"]);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at);
+        await rig.AddRowAsync("a", at + TimeSpan.FromSeconds(3));
+        await rig.AddRowAsync("a", at + TimeSpan.FromSeconds(30));
+
+        Assert.Equal(2, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task ADrillDecoyIsNotRecovered()
+    {
+        await using var rig = new SweepRig(["a"], drill: "drill");
+        await rig.AddRowAsync("drill", rig.Ago(TimeSpan.FromMinutes(10)));
+
+        Assert.Equal(0, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task AFullSignalQueueKeepsTheHighWaterMark()
+    {
+        await using var rig = new SweepRig(["a"]);
+        await rig.AddRowAsync("a", rig.Ago(TimeSpan.FromMinutes(10)));
+        var full = new RecordingSignalWriter { Full = true };
+        using DecoySweep<SignalTestContext> sweep = rig.NewSweep(full);
+
+        Assert.Equal(0, await sweep.RunOnceAsync());
+        Assert.Equal(1, full.Dropped);
+
+        full.Full = false;
+        Assert.Equal(1, await sweep.RunOnceAsync());
+        Assert.Single(full.Signals);
+    }
+
+    [Fact]
+    public async Task KeysAreReadInChunksOfAThousand()
+    {
+        var counter = new AuditQueryCounter();
+        await using var rig = new SweepRig(Names(2_500), customize: builder =>
+            builder.AddInterceptors(counter)
+        );
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("d2400", at);
+
+        counter.Reset();
+        Assert.Equal(1, await rig.RunAsync());
+
+        // Three chunks of at most 1,000 keys, one page each.
+        Assert.Equal(3, counter.Queries);
+        Assert.InRange(counter.MaxParameters, 1_000, 1_010);
+    }
+
+    [Fact]
+    public async Task APageBoundaryInsideOneTickLosesNoRow()
+    {
+        await using var rig = new SweepRig(Names(3));
+        DateTimeOffset start = rig.Ago(TimeSpan.FromHours(6));
+        // 999 rows of d0, then three accounts on the same tick (the 1,000th
+        // row of the first page), then 200 more rows of d0; every row is 10
+        // seconds apart so none covers another.
+        var rows = new List<(string Name, DateTimeOffset At)>();
+        for (int i = 0; i < 999; i++)
+        {
+            rows.Add(("d0", start + TimeSpan.FromSeconds(10 * i)));
+        }
+        DateTimeOffset tie = start + TimeSpan.FromSeconds(10 * 999);
+        rows.Add(("d0", tie));
+        rows.Add(("d1", tie));
+        rows.Add(("d2", tie));
+        for (int i = 1; i <= 200; i++)
+        {
+            rows.Add(("d0", tie + TimeSpan.FromSeconds(10 * i)));
+        }
+        await rig.AddRowsAsync(rows);
+
+        Assert.Equal(1_202, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task EveryTenantDatabaseIsVisitedAndOneFailureDoesNotStopTheOthers()
+    {
+        await using var rig = new SweepRig(["a"], tenants: 3);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        await rig.AddRowAsync("a", at, tenant: "t0");
+        await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(1), tenant: "t1");
+        await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(2), tenant: "t2");
+        rig.Catalog!.Failing.Add("t1");
+
+        Assert.Equal(2, await rig.RunAsync());
+        Assert.Equal(["t0", "t1", "t2"], rig.Catalog.Created);
+
+        // The failed tenant keeps its mark and is retried; the others are
+        // not read again.
+        rig.Catalog.Failing.Clear();
+        rig.Catalog.Created.Clear();
+        await rig.FlushAsync();
+        Assert.Equal(1, await rig.RunAsync());
+        Assert.Equal(["t1"], rig.Catalog.Created);
+        await rig.FlushAsync();
+        Assert.Equal(3, (await rig.Fixture.SignalRowsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task ATenantsRowIsNotCoveredByAnotherTenantsSignal()
+    {
+        await using var rig = new SweepRig(["a"], tenants: 2);
+        DateTimeOffset at = rig.Ago(TimeSpan.FromMinutes(10));
+        // The same decoy key in two tenant databases (the registry is one):
+        // the signal of tenant 0 covers tenant 0's row, and tenant 1's row
+        // at another time is recovered.
+        await rig.Fixture.WriteAsync(rig.Live("a", at));
+        await rig.AddRowAsync("a", at, tenant: "t0");
+        await rig.AddRowAsync("a", at + TimeSpan.FromMinutes(5), tenant: "t1");
+
+        Assert.Equal(1, await rig.RunAsync());
+    }
+
+    [Fact]
+    public async Task TheCatalogRegistrationReplacesAnEarlierCatalog()
+    {
+        var services = new ServiceCollection();
+        var first = new FakeCatalog([]);
+        var second = new FakeCatalog([]);
+
+        services.AddFoundationDetectionDatabases(first);
+        services.AddFoundationDetectionDatabases(second);
+
+        using ServiceProvider provider = services.BuildServiceProvider();
+        Assert.Same(
+            second,
+            provider.GetRequiredService<IDetectionDatabaseCatalog>()
+        );
+        Assert.Throws<ArgumentNullException>(() =>
+            services.AddFoundationDetectionDatabases(null!)
+        );
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public void TheSweepIsAddedOnceAsAHostedServiceAndNeedsBothContexts()
+    {
+        var services = new ServiceCollection();
+        var state = DetectionRegistrationState.For(services);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            SweepRegistration.Add(services, state)
+        );
+        state.DetectionContext = typeof(SignalTestContext);
+        Assert.Throws<InvalidOperationException>(() =>
+            SweepRegistration.Add(services, state)
+        );
+        state.IdentityContext = typeof(SweepIdentityContext);
+        SweepRegistration.Add(services, state);
+        SweepRegistration.Add(services, state);
+
+        Assert.Single(services, descriptor =>
+            descriptor.ServiceType == typeof(DecoySweep<SignalTestContext>)
+        );
+        Assert.Single(services, descriptor =>
+            descriptor.ServiceType == typeof(IHostedService)
+        );
+    }
+
+    private static string[] Names(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => "d" + i)];
+
+    private sealed class FakeCatalog(string[] tenants)
+        : IDetectionDatabaseCatalog
+    {
+        public HashSet<string> Failing { get; } = [];
+
+        public List<string> Created { get; } = [];
+
+        public Func<string, DbContext>? Factory { get; set; }
+
+        public async IAsyncEnumerable<string> TenantKeysAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation]
+                CancellationToken cancellationToken
+        )
+        {
+            foreach (string tenant in tenants)
+            {
+                await Task.Yield();
+                yield return tenant;
+            }
+        }
+
+        public ValueTask<DbContext> CreateIdentityContextAsync(
+            string tenantKey,
+            CancellationToken cancellationToken
+        )
+        {
+            Created.Add(tenantKey);
+            return Failing.Contains(tenantKey)
+                ? throw new InvalidOperationException("tenant database down")
+                : ValueTask.FromResult(Factory!(tenantKey));
+        }
+    }
+
+    private sealed class AuditQueryCounter : DbCommandInterceptor
+    {
+        private int _queries;
+        private int _maxParameters;
+
+        public int Queries => Volatile.Read(ref _queries);
+
+        public int MaxParameters => Volatile.Read(ref _maxParameters);
+
+        public void Reset()
+        {
+            Volatile.Write(ref _queries, 0);
+            Volatile.Write(ref _maxParameters, 0);
+        }
+
+        public override ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                command.CommandText.Contains(
+                    "authentication_audit",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                Interlocked.Increment(ref _queries);
+                int count = command.Parameters.Count;
+                int seen;
+                while (
+                    (seen = Volatile.Read(ref _maxParameters)) < count
+                    && Interlocked.CompareExchange(
+                        ref _maxParameters,
+                        count,
+                        seen
+                    ) != seen
+                ) { }
+            }
+            return base.ReaderExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+    }
+
+    // A detection fixture, one or more SQLite identity databases and a
+    // decoy snapshot of the named accounts.
+    private sealed class SweepRig : IAsyncDisposable
+    {
+        private readonly Action<
+            DbContextOptionsBuilder<SweepIdentityContext>
+        >? _customize;
+        private readonly List<string> _files = [];
+        private readonly Dictionary<
+            string,
+            DbContextOptions<SweepIdentityContext>
+        > _identities = new();
+        private readonly ServiceProvider? _provider;
+        private readonly DecoySnapshot _snapshot;
+        private readonly IIdentityDatabases _databases;
+
+        public SweepRig(
+            string[] names,
+            int tenants = 0,
+            string? drill = null,
+            Action<DbContextOptionsBuilder<SweepIdentityContext>>? customize =
+                null
+        )
+        {
+            Fixture = new SignalFixture();
+            _customize = customize;
+            var entries = new List<DecoyEntry>();
+            foreach (string name in names)
+            {
+                entries.Add(Entry(name, "tenant.one", false));
+            }
+            if (drill is not null)
+            {
+                entries.Add(Entry(drill, "tenant.one", true));
+            }
+            Entries = entries.ToDictionary(
+                entry => entry.UserId!,
+                StringComparer.Ordinal
+            );
+            // Spread over several shards, as the registry does.
+            ImmutableArray<DecoySnapshot.Shard>.Builder shards =
+                ImmutableArray.CreateBuilder<DecoySnapshot.Shard>();
+            for (int id = 0; id < 64; id++)
+            {
+                shards.Add(
+                    new DecoySnapshot.Shard(
+                        id,
+                        "k",
+                        1,
+                        [.. entries.Where((_, index) => index % 64 == id)]
+                    )
+                );
+            }
+            _snapshot = DecoySnapshot.Build(
+                shards.MoveToImmutable(),
+                [Authority],
+                10,
+                1_500,
+                1
+            );
+            if (tenants > 0)
+            {
+                string[] keys =
+                [
+                    .. Enumerable.Range(0, tenants).Select(i => "t" + i),
+                ];
+                foreach (string key in keys)
+                {
+                    _identities[key] = NewDatabase();
+                }
+                Catalog = new FakeCatalog(keys)
+                {
+                    Factory = key => new SweepIdentityContext(_identities[key]),
+                };
+                _databases = new CatalogIdentityDatabases(Catalog);
+            }
+            else
+            {
+                _identities[""] = NewDatabase();
+                var services = new ServiceCollection();
+                services.AddSingleton(
+                    Microsoft.Extensions.Options.Options.Create(Fixture.Options)
+                );
+                services.AddSingleton<IDbContextFactory<SweepIdentityContext>>(
+                    new Factory(_identities[""])
+                );
+                _provider = services.BuildServiceProvider();
+                _databases = new SharedIdentityDatabases<SweepIdentityContext>(
+                    _provider
+                );
+            }
+            Sweep = NewSweep();
+        }
+
+        public SignalFixture Fixture { get; }
+
+        public Dictionary<string, DecoyEntry> Entries { get; }
+
+        public FakeCatalog? Catalog { get; }
+
+        public DecoySweep<SignalTestContext> Sweep { get; }
+
+        public DateTimeOffset Ago(TimeSpan by) =>
+            Fixture.Clock.GetUtcNow() - by;
+
+        public string Key(string name) =>
+            AuthenticationRules.SubjectKey(new(Authority, name));
+
+        public DecoySweep<SignalTestContext> NewSweep(
+            ISecuritySignalWriter? writer = null
+        ) =>
+            new(
+                _databases,
+                () => _snapshot,
+                Fixture.Crypto,
+                Fixture.SignalCodec,
+                writer ?? Fixture.Writer,
+                Fixture,
+                Microsoft.Extensions.Options.Options.Create(Fixture.Options),
+                Fixture.Clock,
+                NullLogger<DecoySweep<SignalTestContext>>.Instance
+            );
+
+        public Task<int> RunAsync() => Sweep.RunOnceAsync();
+
+        public async Task FlushAsync()
+        {
+            while (await Fixture.Flush.FlushOnceAsync() > 0) { }
+        }
+
+        public SecuritySignal Live(string name, DateTimeOffset at) =>
+            new(
+                Guid.NewGuid(),
+                SecurityRules.DecoyLoginAttempt,
+                SecuritySeverity.High,
+                at
+            )
+            {
+                SubjectKey = Key(name),
+                PlacementKey = Entries[name].PlacementKey,
+                DecoyEntryId = Entries[name].Id,
+                SourcePartition = "ip:198.51.100.7",
+            };
+
+        public Task AddRowAsync(
+            string? name,
+            DateTimeOffset at,
+            string code = Rejected,
+            string? tenant = null,
+            string? accountKey = null
+        ) =>
+            AddRowsAsync(
+                [(name!, at)],
+                code,
+                tenant,
+                accountKey ?? (name is null ? null : Key(name))
+            );
+
+        public async Task AddRowsAsync(
+            IEnumerable<(string Name, DateTimeOffset At)> rows,
+            string code = Rejected,
+            string? tenant = null,
+            string? accountKey = null
+        )
+        {
+            await using var context = new SweepIdentityContext(
+                _identities[tenant ?? (_identities.ContainsKey("") ? "" : "t0")]
+            );
+            foreach ((string name, DateTimeOffset at) in rows)
+            {
+                context.Add(
+                    new AuthenticationAuditRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        AuthorityHash = "hash",
+                        AccountKey = accountKey
+                            ?? (name is null ? null : Key(name)),
+                        EventCode = code,
+                        OccurredUtcTicks = at.UtcTicks,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Sweep.Dispose();
+            _provider?.Dispose();
+            await Fixture.DisposeAsync();
+            SqliteCleanup();
+        }
+
+        private static DecoyEntry Entry(
+            string name,
+            string placement,
+            bool drill
+        ) =>
+            new(
+                Guid.NewGuid(),
+                DecoyKind.Account,
+                placement,
+                1,
+                DateTimeOffset.UnixEpoch
+            )
+            {
+                UserId = name,
+                Login = name + "@decoy.example",
+                Drill = drill,
+            };
+
+        private DbContextOptions<SweepIdentityContext> NewDatabase()
+        {
+            string path = Path.Combine(
+                Path.GetTempPath(),
+                "foundation-sweep-" + Guid.NewGuid().ToString("N") + ".db"
+            );
+            _files.Add(path);
+            DbContextOptionsBuilder<SweepIdentityContext> builder =
+                new DbContextOptionsBuilder<SweepIdentityContext>().UseSqlite(
+                    "Data Source=" + path + ";Pooling=False;Default Timeout=30"
+                );
+            _customize?.Invoke(builder);
+            DbContextOptions<SweepIdentityContext> options = builder.Options;
+            using var context = new SweepIdentityContext(options);
+            context.Database.EnsureCreated();
+            return options;
+        }
+
+        private void SqliteCleanup()
+        {
+            foreach (string file in _files)
+            {
+                foreach (
+                    string name in new[] { file, file + "-wal", file + "-shm" }
+                )
+                {
+                    try
+                    {
+                        File.Delete(name);
+                    }
+                    catch (IOException)
+                    {
+                        // A leftover temp file is harmless.
+                    }
+                }
+            }
+        }
+
+        private sealed class Factory(
+            DbContextOptions<SweepIdentityContext> options
+        ) : IDbContextFactory<SweepIdentityContext>
+        {
+            public SweepIdentityContext CreateDbContext() => new(options);
+        }
+    }
+}
