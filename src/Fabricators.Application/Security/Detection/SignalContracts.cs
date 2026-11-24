@@ -70,7 +70,8 @@ public interface ISecuritySignalEraser
 {
     /// <summary>
     /// Removes source, detail and actor from every signal of the subject and
-    /// every delivery of those alerts; keeps rule and time. Returns the rows changed.
+    /// every delivery of the alerts those signals raised, in any state; keeps
+    /// rule and time. Returns the rows changed.
     /// </summary>
     Task<int> EraseSubjectAsync(
         AuthenticationSubject subject,

@@ -775,7 +775,7 @@
   "Rejects tampered, wrong-scope, unknown-key or oversized data.",
   "Reloads changed registry shards.",
   "Removes one acquisition made at acquiredAt from each key, in its own committed transaction; a key without one is unchanged.",
-  "Removes source, detail and actor from every signal of the subject and every delivery of those alerts; keeps rule and time. Returns the rows changed.",
+  "Removes source, detail and actor from every signal of the subject and every delivery of the alerts those signals raised, in any state; keeps rule and time. Returns the rows changed.",
   "Removes the link to providerId. The port refuses atomically, in its own transaction, and returns false when keepAtLeastOne is set and this is the subject's last link. True only when a link was removed.",
   "Removes the scoped factors in one account commit, bumps both versions once and writes one audit. False means the event ID was already applied or the subject has no state; nothing is written then.",
   "Rendered parts and every inline image the mail references.",
