@@ -1,0 +1,7 @@
+Riepilogo allarmi di sicurezza: {{total}} allarmi
+
+Il limite orario di mail di allarme è stato raggiunto, quindi questi allarmi sono inviati insieme.
+Allarmi: {{total}}
+
+{{lines}}
+{{more}}

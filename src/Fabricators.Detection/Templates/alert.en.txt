@@ -1,0 +1,12 @@
+Security alert [{{severity}}]: {{rule}}
+
+A security alert was raised.
+Severity: {{severity}}
+Rule: {{rule}}
+First seen: {{firstSeen}}
+Last seen: {{lastSeen}}
+Occurrences: {{count}}
+Placement: {{placement}}
+Source: {{source}}
+Detail: {{detail}}
+Drill run: {{drillRun}}

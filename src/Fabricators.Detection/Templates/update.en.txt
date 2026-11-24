@@ -1,0 +1,12 @@
+Security alert update [{{severity}}]: {{rule}}
+
+A security alert already sent has new occurrences.
+Severity: {{severity}}
+Rule: {{rule}}
+First seen: {{firstSeen}}
+Last seen before: {{lastSeen}}
+Occurrences: {{count}}
+Placement: {{placement}}
+Source: {{source}}
+Detail: {{detail}}
+Drill run: {{drillRun}}

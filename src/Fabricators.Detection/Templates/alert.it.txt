@@ -1,0 +1,12 @@
+Allarme di sicurezza [{{severity}}]: {{rule}}
+
+È stato generato un allarme di sicurezza.
+Gravità: {{severity}}
+Regola: {{rule}}
+Prima occorrenza: {{firstSeen}}
+Ultima occorrenza: {{lastSeen}}
+Occorrenze: {{count}}
+Posizione: {{placement}}
+Origine: {{source}}
+Dettaglio: {{detail}}
+Esercitazione: {{drillRun}}

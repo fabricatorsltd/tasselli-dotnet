@@ -1,0 +1,7 @@
+Security alerts digest: {{total}} alerts
+
+The hourly limit of alert mails was reached, so these alerts are sent together.
+Alerts: {{total}}
+
+{{lines}}
+{{more}}

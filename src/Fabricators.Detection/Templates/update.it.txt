@@ -1,0 +1,12 @@
+Aggiornamento allarme di sicurezza [{{severity}}]: {{rule}}
+
+Un allarme di sicurezza già inviato ha nuove occorrenze.
+Gravità: {{severity}}
+Regola: {{rule}}
+Prima occorrenza: {{firstSeen}}
+Ultima occorrenza prima di: {{lastSeen}}
+Occorrenze: {{count}}
+Posizione: {{placement}}
+Origine: {{source}}
+Dettaglio: {{detail}}
+Esercitazione: {{drillRun}}
