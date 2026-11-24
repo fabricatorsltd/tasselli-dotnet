@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using Fabricators.Application.Security.Detection;
 using Fabricators.Authentication;
 using Fabricators.Detection.AspNetCore.Honeypots;
+using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +52,15 @@ public static class HoneypotRegistration
         {
             return app;
         }
+        // Tells the drill, when one is registered, how to reach this
+        // middleware.
+        services
+            .GetService<DrillHoneypotProbe>()
+            ?.Attach(
+                options.TrustedClientAddress,
+                options.Threshold,
+                DrillSamplePath(options.Paths)
+            );
         Func<IEnumerable<EndpointDataSource>> sources = () => DataSources(app);
         IInlineConstraintResolver? constraints =
             services.GetService<IInlineConstraintResolver>();
@@ -74,6 +85,23 @@ public static class HoneypotRegistration
         lifetime?.ApplicationStopping.Register(monitor.Dispose);
 
         return app.UseMiddleware<HoneypotMiddleware>(paths, monitor, guard);
+    }
+
+    // A path the middleware matches: an exact entry, else a prefix entry
+    // extended by one segment.
+    private static string DrillSamplePath(ImmutableArray<string> entries)
+    {
+        string? exact = entries.FirstOrDefault(entry =>
+            !string.IsNullOrWhiteSpace(entry) && !entry.EndsWith('*')
+        );
+        if (exact is not null)
+        {
+            return exact.StartsWith('/') ? exact : "/" + exact;
+        }
+        string prefix = entries
+            .First(entry => !string.IsNullOrWhiteSpace(entry))
+            .TrimEnd('*');
+        return (prefix.StartsWith('/') ? prefix : "/" + prefix) + "/drill";
     }
 
     private static IEnumerable<EndpointDataSource> DataSources(

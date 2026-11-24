@@ -62,7 +62,7 @@ namespace Fabricators.Detection.Decoys;
 // old copy, so no refresh ever misses a decoy, then refreshes and refuses
 // unless every shard is under the current key; only then may the old key
 // be dropped.
-internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
+internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
 {
     // How late after its planned time a decoy account may still be created.
     public static readonly TimeSpan ClaimTolerance = TimeSpan.FromSeconds(1);
@@ -502,6 +502,7 @@ internal sealed class DecoyProvisioner : IDecoyProvisioner, IDisposable
     public void Dispose()
     {
         _writes.Dispose();
+        _drill.Dispose();
         _values.Dispose();
     }
 

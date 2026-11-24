@@ -1,5 +1,6 @@
 using Fabricators.Application.Security.Detection;
 using Fabricators.Detection.Crypto;
+using Fabricators.Detection.Drill;
 using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +81,7 @@ public static class SecurityAlertsRegistration
         );
         services.TryAddSingleton<AlertAdmission>();
         services.TryAddSingleton<ISignalStore, EfSignalStore<TContext>>();
+        services.TryAddSingleton<IDrillStore, EfDrillStore<TContext>>();
         services.TryAddSingleton<
             ISecuritySignalEraser,
             EfSecuritySignalEraser<TContext>
