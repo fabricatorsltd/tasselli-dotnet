@@ -13,6 +13,7 @@ your customer directory, tenant membership, database migrations or frontend.
 - Outgoing email: [configure SMTP, Microsoft 365 or Google Workspace](doc:mail-setup).
 - Security reviewer: [record where sign-ins come from](doc:access-context).
 - Compliance reviewer: [keep a tamper-evident audit trail](doc:audit-trail).
+- Security operator: [detect an intrusion with decoys and alerts](doc:intrusion-detection), then [prove it with a drill](doc:security-drill).
 - Product architect: [choose package boundaries](doc:packages).
 - API author: [secure browser and machine requests](doc:request-security).
 - Operator: [configure logs and request measurements](doc:observability).
@@ -21,7 +22,13 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.27.0**. It adds, each opt-in, an
+This bundle describes **0.28.0**. It adds, each opt-in, [intrusion
+detection](doc:intrusion-detection): decoy accounts and decoy API credentials,
+honeypot routes, durable alerts to a webhook or a mailbox, and a
+[security drill](doc:security-drill) for test environments, in three new
+packages. A host that registers nothing keeps its schema and behaviour; a
+migration is needed only for the detection tables a host maps.
+Version 0.27.0 added, each opt-in, an
 [operation audit trail](doc:audit-trail) with a hash chain, signed checkpoints,
 offline verification and export, an [access context](doc:access-context) and
 access chain for authentication events, account names in authenticators, an

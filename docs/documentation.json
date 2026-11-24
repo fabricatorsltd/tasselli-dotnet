@@ -287,6 +287,40 @@
       ]
     },
     {
+      "id": "intrusion-detection",
+      "title": "Detect an intrusion with decoys and alerts",
+      "summary": "Plant decoy accounts and credentials, add honeypot routes and deliver sealed alerts to a webhook or a mailbox, with keys, rotation, escrow, privacy and a threat model.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/intrusion-detection.md",
+      "keywords": [
+        "intrusion detection",
+        "decoy",
+        "honeypot",
+        "alerts",
+        "webhook",
+        "deception",
+        "threat model"
+      ]
+    },
+    {
+      "id": "security-drill",
+      "title": "Prove your alerts with a security drill",
+      "summary": "Fire every drillable detection rule in a test environment and check that each alert reaches your sinks, in process or with fab-drill.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/security-drill.md",
+      "keywords": [
+        "drill",
+        "fab-drill",
+        "CI",
+        "alerts",
+        "test environment"
+      ]
+    },
+    {
       "id": "mobile-authentication",
       "title": "Integrate browser and Capacitor sessions",
       "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
@@ -720,6 +754,18 @@
     {
       "id": "Fabricators.Auditing.AspNetCore",
       "project": "src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj"
+    },
+    {
+      "id": "Fabricators.Detection",
+      "project": "src/Fabricators.Detection/Fabricators.Detection.csproj"
+    },
+    {
+      "id": "Fabricators.Detection.EntityFrameworkCore",
+      "project": "src/Fabricators.Detection.EntityFrameworkCore/Fabricators.Detection.EntityFrameworkCore.csproj"
+    },
+    {
+      "id": "Fabricators.Detection.AspNetCore",
+      "project": "src/Fabricators.Detection.AspNetCore/Fabricators.Detection.AspNetCore.csproj"
     },
     {
       "id": "Fabricators.Documentation",

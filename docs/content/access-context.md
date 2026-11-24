@@ -236,6 +236,15 @@ loses the call. The `authentication_audit` row is the durable record. The
 observer sees every event the store writes, with `Client` set to `null` when
 nothing was captured. Foundation ships no risk rules.
 
+The observer is a feed, not an alert path. A lost call is lost for good, so do not
+build durable alerting on it. To alert on decoy accounts, planted credentials and
+honeypot paths, register [intrusion detection](doc:intrusion-detection): its
+signals are queued, stored sealed and delivered from their own outbox to a webhook
+or a mailbox, and survive a crash between the commit and the observer. If your
+observer mails or notifies, skip decoy accounts with
+`IDecoyCatalog.IsDecoyAccountKey(accessEvent.AccountKey)`, because the observer
+sees the `PasswordRejected` rows of decoys keyed by account key only.
+
 ## Legal basis for keeping the data
 
 The legal basis is the product's to choose and state in its privacy notice.
