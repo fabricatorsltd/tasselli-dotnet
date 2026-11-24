@@ -39,7 +39,7 @@ using Fabricators.Kernel.Common;
 using Fabricators.Application.Localization;
 
 FoundationRuntime.UseInvariantCulture();
-var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Staging" });
+var builder = WebApplication.CreateBuilder();
 builder.Services.AddFoundationRuntimeDefaults();
 builder.Services.AddFoundationPresentation(options =>
 {
@@ -172,16 +172,22 @@ builder.Services.AddFoundationDecoys<ConsumerContext>(x =>
         System.Security.Cryptography.ECCurve.NamedCurves.nistP256).ExportSubjectPublicKeyInfoPem()];
     x.ProvisioningActorKey = "package-consumer-decoys";
 });
-builder.Services.AddFoundationSecurityDrill(x =>
+if (builder.Environment.IsStaging())
 {
-    x.Enabled = true;
-    x.AllowedEnvironments = ["Staging"];
-    x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 65))];
-});
+    builder.Services.AddFoundationSecurityDrill(x =>
+    {
+        x.Enabled = true;
+        x.AllowedEnvironments = ["Staging"];
+        x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 65))];
+    });
+}
 await using var app = builder.Build();
 app.UseFoundationPresentation();
 app.UseFoundationHoneypots();
-app.MapFoundationSecurityDrill();
+if (app.Environment.IsStaging())
+{
+    app.MapFoundationSecurityDrill();
+}
 using (var permissionScope = app.Services.CreateScope())
 {
     var checker = permissionScope.ServiceProvider.GetRequiredService<PermissionChecker>();
@@ -193,7 +199,6 @@ app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
     .LogInformation("sole-console-marker");
 app.UseFoundationRequestDiagnostics();
 _ = app.Services.GetRequiredService<ISecuritySignalWriter>();
-_ = app.Services.GetRequiredService<ISecurityDrill>();
 _ = app.Services.GetRequiredService<IDecoyCatalog>();
 app.MapFabricatorsOpenApi();
 _ = new RequestTimingDbInterceptor();
