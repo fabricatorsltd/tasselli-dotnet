@@ -226,8 +226,9 @@ Options:
   -h, --help            Show this text.
 
 Key: the bytes the host configured as DrillOptions.Key (at least 32),
-written as hex or base64 text, surrounding whitespace ignored. It is
-never accepted as an argument. The drill runs only in a test
+written as hex or base64 text, whitespace ignored (wrapped lines are
+fine), with an optional "hex:" or "base64:" prefix. It is never
+accepted as an argument. The drill runs only in a test
 environment; never give this tool a production host.
 ```
 
@@ -239,6 +240,9 @@ environment; never give this tool a production host.
 - Il timeout predefinito è 600 secondi, sufficiente per un'esecuzione di tre
   timeout di consegna da 60 secondi ciascuno, predefiniti, più la pulizia.
   Aumentalo quando aumenti `DeliveryTimeout`.
+- Su un sistema diverso da Windows, un file della chiave leggibile dal gruppo o
+  da altri fa stampare un avviso al tool. Un file della chiave oltre 4096 byte
+  viene rifiutato con codice di uscita `2`.
 - `--allow-http` accetta `http` solo per indirizzi loopback.
 - `--skip-staff-steps` invia `includeStaffSteps: false`.
 - Il tool stampa il report come JSON sullo standard output e un riepilogo sullo
@@ -247,10 +251,10 @@ environment; never give this tool a production host.
 | Codice di uscita | Significato |
 | --- | --- |
 | `0` | Ogni passo è riuscito o è stato saltato |
-| `1` | Almeno un passo è fallito |
+| `1` | Almeno un passo è fallito, anche quando il report dice `passed: true` |
 | `2` | Un errore d'uso: non è stato inviato nulla |
 | `3` | Nessuna risposta: un errore di rete o TLS, oppure il timeout |
-| `4` | L'host ha rifiutato il token (`401`) |
+| `4` | L'host ha rifiutato il token (`401`); il messaggio copre anche un proxy che riscrive il percorso |
 | `5` | Il controllo di accesso è chiuso o la route manca (`404`) |
 | `6` | Qualsiasi altra risposta |
 
@@ -293,7 +297,7 @@ sink refused the alert for good". Il passo honeypot fallisce anche su un host
 che serve solo HTTPS, perché l'esercitazione chiama l'host in loopback e il
 loopback convalida il certificato. Un'esecuzione fallita è riportata come
 `passed: false` con una risposta `200`. `Detection.DrillFailed` è il codice di
-errore definito per questo caso; questa versione segnala il fallimento nel
+errore definito per questo caso ed è riservato; questa versione segnala il fallimento nel
 report e non lancia nulla.
 
 ## Come viene autenticata una richiesta
@@ -373,7 +377,7 @@ poi disattiva l'esercitazione.
 | Codice | Causa |
 | --- | --- |
 | `Detection.DrillRefused` | L'esercitazione è disattivata o l'ambiente non è consentito; `MapFoundationSecurityDrill` e una chiamata all'esercitazione fuori dal controllo di accesso |
-| `Detection.DrillFailed` | Definito per un'esecuzione fallita; questa versione segnala il fallimento nel report |
+| `Detection.DrillFailed` | Riservato; questa versione segnala un'esecuzione fallita nel report |
 
 Prossimo passo: [torna al rilevamento delle intrusioni](doc:intrusion-detection)
 per le chiavi, i sink e le operazioni che l'esercitazione dimostra.

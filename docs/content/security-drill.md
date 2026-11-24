@@ -214,8 +214,9 @@ Options:
   -h, --help            Show this text.
 
 Key: the bytes the host configured as DrillOptions.Key (at least 32),
-written as hex or base64 text, surrounding whitespace ignored. It is
-never accepted as an argument. The drill runs only in a test
+written as hex or base64 text, whitespace ignored (wrapped lines are
+fine), with an optional "hex:" or "base64:" prefix. It is never
+accepted as an argument. The drill runs only in a test
 environment; never give this tool a production host.
 ```
 
@@ -226,6 +227,9 @@ environment; never give this tool a production host.
 - The default timeout is 600 seconds, enough for a run of three delivery
   timeouts at the default of 60 seconds each plus cleanup. Raise it when you
   raise `DeliveryTimeout`.
+- On a system other than Windows, a key file that group or others can read makes
+  the tool print a warning. A key file over 4096 bytes is refused with exit code
+  `2`.
 - `--allow-http` accepts `http` for loopback addresses only.
 - `--skip-staff-steps` sends `includeStaffSteps: false`.
 - The tool prints the report as JSON on standard output and a summary on
@@ -234,10 +238,10 @@ environment; never give this tool a production host.
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Every step passed or was skipped |
-| `1` | At least one step failed |
+| `1` | At least one step failed, even when the report says `passed: true` |
 | `2` | A usage error: nothing was sent |
 | `3` | No answer: a network or TLS failure, or the timeout |
-| `4` | The host refused the token (`401`) |
+| `4` | The host refused the token (`401`); the message also covers a proxy that rewrites the path |
 | `5` | The gate is closed or the route is missing (`404`) |
 | `6` | Any other answer |
 
@@ -278,7 +282,8 @@ A step fails with a reason such as "no alert was created for the rule" or "a sin
 refused the alert for good". The honeypot step also fails on a host that serves
 only HTTPS, because the drill calls the host over loopback and loopback
 validates the certificate. A failed run is reported as `passed: false` with a
-`200` answer. `Detection.DrillFailed` is the error code defined for it; this
+`200` answer. `Detection.DrillFailed` is the error code defined for it and is
+reserved; this
 release reports the failure in the report and throws nothing.
 
 ## How a request is authenticated
@@ -351,7 +356,7 @@ open, then disable the drill.
 | Code | Cause |
 | --- | --- |
 | `Detection.DrillRefused` | The drill is disabled or the environment is not allowed; `MapFoundationSecurityDrill` and a drill call outside the gate |
-| `Detection.DrillFailed` | Defined for a failed run; this release reports a failure in the report |
+| `Detection.DrillFailed` | Reserved; this release reports a failed run in the report |
 
 Next: [return to intrusion detection](doc:intrusion-detection) for the keys, the
 sinks and the operations that the drill proves.
