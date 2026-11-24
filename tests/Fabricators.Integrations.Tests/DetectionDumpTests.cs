@@ -237,9 +237,11 @@ public sealed class DetectionDumpTests
         }
     }
 
+#pragma warning disable xUnit1004
     [Fact(
-        Skip = "Finding (WP-13, design level): every signal of one subject in a bucket carries the same SubjectTag (EfSignalStore.cs:215; the sweep and the eraser look signals up by it), so the number of rows per tag matches the number of PasswordRejected rows per AccountKey in that hour and, when that count is unique in the bucket, names the decoy account (T-7 says the anonymity set is every failed login of the bucket). Coordinator decides: accept and document, or change the tag."
+        Skip = "Accepted residual, documented in the intrusion-detection threat model and planned for a later release: every signal of one subject in a bucket carries the same SubjectTag (the sweep and the eraser look signals up by it), so the number of rows per tag matches the number of PasswordRejected rows per AccountKey in that hour and, when that count is unique in the bucket, names the decoy account."
     )]
+#pragma warning restore xUnit1004
     public async Task TheSignalCountOfATagDoesNotNameTheAccount()
     {
         await using DumpHost host = await DumpHost.StartAsync();

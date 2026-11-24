@@ -835,9 +835,11 @@ Detection tables hold no exact time and no readable identifier. A row keeps an
 hour bucket in clear, HMAC tags that change with every bucket, a random id and
 an AES-GCM sealed body that holds the exact time, rule, severity, source, subject
 key, actor key and detail. Every signal row has the same size, whatever the rule.
-A dump tells a thief at most that some signal exists in a given hour, and the
-anonymity set is the number of failed authentications in that hour. On a product
-with few failures per hour that set is small.
+A dump tells a thief that some signal exists in a given hour and how many
+signals each subject tag has in it, and the anonymity set is the number of
+failed authentications in that hour. On a product with few failures per hour
+that set is small, and a count per tag can make it smaller (see the residual
+weaknesses of the threat model).
 
 A separate database, with its own credentials, keeps these rows out of a dump of
 your identity database and out of reach of a thief with live read access. It is
@@ -1073,7 +1075,7 @@ this guide notes where they appear.
 | T-4 | An insider or a stolen staff session acting on data | `decoy.staff.*`, `decoy.collision` | An insider who holds the keys |
 | T-5 | Internet scanning | Honeypot aggregates (Low) and the network limits | Not an alert |
 | T-6 | Compromise of the application host: memory, environment, secret store | Not by deception. Alerts already delivered survive | Stated residual risk |
-| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows that some signal exists in a bucket; on a shared database a row appearing is visible live |
+| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows that some signal exists in a bucket and the signal count per subject tag; on a shared database a row appearing is visible live |
 | T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy and severity, exempt summaries, the mail digest | A distributed source set can fill the Low cap only |
 | T-9 | Suppression by deleting pending rows | Delivery within seconds; the sweep re-creates password-path signals | The window before delivery |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
@@ -1099,6 +1101,26 @@ These are known and accepted. Plan around them:
   writes `Authentication.Verified` instead of a rejection and may advance the
   last accepted step. It needs a continuation for a decoy, which a 0.28 fleet
   never creates, so it is reachable only in a mixed fleet.
+- **Signal counts per subject tag.** Every signal of one subject in one hour
+  bucket carries the same subject tag, because the sweep and erasure look
+  signals up by it. Someone holding a dump of the detection tables and a dump of
+  the identity database can count the signals per tag in a bucket and match each
+  count to the failed logins per account key in the same hour. When a count is
+  unique in that hour, it names the decoy account. When the detection tables
+  share the identity database (the case of the startup warning), one dump is
+  enough. Keep the detection tables in a separate database with its own
+  credentials. A later release is planned to spread the signals of one subject
+  over several tags.
+- **Decoy timing on the API credential path.** A planted credential is refused
+  after the same hashing and comparisons as an unknown or wrong one, but its
+  request also reports the attempt and queues a signal. Measured on loopback
+  over one keep-alive connection, with about 10,000 requests per arm, the
+  refusal of a planted credential took 0.5 to 0.9 microseconds longer at the
+  median (around 51 to 61 microseconds per request), a difference a statistical
+  test detects at that sample count. Network jitter is usually far larger, but
+  an attacker who can send many requests from close to the host could tell a
+  planted credential apart. Every request that measures it presents the planted
+  secret and raises `decoy.credential.presented`.
 - **`xmin` ordering on a shared PostgreSQL database.** PostgreSQL stamps every row
   with its transaction id, which orders rows across tables even though Foundation
   stores no exact time. A reader with live access or a file-level copy of a shared
@@ -1163,7 +1185,7 @@ The meter `Fabricators.Detection` publishes:
 
 | Instrument | Meaning |
 | --- | --- |
-| `fabricators.detection.signals` | Signals queued, by severity and rule class |
+| `fabricators.detection.signals` | Signals taken from the queue to be written, by severity and rule class |
 | `fabricators.detection.signals_dropped` | Signals refused because the queue was full or they were invalid |
 | `fabricators.detection.alerts_suppressed` | Alerts suppressed by a cap, by cap class |
 | `fabricators.detection.deliveries` | Delivery attempts, by sink and outcome |

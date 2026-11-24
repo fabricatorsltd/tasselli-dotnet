@@ -889,9 +889,11 @@ HMAC che cambiano a ogni bucket, un id casuale e un corpo sigillato con AES-GCM
 che contiene l'orario esatto, la regola, la gravità, l'origine, la chiave del
 soggetto, la chiave dell'attore e il dettaglio. Ogni riga di segnale ha la
 stessa dimensione, qualunque sia la regola. Un dump dice a chi ha rubato i dati
-al massimo che esiste un segnale in una certa ora, e l'anonymity set è il numero
-di autenticazioni fallite in quell'ora. Su un prodotto con pochi fallimenti
-all'ora quell'insieme è piccolo.
+che esiste un segnale in una certa ora e quanti segnali ha in quell'ora ogni tag
+del soggetto, e l'anonymity set è il numero di autenticazioni fallite in
+quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme è piccolo,
+e un conteggio per tag può ridurlo ancora (vedi le debolezze residue del
+modello di minaccia).
 
 Un database separato, con credenziali proprie, tiene queste righe fuori da un
 dump del tuo database di identità e fuori dalla portata di chi ha un accesso in
@@ -1145,7 +1147,7 @@ questa guida segnala dove compaiono.
 | T-4 | Un insider o una sessione dello staff rubata che agisce sui dati | `decoy.staff.*`, `decoy.collision` | Un insider che possiede le chiavi |
 | T-5 | Scansione di Internet | Aggregati honeypot (Low) e i limiti di rete | Non è un avviso |
 | T-6 | Compromissione dell'host dell'applicazione: memoria, ambiente, secret store | Non tramite inganno. Gli avvisi già consegnati sopravvivono | Rischio residuo dichiarato |
-| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra che esiste un segnale in un bucket; su un database condiviso una riga che compare è visibile in diretta |
+| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra che esiste un segnale in un bucket e il numero di segnali per tag del soggetto; su un database condiviso una riga che compare è visibile in diretta |
 | T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy e gravità, riepiloghi esenti, il digest delle email | Un insieme distribuito di origini può riempire solo il limite Low |
 | T-9 | Soppressione cancellando le righe in sospeso | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password | La finestra prima della consegna |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
@@ -1172,6 +1174,28 @@ Sono note e accettate. Pianifica tenendone conto:
   far avanzare l'ultimo step accettato. Richiede una continuation per un decoy,
   che una flotta 0.28 non crea mai, quindi è raggiungibile solo in una flotta
   mista.
+- **Numero di segnali per tag del soggetto.** Tutti i segnali di un soggetto in
+  un bucket orario hanno lo stesso tag del soggetto, perché lo sweep e la
+  cancellazione cercano i segnali tramite quel tag. Chi ha un dump delle tabelle
+  del rilevamento e un dump del database di identità può contare i segnali per
+  tag in un bucket e abbinare ogni conteggio ai login falliti per chiave
+  dell'account nella stessa ora. Quando un conteggio è unico in quell'ora,
+  indica l'account decoy. Se le tabelle del rilevamento stanno nel database di
+  identità (il caso del warning all'avvio), basta un solo dump. Tieni le tabelle
+  del rilevamento in un database separato con credenziali proprie. In una
+  release successiva è previsto di distribuire i segnali di un soggetto su più
+  tag.
+- **Tempi dei decoy sul percorso delle credenziali API.** Una credenziale
+  piantata viene rifiutata dopo lo stesso hashing e gli stessi confronti di una
+  sconosciuta o sbagliata, ma la sua richiesta segnala anche il tentativo e
+  mette in coda un segnale. Misurato su loopback con una sola connessione
+  keep-alive e circa 10.000 richieste per braccio, il rifiuto di una credenziale
+  piantata ha richiesto in mediana tra 0,5 e 0,9 microsecondi in più (su circa
+  51-61 microsecondi per richiesta), una differenza che un test statistico rileva
+  con quel numero di campioni. Il jitter di rete di solito è molto più grande,
+  ma chi può inviare molte richieste da vicino all'host potrebbe distinguere una
+  credenziale piantata. Ogni richiesta che la misura presenta il segreto
+  piantato e solleva `decoy.credential.presented`.
 - **Ordinamento `xmin` su un database PostgreSQL condiviso.** PostgreSQL marca
   ogni riga con il proprio id di transazione, che ordina le righe tra le tabelle
   anche se Foundation non salva alcun orario esatto. Chi ha un accesso attivo o
@@ -1240,7 +1264,7 @@ Il meter `Fabricators.Detection` pubblica:
 
 | Strumento | Significato |
 | --- | --- |
-| `fabricators.detection.signals` | Segnali messi in coda, per gravità e classe di regola |
+| `fabricators.detection.signals` | Segnali presi dalla coda per la scrittura, per gravità e classe di regola |
 | `fabricators.detection.signals_dropped` | Segnali rifiutati perché la coda era piena o perché non validi |
 | `fabricators.detection.alerts_suppressed` | Avvisi soppressi da un limite, per classe di limite |
 | `fabricators.detection.deliveries` | Tentativi di consegna, per sink ed esito |
