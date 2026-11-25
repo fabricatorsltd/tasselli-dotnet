@@ -1,0 +1,52 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj" />
+    <Project Path="src/Tasselli.Security.DataProtection.EntityFrameworkCore/Tasselli.Security.DataProtection.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Documentation/Tasselli.Documentation.csproj" />
+    <Project Path="src/Tasselli.Observability/Tasselli.Observability.csproj" />
+    <Project Path="src/Tasselli.Observability.AspNetCore/Tasselli.Observability.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Observability.EntityFrameworkCore/Tasselli.Observability.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.OpenApi/Tasselli.OpenApi.csproj" />
+    <Project Path="src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
+    <Project Path="src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj" />
+    <Project Path="src/Tasselli.Authentication/Tasselli.Authentication.csproj" />
+
+    <Project Path="src/Tasselli.Auditing/Tasselli.Auditing.csproj" />
+    <Project Path="src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Detection/Tasselli.Detection.csproj" />
+    <Project Path="src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj" />
+    <Project Path="src/Tasselli.Authoring/Tasselli.Authoring.csproj" />
+    <Project Path="src/Tasselli.Mcp.Contracts/Tasselli.Mcp.Contracts.csproj" />
+    <Project Path="src/Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj" />
+    <Project Path="src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj" />
+    <Project Path="src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj" />
+    <Project Path="src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj" />
+    <Project Path="src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj" />
+    <Project Path="src/Tasselli.Validation/Tasselli.Validation.csproj" />
+    <Project Path="src/Tasselli.Mcp/Tasselli.Mcp.csproj" />
+    <Project Path="src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj" />
+    <Project Path="src/Tasselli.Mailing/Tasselli.Mailing.csproj" />
+    <Project Path="src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj" />
+
+    <Project Path="src/Tasselli.Application/Tasselli.Application.csproj" />
+    <Project Path="src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
+    <Project Path="src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Kernel/Tasselli.Kernel.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Tasselli.Integrations.Tests/Tasselli.Integrations.Tests.csproj" />
+    <Project Path="tests/Tasselli.Tests/Tasselli.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Tasselli.Documentation.Tool/Tasselli.Documentation.Tool.csproj" />
+    <Project Path="tools/Tasselli.Authoring.Tool/Tasselli.Authoring.Tool.csproj" />
+    <Project Path="tools/Tasselli.Detection.Drill.Tool/Tasselli.Detection.Drill.Tool.csproj" />
+  </Folder>
+</Solution>

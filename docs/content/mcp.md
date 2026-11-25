@@ -34,6 +34,6 @@ Our own apps and third-party apps follow the same contribution rules. Keep tool
 IDs stable and namespaced by publisher/app, validate bounded input, return safe
 errors, and audit consequential work at the owning transaction boundary.
 
-Next: [MCP ports](doc:api.fabricators.mcp.contracts),
-[dispatcher API](doc:api.fabricators.mcp) and
+Next: [MCP ports](doc:api.tasselli.mcp.contracts),
+[dispatcher API](doc:api.tasselli.mcp) and
 [strong-authentication requirements](doc:strong-authentication).

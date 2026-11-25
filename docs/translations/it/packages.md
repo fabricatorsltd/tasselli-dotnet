@@ -24,7 +24,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | --- | --- | --- |
 | Autenticazione forte e sessioni locali | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
 | Accesso con Google, Apple o Microsoft | `Fabricators.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
-| Audit trail delle operazioni (dalla 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Riferimento](doc:api.fabricators.auditing) |
+| Audit trail delle operazioni (dalla 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
 | Rilevamento delle intrusioni (dalla 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Fabricators.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | Protezione dei segreti persistiti | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
@@ -32,7 +32,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Log strutturati e OTLP | `Fabricators.Observability` | [Osservabilità](doc:observability) |
 | Misurazioni HTTP ed EF | `Fabricators.Observability.AspNetCore`, `Fabricators.Observability.EntityFrameworkCore` | [Autorizzazione a esporre la diagnostica](doc:authorization) |
 | OpenAPI e Scalar | `Fabricators.OpenApi` | [Prima API](doc:first-api) |
-| Trasporto in tempo reale | `Fabricators.Realtime.SignalR` | [Riferimento](doc:api.fabricators.realtime.signalr) |
+| Trasporto in tempo reale | `Fabricators.Realtime.SignalR` | [Riferimento](doc:api.tasselli.realtime.signalr) |
 | Calcolo delle occorrenze cron | `Fabricators.Scheduling.Cronos` | [Attività in background](doc:background-work) |
 | Instradamento tramite connessione e invio SMTP o Graph | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
 | Invio di sistema tramite API Gmail (dalla 0.22.0) | `Fabricators.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |

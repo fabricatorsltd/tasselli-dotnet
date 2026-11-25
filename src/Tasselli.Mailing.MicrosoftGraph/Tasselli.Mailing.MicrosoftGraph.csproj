@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Connection-authorized Microsoft Graph MIME submission with explicit outcomes.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tasselli.Mailing/Tasselli.Mailing.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+</Project>

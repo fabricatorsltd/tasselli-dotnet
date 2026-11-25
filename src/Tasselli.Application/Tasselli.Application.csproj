@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsPackable>true</IsPackable>
+        <PackageId>Tasselli.Application</PackageId>
+        <Description>Application-layer contracts: CQRS, repositories and batch upserts, cache, timezone, and API-consumer key management.</Description>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Tasselli.Kernel\Tasselli.Kernel.csproj" />
+    </ItemGroup>
+</Project>

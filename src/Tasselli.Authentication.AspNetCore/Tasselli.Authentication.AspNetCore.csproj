@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Native ASP.NET Core WebAuthn and protected-state adapters.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Tasselli.Authentication/Tasselli.Authentication.csproj" />
+    <ProjectReference Include="../Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

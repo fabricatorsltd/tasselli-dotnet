@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Intrusion detection core: decoy registry and catalog, provisioning, signal writer, sealing, alert admission and routing, mail sink and drill.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
+    <ProjectReference Include="../Tasselli.Authentication/Tasselli.Authentication.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <EmbeddedResource Include="Resources/decoy-words.txt" LogicalName="Tasselli.Detection.decoy-words.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource
+      Include="Templates/*.txt"
+      WithCulture="false"
+      LogicalName="Tasselli.Detection.Templates.%(Filename)%(Extension)"
+    />
+  </ItemGroup>
+</Project>

@@ -1,14 +1,14 @@
 <Project>
   <!-- Apply the published authoring profile to the new adapters themselves.
        The existing 0.5 packages retain their current analyzer configuration. -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Fabricators.Authoring'
-      And '$(MSBuildProjectName)' != 'Fabricators.Kernel'
-      And '$(MSBuildProjectName)' != 'Fabricators.Kernel.AspNetCore'
-      And '$(MSBuildProjectName)' != 'Fabricators.Application'
-      And '$(MSBuildProjectName)' != 'Fabricators.Infrastructure'
-      And '$(MSBuildProjectName)' != 'Fabricators.Foundation.Tests'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'Tasselli.Authoring'
+      And '$(MSBuildProjectName)' != 'Tasselli.Kernel'
+      And '$(MSBuildProjectName)' != 'Tasselli.Kernel.AspNetCore'
+      And '$(MSBuildProjectName)' != 'Tasselli.Application'
+      And '$(MSBuildProjectName)' != 'Tasselli.Infrastructure'
+      And '$(MSBuildProjectName)' != 'Tasselli.Tests'">
     <PackageReference Include="StyleCop.Analyzers" PrivateAssets="all" />
-    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)src/Fabricators.Authoring/buildTransitive/fabricators.globalconfig" />
-    <AdditionalFiles Include="$(MSBuildThisFileDirectory)src/Fabricators.Authoring/buildTransitive/stylecop.json" />
+    <EditorConfigFiles Include="$(MSBuildThisFileDirectory)src/Tasselli.Authoring/buildTransitive/tasselli.globalconfig" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)src/Tasselli.Authoring/buildTransitive/stylecop.json" />
   </ItemGroup>
 </Project>

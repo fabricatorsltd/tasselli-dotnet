@@ -27,7 +27,7 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
       - name: Verify source, tests and independent packages
-        run: dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify ${{ runner.os != 'macOS' && '--skip-documentation' || '' }}
+        run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- verify ${{ runner.os != 'macOS' && '--skip-documentation' || '' }}
       - name: Upload verified documentation
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7.0.2
@@ -63,4 +63,4 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore --locked-mode
-      - run: dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- postgres
+      - run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- postgres

@@ -23,7 +23,7 @@ only in the integration layer that actually needs it.
 | --- | --- | --- |
 | Strong authentication and local sessions | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
 | Google/Apple/Microsoft sign-in | `Fabricators.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
-| Operation audit trail (since 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Reference](doc:api.fabricators.auditing) |
+| Operation audit trail (since 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Intrusion detection (since 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI (since 0.28.0) | `Fabricators.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Protected persisted secrets | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
@@ -31,7 +31,7 @@ only in the integration layer that actually needs it.
 | Structured logs and OTLP | `Fabricators.Observability` | [Observability](doc:observability) |
 | HTTP/EF timing | `Fabricators.Observability.AspNetCore`, `Fabricators.Observability.EntityFrameworkCore` | [Disclosure authorization](doc:authorization) |
 | OpenAPI and Scalar | `Fabricators.OpenApi` | [First API](doc:first-api) |
-| Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.fabricators.realtime.signalr) |
+| Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.tasselli.realtime.signalr) |
 | Cron calculation | `Fabricators.Scheduling.Cronos` | [Background work](doc:background-work) |
 | Connection dispatch and SMTP/Graph sending | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
 | Gmail API system sending (since 0.22.0) | `Fabricators.Mailing.Google` | [Transactional mail](doc:transactional-mail) |

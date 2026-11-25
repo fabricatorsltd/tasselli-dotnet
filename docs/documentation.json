@@ -644,152 +644,152 @@
   ],
   "packages": [
     {
-      "id": "Fabricators.Kernel",
-      "project": "src/Fabricators.Kernel/Fabricators.Kernel.csproj"
+      "id": "Tasselli.Kernel",
+      "project": "src/Tasselli.Kernel/Tasselli.Kernel.csproj"
     },
     {
-      "id": "Fabricators.Kernel.AspNetCore",
-      "project": "src/Fabricators.Kernel.AspNetCore/Fabricators.Kernel.AspNetCore.csproj"
+      "id": "Tasselli.Kernel.AspNetCore",
+      "project": "src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Application",
-      "project": "src/Fabricators.Application/Fabricators.Application.csproj"
+      "id": "Tasselli.Application",
+      "project": "src/Tasselli.Application/Tasselli.Application.csproj"
     },
     {
-      "id": "Fabricators.Infrastructure",
-      "project": "src/Fabricators.Infrastructure/Fabricators.Infrastructure.csproj"
+      "id": "Tasselli.Infrastructure",
+      "project": "src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj"
     },
     {
-      "id": "Fabricators.Caching.FusionCache",
-      "project": "src/Fabricators.Caching.FusionCache/Fabricators.Caching.FusionCache.csproj"
+      "id": "Tasselli.Caching.FusionCache",
+      "project": "src/Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj"
     },
     {
-      "id": "Fabricators.Observability",
-      "project": "src/Fabricators.Observability/Fabricators.Observability.csproj"
+      "id": "Tasselli.Observability",
+      "project": "src/Tasselli.Observability/Tasselli.Observability.csproj"
     },
     {
-      "id": "Fabricators.Observability.AspNetCore",
-      "project": "src/Fabricators.Observability.AspNetCore/Fabricators.Observability.AspNetCore.csproj"
+      "id": "Tasselli.Observability.AspNetCore",
+      "project": "src/Tasselli.Observability.AspNetCore/Tasselli.Observability.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Observability.EntityFrameworkCore",
-      "project": "src/Fabricators.Observability.EntityFrameworkCore/Fabricators.Observability.EntityFrameworkCore.csproj"
+      "id": "Tasselli.Observability.EntityFrameworkCore",
+      "project": "src/Tasselli.Observability.EntityFrameworkCore/Tasselli.Observability.EntityFrameworkCore.csproj"
     },
     {
-      "id": "Fabricators.OpenApi",
-      "project": "src/Fabricators.OpenApi/Fabricators.OpenApi.csproj"
+      "id": "Tasselli.OpenApi",
+      "project": "src/Tasselli.OpenApi/Tasselli.OpenApi.csproj"
     },
     {
-      "id": "Fabricators.Realtime.SignalR",
-      "project": "src/Fabricators.Realtime.SignalR/Fabricators.Realtime.SignalR.csproj"
+      "id": "Tasselli.Realtime.SignalR",
+      "project": "src/Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj"
     },
     {
-      "id": "Fabricators.Scheduling.Cronos",
-      "project": "src/Fabricators.Scheduling.Cronos/Fabricators.Scheduling.Cronos.csproj"
+      "id": "Tasselli.Scheduling.Cronos",
+      "project": "src/Tasselli.Scheduling.Cronos/Tasselli.Scheduling.Cronos.csproj"
     },
     {
-      "id": "Fabricators.Mailing",
-      "project": "src/Fabricators.Mailing/Fabricators.Mailing.csproj"
+      "id": "Tasselli.Mailing",
+      "project": "src/Tasselli.Mailing/Tasselli.Mailing.csproj"
     },
     {
-      "id": "Fabricators.Mailing.MicrosoftGraph",
-      "project": "src/Fabricators.Mailing.MicrosoftGraph/Fabricators.Mailing.MicrosoftGraph.csproj"
+      "id": "Tasselli.Mailing.MicrosoftGraph",
+      "project": "src/Tasselli.Mailing.MicrosoftGraph/Tasselli.Mailing.MicrosoftGraph.csproj"
     },
     {
-      "id": "Fabricators.Mailing.Google",
-      "project": "src/Fabricators.Mailing.Google/Fabricators.Mailing.Google.csproj"
+      "id": "Tasselli.Mailing.Google",
+      "project": "src/Tasselli.Mailing.Google/Tasselli.Mailing.Google.csproj"
     },
     {
-      "id": "Fabricators.Mailing.MailKit",
-      "project": "src/Fabricators.Mailing.MailKit/Fabricators.Mailing.MailKit.csproj"
+      "id": "Tasselli.Mailing.MailKit",
+      "project": "src/Tasselli.Mailing.MailKit/Tasselli.Mailing.MailKit.csproj"
     },
     {
-      "id": "Fabricators.Templating.Scriban",
-      "project": "src/Fabricators.Templating.Scriban/Fabricators.Templating.Scriban.csproj"
+      "id": "Tasselli.Templating.Scriban",
+      "project": "src/Tasselli.Templating.Scriban/Tasselli.Templating.Scriban.csproj"
     },
     {
-      "id": "Fabricators.Validation",
-      "project": "src/Fabricators.Validation/Fabricators.Validation.csproj"
+      "id": "Tasselli.Validation",
+      "project": "src/Tasselli.Validation/Tasselli.Validation.csproj"
     },
     {
-      "id": "Fabricators.Mcp.Contracts",
-      "project": "src/Fabricators.Mcp.Contracts/Fabricators.Mcp.Contracts.csproj"
+      "id": "Tasselli.Mcp.Contracts",
+      "project": "src/Tasselli.Mcp.Contracts/Tasselli.Mcp.Contracts.csproj"
     },
     {
-      "id": "Fabricators.Mcp",
-      "project": "src/Fabricators.Mcp/Fabricators.Mcp.csproj"
+      "id": "Tasselli.Mcp",
+      "project": "src/Tasselli.Mcp/Tasselli.Mcp.csproj"
     },
     {
-      "id": "Fabricators.Mcp.AspNetCore",
-      "project": "src/Fabricators.Mcp.AspNetCore/Fabricators.Mcp.AspNetCore.csproj"
+      "id": "Tasselli.Mcp.AspNetCore",
+      "project": "src/Tasselli.Mcp.AspNetCore/Tasselli.Mcp.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Authoring",
-      "project": "src/Fabricators.Authoring/Fabricators.Authoring.csproj"
+      "id": "Tasselli.Authoring",
+      "project": "src/Tasselli.Authoring/Tasselli.Authoring.csproj"
     },
     {
-      "id": "Fabricators.Authentication",
-      "project": "src/Fabricators.Authentication/Fabricators.Authentication.csproj"
+      "id": "Tasselli.Authentication",
+      "project": "src/Tasselli.Authentication/Tasselli.Authentication.csproj"
     },
     {
-      "id": "Fabricators.Authentication.AspNetCore",
-      "project": "src/Fabricators.Authentication.AspNetCore/Fabricators.Authentication.AspNetCore.csproj"
+      "id": "Tasselli.Authentication.AspNetCore",
+      "project": "src/Tasselli.Authentication.AspNetCore/Tasselli.Authentication.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Authentication.OpenIdConnect",
-      "project": "src/Fabricators.Authentication.OpenIdConnect/Fabricators.Authentication.OpenIdConnect.csproj"
+      "id": "Tasselli.Authentication.OpenIdConnect",
+      "project": "src/Tasselli.Authentication.OpenIdConnect/Tasselli.Authentication.OpenIdConnect.csproj"
     },
     {
-      "id": "Fabricators.Authentication.EntityFrameworkCore",
-      "project": "src/Fabricators.Authentication.EntityFrameworkCore/Fabricators.Authentication.EntityFrameworkCore.csproj"
+      "id": "Tasselli.Authentication.EntityFrameworkCore",
+      "project": "src/Tasselli.Authentication.EntityFrameworkCore/Tasselli.Authentication.EntityFrameworkCore.csproj"
     },
     {
-      "id": "Fabricators.Auditing",
-      "project": "src/Fabricators.Auditing/Fabricators.Auditing.csproj"
+      "id": "Tasselli.Auditing",
+      "project": "src/Tasselli.Auditing/Tasselli.Auditing.csproj"
     },
     {
-      "id": "Fabricators.Auditing.EntityFrameworkCore",
-      "project": "src/Fabricators.Auditing.EntityFrameworkCore/Fabricators.Auditing.EntityFrameworkCore.csproj"
+      "id": "Tasselli.Auditing.EntityFrameworkCore",
+      "project": "src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj"
     },
     {
-      "id": "Fabricators.Auditing.AspNetCore",
-      "project": "src/Fabricators.Auditing.AspNetCore/Fabricators.Auditing.AspNetCore.csproj"
+      "id": "Tasselli.Auditing.AspNetCore",
+      "project": "src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Detection",
-      "project": "src/Fabricators.Detection/Fabricators.Detection.csproj"
+      "id": "Tasselli.Detection",
+      "project": "src/Tasselli.Detection/Tasselli.Detection.csproj"
     },
     {
-      "id": "Fabricators.Detection.EntityFrameworkCore",
-      "project": "src/Fabricators.Detection.EntityFrameworkCore/Fabricators.Detection.EntityFrameworkCore.csproj"
+      "id": "Tasselli.Detection.EntityFrameworkCore",
+      "project": "src/Tasselli.Detection.EntityFrameworkCore/Tasselli.Detection.EntityFrameworkCore.csproj"
     },
     {
-      "id": "Fabricators.Detection.AspNetCore",
-      "project": "src/Fabricators.Detection.AspNetCore/Fabricators.Detection.AspNetCore.csproj"
+      "id": "Tasselli.Detection.AspNetCore",
+      "project": "src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj"
     },
     {
-      "id": "Fabricators.Documentation",
-      "project": "src/Fabricators.Documentation/Fabricators.Documentation.csproj"
+      "id": "Tasselli.Documentation",
+      "project": "src/Tasselli.Documentation/Tasselli.Documentation.csproj"
     },
     {
-      "id": "Fabricators.DeveloperMcp",
-      "project": "samples/Fabricators.DeveloperMcp/Fabricators.DeveloperMcp.csproj"
+      "id": "Tasselli.DeveloperMcp",
+      "project": "samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj"
     },
     {
-      "id": "Fabricators.Authoring.Tool",
-      "project": "tools/Fabricators.Authoring.Tool/Fabricators.Authoring.Tool.csproj"
+      "id": "Tasselli.Authoring.Tool",
+      "project": "tools/Tasselli.Authoring.Tool/Tasselli.Authoring.Tool.csproj"
     },
     {
-      "id": "Fabricators.Documentation.Tool",
-      "project": "tools/Fabricators.Documentation.Tool/Fabricators.Documentation.Tool.csproj"
+      "id": "Tasselli.Documentation.Tool",
+      "project": "tools/Tasselli.Documentation.Tool/Tasselli.Documentation.Tool.csproj"
     },
     {
-      "id": "Fabricators.Security.DataProtection",
-      "project": "src/Fabricators.Security.DataProtection/Fabricators.Security.DataProtection.csproj"
+      "id": "Tasselli.Security.DataProtection",
+      "project": "src/Tasselli.Security.DataProtection/Tasselli.Security.DataProtection.csproj"
     },
     {
-      "id": "Fabricators.Security.DataProtection.EntityFrameworkCore",
-      "project": "src/Fabricators.Security.DataProtection.EntityFrameworkCore/Fabricators.Security.DataProtection.EntityFrameworkCore.csproj"
+      "id": "Tasselli.Security.DataProtection.EntityFrameworkCore",
+      "project": "src/Tasselli.Security.DataProtection.EntityFrameworkCore/Tasselli.Security.DataProtection.EntityFrameworkCore.csproj"
     }
   ],
   "examples": [
@@ -797,20 +797,20 @@
       "id": "cache-consumer",
       "title": "Independent NuGet cache and pagination consumer",
       "language": "csharp",
-      "source": "build/Fabricators.Build/Fixtures/Pure.cs.txt",
+      "source": "build/Tasselli.Build/Fixtures/Pure.cs.txt",
       "verification": "verify-runner"
     },
     {
       "id": "first-api",
       "title": "Runnable HTTP API, OpenAPI and Scalar tutorial",
-      "source": "build/Fabricators.Build/Fixtures/FirstApi.cs.txt",
+      "source": "build/Tasselli.Build/Fixtures/FirstApi.cs.txt",
       "language": "csharp",
       "verification": "verify-runner"
     },
     {
       "id": "cache-quickstart",
       "title": "Small independent cache consumer",
-      "source": "build/Fabricators.Build/Fixtures/CacheQuickstart.cs.txt",
+      "source": "build/Tasselli.Build/Fixtures/CacheQuickstart.cs.txt",
       "language": "csharp",
       "verification": "verify-runner"
     }

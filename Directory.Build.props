@@ -13,6 +13,7 @@
              MAJOR is 0 (ADR-003). Bump here, tag the repo to match, then publish. -->
         <Version>0.28.0</Version>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+        <RootNamespace>$(MSBuildProjectName.Replace('Tasselli.Tests', 'Fabricators.Foundation.Tests').Replace('Tasselli.', 'Fabricators.'))</RootNamespace>
         <Authors>fabricators</Authors>
         <Company>FABRICATORS S.R.L.</Company>
         <Copyright>fabricators 2026</Copyright>

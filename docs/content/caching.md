@@ -71,7 +71,7 @@ commit. The general FusionCache adapter remains opt-in for those read models;
 it does not guarantee distributed single execution or transaction consistency.
 
 Continue with [the executable example](doc:getting-started) or
-[FusionCache adapter API](doc:api.fabricators.caching.fusioncache).
+[FusionCache adapter API](doc:api.tasselli.caching.fusioncache).
 
 ## Related integration guides
 

@@ -226,5 +226,5 @@ Check structured logs locally, then confirm resource identity and trace propagat
 at the real collector. Foundation's loopback acceptance suite does not prove a
 customer's collector, network policy or retention settings.
 
-Next: [observability API](doc:api.fabricators.observability) and
-[HTTP diagnostics API](doc:api.fabricators.observability.aspnetcore).
+Next: [observability API](doc:api.tasselli.observability) and
+[HTTP diagnostics API](doc:api.tasselli.observability.aspnetcore).

@@ -340,6 +340,6 @@ outcome; the worker must preserve that uncertainty.
 
 For an end-to-end setup path, follow [outgoing mail](doc:mail-setup).
 
-Next: [Cronos API](doc:api.fabricators.scheduling.cronos),
-[MailKit API](doc:api.fabricators.mailing.mailkit) and
-[template API](doc:api.fabricators.templating.scriban).
+Next: [Cronos API](doc:api.tasselli.scheduling.cronos),
+[MailKit API](doc:api.tasselli.mailing.mailkit) and
+[template API](doc:api.tasselli.templating.scriban).

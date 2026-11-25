@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-    <PropertyGroup>
-        <IsPackable>true</IsPackable>
-        <PackageId>Fabricators.Kernel</PackageId>
-        <Description>Domain-agnostic kernel: Result/Error, domain events, aggregate roots, value objects, and machine-consumer identity. No ASP.NET, DI, or EF dependency.</Description>
-    </PropertyGroup>
-</Project>

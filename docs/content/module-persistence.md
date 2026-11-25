@@ -66,5 +66,5 @@ design-time keys and mapping conflicts. Use the actual relational provider to
 prove transaction commit/rollback and disposal. A model-cache test alone proves
 neither schema readiness nor tenant isolation.
 
-Next: [Infrastructure API](doc:api.fabricators.infrastructure),
+Next: [Infrastructure API](doc:api.tasselli.infrastructure),
 [cache boundaries](doc:caching) and [authoring verification](doc:authoring).

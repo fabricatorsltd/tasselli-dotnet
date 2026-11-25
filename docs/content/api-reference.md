@@ -8,12 +8,12 @@ while guides explain ordering, authority, ownership and failure behavior.
 
 | Task | Guide | Reference |
 | --- | --- | --- |
-| Start an HTTP host | [First API](doc:first-api) | [Kernel ASP.NET Core](doc:api.fabricators.kernel.aspnetcore), [OpenAPI](doc:api.fabricators.openapi) |
-| Browser/native sessions | [Choose authentication](doc:authentication-paths) | [Authentication](doc:api.fabricators.authentication), [HTTP adapter](doc:api.fabricators.authentication.aspnetcore) |
-| Provider sign-in | [BFF integration](doc:bff-authentication) | [OIDC adapter](doc:api.fabricators.authentication.openidconnect) |
-| Runtime outgoing mail | [Mail setup](doc:mail-setup) | [MailKit](doc:api.fabricators.mailing.mailkit), [Graph](doc:api.fabricators.mailing.microsoftgraph) |
-| Module model/factory | [Persistence composition](doc:module-persistence) | [Infrastructure](doc:api.fabricators.infrastructure) |
-| Locale, timezone and JSON | [Presentation](doc:presentation-localization) | [Kernel](doc:api.fabricators.kernel), [HTTP registration](doc:api.fabricators.kernel.aspnetcore) |
+| Start an HTTP host | [First API](doc:first-api) | [Kernel ASP.NET Core](doc:api.tasselli.kernel.aspnetcore), [OpenAPI](doc:api.tasselli.openapi) |
+| Browser/native sessions | [Choose authentication](doc:authentication-paths) | [Authentication](doc:api.tasselli.authentication), [HTTP adapter](doc:api.tasselli.authentication.aspnetcore) |
+| Provider sign-in | [BFF integration](doc:bff-authentication) | [OIDC adapter](doc:api.tasselli.authentication.openidconnect) |
+| Runtime outgoing mail | [Mail setup](doc:mail-setup) | [MailKit](doc:api.tasselli.mailing.mailkit), [Graph](doc:api.tasselli.mailing.microsoftgraph) |
+| Module model/factory | [Persistence composition](doc:module-persistence) | [Infrastructure](doc:api.tasselli.infrastructure) |
+| Locale, timezone and JSON | [Presentation](doc:presentation-localization) | [Kernel](doc:api.tasselli.kernel), [HTTP registration](doc:api.tasselli.kernel.aspnetcore) |
 
 ## Interpret what is generated
 

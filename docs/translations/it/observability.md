@@ -257,5 +257,5 @@ e la propagazione delle tracce sul collector effettivo. La suite di accettazione
 loopback di Foundation copre l'ambiente locale. Verifica separatamente il
 collector, le policy di rete e le impostazioni di conservazione del cliente.
 
-Approfondisci con l'[API di osservabilità](doc:api.fabricators.observability)
-e l'[API di diagnostica HTTP](doc:api.fabricators.observability.aspnetcore).
+Approfondisci con l'[API di osservabilità](doc:api.tasselli.observability)
+e l'[API di diagnostica HTTP](doc:api.tasselli.observability.aspnetcore).

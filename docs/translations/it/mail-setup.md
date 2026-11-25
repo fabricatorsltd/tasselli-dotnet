@@ -112,5 +112,5 @@ richiedono implementazioni separate. Per configurare una casella come
 
 Prosegui con [contratto completo per la posta](doc:connected-mail),
 [esecuzione in background](doc:background-work),
-[API MailKit](doc:api.fabricators.mailing.mailkit) o
-[API Graph](doc:api.fabricators.mailing.microsoftgraph).
+[API MailKit](doc:api.tasselli.mailing.mailkit) o
+[API Graph](doc:api.tasselli.mailing.microsoftgraph).

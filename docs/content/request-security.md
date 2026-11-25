@@ -55,4 +55,4 @@ insufficient scopes and cross-tenant access through the actual host pipeline.
 These checks belong beside the product's authorization integration tests.
 
 Next: [strong authentication](doc:strong-authentication) and
-[Kernel HTTP API](doc:api.fabricators.kernel.aspnetcore).
+[Kernel HTTP API](doc:api.tasselli.kernel.aspnetcore).

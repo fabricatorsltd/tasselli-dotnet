@@ -93,5 +93,5 @@ Graph/IMAP polling, attachments and webhook synchronization are not implemented.
 Do not configure a mailbox as "connected for reading" based only on successful send.
 
 Next: [full mail contract](doc:connected-mail), [background execution](doc:background-work),
-[MailKit API](doc:api.fabricators.mailing.mailkit) or
-[Graph API](doc:api.fabricators.mailing.microsoftgraph).
+[MailKit API](doc:api.tasselli.mailing.mailkit) or
+[Graph API](doc:api.tasselli.mailing.microsoftgraph).
