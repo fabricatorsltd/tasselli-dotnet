@@ -291,6 +291,21 @@ internal sealed partial class EfMailErasure<TContext>(
                             cancellationToken
                         );
                     }
+                    foreach (
+                        OwnRow row in rows.Where(row =>
+                            unreadable.Contains(row.Id)
+                        )
+                    )
+                    {
+                        await HoldRowAsync(
+                            context,
+                            row,
+                            token,
+                            scope.Probe,
+                            batch,
+                            cancellationToken
+                        );
+                    }
                     await transaction.CommitAsync(cancellationToken);
                     counts.Add(batch);
                     return rows.Length < settings.PurgeBatchSize
@@ -303,6 +318,65 @@ internal sealed partial class EfMailErasure<TContext>(
             }
             after = next;
             started = true;
+        }
+    }
+
+    // A row whose preview cannot be read keeps only its recipient, so a
+    // retry finds the preview again: it is never sent again, its payloads
+    // go and its error text is replaced.
+    private async Task HoldRowAsync(
+        TContext context,
+        OwnRow row,
+        string token,
+        bool probe,
+        Counts counts,
+        CancellationToken cancellationToken
+    )
+    {
+        if (row.State is MailOutboxState.Leased or MailOutboxState.Submitting)
+        {
+            counts.Pending++;
+            return;
+        }
+        if (probe)
+        {
+            return;
+        }
+        Guid id = row.Id;
+        MailOutboxState state = row.State;
+        MailOutboxState next =
+            state == MailOutboxState.Pending
+                ? MailOutboxState.Cancelled
+                : state;
+        long now = clock.GetUtcNow().UtcTicks;
+        int changed = await context
+            .Set<MailOutboxRecord>()
+            .Where(value => value.Id == id && value.State == state)
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(value => value.State, next)
+                        .SetProperty(
+                            value => value.CompletedUtcTicks,
+                            value =>
+                                state == MailOutboxState.Pending
+                                    ? now
+                                    : value.CompletedUtcTicks
+                        )
+                        .SetProperty(value => value.Payload, (byte[]?)null)
+                        .SetProperty(
+                            value => value.RenderedPayload,
+                            (byte[]?)null
+                        )
+                        .SetProperty(
+                            value => value.LastError,
+                            value => value.LastError == null ? null : token
+                        ),
+                cancellationToken
+            );
+        if (changed == 0)
+        {
+            counts.Pending++;
         }
     }
 
