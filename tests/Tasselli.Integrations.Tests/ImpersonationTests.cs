@@ -112,6 +112,75 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    // An impersonation session whose sealed staff actor no longer hashes to
+    // the row's actor key, as a session sealed before 0.29 for another
+    // spelling of the staff id: an invalid session (401), not a server error.
+    [Fact]
+    public async Task AnImpersonationWhoseSealedActorIsNotTheRowsAnswersInvalidSession()
+    {
+        await using var host = new HttpFixture();
+        await StartImpersonationAsync(host, new Authorizer());
+        using PasskeyTests.SoftwareAuthenticator device =
+            await StaffDeviceAsync(host);
+        Caller staff = await Caller.PasskeyLoginAsync(
+            host,
+            SessionProfile.Native,
+            device
+        );
+        JsonElement grant = await ValueAsync(
+            await staff.SendAsync(
+                Impersonation + staff.Path,
+                new
+                {
+                    userId = TestUserIds.Text("user-2"),
+                    reasonCode = "support",
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+            )
+        );
+        staff.Adopt(grant);
+        var id = Guid.Parse(
+            grant.GetProperty("session").GetProperty("id").GetString()!
+        );
+        string purpose = "session:" + id.ToString("N");
+        IAuthenticationStateProtector protector = host.State
+            .Base
+            .StateProtector;
+        await using (
+            StrongAuthenticationTests.AuthenticationContext context =
+                host.State.Base.Factory.CreateDbContext()
+        )
+        {
+            InteractiveSessionRecord row = await context
+                .Set<InteractiveSessionRecord>()
+                .SingleAsync(value => value.Id == id);
+            string json = protector.Unprotect(
+                purpose,
+                row.ProtectedAuthentication
+            );
+            Assert.Contains(
+                TestUserIds.Text("user-1"),
+                json,
+                StringComparison.Ordinal
+            );
+            row.ProtectedAuthentication = protector.Protect(
+                purpose,
+                json.Replace(
+                    TestUserIds.Text("user-1"),
+                    TestUserIds.Text("user-3"),
+                    StringComparison.Ordinal
+                )
+            );
+            await context.SaveChangesAsync();
+        }
+
+        using HttpResponseMessage response = await staff.SendAsync(
+            "/auth/session/me"
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     [Fact]
     public async Task ImpersonationNeedsAFreshMultiFactorStaffSession()
     {
