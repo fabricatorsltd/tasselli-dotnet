@@ -19,14 +19,14 @@ case "$*" in
         state=completed; conclusion=success
         if [ "$TEST_CASE" = running ]; then state=in_progress; conclusion=null; fi
         if [ "$TEST_CASE" = failed ]; then conclusion=failure; fi
-        printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","head_repository":{"full_name":"fabricatorsltd/dotnet-foundation"},"run_number":1,"status":"%s","conclusion":"%s"}]}' "$TEST_SHA" "$state" "$conclusion"
+        printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","head_repository":{"full_name":"fabricatorsltd/tasselli-dotnet"},"run_number":1,"status":"%s","conclusion":"%s"}]}' "$TEST_SHA" "$state" "$conclusion"
         ;;
     *) echo 'Unexpected API call.' >&2; exit 1 ;;
 esac
 GH
 chmod +x "$fixture/bin/gh"
 export PATH="$fixture/bin:$PATH"
-export GITHUB_REPOSITORY=fabricatorsltd/dotnet-foundation
+export GITHUB_REPOSITORY=fabricatorsltd/tasselli-dotnet
 export TEST_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export GITHUB_SHA="$TEST_SHA"
 export GITHUB_REF_TYPE=tag
