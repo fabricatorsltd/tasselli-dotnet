@@ -860,6 +860,109 @@ public sealed class IdentityPolicyTests
     }
 
     [Fact]
+    public async Task EveryTighteningOfTheCarriedPolicyIsAdmitted()
+    {
+        var facts = new IdentityFactsSource();
+        var store = new AccountStore();
+        static void configure(TasselliIdentityOptions options) =>
+            options.ElevationLifetime = TimeSpan.FromMinutes(5);
+        StrongAuthenticationMethods methods =
+            StrongAuthenticationMethods.Primary
+            | StrongAuthenticationMethods.Passkey;
+        async Task<SessionPolicy?> AdmittedAsync(SessionPolicy carried)
+        {
+            facts.Principals[Subject] = Facts() with
+            {
+                Restriction = new(
+                    SessionRestrictionKind.EnrollmentOnly,
+                    TimeSpan.FromMinutes(30)
+                )
+                {
+                    Policy = carried,
+                },
+            };
+            return (
+                await new TasselliSessionPrincipalSource(
+                    Evaluator(configure, facts: facts, store: store),
+                    Strong(methods)
+                ).ResolveAsync(Subject, "test-product", default)
+            )?.Policy;
+        }
+        SessionPolicy current = new(
+            AuthenticationAssurance.Primary,
+            methods,
+            TimeSpan.FromDays(30)
+        )
+        {
+            AllowRecoverySessions = true,
+            ElevationLifetime = TimeSpan.FromMinutes(5),
+        };
+
+        // Each field tightened on its own is admitted and applied as given.
+        foreach (
+            SessionPolicy tighter in new[]
+            {
+                current,
+                current with
+                {
+                    RequiredAssurance = AuthenticationAssurance.MultiFactor,
+                },
+                current with
+                {
+                    Methods = StrongAuthenticationMethods.Passkey,
+                },
+                current with
+                {
+                    MaximumAuthenticationAge = TimeSpan.FromMinutes(1),
+                },
+                current with
+                {
+                    LoginRequiredAssurance =
+                        AuthenticationAssurance.MultiFactor,
+                },
+                current with
+                {
+                    AllowRecoverySessions = false,
+                },
+                current with
+                {
+                    ElevationLifetime = TimeSpan.FromMinutes(1),
+                },
+                current with
+                {
+                    ElevationLifetime = null,
+                },
+                current with
+                {
+                    Revocation = new(
+                        AuthenticationAssurance.MultiFactor,
+                        TimeSpan.FromMinutes(1),
+                        AllowIndividual: false,
+                        AllowOthers: false,
+                        AllowAll: false
+                    ),
+                },
+            }
+        )
+        {
+            Assert.Same(tighter, await AdmittedAsync(tighter));
+        }
+
+        // A product that recomputes the carried policy from the factor
+        // state stays admitted across the first enrollment.
+        store.Account = AuthenticationRules.Empty(Subject) with
+        {
+            Passkeys = [Passkey()],
+        };
+        Assert.Null(await AdmittedAsync(current));
+        SessionPolicy enrolled = current with
+        {
+            LoginRequiredAssurance = AuthenticationAssurance.MultiFactor,
+        };
+        Assert.Same(enrolled, await AdmittedAsync(enrolled));
+    }
+
+    [Fact]
     public async Task RecoveryFactorReplacementIsOptInAndNeverCoversRecoveryCodes()
     {
         var facts = new IdentityFactsSource();
