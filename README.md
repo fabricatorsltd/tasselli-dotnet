@@ -9,7 +9,11 @@ extension method, tool, wire name and telemetry name that carried `Fabricators` 
 `Foundation` now carries `Tasselli`, with no period that accepts both. Stored format
 labels and values keep their old bytes, so existing data, hash chains and links keep
 working. Versions 0.28.0 and earlier shipped as `Fabricators.*` packages; see
-[the changelog](CHANGELOG.md) for the full list of renamed names.
+[the changelog](CHANGELOG.md) for the full list of renamed names. It also
+identifies every user by an immutable Guid (a breaking change), adds full subject
+erasure, per-account limits on reset and email-link mail and the other items in
+the [capability status](docs/feature-status.md), and needs a migration for the
+new one-time intent subject index.
 
 Version **0.28.0** adds, each opt-in, intrusion detection in three new packages
 (`Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`,
