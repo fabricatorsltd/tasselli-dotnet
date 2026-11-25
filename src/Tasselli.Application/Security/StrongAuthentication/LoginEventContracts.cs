@@ -122,7 +122,7 @@ public sealed record SecurityEvent(
     /// <summary>Factor events.</summary>
     public StrongAuthenticationMethods Method { get; init; }
 
-    /// <summary>Since 0.29.0, factor events: the change was made by a Recovery-assurance actor under a Recovery requirement (MfaPolicy.AllowRecoveryFactorReplacement).</summary>
+    /// <summary>Since 0.29.0, factor events: the change was made by a Recovery-assurance actor under a Recovery requirement, from MfaPolicy.AllowRecoveryFactorReplacement or a host authority that answers Recovery.</summary>
     public bool RecoveryReplacement { get; init; }
 }
 

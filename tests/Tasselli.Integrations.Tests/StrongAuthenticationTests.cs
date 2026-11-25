@@ -557,6 +557,76 @@ public sealed class StrongAuthenticationTests
 
     // An enrollment begun under a redeemed step-up proof completes without a
     // new one, or with a weaker one, only on the session and versions the
+    // A host authority that answers Recovery for factor management gets the
+    // replacement rules: a Recovery actor removes a factor only once it holds
+    // one enrolled since its authentication, and the audit rows say Recovery.
+    [Fact]
+    public async Task AHostAuthorityAnsweringRecoveryGetsTheReplacementRules()
+    {
+        await using var fixture = new AuthenticationFixture();
+        await fixture.InitializeAsync();
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = fixture.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            PasskeyTests.Verifier(fixture, services)
+        );
+        await fixture.EnrollTotpAsync();
+        fixture.Clock.Advance(TimeSpan.FromDays(1));
+        AuthenticationAccount account = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!;
+        string lost = account.Totp!.Id;
+        fixture.Authority.Actor = fixture.Authority.Actor with
+        {
+            AuthenticatedAt = fixture.Clock.GetUtcNow(),
+            Assurance = AuthenticationAssurance.Recovery,
+            SecurityVersion = account.SecurityVersion,
+        };
+        fixture.Authority.Policy = fixture.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Recovery,
+            RequireEnrolledFactor = false,
+        };
+
+        StrongAuthenticationException early =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.RemoveFactorAsync(lost)
+            );
+        Assert.Equal("Authentication.FactorRequired", early.Code);
+
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "New phone"
+        );
+        await service.RemoveFactorAsync(lost);
+
+        await using AuthenticationContext context =
+            fixture.Factory.CreateDbContext();
+        string[] codes = await context
+            .Set<AuthenticationAuditRecord>()
+            .Where(row => row.EventCode.StartsWith("Authentication.Recovery"))
+            .Select(row => row.EventCode)
+            .ToArrayAsync();
+        Assert.Equal(
+            [
+                "Authentication.RecoveryFactorRemoved",
+                "Authentication.RecoveryPasskeyEnrolled",
+            ],
+            codes.Order()
+        );
+        Assert.Null(
+            (await fixture.Store.ReadAsync(fixture.Subject, default))!.Totp
+        );
+    }
+
     // proof was redeemed for and within the policy's authentication age.
     [Theory]
     [InlineData(CarryChange.None)]

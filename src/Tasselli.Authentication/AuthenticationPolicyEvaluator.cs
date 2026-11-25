@@ -452,6 +452,9 @@ public sealed class AuthenticationPolicyEvaluator
         }
         if (fresh)
         {
+            // Dropped before the read, so a read that throws leaves no stale
+            // facts for a later cached read in the same scope.
+            _principals.Remove(subject);
             // Removing while enumerating is allowed on Dictionary.
             foreach (
                 (

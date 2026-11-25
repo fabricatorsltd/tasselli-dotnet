@@ -1587,6 +1587,23 @@ public sealed class IdentityPolicyTests
             )!.MfaRequired
         );
         Assert.True((await evaluator.MfaPolicyAsync(Subject)).Required);
+
+        // A fresh read that throws leaves no cached facts behind: a later
+        // cached read in the same scope asks the source again.
+        facts.Failure = new InvalidOperationException("facts unavailable");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            evaluator.RequirementsAsync(
+                Subject,
+                false,
+                AuthenticationAssurance.Primary,
+                default
+            )
+        );
+        facts.Failure = null;
+        facts.Principals[Subject] = null;
+        int calls = facts.PrincipalCalls;
+        Assert.Null(await evaluator.PrincipalAsync(Subject, default));
+        Assert.Equal(calls + 1, facts.PrincipalCalls);
     }
 
     [Fact]
@@ -1994,6 +2011,8 @@ internal sealed class IdentityFactsSource : IAuthenticationFactsSource
 
     public int PrincipalCalls { get; private set; }
 
+    public Exception? Failure { get; set; }
+
     public Task<AuthenticationPrincipalFacts?> GetPrincipalAsync(
         AuthenticationSubject subject,
         string applicationId,
@@ -2001,6 +2020,10 @@ internal sealed class IdentityFactsSource : IAuthenticationFactsSource
     )
     {
         PrincipalCalls++;
+        if (Failure is not null)
+        {
+            return Task.FromException<AuthenticationPrincipalFacts?>(Failure);
+        }
         return Task.FromResult(
             applicationId == "test-product"
                 ? Principals.GetValueOrDefault(subject)
