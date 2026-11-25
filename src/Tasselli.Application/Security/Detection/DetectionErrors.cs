@@ -37,5 +37,6 @@ public static class DetectionErrors
     public const string DrillFailed = "Detection.DrillFailed";
 
     /// <summary>The decoy catalog could not confirm whether a subject is a decoy; nothing was erased.</summary>
-    public const string DecoyCheckUnavailable = "Detection.DecoyCheckUnavailable";
+    public const string DecoyCheckUnavailable =
+        "Detection.DecoyCheckUnavailable";
 }

@@ -149,7 +149,14 @@ internal sealed partial class EfMailErasure<TContext>(
         }
         if (log && addresses.Length > 0)
         {
-            await LogAsync(scope, addresses, token, settings, counts, cancellationToken);
+            await LogAsync(
+                scope,
+                addresses,
+                token,
+                settings,
+                counts,
+                cancellationToken
+            );
         }
         return
         [
@@ -181,7 +188,10 @@ internal sealed partial class EfMailErasure<TContext>(
     private static bool Maps<T>(DbContext context)
         where T : class => context.Model.FindEntityType(typeof(T)) is not null;
 
-    private static SubjectErasureStoreReport Report(string store, bool mapped) =>
+    private static SubjectErasureStoreReport Report(
+        string store,
+        bool mapped
+    ) =>
         new(
             Name,
             store,
@@ -200,11 +210,10 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        Expression<Func<MailOutboxRecord, bool>> mine =
-            MailStoreParts.In<MailOutboxRecord, string>(
-                row => row.Recipient,
-                addresses
-            );
+        Expression<Func<MailOutboxRecord, bool>> mine = MailStoreParts.In<
+            MailOutboxRecord,
+            string
+        >(row => row.Recipient, addresses);
         Guid after = Guid.Empty;
         bool started = false;
         while (true)
@@ -338,15 +347,22 @@ internal sealed partial class EfMailErasure<TContext>(
                                     value => value.CompletedUtcTicks,
                                     now
                                 )
-                                .SetProperty(value => value.Recipient, Placeholder)
-                                .SetProperty(value => value.Payload, (byte[]?)null)
+                                .SetProperty(
+                                    value => value.Recipient,
+                                    Placeholder
+                                )
+                                .SetProperty(
+                                    value => value.Payload,
+                                    (byte[]?)null
+                                )
                                 .SetProperty(
                                     value => value.RenderedPayload,
                                     (byte[]?)null
                                 )
                                 .SetProperty(
                                     value => value.LastError,
-                                    value => value.LastError == null ? null : token
+                                    value =>
+                                        value.LastError == null ? null : token
                                 ),
                         cancellationToken
                     );
@@ -360,15 +376,22 @@ internal sealed partial class EfMailErasure<TContext>(
                     .ExecuteUpdateAsync(
                         update =>
                             update
-                                .SetProperty(value => value.Recipient, Placeholder)
-                                .SetProperty(value => value.Payload, (byte[]?)null)
+                                .SetProperty(
+                                    value => value.Recipient,
+                                    Placeholder
+                                )
+                                .SetProperty(
+                                    value => value.Payload,
+                                    (byte[]?)null
+                                )
                                 .SetProperty(
                                     value => value.RenderedPayload,
                                     (byte[]?)null
                                 )
                                 .SetProperty(
                                     value => value.LastError,
-                                    value => value.LastError == null ? null : token
+                                    value =>
+                                        value.LastError == null ? null : token
                                 ),
                         cancellationToken
                     );
@@ -380,10 +403,14 @@ internal sealed partial class EfMailErasure<TContext>(
                     .ExecuteUpdateAsync(
                         update =>
                             update
-                                .SetProperty(value => value.Recipient, Placeholder)
+                                .SetProperty(
+                                    value => value.Recipient,
+                                    Placeholder
+                                )
                                 .SetProperty(
                                     value => value.LastError,
-                                    value => value.LastError == null ? null : token
+                                    value =>
+                                        value.LastError == null ? null : token
                                 ),
                         cancellationToken
                     );
@@ -474,7 +501,11 @@ internal sealed partial class EfMailErasure<TContext>(
                 .Set<MailPreviewRecord>()
                 .Where(value => value.ItemId == id)
                 .ExecuteUpdateAsync(
-                    update => update.SetProperty(value => value.Ciphertext, ciphertext),
+                    update =>
+                        update.SetProperty(
+                            value => value.Ciphertext,
+                            ciphertext
+                        ),
                     cancellationToken
                 );
         }
@@ -505,7 +536,8 @@ internal sealed partial class EfMailErasure<TContext>(
         }
         foreach (string text in scope.PreviewTexts)
         {
-            result = Word(text).Replace(result, MailPreviewOptions.DefaultMaskedText);
+            result = Word(text)
+                .Replace(result, MailPreviewOptions.DefaultMaskedText);
             string encoded = WebUtility.HtmlEncode(text);
             if (html && encoded != text)
             {
@@ -518,9 +550,7 @@ internal sealed partial class EfMailErasure<TContext>(
 
     private static Regex Word(string text) =>
         new(
-            "(?<![\\p{L}\\p{N}_])"
-                + Regex.Escape(text)
-                + "(?![\\p{L}\\p{N}_])",
+            "(?<![\\p{L}\\p{N}_])" + Regex.Escape(text) + "(?![\\p{L}\\p{N}_])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
             TimeSpan.FromSeconds(1)
         );
@@ -537,11 +567,10 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
-        Expression<Func<MailOutboxRecord, bool>> mine =
-            MailStoreParts.In<MailOutboxRecord, string>(
-                row => row.Recipient,
-                addresses
-            );
+        Expression<Func<MailOutboxRecord, bool>> mine = MailStoreParts.In<
+            MailOutboxRecord,
+            string
+        >(row => row.Recipient, addresses);
         ParameterExpression parameter = mine.Parameters[0];
         var others = Expression.Lambda<Func<MailOutboxRecord, bool>>(
             Expression.Not(mine.Body),
@@ -730,11 +759,10 @@ internal sealed partial class EfMailErasure<TContext>(
             context,
             nameof(MailDeliveryLogRecord.ProviderErrorCode)
         );
-        Expression<Func<MailDeliveryLogRecord, bool>> mine =
-            MailStoreParts.In<MailDeliveryLogRecord, string>(
-                row => row.Recipient,
-                addresses
-            );
+        Expression<Func<MailDeliveryLogRecord, bool>> mine = MailStoreParts.In<
+            MailDeliveryLogRecord,
+            string
+        >(row => row.Recipient, addresses);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -765,7 +793,8 @@ internal sealed partial class EfMailErasure<TContext>(
                             )
                             .SetProperty(
                                 row => row.ProviderErrorCode,
-                                row => row.ProviderErrorCode == null ? null : token
+                                row =>
+                                    row.ProviderErrorCode == null ? null : token
                             ),
                     cancellationToken
                 ),
@@ -785,12 +814,14 @@ internal sealed partial class EfMailErasure<TContext>(
                             .SetProperty(row => row.Recipient, Placeholder)
                             .SetProperty(
                                 row => row.ProviderErrorCode,
-                                row => row.ProviderErrorCode == null ? null : token
+                                row =>
+                                    row.ProviderErrorCode == null ? null : token
                             ),
                     cancellationToken
                 ),
                 _ => await batch.ExecuteUpdateAsync(
-                    update => update.SetProperty(row => row.Recipient, Placeholder),
+                    update =>
+                        update.SetProperty(row => row.Recipient, Placeholder),
                     cancellationToken
                 ),
             };

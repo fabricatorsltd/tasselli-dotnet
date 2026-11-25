@@ -134,9 +134,7 @@ public sealed class LegacySubjectErasureTests
             .EraseLegacyAsync(wrong, default);
         Assert.Equal(SubjectErasureErrors.InvalidRequest, refused.ErrorCode);
 
-        foreach (
-            string variant in new[] { Legacy + " ", LegacyLower }
-        )
+        foreach (string variant in new[] { Legacy + " ", LegacyLower })
         {
             LegacySubjectErasureRequest request = Request() with
             {

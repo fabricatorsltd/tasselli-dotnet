@@ -281,8 +281,12 @@ public sealed class SignalErasureTests
             Assert.Null(signal.Detail);
             Assert.Null(signal.ActorKey);
         });
-        Assert.Contains(signals, s => s.Rule == SecurityRules.DecoyLoginAttempt);
-        Assert.Contains(signals, s => s.Rule == SecurityRules.DecoyLoginVerified);
+        Assert.Contains(signals, s =>
+            s.Rule == SecurityRules.DecoyLoginAttempt
+        );
+        Assert.Contains(signals, s =>
+            s.Rule == SecurityRules.DecoyLoginVerified
+        );
         Assert.Equal(1, catalog.Refreshes);
     }
 
@@ -310,7 +314,10 @@ public sealed class SignalErasureTests
                 );
             if (catalog is FakeDecoyCatalog)
             {
-                Assert.Equal(DetectionErrors.DecoyCheckUnavailable, error.Message);
+                Assert.Equal(
+                    DetectionErrors.DecoyCheckUnavailable,
+                    error.Message
+                );
             }
         }
 

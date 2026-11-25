@@ -85,7 +85,8 @@ internal sealed class LegacySubjectEraser(
         }
         DecoyLookup lookup = await SubjectErasureRun.DecoyAsync(
             catalog,
-            c => c.FindAccountKeyFreshAsync(scope.AccountKey, cancellationToken),
+            c =>
+                c.FindAccountKeyFreshAsync(scope.AccountKey, cancellationToken),
             cancellationToken
         );
         if (lookup.Result == DecoyLookupResult.Unavailable)
@@ -175,10 +176,7 @@ internal sealed class LegacySubjectEraser(
             );
         }
         catch (Exception error)
-            when (error
-                    is StrongAuthenticationException
-                        or ArgumentException
-            )
+            when (error is StrongAuthenticationException or ArgumentException)
         {
             return null;
         }

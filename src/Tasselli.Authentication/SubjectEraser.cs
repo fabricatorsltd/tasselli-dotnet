@@ -1,7 +1,5 @@
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
@@ -220,10 +218,7 @@ internal static class SubjectErasureInput
             );
         }
         catch (Exception error)
-            when (error
-                    is StrongAuthenticationException
-                        or ArgumentException
-            )
+            when (error is StrongAuthenticationException or ArgumentException)
         {
             return null;
         }
@@ -240,16 +235,14 @@ internal static class SubjectErasureInput
     ) =>
         scope with
         {
-            Logins = List(logins, 16, value => AuthenticationRules.Text(value, 256)),
-            MailAddresses = List(
-                addresses,
-                16,
-                value => AuthenticationRules.Text(value, 320)
+            Logins = List(logins, 16, value =>
+                AuthenticationRules.Text(value, 256)
             ),
-            MailMarkerKeys = List(
-                markerKeys,
-                64,
-                value => AuthenticationRules.Text(value, 100)
+            MailAddresses = List(addresses, 16, value =>
+                AuthenticationRules.Text(value, 320)
+            ),
+            MailMarkerKeys = List(markerKeys, 64, value =>
+                AuthenticationRules.Text(value, 100)
             ),
             ActorKeys = List(actorKeys, 16, AuthenticationRules.ActorKey),
             PreviewTexts = List(previewTexts, 8, PreviewText),
@@ -293,11 +286,10 @@ internal sealed class SubjectErasureStages(
     IEnumerable<ISubjectErasureParticipant> participants
 )
 {
-    public ImmutableArray<ISubjectErasureStore> Stores { get; } =
-        [.. stores];
+    public ImmutableArray<ISubjectErasureStore> Stores { get; } = [.. stores];
 
     public ImmutableArray<ISubjectErasureParticipant> Participants { get; } =
-        [.. participants];
+    [.. participants];
 
     public override string ToString() => "[subject erasure stages]";
 }
@@ -318,9 +310,9 @@ internal sealed class SubjectErasureRun(
 
     private static readonly Counter<long> Runs =
         SubjectErasureTelemetry.Meter.CreateCounter<long>(
-        "tasselli.erasure.runs",
-        description: "Subject erasure runs by outcome: completed, incomplete or refused."
-    );
+            "tasselli.erasure.runs",
+            description: "Subject erasure runs by outcome: completed, incomplete or refused."
+        );
 
     private static readonly Counter<long> StageFailures =
         SubjectErasureTelemetry.Meter.CreateCounter<long>(
@@ -353,7 +345,13 @@ internal sealed class SubjectErasureRun(
             {
                 continue;
             }
-            await StageAsync(scope, stage, products, second: false, cancellationToken);
+            await StageAsync(
+                scope,
+                stage,
+                products,
+                second: false,
+                cancellationToken
+            );
         }
         bool eventWritten = false;
         try
@@ -377,13 +375,13 @@ internal sealed class SubjectErasureRun(
                     SubjectErasureOutcome.Failed
                 )
                 {
-                    ErrorCode =
-                        error is StrongAuthenticationException
+                    ErrorCode = error
+                        is StrongAuthenticationException
                         {
                             Code: SubjectErasureErrors.InvalidRequest,
                         }
-                            ? SubjectErasureErrors.InvalidRequest
-                            : SubjectErasureErrors.ParticipantFailed,
+                        ? SubjectErasureErrors.InvalidRequest
+                        : SubjectErasureErrors.ParticipantFailed,
                 }
             );
         }
@@ -690,8 +688,13 @@ internal sealed class SubjectErasureRun(
             .. declared.Select(store =>
                 (
                     returned.FirstOrDefault(report =>
-                        string.Equals(report.Store, store, StringComparison.Ordinal)
-                    ) ?? new(participant.Name, store, SubjectErasureOutcome.Done)
+                        string.Equals(
+                            report.Store,
+                            store,
+                            StringComparison.Ordinal
+                        )
+                    )
+                    ?? new(participant.Name, store, SubjectErasureOutcome.Done)
                 ) with
                 {
                     Participant = participant.Name,
