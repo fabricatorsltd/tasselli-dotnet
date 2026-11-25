@@ -1,15 +1,17 @@
 using System.Net.Mail;
+using System.Text;
 
 namespace Tasselli.Infrastructure.Mailing;
 
 // Matches mail entries against a subject's addresses without trusting one
 // parser. The writer stores any non-blank entry and the composer's parser
 // accepts forms System.Net.Mail rejects or reads differently (a trailing
-// dot, an unbalanced angle bracket, whitespace inside the address), so an
-// entry is compared as normalized text: upper-cased, every whitespace
-// removed, and the address found with no address character on either side
-// (trailing dots after it allowed). An entry the parser cannot read that
-// still carries the subject's local part is a doubt: the caller must not
+// dot, an unbalanced angle bracket, whitespace inside the address, a quoted
+// local part, a comment), so an entry is compared as normalized text:
+// upper-cased, every whitespace, quote and comment removed, and the address
+// found with no address character on either side (trailing dots after it
+// allowed). An entry the parser cannot read that still carries the
+// subject's local part (comments kept) is a doubt: the caller must not
 // report it handled.
 internal static class MailAddressMatch
 {
@@ -18,6 +20,7 @@ internal static class MailAddressMatch
     public static Result Of(string entry, IEnumerable<string> addresses)
     {
         string text = Normalize(entry);
+        string raw = Normalize(entry, comments: true);
         bool readable = MailAddress.TryCreate(entry, out _);
         Result result = Result.No;
         foreach (string value in addresses)
@@ -32,7 +35,7 @@ internal static class MailAddressMatch
                 return Result.Yes;
             }
             int at = address.LastIndexOf('@');
-            if (!readable && at > 0 && Contains(text, address[..at], true))
+            if (!readable && at > 0 && Contains(raw, address[..at], true))
             {
                 result = Result.Doubt;
             }
@@ -56,11 +59,34 @@ internal static class MailAddressMatch
     private static string Address(string value) =>
         Normalize(value).Trim('<', '>').TrimEnd('.');
 
-    private static string Normalize(string value) =>
-        string.Concat(
-                value.Where(c => !char.IsWhiteSpace(c) && !char.IsControl(c))
+    // Comments in parentheses, quotes and backslashes go with the
+    // whitespace: "ada"@x and ada(c)@x name the same mailbox as ada@x.
+    private static string Normalize(string value, bool comments = false)
+    {
+        var text = new StringBuilder(value.Length);
+        int depth = 0;
+        foreach (char c in value)
+        {
+            if (c == '(' && !comments)
+            {
+                depth++;
+            }
+            else if (c == ')' && depth > 0)
+            {
+                depth--;
+            }
+            else if (
+                depth == 0
+                && c is not '"' and not '\\'
+                && !char.IsWhiteSpace(c)
+                && !char.IsControl(c)
             )
-            .ToUpperInvariant();
+            {
+                text.Append(char.ToUpperInvariant(c));
+            }
+        }
+        return text.ToString();
+    }
 
     private static bool Contains(string text, string value, bool part = false)
     {
