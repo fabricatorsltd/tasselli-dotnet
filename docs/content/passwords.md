@@ -242,8 +242,9 @@ IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a
 blocked account is blocked for every sign-in method, or neither.` A resolver
 registered through a factory hides its type until it is built, so it still
 throws `InvalidOperationException` when Tasselli first resolves it, with its
-type name in place of `The registered IAuthenticationAccountResolver`. With one override, a blocked account
-would be blocked for some sign-in methods and active for the others.
+type name in place of `The registered IAuthenticationAccountResolver`. With
+one override, a blocked account would be blocked for some sign-in methods and
+active for the others.
 
 `ResolveSubjectAsync` must answer for the subject it was asked about. An
 answer that names another subject is a host fault: Tasselli throws
@@ -319,7 +320,7 @@ name budget; nothing else is reset on a success:
 | `password.reauth` | session subject | 10 per minute and 200 per day | `ReauthSubjectLimits` |
 | `password.reset.pair` | login plus network | 3 per hour | `ResetPairLimit` |
 | `password.reset.login` | login, from any network | 10 per hour and 30 per day | `ResetLoginLimits` |
-| `password.reset.account` | the account the login resolves to | none (since 0.29.0) | `ResetAccountLimits` |
+| `password.reset.account` | the account the login resolves to | 10 per hour and 30 per day (since 0.29.0) | `ResetAccountLimits` |
 | `password.reset.network` | network | 20 per hour | `ResetNetworkLimit` |
 
 The pair key stops one address from guessing one login without letting a
@@ -632,19 +633,41 @@ for up to a day, silently for both of them.
 
 Since 0.29.0 `ResetAccountLimits` (and `TasselliEmailLinkOptions.AccountLimits`
 for email login links) also limits mail by the account a login resolves to, so
-a username and an email address of one account share one budget. It is empty by
-default: an upgrade sends the same mail as before until you set it, for example
-`[new(TimeSpan.FromHours(1), 3)]`. It applies in addition to the login limits,
-after the resolver found the account, and a full key ends the request silently
-like an unknown login: no link and no mail, and
+a username, an email address and every login variant your resolver accepts
+share one budget. It is on by default at 10 per hour and 30 per day, the values
+of the login limits, so an account with one login sees no change, and an
+account with several logins gets at most that much mail in all. It applies in
+addition to the login limits, after the resolver found the account, and a full
+key ends the request silently like an unknown login: no link and no mail, and
 `tasselli.password_reset.account_limited` (or
 `tasselli.email_link.account_limited`) counts it. A decoy account spends the
 key as a real one does. The key costs one more limiter write on the known-login
 path, inside the `ResetMinimumDuration` padding; with the padding set to zero
-the extra write shows in the timing, as the intent and the mail already do. A
-third party who knows one login of an account can fill the account key and
-suppress that account's reset mail for the window, for every login of it, so
-keep the window short.
+the extra write shows in the timing, as the intent and the mail already do.
+
+Change it with other values, or disable it with an empty array:
+
+```csharp
+options.ResetAccountLimits =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
+options.ResetAccountLimits = []; // no account limit
+```
+
+Avoid a small hourly budget such as 3: the pair limit admits 3 requests an hour
+from one network, so a single network that knows one login would keep a 3 per
+hour account key full.
+
+The limit has a recovery trade-off. A sustained, targeted attack that keeps the
+account key full also throttles the real owner until the window ends: their own
+request answers like any other and sends nothing. For reset, the mails the
+attack triggers are working links in the owner's inbox, because a reset link is
+not bound to the requester, so the owner is stuck only in the gaps between
+them; once the daily key is full that gap can last most of a day. Email login
+links are bound to the requesting client, so the mails an attacker triggers are
+useless to the owner, who signs in another way for the window. A staff-issued
+reset (`IssueForSubjectAsync`) has no limit and stays the way out. The same
+holds today for the login limit of an account with one login. An exemption for
+networks the account recently signed in from is a candidate for 0.30.
 
 For a known
 login it issues a link that lasts `ResetLifetime` (30 minutes by default,
@@ -712,7 +735,11 @@ otherwise the result is `Invalid`. The new password is written as a Reset bound
 to the link's credential version, with `ResetSessionEffect` (`RevokeAll` by
 default), and clears the `RequireChangeAtLogin` marker. The reset routes do not
 sign the user in and answer 400 `Authentication.InvalidProof` for every link
-failure, so the client logic is "request a new link".
+failure, so the client logic is "request a new link". Since 0.29.0 one more
+answer exists: a [password write participant](doc:passwords#write-product-rows-with-the-password)
+that refuses the write gives 409 `Authentication.PasswordWriteRefused`. The
+link is already spent then, so the client asks for a new link here too, not a
+retry with the same one.
 
 An exception after the link is spent, from `ResolveSubjectAsync`,
 `ISessionPrincipalSource`, the hasher or the password store, propagates to the
@@ -795,10 +822,16 @@ public sealed class TokenEpoch : IPasswordWriteParticipant<AppDbContext>
     )
     {
         // Product entity mapped in AppDbContext; saved with the password.
-        ApiTokenEpoch epoch = await context.TokenEpochs.SingleAsync(
+        // An upsert: the first password of a new user has no row yet.
+        ApiTokenEpoch? epoch = await context.TokenEpochs.SingleOrDefaultAsync(
             row => row.UserId == write.Subject.UserId,
             cancellationToken
         );
+        if (epoch is null)
+        {
+            epoch = new() { UserId = write.Subject.UserId };
+            context.TokenEpochs.Add(epoch);
+        }
         epoch.CredentialVersion = write.CredentialVersion;
     }
 }
@@ -815,15 +848,27 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
 - `PasswordWriteNotice` carries the subject, the kind, the actor key, the time,
   the credential version after the write and `ChangesCredential`; never the
   hash.
+- Use only the context it receives, and the connection and transaction under
+  it, for the rows of this write. A second context or connection gets no
+  atomicity, and a write through it waits on the locks this transaction holds:
+  the SQLite database write lock until the busy timeout, or the locked account
+  and password rows on PostgreSQL until the command timeout, so the password
+  write fails. Do not change Tasselli entities tracked by the context, and do
+  not commit, roll back or replace its transaction.
 - A participant that throws rolls back the password, the account changes, the
-  audit row and every product change on that context. The caller gets
+  audit row and every product change on that context. A row the participant
+  added or changed that fails at the store's `SaveChanges` (a product unique
+  or foreign key violation, a `DbUpdateException` naming that row) counts as
+  the same refusal. The caller gets
   `StrongAuthenticationException` with `Authentication.PasswordWriteRefused`
   (409 through `ClientError` and the identity routes) and the participant's
   exception as `InnerException`; Tasselli logs nothing, so log in the
   participant. A reset link is spent by then: the user requests a new one. A
   participant's `OperationCanceledException` is not wrapped.
-- The account row of a first password is created before the transaction, so
-  it can remain after a refusal; it carries no credential.
+- The account row of a first password, and its
+  `Authentication.SubjectInitialized` audit row, are committed before the
+  transaction, so both remain after a refusal; the account carries no
+  credential and no password event is written.
 - A provider execution strategy (for example `EnableRetryOnFailure`) runs the
   whole write again on a new context after a transient failure, including a
   transient exception the participant throws, so the participant runs again

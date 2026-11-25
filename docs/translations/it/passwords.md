@@ -259,9 +259,8 @@ blocked account is blocked for every sign-in method, or neither.` Un resolver
 registrato tramite factory nasconde il suo tipo finché non viene costruito,
 quindi genera ancora `InvalidOperationException` alla prima risoluzione di
 Tasselli, con il nome del tipo al posto di `The registered
-IAuthenticationAccountResolver`. Con una sola
-sovrascrittura un account bloccato sarebbe bloccato per alcuni metodi di
-accesso e attivo per gli altri.
+IAuthenticationAccountResolver`. Con una sola sovrascrittura un account
+bloccato sarebbe bloccato per alcuni metodi di accesso e attivo per gli altri.
 
 `ResolveSubjectAsync` deve rispondere per il soggetto che gli è stato chiesto.
 Una risposta che nomina un altro soggetto è un errore dell'host: Tasselli
@@ -343,7 +342,7 @@ consumano il budget del nome; un successo non azzera nient'altro:
 | `password.reauth` | soggetto della sessione | 10 al minuto e 200 al giorno | `ReauthSubjectLimits` |
 | `password.reset.pair` | login più rete | 3 all'ora | `ResetPairLimit` |
 | `password.reset.login` | login, da qualsiasi rete | 10 all'ora e 30 al giorno | `ResetLoginLimits` |
-| `password.reset.account` | l'account a cui risolve il login | nessuno (dalla 0.29.0) | `ResetAccountLimits` |
+| `password.reset.account` | l'account a cui risolve il login | 10 all'ora e 30 al giorno (dalla 0.29.0) | `ResetAccountLimits` |
 | `password.reset.network` | rete | 20 all'ora | `ResetNetworkLimit` |
 
 La chiave della coppia impedisce a un indirizzo di indovinare un login senza
@@ -685,20 +684,45 @@ silenzio per entrambi.
 
 Dalla 0.29.0 `ResetAccountLimits` (e `TasselliEmailLinkOptions.AccountLimits`
 per i link di login via email) limita anche le email per l'account a cui
-risolve un login, quindi un nome utente e un indirizzo email dello stesso
-account condividono un solo budget. Per impostazione predefinita è vuoto: dopo
-l'aggiornamento parte la stessa posta di prima finché non lo imposti, per
-esempio `[new(TimeSpan.FromHours(1), 3)]`. Si applica in aggiunta ai limiti per
-login, dopo che il resolver ha trovato l'account, e una chiave piena termina la
-richiesta in silenzio come un login sconosciuto: nessun link e nessuna email, e
-`tasselli.password_reset.account_limited` (o
+risolve un login, quindi un nome utente, un indirizzo email e ogni variante di
+login che il tuo resolver accetta condividono un solo budget. È attivo per
+impostazione predefinita a 10 all'ora e 30 al giorno, i valori dei limiti per
+login, quindi un account con un solo login non vede cambiamenti, e un account
+con più login riceve al massimo quella quantità di email in tutto. Si applica
+in aggiunta ai limiti per login, dopo che il resolver ha trovato l'account, e
+una chiave piena termina la richiesta in silenzio come un login sconosciuto:
+nessun link e nessuna email, e `tasselli.password_reset.account_limited` (o
 `tasselli.email_link.account_limited`) la conta. Un account decoy consuma la
 chiave come uno reale. La chiave costa una scrittura in più del limitatore sul
 percorso del login noto, dentro il riempimento di `ResetMinimumDuration`; con
 il riempimento a zero la scrittura in più si vede nei tempi, come già l'intento
-e l'email. Una terza parte che conosce un login di un account può riempire la
-chiave dell'account e sopprimere le email di reset di quell'account per la
-finestra, per tutti i suoi login, quindi tieni la finestra breve.
+e l'email.
+
+Cambialo con altri valori, o disattivalo con un array vuoto:
+
+```csharp
+options.ResetAccountLimits =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
+options.ResetAccountLimits = []; // no account limit
+```
+
+Evita un budget orario piccolo come 3: il limite della coppia ammette 3
+richieste all'ora da una rete, quindi una sola rete che conosce un login
+terrebbe piena una chiave dell'account da 3 all'ora.
+
+Il limite ha un compromesso sul recupero. Un attacco mirato e prolungato che
+tiene piena la chiave dell'account rallenta anche il vero titolare fino alla
+fine della finestra: la sua richiesta risponde come tutte le altre e non invia
+nulla. Per il reset, le email che l'attacco provoca sono link funzionanti nella
+casella del titolare, perché un link di reset non è legato a chi lo richiede,
+quindi il titolare resta bloccato solo negli intervalli tra un link e l'altro;
+con la chiave giornaliera piena quell'intervallo può durare quasi un giorno. I
+link di login via email sono legati al client che li richiede, quindi le email
+provocate da un attaccante non servono al titolare, che accede in un altro modo
+per la durata della finestra. Un reset emesso dallo staff (`IssueForSubjectAsync`)
+non ha limiti e resta la via d'uscita. Lo stesso vale già oggi per il limite
+per login di un account con un solo login. Un'esenzione per le reti da cui
+l'account ha fatto accesso di recente è una candidata per la 0.30.
 
 Per un login noto emette un link che dura
 `ResetLifetime` (30 minuti per impostazione predefinita, da 5 minuti a 24 ore)
@@ -774,6 +798,11 @@ link, con `ResetSessionEffect` (`RevokeAll` per impostazione predefinita), e
 cancella il marcatore di `RequireChangeAtLogin`. Le route di reset non fanno
 accedere l'utente e rispondono 400 `Authentication.InvalidProof` per ogni
 fallimento del link, quindi la logica del client è "richiedi un nuovo link".
+Dalla 0.29.0 esiste un'altra risposta: un
+[partecipante alla scrittura della password](doc:passwords#write-product-rows-with-the-password)
+che rifiuta la scrittura dà 409 `Authentication.PasswordWriteRefused`. A quel
+punto il link è già consumato, quindi anche qui il client chiede un nuovo link,
+non un nuovo tentativo con lo stesso.
 
 Un'eccezione dopo che il link è stato consumato, da `ResolveSubjectAsync`,
 `ISessionPrincipalSource`, dall'hasher o dallo store delle password, arriva al
@@ -864,10 +893,16 @@ public sealed class TokenEpoch : IPasswordWriteParticipant<AppDbContext>
     )
     {
         // Product entity mapped in AppDbContext; saved with the password.
-        ApiTokenEpoch epoch = await context.TokenEpochs.SingleAsync(
+        // An upsert: the first password of a new user has no row yet.
+        ApiTokenEpoch? epoch = await context.TokenEpochs.SingleOrDefaultAsync(
             row => row.UserId == write.Subject.UserId,
             cancellationToken
         );
+        if (epoch is null)
+        {
+            epoch = new() { UserId = write.Subject.UserId };
+            context.TokenEpochs.Add(epoch);
+        }
         epoch.CredentialVersion = write.CredentialVersion;
     }
 }
@@ -884,16 +919,29 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
 - `PasswordWriteNotice` porta il soggetto, il tipo, la chiave attore, l'ora, la
   versione delle credenziali dopo la scrittura e `ChangesCredential`; mai
   l'hash.
+- Usa solo il contesto che riceve, e la connessione e la transazione sotto di
+  esso, per le righe di questa scrittura. Un secondo contesto o una seconda
+  connessione non hanno atomicità, e una scrittura tramite essi attende i lock
+  che questa transazione tiene: il lock di scrittura del database SQLite fino
+  al busy timeout, o le righe bloccate dell'account e della password su
+  PostgreSQL fino al timeout del comando, quindi la scrittura della password
+  fallisce. Non modificare le entità di Tasselli tracciate dal contesto, e non
+  fare commit, rollback o sostituzione della sua transazione.
 - Un partecipante che lancia un'eccezione annulla la password, le modifiche
   all'account, la riga di audit e ogni modifica del prodotto su quel contesto.
-  Il chiamante riceve una `StrongAuthenticationException` con
+  Una riga aggiunta o modificata dal partecipante che fallisce al `SaveChanges`
+  dello store (una violazione di unicità o di chiave esterna del prodotto, una
+  `DbUpdateException` che nomina quella riga) conta come lo stesso rifiuto. Il
+  chiamante riceve una `StrongAuthenticationException` con
   `Authentication.PasswordWriteRefused` (409 tramite `ClientError` e le route di
   identità) e l'eccezione del partecipante come `InnerException`; Tasselli non
   scrive log, quindi registra nel partecipante. A quel punto un link di reset è
   consumato: l'utente ne richiede uno nuovo. Una `OperationCanceledException`
   del partecipante non viene incapsulata.
-- La riga dell'account di una prima password viene creata prima della
-  transazione, quindi può restare dopo un rifiuto; non contiene credenziali.
+- La riga dell'account di una prima password, e la sua riga di audit
+  `Authentication.SubjectInitialized`, vanno in commit prima della transazione,
+  quindi restano entrambe dopo un rifiuto; l'account non contiene credenziali e
+  non viene scritto alcun evento della password.
 - Una strategia di esecuzione del provider (per esempio `EnableRetryOnFailure`)
   ripete l'intera scrittura su un nuovo contesto dopo un errore transitorio,
   compresa un'eccezione transitoria lanciata dal partecipante, quindi il
