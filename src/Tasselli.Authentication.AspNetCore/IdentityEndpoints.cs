@@ -62,21 +62,6 @@ public static partial class IdentityEndpoints
         AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
     };
 
-    private static readonly SessionRestrictionKind[] SetupKinds =
-    [
-        SessionRestrictionKind.SetupRequired,
-        SessionRestrictionKind.EnrollmentOnly,
-    ];
-
-    // The credential-repair routes: password reauthentication and change,
-    // and factor listing and enrollment. Step-up keeps SetupKinds.
-    private static readonly SessionRestrictionKind[] RepairKinds =
-    [
-        SessionRestrictionKind.SetupRequired,
-        SessionRestrictionKind.EnrollmentOnly,
-        SessionRestrictionKind.PasswordChangeRequired,
-    ];
-
     /// <summary>
     /// Registers the Tasselli identity: AddTasselliAssurance,
     /// AddTasselliIdentityPolicy, AddTasselliAuthorizationResults,
@@ -150,9 +135,21 @@ public static partial class IdentityEndpoints
     public static RouteGroupBuilder MapTasselliIdentity(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
+    ) => endpoints.MapTasselliIdentity(_ => { }, prefix);
+
+    /// <summary>
+    /// MapTasselliIdentity with the restriction kinds each route admits set
+    /// by configure; validated when mapped, and the defaults match the
+    /// overload without configure.
+    /// </summary>
+    public static RouteGroupBuilder MapTasselliIdentity(
+        this IEndpointRouteBuilder endpoints,
+        Action<TasselliIdentityRouteOptions> configure,
+        string prefix = "/auth/identity"
     )
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var routes = TasselliIdentityRouteOptions.Read(configure);
         IdentityRegistration registration =
             endpoints.ServiceProvider.GetService<IdentityRegistration>()
             ?? throw new InvalidOperationException(
@@ -227,10 +224,10 @@ public static partial class IdentityEndpoints
                 )
                 .RequireAuthorization(SessionScheme)
                 .RefuseImpersonation(ImpersonationActions.Password)
-                .AllowRestrictedSession(RepairKinds);
+                .AllowRestrictedSessionKinds(routes.RepairKinds);
         }
-        MapFactors(group);
-        MapStepUp(group);
+        MapFactors(group, routes);
+        MapStepUp(group, routes);
         MapPasskeyLogin(group, "browser", SessionProfile.Browser);
         MapPasskeyLogin(group, "native", SessionProfile.Native);
         return group;
@@ -299,7 +296,10 @@ public static partial class IdentityEndpoints
             );
         });
 
-    private static void MapFactors(RouteGroupBuilder group)
+    private static void MapFactors(
+        RouteGroupBuilder group,
+        TasselliIdentityRouteOptions routes
+    )
     {
         group
             .MapGet(
@@ -322,7 +322,7 @@ public static partial class IdentityEndpoints
                 )
             )
             .RequireAuthorization(SessionScheme)
-            .AllowRestrictedSession(RepairKinds);
+            .AllowRestrictedSessionKinds(routes.RepairKinds);
         group
             .MapPost(
                 "/factors/totp/enrollment",
@@ -357,7 +357,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AllowRestrictedSession(RepairKinds)
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
         group
             .MapPost(
@@ -386,7 +386,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AllowRestrictedSession(RepairKinds)
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
         group
             .MapPost(
@@ -413,7 +413,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AllowRestrictedSession(RepairKinds)
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
         group
             .MapPost(
@@ -447,7 +447,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AllowRestrictedSession(RepairKinds)
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
         group
             .MapDelete(
@@ -485,7 +485,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AllowRestrictedSession(RepairKinds)
+            .AllowRestrictedSessionKinds(routes.RepairKinds)
             .AcceptTasselliStepUp();
     }
 
@@ -514,7 +514,10 @@ public static partial class IdentityEndpoints
         }
     }
 
-    private static void MapStepUp(RouteGroupBuilder group)
+    private static void MapStepUp(
+        RouteGroupBuilder group,
+        TasselliIdentityRouteOptions routes
+    )
     {
         group
             .MapPost(
@@ -537,7 +540,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSession(SetupKinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds);
         group
             .MapPost(
                 "/step-up/totp/complete",
@@ -561,7 +564,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSession(SetupKinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds);
         group
             .MapPost(
                 "/step-up/passkey",
@@ -584,7 +587,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSession(SetupKinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds);
         group
             .MapPost(
                 "/step-up/passkey/complete",
@@ -611,7 +614,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.StepUp)
-            .AllowRestrictedSession(SetupKinds);
+            .AllowRestrictedSessionKinds(routes.SetupKinds);
     }
 
     private static void MapPasskeyLogin(

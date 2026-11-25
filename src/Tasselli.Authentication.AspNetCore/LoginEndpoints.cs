@@ -226,9 +226,20 @@ public static partial class IdentityEndpoints
     public static RouteGroupBuilder MapTasselliPasswordRoutes(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
+    ) => endpoints.MapTasselliPasswordRoutes(_ => { }, prefix);
+
+    /// <summary>
+    /// MapTasselliPasswordRoutes with the restriction kinds POST /password
+    /// admits set by configure (TasselliIdentityRouteOptions.RepairKinds).
+    /// </summary>
+    public static RouteGroupBuilder MapTasselliPasswordRoutes(
+        this IEndpointRouteBuilder endpoints,
+        Action<TasselliIdentityRouteOptions> configure,
+        string prefix = "/auth/identity"
     )
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var routes = TasselliIdentityRouteOptions.Read(configure);
         if (!Registered(endpoints, nameof(MapTasselliPasswordRoutes)).Passwords)
         {
             throw new InvalidOperationException(
@@ -241,7 +252,7 @@ public static partial class IdentityEndpoints
             .MapPost("/password", ChangePasswordAsync)
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.Password)
-            .AllowRestrictedSession(RepairKinds);
+            .AllowRestrictedSessionKinds(routes.RepairKinds);
         if (
             endpoints
                 .ServiceProvider.GetRequiredService<

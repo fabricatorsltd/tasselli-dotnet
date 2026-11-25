@@ -111,4 +111,13 @@ public static class SessionRestrictionExtensions
             .RequireAuthenticatedUser()
             .AddRequirements(new UnrestrictedSessionRequirement());
     }
+
+    // AllowRestrictedSession() with no kinds admits every kind; an empty
+    // configured set must refuse them all, so it adds no metadata.
+    internal static TBuilder AllowRestrictedSessionKinds<TBuilder>(
+        this TBuilder builder,
+        IList<SessionRestrictionKind> kinds
+    )
+        where TBuilder : IEndpointConventionBuilder =>
+        kinds.Count == 0 ? builder : builder.AllowRestrictedSession([.. kinds]);
 }
