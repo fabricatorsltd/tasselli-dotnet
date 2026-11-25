@@ -20,6 +20,7 @@ using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
 using Tasselli.Detection.Decoys;
 using Tasselli.Detection.EntityFrameworkCore;
 using Tasselli.Detection.Registry;
@@ -731,6 +732,64 @@ public sealed class DecoyProvisioningTests
         DecoyAccountSpec created = Assert.Single(host.Writer.Created);
         Assert.Equal(next.UserId, created.Subject.UserId);
         Assert.Equal(next.CreatedAt, host.Writer.RowTimes[next.UserId!.Value]);
+    }
+
+    // A plan written before 0.29 whose user id was no Guid reads without
+    // one; it is planned again with a fresh id, never claimed.
+    [Fact]
+    public async Task APlanWithoutAUserIdIsPlannedAgain()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        DecoyEntry planned = Assert.Single(
+            await host.Provisioner.EnsureAccountsAsync(Placement, 1, default)
+        );
+        int shardId = host.Cipher.ShardOf(Placement);
+        DecoyRegistryShardRecord row = await host.ShardAsync(shardId);
+        byte[] json = host.Cipher.Decrypt(
+            shardId,
+            row.KeyId,
+            row.Version,
+            row.Ciphertext
+        );
+        ImmutableArray<DecoyEntry> legacy =
+        [
+            .. RegistryPlaintext
+                .Decode(json)
+                .Select(entry =>
+                    entry.Id == planned.Id
+                        ? entry with
+                        {
+                            UserId = null,
+                        }
+                        : entry
+                ),
+        ];
+        long version = row.Version + 1;
+        await host.RestoreAsync(
+            new DecoyRegistryShardRecord
+            {
+                ShardId = shardId,
+                KeyId = row.KeyId,
+                Ciphertext = host.Cipher.Encrypt(
+                    shardId,
+                    row.KeyId,
+                    version,
+                    RegistryPlaintext.Encode(legacy)
+                ),
+                Version = version,
+            }
+        );
+        await host.Catalog.RefreshAsync(default);
+        Assert.Null(host.Catalog.Snapshot.Find(planned.Id)!.UserId);
+        host.AdvanceTo(planned.CreatedAt);
+
+        await host.Provisioner.RunDueAsync(default);
+
+        Assert.Empty(host.Writer.Created);
+        Assert.Null(host.Catalog.Snapshot.Find(planned.Id));
+        DecoyEntry next = Assert.Single(host.Catalog.Snapshot.Entries);
+        Assert.Equal(DecoyGeneration.Planned, next.Generation);
+        Assert.True(host.Writer.Formatted.ContainsKey(next.UserId!.Value));
     }
 
     [Fact]
