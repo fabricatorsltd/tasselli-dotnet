@@ -26,7 +26,9 @@ namespace Tasselli.Infrastructure.Security.Persistence;
 /// writes the counter, so it takes no counter lock and rotations on one user do
 /// not serialise against each other. Its own compare-and-set is over the whole
 /// redeemable condition, so a row revoked between resolution and update is never
-/// rotated.
+/// rotated. Before it, one read by token hash rejects a row whose stored user id
+/// is not the lowercase "D" text revocation matches; user ids never change, so
+/// nothing the write trusts is decided by that read.
 /// </summary>
 public sealed class EfUserSessionStore<TContext>(
     IDbContextFactory<TContext> factory,
