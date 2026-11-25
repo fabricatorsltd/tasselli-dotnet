@@ -155,12 +155,16 @@ Any other text (an email, a username, a number, an uppercase or braced Guid) giv
 a new key. There is no remap tool: such a user signs in again and enrolls their
 factors again (passkeys hold the old key as their user handle and cannot be
 moved). The rows under the old key stay until they are erased; the audit chains
-under it still verify, and `ProbeKeyRingAsync` and `BackfillFactorSummariesAsync`
-count their account rows as failed. Before upgrading, delete the rows of the
-legacy `RefreshSessions` and `UserSessionCounters` tables, and the open
-`one_time_intents` rows, whose `UserId` is not exactly the lowercase `"D"` text of
-a Guid: a row with a non-Guid id fails to load, and an uppercase or braced one is
-missed by revocation, which looks for the lowercase text.
+under it still verify. `ProbeKeyRingAsync` counts such an account row as failed,
+and `BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on a
+batch that holds one, on every run, until the old rows are erased.
+
+A row stored before 0.29 whose `UserId` is not exactly the lowercase `"D"` text of
+a Guid is refused rather than trusted, because revocation looks only for that
+text: an interactive session sealed for it answers `Authentication.InvalidSession`
+(401), a legacy `RefreshSessions` row is rejected at redemption, and an open
+`one_time_intents` row reads as gone. Delete such legacy session and intent rows
+before upgrading, so nothing is left that revocation cannot reach.
 
 The authentication state is now version 2 (`GET /state`): `userId` and
 `actor.userId` are lowercase `"D"` Guid text. The legacy `UserIdentity`,

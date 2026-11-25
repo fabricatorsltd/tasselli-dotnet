@@ -177,13 +177,18 @@ graffe) dà una chiave nuova. Non esiste uno strumento di rimappatura: un utente
 così accede di nuovo e registra di nuovo i suoi fattori (le passkey conservano la
 vecchia chiave come user handle e non possono essere spostate). Le righe sotto la
 vecchia chiave restano finché non vengono cancellate; le catene di audit sotto di
-essa continuano a verificarsi, e `ProbeKeyRingAsync` e
-`BackfillFactorSummariesAsync` contano le sue righe di account come fallite. Prima
-dell'aggiornamento elimina le righe delle tabelle legacy `RefreshSessions` e
-`UserSessionCounters`, e le righe aperte di `one_time_intents`, il cui `UserId` non
-è esattamente il testo `"D"` minuscolo di un Guid: una riga con un id non Guid non
-si carica, e una maiuscola o tra graffe sfugge alla revoca, che cerca il testo
-minuscolo.
+essa continuano a verificarsi. `ProbeKeyRingAsync` conta una riga di account così
+come fallita, e `BackfillFactorSummariesAsync` e `ClearFactorSummariesAsync`
+generano un'eccezione sul batch che la contiene, a ogni esecuzione, finché le
+vecchie righe non vengono cancellate.
+
+Una riga salvata prima della 0.29 il cui `UserId` non è esattamente il testo `"D"`
+minuscolo di un Guid viene rifiutata invece che considerata attendibile, perché la
+revoca cerca solo quel testo: una sessione interattiva sigillata per essa risponde
+`Authentication.InvalidSession` (401), una riga legacy di `RefreshSessions` viene
+rifiutata al riscatto e una riga aperta di `one_time_intents` risulta scomparsa.
+Elimina queste righe legacy di sessione e di intento prima dell'aggiornamento,
+così non resta nulla che la revoca non possa raggiungere.
 
 Lo stato di autenticazione è ora la versione 2 (`GET /state`): `userId` e
 `actor.userId` sono testo Guid `"D"` minuscolo. I tipi legacy `UserIdentity`,

@@ -9,7 +9,8 @@ namespace Tasselli.Kernel.Security;
 /// <param name="UserId">
 /// The product's immutable user id, never <see cref="Guid.Empty"/>. Every
 /// reference to a user goes through it; on the wire (the
-/// <see cref="TasselliClaimTypes.UserId"/> claim) it is the lowercase "D" text.
+/// <see cref="TasselliClaimTypes.UserId"/> claim) it is the lowercase "D" text;
+/// a token validator reads it back with TasselliUserIds.TryParse.
 /// </param>
 /// <param name="Roles">
 /// Opaque role names. Tasselli never interprets them; the value set is
