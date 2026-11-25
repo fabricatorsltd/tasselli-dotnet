@@ -51,7 +51,7 @@ public sealed record PermissionDefinition
 }
 
 /// <summary>
-/// Foundation-owned operations. Assignment belongs to the consumer.
+/// Tasselli-owned operations. Assignment belongs to the consumer.
 /// </summary>
 public static class TasselliPermissions
 {

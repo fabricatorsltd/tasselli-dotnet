@@ -9,7 +9,7 @@ namespace Tasselli.Application.Security;
 /// the version read from <see cref="IUserSessionStore.GetSessionVersionAsync"/>.
 ///
 /// The token must carry <see cref="UserIdentity.SessionVersion"/> under
-/// <see cref="FabricatorsClaimTypes.SessionVersion"/>, and the user and roles
+/// <see cref="TasselliClaimTypes.SessionVersion"/>, and the user and roles
 /// under their matching constants. Without that claim the counter cannot be
 /// compared on the request path and revocation stops working inside the TTL;
 /// without the shared names the issuer and the validator agree only by

@@ -78,7 +78,7 @@ public static class AuditTrailRegistration
         );
     }
 
-    /// <inheritdoc cref="UseFoundationAuditTrail(DbContextOptionsBuilder, IServiceProvider)"/>
+    /// <inheritdoc cref="UseTasselliAuditTrail(DbContextOptionsBuilder, IServiceProvider)"/>
     public static DbContextOptionsBuilder<TContext> UseTasselliAuditTrail<TContext>(
         this DbContextOptionsBuilder<TContext> builder,
         IServiceProvider services

@@ -12,7 +12,7 @@ namespace Tasselli.Kernel.Security;
 /// another by Guid, and neither choice should reach this package.
 /// </param>
 /// <param name="Roles">
-/// Opaque role names. The foundation never interprets them; the value set is
+/// Opaque role names. Tasselli never interprets them; the value set is
 /// the product's, exactly as scopes are for a machine consumer.
 /// </param>
 /// <param name="SessionVersion">

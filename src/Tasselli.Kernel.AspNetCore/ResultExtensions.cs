@@ -13,7 +13,7 @@ public static class ResultExtensions
     /// <c>Result.Failure(Error.NotFound(...))</c> and never reach for inline
     /// status wrappers. A <see cref="RetryAfterError"/> answered with 429 or 503
     /// also sets the <c>Retry-After</c> header (seconds). The written body carries
-    /// the request <see cref="FoundationTraceId"/> as <c>traceId</c>.
+    /// the request <see cref="TasselliTraceId"/> as <c>traceId</c>.
     /// </summary>
     private static FailureResult<T> FailureToHttp<T>(
         Error error,

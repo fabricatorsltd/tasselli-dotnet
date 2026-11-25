@@ -13,7 +13,7 @@ namespace Tasselli.Infrastructure.Security.Persistence;
 /// revocation moves.
 ///
 /// Keyed on the product's user id in its canonical string form, which is what
-/// lets the foundation own the row without knowing the product's user entity.
+/// lets Tasselli own the row without knowing the product's user entity.
 /// </summary>
 public sealed class UserSessionCounter
 {

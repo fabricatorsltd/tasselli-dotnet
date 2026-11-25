@@ -699,7 +699,7 @@ public sealed class AccessChainSealerContextFactory<TContext>(
 /// Operator steps and the periodic checks of the access chain, the access
 /// counterpart of the Records maintenance: orphan count and requeue under
 /// the application principal, pending cleanup under the sealer principal,
-/// on the same fabricators.audit metrics. The hosted sealer runs
+/// on the same tasselli.audit metrics. The hosted sealer runs
 /// MaintainAsync at its maintenance interval.
 /// </summary>
 public sealed class AccessChainMaintenance<TContext>(

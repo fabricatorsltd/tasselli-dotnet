@@ -20,7 +20,7 @@ namespace Tasselli.Infrastructure.Security.Persistence;
 /// <c>UsedUtc</c> and <c>RevokedUtc</c>) layered on top of this configuration;
 /// without one the compare-and-set in <see cref="EfUserSessionStore{TContext}"/>
 /// fails at query-translation time rather than at runtime. SQLite is the known
-/// case, and the foundation's own test fixture applies exactly that converter.
+/// case, and Tasselli's own test fixture applies exactly that converter.
 /// The tick column is not shipped here because it would let one provider's
 /// limitation pick an unreadable column type for every consumer.
 /// </summary>

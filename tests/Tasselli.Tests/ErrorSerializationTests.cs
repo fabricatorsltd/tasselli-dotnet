@@ -7,7 +7,7 @@ namespace Tasselli.Tests;
 
 // A product-defined error subtype registered at runtime through
 // ErrorPolymorphism.Register (NOT declared with a JsonDerivedType attribute on
-// Error). This is the case the foundation's extensibility must support.
+// Error). This is the case Tasselli's extensibility must support.
 public sealed record RateLimitedError()
     : Error("Test.RateLimited", "Too many requests.", ErrorType.Forbidden)
 {

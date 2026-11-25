@@ -81,7 +81,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.28.0, )"
+          "Tasselli.Kernel": "[0.29.0, )"
         }
       },
       "tasselli.authentication": {
@@ -89,7 +89,7 @@
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )",
-          "Tasselli.Application": "[0.28.0, )"
+          "Tasselli.Application": "[0.29.0, )"
         }
       },
       "tasselli.kernel": {

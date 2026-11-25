@@ -20,7 +20,7 @@ public sealed class ApiScopeRequirement : IAuthorizationRequirement
     public IReadOnlyList<string> Scopes { get; }
 }
 
-/// <summary>Evaluates <see cref="ApiScopeRequirement"/> against foundation scope claims.</summary>
+/// <summary>Evaluates <see cref="ApiScopeRequirement"/> against Tasselli scope claims.</summary>
 public sealed class ApiScopeAuthorizationHandler : AuthorizationHandler<ApiScopeRequirement>
 {
     protected override Task HandleRequirementAsync(
