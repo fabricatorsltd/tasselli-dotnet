@@ -69,6 +69,8 @@ internal static class AuditRunner
                         or KeyNotFoundException
                         or FormatException
                         or ArgumentException
+                        or NotSupportedException
+                        or AuditException
             )
         {
             await stderr.WriteLineAsync(

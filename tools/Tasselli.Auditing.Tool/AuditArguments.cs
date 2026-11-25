@@ -30,14 +30,20 @@ internal sealed record AuditArguments(
                                 exports, receipts), one JSON object per line
                                 in the bundle's checkpoint format. Lines that
                                 are not checkpoints are ignored, so an earlier
-                                bundle works. They detect a removed tail.
+                                bundle works. One beyond the bundle's last
+                                entry is Truncated, even beyond the manifest's
+                                range (the manifest is not signed), so for a
+                                partial export give only checkpoints up to
+                                its end.
           --json                Print the result as JSON.
           -h, --help            Show this text.
 
         Unauthenticated is not tampering. It means no checkpoint signed by a
         trusted key covers the last entry, so the origin is unproven.
         A broken chain, an altered entry or a removed tail is reported
-        under its own issue kind.
+        under its own issue kind. Entries that end before the manifest's
+        toSequence are Truncated, and a bundle without entries is never
+        valid.
         """;
 
     public static bool TryParse(

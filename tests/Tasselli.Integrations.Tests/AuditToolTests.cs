@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 using Tasselli.Auditing.EntityFrameworkCore;
@@ -11,7 +12,7 @@ namespace Tasselli.Integrations.Tests;
 // tasselli-audit: the built tool runs as a process over bundles the real
 // AuditExporter produced, so the exit codes and the issue kinds come from the
 // shared verifier and not from the tool.
-public sealed class AuditToolTests : IAsyncLifetime
+public sealed partial class AuditToolTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions Web = new(
         JsonSerializerDefaults.Web
@@ -173,6 +174,145 @@ public sealed class AuditToolTests : IAsyncLifetime
         Assert.Contains("Truncated", IssueKinds(result));
     }
 
+    [Theory]
+    [InlineData(3, 6, false)]
+    [InlineData(3, 3, true)]
+    [InlineData(4, 4, true)]
+    public async Task ACutTailIsTruncatedWhateverTheManifestSays(
+        long keepTo,
+        long manifestTo,
+        bool anchors
+    )
+    {
+        BundleData fixture = await SignedBundleAsync(
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f"
+        );
+        var args = new List<string>
+        {
+            "verify",
+            Write(
+                "bundle.jsonl",
+                AuditFixture.CutBundle(fixture.Bundle, keepTo, manifestTo)
+            ),
+            "--keys",
+            fixture.KeysFile,
+            "--json",
+        };
+        if (anchors)
+        {
+            args.Add("--checkpoints");
+            args.Add(Write("anchors.jsonl", fixture.Bundle));
+        }
+
+        ToolResult result = await RunToolAsync([.. args]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("broken", Status(result));
+        Assert.Contains("Truncated", IssueKinds(result));
+    }
+
+    [Theory]
+    [InlineData(5, 9, true)]
+    [InlineData(5, 9, false)]
+    [InlineData(1, 0, true)]
+    [InlineData(1, 0, false)]
+    public async Task ABundleWithNoEntriesIsNeverValid(
+        long from,
+        long to,
+        bool keys
+    )
+    {
+        BundleData fixture = await SignedBundleAsync();
+        string bundle = Write(
+            "bundle.jsonl",
+            AuditFixture.CutBundle(fixture.Bundle, 0, to, from)
+        );
+        string[] args = keys
+            ? ["verify", bundle, "--keys", fixture.KeysFile]
+            : ["verify", bundle];
+
+        ToolResult text = await RunToolAsync(args);
+        ToolResult json = await RunToolAsync([.. args, "--json"]);
+
+        Assert.Equal(1, text.ExitCode);
+        Assert.DoesNotContain("Result: VALID", text.Output);
+        Assert.Equal(1, json.ExitCode);
+        Assert.NotEqual("valid", Status(json));
+        if (to >= from)
+        {
+            Assert.Contains("Truncated", IssueKinds(json));
+        }
+    }
+
+    [Fact]
+    public async Task ASealThatCannotBeReadExitsTwo()
+    {
+        // A range from 2 trusts the first seal's previous hash, which is
+        // null here, so the chain hash cannot be recomputed.
+        BundleData fixture = await SignedBundleAsync();
+        string broken = PreviousHash()
+            .Replace(
+                AuditFixture.CutBundle(fixture.Bundle, 3, 3, manifestFrom: 2),
+                "\"previousHash\":null"
+            );
+        Assert.NotEqual(fixture.Bundle, broken);
+
+        ToolResult result = await RunToolAsync(
+            "verify",
+            Write("bundle.jsonl", broken),
+            "--keys",
+            fixture.KeysFile
+        );
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("cannot verify", result.Error);
+        Assert.Equal("", result.Output);
+    }
+
+    [Fact]
+    public async Task AKeysFileThatIsAPipeExitsTwo()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        BundleData fixture = await SignedBundleAsync();
+        string pipe = Path.Combine(_directory, "keys.fifo");
+        using (var mkfifo = Process.Start("mkfifo", pipe))
+        {
+            await mkfifo.WaitForExitAsync();
+            Assert.Equal(0, mkfifo.ExitCode);
+        }
+        string keys = await File.ReadAllTextAsync(fixture.KeysFile);
+        var writer = Task.Run(() =>
+        {
+            try
+            {
+                File.WriteAllText(pipe, keys);
+            }
+            catch (IOException)
+            {
+                // The tool may close the pipe before everything is written.
+            }
+        });
+
+        ToolResult result = await RunToolAsync(
+            "verify",
+            Write("bundle.jsonl", fixture.Bundle),
+            "--keys",
+            pipe
+        );
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("cannot verify", result.Error);
+        await writer.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     [Fact]
     public async Task AWrongKeyFailsTheCheckpointSignature()
     {
@@ -267,6 +407,9 @@ public sealed class AuditToolTests : IAsyncLifetime
         );
     }
 
+    [GeneratedRegex("\"previousHash\":\"[0-9a-f]+\"")]
+    private static partial Regex PreviousHash();
+
     private static string Status(ToolResult result)
     {
         using var document = JsonDocument.Parse(result.Output);
@@ -292,12 +435,15 @@ public sealed class AuditToolTests : IAsyncLifetime
         return path;
     }
 
-    // Three sealed batches with a checkpoint at the head, exported.
-    private async Task<BundleData> SignedBundleAsync()
+    // Sealed batches (three by default) with a checkpoint every third entry,
+    // exported.
+    private async Task<BundleData> SignedBundleAsync(params string[] names)
     {
         await using AuditFixture fixture = new();
         await fixture.InitializeAsync();
-        await fixture.AddBatchesAsync("alpha", "beta", "gamma");
+        await fixture.AddBatchesAsync(
+            names.Length == 0 ? ["alpha", "beta", "gamma"] : names
+        );
         // The sealer signs at every third entry, so the head is covered.
         await fixture.SealAsync();
         using var output = new MemoryStream();
