@@ -1,21 +1,3 @@
-using System.Collections.Immutable;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Npgsql;
-using Tasselli.Application.Security;
-using Tasselli.Application.Security.Detection;
-using Tasselli.Application.Security.OneTimeIntents;
-using Tasselli.Application.Security.Passwords;
-using Tasselli.Application.Security.StrongAuthentication;
-using Tasselli.Authentication;
-using Tasselli.Authentication.AspNetCore;
-using Tasselli.Authentication.EntityFrameworkCore;
-using Tasselli.Detection.Decoys;
-using Tasselli.Detection.EntityFrameworkCore;
-using Tasselli.Detection.Registry;
-using Tasselli.Infrastructure.Security;
 using Xunit.Abstractions;
 
 namespace Tasselli.Integrations.Tests;
@@ -156,10 +138,12 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresTwoProvisionersNeverCreateADecoyTwice()
     {
-        await using PostgresDecoyNode first =
-            await PostgresDecoyNode.StartAsync();
-        await using PostgresDecoyNode second =
-            await PostgresDecoyNode.StartAsync(first);
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            provider: DetectionProvider.Postgres
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
 
         var gate = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -208,10 +192,12 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task PostgresProvisionersAcrossPlacementsLeaveOneConsistentRegistry()
     {
-        await using PostgresDecoyNode first =
-            await PostgresDecoyNode.StartAsync();
-        await using PostgresDecoyNode second =
-            await PostgresDecoyNode.StartAsync(first);
+        await using DecoyHost first = await DecoyHost.StartAsync(
+            provider: DetectionProvider.Postgres
+        );
+        await using DecoyHost second = await DecoyHost.StartAsync(
+            shared: first
+        );
         string[] placements =
         [
             .. Enumerable.Range(0, 12).Select(index => "tenant-" + index),
@@ -239,241 +225,12 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
             )
         );
 
-        await using PostgresDecoyNode third =
-            await PostgresDecoyNode.StartAsync(first);
+        await using DecoyHost third = await DecoyHost.StartAsync(shared: first);
         await third.Catalog.RefreshAsync(default);
         foreach (string placement in placements)
         {
             Assert.Equal(2, third.Catalog.Snapshot.EntriesOf(placement).Length);
         }
         Assert.Equal(24, third.Catalog.Snapshot.Entries.Length);
-    }
-}
-
-// A decoy node over PostgreSQL: the real registry store, catalog,
-// provisioner and password service, as DecoyHost builds them on SQLite.
-internal sealed class PostgresDecoyNode : IAsyncDisposable
-{
-    private const string ActorKey = "svc:provisioning";
-
-    private static readonly ImmutableArray<byte> Key = DetectionTestTime.Key(
-        60
-    );
-
-    private static readonly System.Security.Cryptography.ECDiffieHellman Escrow =
-        System.Security.Cryptography.ECDiffieHellman.Create(
-            System.Security.Cryptography.ECCurve.NamedCurves.nistP256
-        );
-
-    private readonly ServiceProvider _provider;
-    private readonly string? _database;
-    private readonly DbContextOptions<DecoyHostContext> _options;
-
-    public TestClock Clock { get; }
-
-    public DecoyHostContextFactory Factory { get; }
-
-    public RecordingDecoyWriter Writer { get; }
-
-    public IAuthenticationStateProtector Protector { get; }
-
-    public DecoyCatalog Catalog => _provider.GetRequiredService<DecoyCatalog>();
-
-    public DecoyProvisioner Provisioner =>
-        _provider.GetRequiredService<DecoyProvisioner>();
-
-    private PostgresDecoyNode(
-        DbContextOptions<DecoyHostContext> options,
-        string? database,
-        PostgresDecoyNode? shared
-    )
-    {
-        _options = options;
-        _database = database;
-        Clock = shared is null
-            ? DetectionTestTime.Clock()
-            : new TestClock(shared.Clock.GetUtcNow());
-        Factory = new DecoyHostContextFactory(options);
-        var log = new List<string>();
-        Writer = new RecordingDecoyWriter(log, Clock);
-        Protector = shared?.Protector
-            ?? new DataProtectionAuthenticationStateProtector(
-                new EphemeralDataProtectionProvider()
-            );
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<TimeProvider>(Clock);
-        services.AddSingleton<IDbContextFactory<DecoyHostContext>>(Factory);
-        services.AddSingleton(Protector);
-        services.AddSingleton<IPasswordHasher>(new Argon2idPasswordHasher());
-        services.AddSingleton<IStrongAuthenticationAuthority>(
-            new PasswordAuthority(
-                new(
-                    new("cloud", "staff-1"),
-                    "session-binding",
-                    Clock.GetUtcNow(),
-                    AuthenticationAssurance.Primary,
-                    0
-                )
-            )
-        );
-        services.AddSingleton<IAuthenticationAccountResolver>(
-            new TestResolver()
-        );
-        services.AddStrongAuthentication(value =>
-        {
-            value.Authority = "cloud";
-            value.Issuer = "Test product";
-            value.Methods = StrongAuthenticationMethods.Primary;
-        });
-        services.AddStrongAuthenticationStore<DecoyHostContext>();
-        services.AddTasselliActionLimiter<DecoyHostContext>(value =>
-            value.PartitionKey = [
-                .. Enumerable.Range(1, 32).Select(i => (byte)i),
-            ]
-        );
-        services.AddTasselliPasswordStore<DecoyHostContext>();
-        services.AddTasselliPasswords(null);
-        services.AddTasselliOneTimeIntents();
-        services.AddSingleton<IOneTimeIntentStore>(
-            new RecordingIntentStore(log, true)
-        );
-        services.AddSingleton<IDecoyAccountWriter>(Writer);
-        services.AddSingleton<IDecoyPersonaSource>(new TestPersonaSource());
-        services.AddSingleton<ISecuritySignalWriter>(
-            new RecordingSignalWriter()
-        );
-        services.AddTasselliSecurityAlerts<DecoyHostContext>(value =>
-            value.Key = DetectionTestTime.Key(20)
-        );
-        services.AddTasselliDecoys<DecoyHostContext>(value =>
-        {
-            value.Key = Key;
-            value.EscrowRecipients = [Escrow.ExportSubjectPublicKeyInfoPem()];
-            value.ProvisioningActorKey = ActorKey;
-        });
-        _provider = services.BuildServiceProvider(
-            new ServiceProviderOptions
-            {
-                ValidateScopes = true,
-                ValidateOnBuild = true,
-            }
-        );
-    }
-
-    // Creates the database (first node only), then runs the decoy start gates
-    // and the registry's first load, as host start does.
-    public static async Task<PostgresDecoyNode> StartAsync(
-        PostgresDecoyNode? shared = null
-    )
-    {
-        string? database = null;
-        DbContextOptions<DecoyHostContext> options;
-        if (shared is null)
-        {
-            database = "tasselli_decoys_" + Guid.NewGuid().ToString("N");
-            options = new DbContextOptionsBuilder<DecoyHostContext>()
-                .UseNpgsql(
-                    new NpgsqlConnectionStringBuilder(
-                        Environment.GetEnvironmentVariable(
-                            "TASSELLI_TEST_POSTGRES"
-                        )!
-                    )
-                    {
-                        Database = database,
-                        Pooling = false,
-                    }.ConnectionString
-                )
-                .Options;
-        }
-        else
-        {
-            options = shared._options;
-        }
-        var node = new PostgresDecoyNode(options, database, shared);
-        try
-        {
-            if (shared is null)
-            {
-                await using DecoyHostContext context =
-                    node.Factory.CreateDbContext();
-                await context.Database.EnsureCreatedAsync();
-            }
-            foreach (
-                IHostedService service in node._provider.GetServices<IHostedService>()
-            )
-            {
-                if (
-                    service is DecoyRegistryRefresher
-                    || service.GetType().Name == "DecoyStartup`2"
-                )
-                {
-                    await service.StartAsync(default);
-                }
-            }
-            return node;
-        }
-        catch
-        {
-            await node.DisposeAsync();
-            throw;
-        }
-    }
-
-    // Moves the clock to each planned time in turn and runs the job's pass
-    // there, on this node and on the others.
-    public async Task RunAllDueAsync(params PostgresDecoyNode[] others)
-    {
-        for (int pass = 0; pass < 64; pass++)
-        {
-            await Catalog.RefreshAsync(default);
-            foreach (PostgresDecoyNode other in others)
-            {
-                await other.Catalog.RefreshAsync(default);
-            }
-            if (Provisioner.NextDue() is not { } due)
-            {
-                return;
-            }
-            AdvanceTo(due);
-            foreach (PostgresDecoyNode other in others)
-            {
-                other.AdvanceTo(due);
-            }
-            await Task.WhenAll([
-                Provisioner.RunDueAsync(default),
-                .. others.Select(other =>
-                    other.Provisioner.RunDueAsync(default)
-                ),
-            ]);
-        }
-        throw new InvalidOperationException("Provisioning did not settle.");
-    }
-
-    public void AdvanceTo(DateTimeOffset instant)
-    {
-        if (instant > Clock.GetUtcNow())
-        {
-            Clock.Advance(instant - Clock.GetUtcNow());
-        }
-    }
-
-    public async Task<int> PasswordSetCountAsync()
-    {
-        await using DecoyHostContext context = Factory.CreateDbContext();
-        return await context
-            .Set<AuthenticationAuditRecord>()
-            .CountAsync(row => row.EventCode == "Authentication.PasswordSet");
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _provider.DisposeAsync();
-        if (_database is not null)
-        {
-            await using DecoyHostContext context = Factory.CreateDbContext();
-            await context.Database.EnsureDeletedAsync();
-        }
     }
 }

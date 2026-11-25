@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Tasselli.Application.Security;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Application.Security.Detection;
@@ -1051,8 +1052,11 @@ internal sealed class DecoyHost : IAsyncDisposable
 
     private readonly ServiceProvider _provider;
     private readonly bool _owner;
+    private readonly DbContextOptions<DecoyHostContext> _options;
 
+    // The SQLite file, or the PostgreSQL database name.
     public string Path { get; }
+    public DetectionProvider Provider { get; }
     public TestClock Clock { get; }
     public IAuthenticationStateProtector Protector { get; }
     public DecoyHostContextFactory Factory { get; }
@@ -1074,7 +1078,9 @@ internal sealed class DecoyHost : IAsyncDisposable
         _provider.GetRequiredService<IDecoyRegistryCipher>();
 
     private DecoyHost(
+        DetectionProvider provider,
         string path,
+        DbContextOptions<DecoyHostContext> options,
         bool owner,
         Action<DecoyOptions>? configure,
         Action<IServiceCollection>? more,
@@ -1084,15 +1090,11 @@ internal sealed class DecoyHost : IAsyncDisposable
         IAuthenticationStateProtector? protector
     )
     {
+        Provider = provider;
         Path = path;
+        _options = options;
         _owner = owner;
         Clock = clock ?? DetectionTestTime.Clock();
-        DbContextOptions<DecoyHostContext> options =
-            new DbContextOptionsBuilder<DecoyHostContext>()
-                .UseSqlite(
-                    "Data Source=" + path + ";Pooling=False;Default Timeout=30"
-                )
-                .Options;
         Factory = new DecoyHostContextFactory(options);
         Intents = new RecordingIntentStore(Log, revocation);
         Writer = new RecordingDecoyWriter(Log, Clock);
@@ -1181,21 +1183,23 @@ internal sealed class DecoyHost : IAsyncDisposable
     }
 
     // Creates the database (first host only), then runs the decoy start
-    // gates and the registry's first load, as host start does.
+    // gates and the registry's first load, as host start does. A host given
+    // shared opens the same database on the same provider.
     public static async Task<DecoyHost> StartAsync(
         Action<DecoyOptions>? configure = null,
         Action<IServiceCollection>? more = null,
         bool revocation = true,
         DecoyHost? shared = null,
-        string? identityPath = null
+        string? identityPath = null,
+        DetectionProvider provider = DetectionProvider.Sqlite
     )
     {
+        provider = shared?.Provider ?? provider;
+        string path = shared?.Path ?? NewDatabase(provider);
         var host = new DecoyHost(
-            shared?.Path
-                ?? System.IO.Path.Combine(
-                    System.IO.Path.GetTempPath(),
-                    "tasselli-decoys-" + Guid.NewGuid().ToString("N") + ".db"
-                ),
+            provider,
+            path,
+            shared?._options ?? ContextOptions(provider, path),
             shared is null,
             configure,
             more,
@@ -1336,10 +1340,60 @@ internal sealed class DecoyHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _provider.DisposeAsync();
-        if (_owner)
+        if (!_owner)
+        {
+            return;
+        }
+        if (Provider == DetectionProvider.Postgres)
+        {
+            await using DecoyHostContext context = Factory.CreateDbContext();
+            await context.Database.EnsureDeletedAsync();
+        }
+        else
         {
             File.Delete(Path);
         }
+    }
+
+    private static string NewDatabase(DetectionProvider provider) =>
+        provider == DetectionProvider.Postgres
+            ? "tasselli_decoys_" + Guid.NewGuid().ToString("N")
+            : System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                "tasselli-decoys-" + Guid.NewGuid().ToString("N") + ".db"
+            );
+
+    // A SQLite file, or a new database on the server TASSELLI_TEST_POSTGRES
+    // names (the same variable PostgresFactAttribute checks).
+    private static DbContextOptions<DecoyHostContext> ContextOptions(
+        DetectionProvider provider,
+        string path
+    )
+    {
+        var builder = new DbContextOptionsBuilder<DecoyHostContext>();
+        if (provider == DetectionProvider.Postgres)
+        {
+            string server = Environment.GetEnvironmentVariable(
+                "TASSELLI_TEST_POSTGRES"
+            )
+                ?? throw new InvalidOperationException(
+                    "A disposable PostgreSQL test server is required."
+                );
+            builder.UseNpgsql(
+                new NpgsqlConnectionStringBuilder(server)
+                {
+                    Database = path,
+                    Pooling = false,
+                }.ConnectionString
+            );
+        }
+        else
+        {
+            builder.UseSqlite(
+                "Data Source=" + path + ";Pooling=False;Default Timeout=30"
+            );
+        }
+        return builder.Options;
     }
 }
 
