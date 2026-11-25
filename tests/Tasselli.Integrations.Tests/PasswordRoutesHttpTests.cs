@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -604,6 +605,70 @@ public sealed class PasswordRoutesHttpTests
         );
     }
 
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ARefusingParticipantAnswers409OnTheResetAndChangeRoutes(
+        SessionProfile profile
+    )
+    {
+        var refusal = new RefusalSwitch();
+        await using LoginHost host = await LoginHost.StartAsync(
+            services: services =>
+            {
+                services.AddSingleton(refusal);
+                services.AddTasselliPasswordWriteParticipant<
+                    PasswordContext,
+                    SwitchedParticipant
+                >();
+            },
+            reset: true
+        );
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await host.LinkAsync(client);
+        client.Remember(await LoginHost.ValueAsync(await client.LoginAsync()));
+        refusal.On = true;
+
+        JsonElement reset = await ErrorAsync(
+            client,
+            token,
+            NewPassword,
+            HttpStatusCode.Conflict
+        );
+        Assert.Equal(
+            "Authentication.PasswordWriteRefused",
+            reset.GetProperty("code").GetString()
+        );
+        // The refusal does not leak the participant's message.
+        Assert.DoesNotContain(
+            RefusalSwitch.Message,
+            reset.GetRawText(),
+            StringComparison.Ordinal
+        );
+        using HttpResponseMessage change = await client.PostAsync(
+            "/auth/identity/password",
+            new
+            {
+                currentPassword = PasswordFixture.Password,
+                newPassword = NewPassword,
+            }
+        );
+        Assert.Equal(
+            "Authentication.PasswordWriteRefused",
+            (await LoginHost.ErrorAsync(change, HttpStatusCode.Conflict))
+                .GetProperty("code")
+                .GetString()
+        );
+
+        // The link was spent by the refused completion: a new one is needed.
+        refusal.On = false;
+        await AssertInvalidProofAsync(client, token, NewPassword);
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await host.F.LoginAsync()).Status
+        );
+    }
+
     private static async Task AssertInvalidProofAsync(
         LoginClient client,
         string token,
@@ -635,6 +700,26 @@ public sealed class PasswordRoutesHttpTests
             new { token, newPassword }
         );
         return await LoginHost.ErrorAsync(response, status);
+    }
+
+    private sealed class RefusalSwitch
+    {
+        public const string Message = "product epoch store is down";
+
+        public bool On { get; set; }
+    }
+
+    private sealed class SwitchedParticipant(RefusalSwitch refusal)
+        : IPasswordWriteParticipant<PasswordContext>
+    {
+        public Task OnWritingAsync(
+            PasswordContext context,
+            PasswordWriteNotice write,
+            CancellationToken cancellationToken
+        ) =>
+            refusal.On
+                ? throw new InvalidOperationException(RefusalSwitch.Message)
+                : Task.CompletedTask;
     }
 
     private sealed class BlockedPhrase(string phrase) : IPasswordCandidateCheck
