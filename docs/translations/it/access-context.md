@@ -259,7 +259,7 @@ identifica già un altro evento di audit.
 | Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload rimossi |
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
-| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable` |
+| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable` |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
 | `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
 
@@ -288,8 +288,10 @@ cancellazione `Incomplete` con lo stesso `ErasureId`: completa il resto e non
 scrive un secondo evento (`EventWritten` è false). Un nuovo `ErasureId` è una
 nuova cancellazione con il suo evento. Un'esecuzione è `Incomplete` quando uno
 store è fallito, quando c'era posta in volo (`Pending`) o quando delle righe
-non si decifrano (`Unreadable`). Una riga di posta inviata la cui anteprima non
-si decifra conserva il destinatario, così una ripetizione ritrova l'anteprima.
+non si decifrano (`Unreadable`). Una riga di posta la cui anteprima non si
+decifra conserva il destinatario, così una ripetizione ritrova l'anteprima; i
+suoi payload vengono rimossi, il testo di errore sostituito e non viene più
+inviata.
 
 La fase di identità cancella intent, limiti di tentativi e righe di access
 context nel contesto che passi ad `AddTasselliIdentityErasure`. Quando lo store

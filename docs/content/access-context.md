@@ -246,7 +246,7 @@ store is read. So does an `ErasureId` that already names another audit event.
 | Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads removed |
 | Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>` |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
-| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable` |
+| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable` |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
 
@@ -272,8 +272,9 @@ texts. `Status` is `Completed`, `Incomplete` or `Refused`. Run an
 writes no second event (`EventWritten` is false). A new `ErasureId` is a new
 erasure with its own event. A run is `Incomplete` when a store failed, when
 mail was in flight (`Pending`) or when rows failed to decrypt (`Unreadable`).
-A sent mail row whose preview fails to decrypt keeps its recipient, so a
-retry finds the preview again.
+A mail row whose preview fails to decrypt keeps its recipient, so a retry
+finds the preview again; its payloads are removed, its error text replaced
+and it is never sent again.
 
 The identity stage erases intents, attempt limits and access context rows in
 the context you pass to `AddTasselliIdentityErasure`. When the intent store,
