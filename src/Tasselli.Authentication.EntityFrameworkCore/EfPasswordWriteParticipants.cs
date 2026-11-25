@@ -38,11 +38,13 @@ public sealed record PasswordWriteNotice(
 /// write that ends Unchanged, Present or Conflict. It runs inside the store's
 /// transaction, under the account lock, on the context that holds the
 /// password row; change product entities mapped in TContext through it, and
-/// the store's SaveChanges saves them with the password. A throwing
-/// participant rolls the whole write back: the caller gets
-/// StrongAuthenticationException Authentication.PasswordWriteRefused (409)
-/// with the participant's exception as InnerException, and a reset link is
-/// spent. The execution strategy may run the write again on a new context
+/// the store's SaveChanges saves them with the password. Use only that
+/// context and its connection, never a second one, and leave Tasselli
+/// entities and the transaction alone. A throwing participant, or a row it
+/// added or changed that fails at that SaveChanges, rolls the whole write
+/// back: the caller gets StrongAuthenticationException
+/// Authentication.PasswordWriteRefused (409) with that exception as
+/// InnerException, and a reset link is spent. The execution strategy may run the write again on a new context
 /// after a transient failure, so the work must be correct when repeated.
 /// Register with AddTasselliPasswordWriteParticipant.
 /// </summary>

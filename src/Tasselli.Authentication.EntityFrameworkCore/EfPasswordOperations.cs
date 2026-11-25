@@ -438,11 +438,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     ),
                     cancellationToken: cancellationToken
                 );
+                // The store's own entities, so a save failure on a row a
+                // participant added or changed counts as its refusal.
+                HashSet<object>? own = null;
                 if (
                     write.Kind != PasswordWriteKind.Rehash
                     && _passwordParticipants.Length > 0
                 )
                 {
+                    own = new(
+                        context
+                            .ChangeTracker.Entries()
+                            .Select(entry => entry.Entity),
+                        ReferenceEqualityComparer.Instance
+                    );
                     var notice = new PasswordWriteNotice(
                         write.Subject,
                         write.Kind,
@@ -474,7 +483,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         }
                     }
                 }
-                await context.SaveChangesAsync(cancellationToken);
+                try
+                {
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateException error)
+                    when (own is not null
+                        && error.Entries.Any(entry =>
+                            !own.Contains(entry.Entity)
+                        )
+                    )
+                {
+                    refused(error);
+                    throw;
+                }
                 return new(PasswordWriteStatus.Written, ended);
             },
             cancellationToken

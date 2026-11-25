@@ -134,6 +134,65 @@ public sealed class PasswordWriteParticipantTests
     }
 
     [Fact]
+    public async Task ATransientFailureOnEveryAttemptIsWrappedAfterTheLastRetry()
+    {
+        var epochs = new EpochParticipant { TransientAlways = true };
+        await using var f = new ParticipantFixture(
+            postgres: false,
+            epochs,
+            retry: true
+        );
+        await f.InitializeAsync();
+
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Store.WriteAsync(
+                    new(Subject, PasswordWriteKind.Set, Hash, f.Now),
+                    default
+                )
+            );
+
+        // The first attempt and two retries; EF reports the last failure as
+        // the inner exception of RetryLimitExceededException.
+        Assert.Equal(3, epochs.Notices.Count);
+        Assert.Equal("Authentication.PasswordWriteRefused", error.Code);
+        Assert.Same(epochs.Refusal, error.InnerException);
+        Assert.Equal(0, await f.EpochCountAsync());
+        Assert.Equal(0, await f.AuditCountAsync("Authentication.PasswordSet"));
+    }
+
+    [Fact]
+    public async Task AProductRowThatFailsAtSaveChangesIsARefusal()
+    {
+        var id = Guid.NewGuid();
+        var epochs = new EpochParticipant { FixedId = id };
+        await using var f = new ParticipantFixture(postgres: false, epochs);
+        await f.InitializeAsync();
+        Assert.Equal(
+            PasswordWriteStatus.Written,
+            await f.Store.WriteAsync(
+                new(Subject, PasswordWriteKind.Set, Hash, f.Now),
+                default
+            )
+        );
+
+        // The second write adds a row with the same key: the store's
+        // SaveChanges fails on it, not on a Tasselli row.
+        StrongAuthenticationException error =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                f.Store.WriteAsync(
+                    new(Subject, PasswordWriteKind.Set, Hash + "A", f.Now),
+                    default
+                )
+            );
+
+        Assert.Equal("Authentication.PasswordWriteRefused", error.Code);
+        Assert.IsType<DbUpdateException>(error.InnerException);
+        Assert.Equal(1, await f.EpochCountAsync());
+        Assert.Equal(1, await f.AuditCountAsync("Authentication.PasswordSet"));
+    }
+
+    [Fact]
     public async Task TheRegistrationReachesTheStoreAndAResetRefusalSpendsTheLink()
     {
         var calls = new ConcurrentQueue<PasswordWriteNotice>();
@@ -329,6 +388,11 @@ internal sealed class EpochParticipant
     public ConcurrentQueue<ParticipantContext> Contexts { get; } = new();
     public bool Refuse { get; set; }
     public bool TransientOnce { get; set; }
+    public bool TransientAlways { get; set; }
+
+    // Adds the epoch row with this ID, so a second row with it fails only
+    // at the store's SaveChanges.
+    public Guid? FixedId { get; set; }
     public Exception? Refusal { get; private set; }
 
     public Task OnWritingAsync(
@@ -342,15 +406,16 @@ internal sealed class EpochParticipant
         context.Add(
             new ProductEpochRecord
             {
-                Id = Guid.NewGuid(),
+                Id = FixedId ?? Guid.NewGuid(),
                 AccountKey = AuthenticationRules.SubjectKey(write.Subject),
                 Epoch = write.CredentialVersion,
             }
         );
-        if (TransientOnce)
+        if (TransientOnce || TransientAlways)
         {
             TransientOnce = false;
-            throw new TransientParticipantException();
+            Refusal = new TransientParticipantException();
+            throw Refusal;
         }
         if (Refuse)
         {
