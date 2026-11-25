@@ -246,7 +246,7 @@ store is read. So does an `ErasureId` that already names another audit event.
 | Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads removed |
 | Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>` |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
-| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable` |
+| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable`. An entry whose display name holds the subject's address (`"ada@example.com" <bob@example.com>`) is removed too, so that recipient loses the copy |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
 
@@ -274,7 +274,10 @@ erasure with its own event. A run is `Incomplete` when a store failed, when
 mail was in flight (`Pending`) or when rows failed to decrypt (`Unreadable`).
 A mail row whose preview fails to decrypt keeps its recipient, so a retry
 finds the preview again; its payloads are removed, its error text replaced
-and it is never sent again.
+and it is never sent again. The row is still purged `CompletedRetention`
+after it completed, while the preview lives until its own expiry; after the
+purge no run finds that preview. When a run reports `mail_previews` with
+`Unreadable`, delete those previews by hand: no configured key reads them.
 
 The identity stage erases intents, attempt limits and access context rows in
 the context you pass to `AddTasselliIdentityErasure`. When the intent store,
@@ -282,7 +285,11 @@ the action limiter or the access context store you registered keeps its rows
 elsewhere (another context, or a store of your own), the identity stage
 cannot reach them: that store's entry is `Failed` with
 `Erasure.StoreUnreachable` and the run stays `Incomplete`. Map those tables in
-the identity erasure context, or register the stores over it.
+the identity erasure context, or register the stores over it. The check
+accepts only the Tasselli EF stores over that context: a decorator you
+register around one of them is reported unreachable too, and every run
+stays `Incomplete`. This is a known limitation of 0.29; register the
+Tasselli store undecorated when you need `Completed` runs.
 
 Any challenge that fails to decrypt (a rotated or lost key) is counted
 `Unreadable` on every run: until a challenge pruner ships, such a row keeps
@@ -340,6 +347,7 @@ or address, the run ends the same way, with nothing touched.
 | Recipient spellings, marker keys or texts you did not name | Your participant |
 | Personal data in mail models, subjects, contexts or keys of other people's mail | Until sent or purged |
 | Previews of other people's mail that mention the subject, names you did not pass | Preview retention, at most 365 days |
+| Previews of the subject's mail whose outbox row was already purged, including a row held for an undecryptable preview | Preview retention, at most 365 days; new previews mask the item's addresses by default |
 | Signals under a rotated detection key | Counted `Unreadable`; delete them as the detection guide says |
 | A BFF assertion issued before the identity stage | `AccessLifetime`, at most 15 minutes |
 | Challenges | No pruner yet: every erasure decrypts the whole table |

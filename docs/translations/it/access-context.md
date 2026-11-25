@@ -259,7 +259,7 @@ identifica già un altro evento di audit.
 | Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload rimossi |
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
-| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable` |
+| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
 | `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
 
@@ -291,7 +291,11 @@ store è fallito, quando c'era posta in volo (`Pending`) o quando delle righe
 non si decifrano (`Unreadable`). Una riga di posta la cui anteprima non si
 decifra conserva il destinatario, così una ripetizione ritrova l'anteprima; i
 suoi payload vengono rimossi, il testo di errore sostituito e non viene più
-inviata.
+inviata. La riga viene comunque eliminata `CompletedRetention` dopo il suo
+completamento, mentre l'anteprima vive fino alla propria scadenza; dopo
+l'eliminazione nessuna esecuzione ritrova quell'anteprima. Quando
+un'esecuzione riporta `mail_previews` con `Unreadable`, elimina a mano quelle
+anteprime: nessuna chiave configurata le legge.
 
 La fase di identità cancella intent, limiti di tentativi e righe di access
 context nel contesto che passi ad `AddTasselliIdentityErasure`. Quando lo store
@@ -300,7 +304,11 @@ tiene le sue righe altrove (un altro contesto, o uno store tuo), la fase di
 identità non può raggiungerle: la voce di quello store è `Failed` con
 `Erasure.StoreUnreachable` e l'esecuzione resta `Incomplete`. Mappa quelle
 tabelle nel contesto della cancellazione di identità, oppure registra gli store
-su di esso.
+su di esso. Il controllo accetta solo gli store EF di Tasselli su quel
+contesto: anche un decoratore che registri attorno a uno di essi risulta non
+raggiungibile, e ogni esecuzione resta `Incomplete`. È un limite noto della
+0.29; registra lo store di Tasselli senza decoratore quando ti servono
+esecuzioni `Completed`.
 
 Ogni challenge che non si decifra (una chiave ruotata o persa) viene contato
 `Unreadable` a ogni esecuzione: finché non arriva un pruner dei challenge, una
@@ -365,6 +373,7 @@ modo, senza toccare nulla.
 | Grafie di destinatario, chiavi marker o testi che non hai indicato | Il tuo partecipante |
 | Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |
 | Anteprime di posta altrui che citano il soggetto, nomi che non hai passato | Retention delle anteprime, al massimo 365 giorni |
+| Anteprime della posta del soggetto la cui riga di outbox è già stata eliminata, compresa una riga trattenuta per un'anteprima non decifrabile | Retention delle anteprime, al massimo 365 giorni; le nuove anteprime mascherano per impostazione predefinita gli indirizzi dell'elemento |
 | Segnali sotto una chiave di detection ruotata | Contati come `Unreadable`; eliminali come indica la guida di detection |
 | Un'asserzione BFF emessa prima della fase di identità | `AccessLifetime`, al massimo 15 minuti |
 | Challenge | Nessuna pulizia automatica per ora: ogni cancellazione decifra l'intera tabella |
