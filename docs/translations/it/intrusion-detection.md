@@ -1081,7 +1081,7 @@ dai limiti e da `MaxDeliveryAge`.
 L'indirizzo di un attaccante è un dato personale. Anche una persona reale può
 essere il soggetto di un segnale: i segnali che il tuo host scrive tramite
 `ISecuritySignalWriter` per quella persona. La
-[cancellazione dell'interessato](doc:access-context#cancellare-un-interessato) esegue questo passo per
+[cancellazione dell'interessato](doc:access-context#erase-a-data-subject) esegue questo passo per
 te; per chiamarlo da solo:
 
 ```csharp

@@ -415,7 +415,7 @@ lo registrano.
 
 Un soggetto registrato di nuovo con un Guid può aver lasciato righe con il suo
 vecchio id utente testuale ([aggiornamento dalla
-0.28](doc:strong-authentication#aggiornamento-dalla-028) indica quali utenti
+0.28](doc:strong-authentication#upgrade-from-028) indica quali utenti
 ricevono una chiave nuova). Il codice di migrazione del prodotto le cancella
 con `ILegacySubjectEraser`, registrato da
 `AddTasselliLegacySubjectErasure<TContext>()`. L'avvio fallisce senza il tuo
