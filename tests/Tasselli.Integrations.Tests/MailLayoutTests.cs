@@ -372,7 +372,8 @@ public sealed class MailLayoutTests
     [Fact]
     public void RedactionFailsClosedOnLinksTokensAndSecretNames()
     {
-        var options = new MailPreviewOptions();
+        // Secrets only: personal masking is tested with the erasure.
+        var options = new MailPreviewOptions { MaskPersonalData = false };
         var redactor = new MailModelRedactor(options);
         MailRedaction redaction = redactor.Mask(
             JsonSerializer.SerializeToElement(
@@ -501,6 +502,8 @@ public sealed class MailLayoutTests
             previews: options =>
             {
                 options.Enabled = true;
+                // Secrets only: personal masking has its own tests.
+                options.MaskPersonalData = false;
                 options.MaskedLinkText = new Dictionary<string, string>
                 {
                     ["en"] = "[hidden link]",

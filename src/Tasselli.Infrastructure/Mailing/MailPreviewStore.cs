@@ -114,6 +114,7 @@ internal static partial class MailPreviewCapture
         MailOutboxOptions settings,
         MailOutboxEntry entry,
         System.Text.Json.JsonElement model,
+        IReadOnlyCollection<string> addresses,
         MailOutboxRendering sent,
         long now,
         ILogger logger,
@@ -169,32 +170,52 @@ internal static partial class MailPreviewCapture
                 mail.Locale,
                 MailPreviewOptions.DefaultMaskedText
             );
+            // Personal values and the item's addresses are replaced wherever
+            // they still appear, also when the template shows them through a
+            // property whose name matches no part; they never refuse a
+            // preview, since names often occur in template text too.
+            string[] personal = previews.MaskPersonalData
+                ? [.. Personal(redaction, addresses, previews)]
+                : [];
             string Plain(string value) =>
-                value
-                    .Replace(link, linkText, StringComparison.Ordinal)
-                    .Replace(text, maskedText, StringComparison.Ordinal);
+                Unpersonal(
+                    value
+                        .Replace(link, linkText, StringComparison.Ordinal)
+                        .Replace(text, maskedText, StringComparison.Ordinal),
+                    personal,
+                    maskedText,
+                    html: false
+                );
             string? html = mail.HtmlBody is null
                 ? null
-                : Attribute()
-                    .Replace(mail.HtmlBody, match =>
-                        match.Value.Contains(link, StringComparison.Ordinal)
-                        || match.Value.Contains(text, StringComparison.Ordinal)
-                            ? match.Groups["name"].Value
-                                + "=\""
-                                + previews.MaskedLinkValue
-                                + "\""
-                            : match.Value
-                    )
-                    .Replace(
-                        link,
-                        System.Net.WebUtility.HtmlEncode(linkText),
-                        StringComparison.Ordinal
-                    )
-                    .Replace(
-                        text,
-                        System.Net.WebUtility.HtmlEncode(maskedText),
-                        StringComparison.Ordinal
-                    );
+                : Unpersonal(
+                    Attribute()
+                        .Replace(mail.HtmlBody, match =>
+                            match.Value.Contains(link, StringComparison.Ordinal)
+                            || match.Value.Contains(
+                                text,
+                                StringComparison.Ordinal
+                            )
+                                ? match.Groups["name"].Value
+                                    + "=\""
+                                    + previews.MaskedLinkValue
+                                    + "\""
+                                : match.Value
+                        )
+                        .Replace(
+                            link,
+                            System.Net.WebUtility.HtmlEncode(linkText),
+                            StringComparison.Ordinal
+                        )
+                        .Replace(
+                            text,
+                            System.Net.WebUtility.HtmlEncode(maskedText),
+                            StringComparison.Ordinal
+                        ),
+                    personal,
+                    maskedText,
+                    html: true
+                );
             LocalizedMail preview = mail with
             {
                 Subject = Plain(mail.Subject),
@@ -245,6 +266,68 @@ internal static partial class MailPreviewCapture
                 error.GetType().Name
             );
         }
+    }
+
+    private static IEnumerable<string> Personal(
+        MailRedaction redaction,
+        IReadOnlyCollection<string> addresses,
+        MailPreviewOptions previews
+    )
+    {
+        var values = new HashSet<string>(
+            redaction.Personal,
+            StringComparer.OrdinalIgnoreCase
+        );
+        foreach (string entry in addresses)
+        {
+            if (
+                System.Net.Mail.MailAddress.TryCreate(
+                    entry,
+                    out System.Net.Mail.MailAddress? parsed
+                )
+            )
+            {
+                values.Add(parsed.Address);
+                if (parsed.DisplayName.Length >= previews.MinimumSecretLength)
+                {
+                    values.Add(parsed.DisplayName);
+                }
+            }
+            else if (entry.Trim().Length >= previews.MinimumSecretLength)
+            {
+                values.Add(entry.Trim());
+            }
+        }
+        return values
+            .OrderByDescending(value => value.Length)
+            .ThenBy(value => value, StringComparer.Ordinal);
+    }
+
+    private static string Unpersonal(
+        string value,
+        string[] personal,
+        string maskedText,
+        bool html
+    )
+    {
+        string encoded = System.Net.WebUtility.HtmlEncode(maskedText);
+        foreach (string item in personal)
+        {
+            value = value.Replace(
+                item,
+                html ? encoded : maskedText,
+                StringComparison.OrdinalIgnoreCase
+            );
+            if (html)
+            {
+                value = value.Replace(
+                    System.Net.WebUtility.HtmlEncode(item),
+                    encoded,
+                    StringComparison.OrdinalIgnoreCase
+                );
+            }
+        }
+        return value;
     }
 
     [GeneratedRegex(

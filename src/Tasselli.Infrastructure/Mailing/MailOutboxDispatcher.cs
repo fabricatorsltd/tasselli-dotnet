@@ -762,6 +762,13 @@ public sealed class MailOutboxDispatcher<TContext>(
                 settings,
                 entry,
                 model.Model,
+                [
+                    row.Recipient,
+                    .. row.FromAddress is null ? [] : new[] { row.FromAddress },
+                    .. model.Cc,
+                    .. model.Bcc,
+                    .. model.ReplyTo,
+                ],
                 rendering,
                 Now(),
                 logger,

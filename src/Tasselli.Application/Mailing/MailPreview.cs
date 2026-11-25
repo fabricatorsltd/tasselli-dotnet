@@ -42,6 +42,19 @@ public sealed class MailPreviewOptions
 
     /// <summary>Masked values shorter than this are masked but not searched for in the preview.</summary>
     public int MinimumSecretLength { get; set; } = 4;
+
+    /// <summary>
+    /// True by default: every leaf under a property whose name contains a
+    /// PersonalNameParts entry, and the item's own addresses, are replaced by
+    /// the masked text wherever they appear in a new preview. Set false to
+    /// store personal values in new previews; an erasure then has to
+    /// anonymize them.
+    /// </summary>
+    public bool MaskPersonalData { get; set; } = true;
+
+    /// <summary>Property name parts, case-insensitive, whose leaves MaskPersonalData masks.</summary>
+    public ImmutableArray<string> PersonalNameParts { get; set; } =
+    ["name", "email", "phone", "address", "recipient", "user"];
     public ImmutableArray<string> ExcludedTemplateKeys { get; set; } = [];
 
     /// <summary>Replaces a masked link inside an href or src attribute.</summary>
@@ -61,6 +74,9 @@ public sealed class MailPreviewOptions
         && !SecretNameParts.IsDefault
         && SecretNameParts.Length <= 64
         && SecretNameParts.All(part => part is { Length: > 0 and <= 64 })
+        && !PersonalNameParts.IsDefault
+        && PersonalNameParts.Length <= 64
+        && PersonalNameParts.All(part => part is { Length: > 0 and <= 64 })
         && !ExcludedTemplateKeys.IsDefault
         && ExcludedTemplateKeys.All(LocalizedMailTemplates.IsIdentifier)
         && MaskedLinkValue is { Length: > 0 and <= 64 }
@@ -116,11 +132,15 @@ public sealed record MailRedaction(
     ImmutableArray<string> Secrets
 )
 {
+    /// <summary>Personal values masked in the model, to replace wherever they still appear after rendering; never a reason to refuse a preview.</summary>
+    public ImmutableArray<string> Personal { get; init; } = [];
+
     public override string ToString() => "[mail redaction]";
 }
 
 /// <summary>
-/// Masks a mail model. Every leaf under a secret-named property is masked.
+/// Masks a mail model. Every leaf under a secret-named property is masked,
+/// and with MaskPersonalData every leaf under a personal-named property.
 /// Any string containing "://", or starting with tel:, sms:, data:,
 /// javascript:, mailto: or www., becomes the link placeholder wherever it is.
 /// The leak set holds each masked value and each part of 16 or more
@@ -166,11 +186,12 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
         ArgumentNullException.ThrowIfNull(linkPlaceholder);
         ArgumentNullException.ThrowIfNull(textPlaceholder);
         var secrets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var personal = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var buffer = new ArrayBufferWriter<byte>();
         int nodes = 0;
         using (var writer = new Utf8JsonWriter(buffer))
         {
-            Write(writer, model, false, 0);
+            Write(writer, model, false, false, 0);
         }
         using var document = JsonDocument.Parse(
             buffer.WrittenMemory,
@@ -179,12 +200,22 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
         return new(
             document.RootElement.Clone(),
             [.. secrets.Order(StringComparer.Ordinal)]
-        );
+        )
+        {
+            Personal =
+            [
+                .. personal
+                    .Where(value => !secrets.Contains(value))
+                    .OrderByDescending(value => value.Length)
+                    .ThenBy(value => value, StringComparer.Ordinal),
+            ],
+        };
 
         void Write(
             Utf8JsonWriter writer,
             JsonElement value,
             bool secret,
+            bool person,
             int depth
         )
         {
@@ -203,6 +234,7 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
                             writer,
                             property.Value,
                             secret || SecretName(property.Name),
+                            person || PersonalName(property.Name),
                             depth + 1
                         );
                     }
@@ -212,17 +244,21 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
                     writer.WriteStartArray();
                     foreach (JsonElement item in value.EnumerateArray())
                     {
-                        Write(writer, item, secret, depth + 1);
+                        Write(writer, item, secret, person, depth + 1);
                     }
                     writer.WriteEndArray();
                     break;
                 case JsonValueKind.String:
                     writer.WriteStringValue(
-                        MaskString(value.GetString()!, secret)
+                        MaskString(value.GetString()!, secret, person)
                     );
                     break;
                 case JsonValueKind.Number when secret:
                     Collect(value.GetRawText());
+                    writer.WriteNumberValue(0);
+                    break;
+                case JsonValueKind.Number when person:
+                    Person(value.GetRawText());
                     writer.WriteNumberValue(0);
                     break;
                 default:
@@ -231,7 +267,7 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
             }
         }
 
-        string MaskString(string text, bool secret)
+        string MaskString(string text, bool secret, bool person)
         {
             string trimmed = text.Trim();
             if (
@@ -249,6 +285,11 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
                 Collect(text);
                 return linkPlaceholder;
             }
+            if (!secret && person)
+            {
+                Person(trimmed);
+                return textPlaceholder;
+            }
             if (!secret)
             {
                 return text;
@@ -258,6 +299,16 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
                 Collect(text);
             }
             return textPlaceholder;
+        }
+
+        // Searched for and replaced after rendering only when long enough
+        // that the replacement cannot hit unrelated short words.
+        void Person(string value)
+        {
+            if (value.Length >= options.MinimumSecretLength)
+            {
+                personal.Add(value);
+            }
         }
 
         // The whole value, and each token part of 16 or more characters that
@@ -345,6 +396,12 @@ public sealed class MailModelRedactor(MailPreviewOptions options)
 
     private bool SecretName(string name) =>
         options.SecretNameParts.Any(part =>
+            name.Contains(part, StringComparison.OrdinalIgnoreCase)
+        );
+
+    private bool PersonalName(string name) =>
+        options.MaskPersonalData
+        && options.PersonalNameParts.Any(part =>
             name.Contains(part, StringComparison.OrdinalIgnoreCase)
         );
 
