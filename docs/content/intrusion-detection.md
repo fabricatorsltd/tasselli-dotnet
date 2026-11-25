@@ -837,7 +837,7 @@ an AES-GCM sealed body that holds the exact time, rule, severity, source, subjec
 key, actor key and detail. Every signal row has the same size, whatever the rule.
 Each signal takes one of eight subject tags of its bucket at random, so the
 signals of one subject in an hour spread over several tags. A dump tells a thief
-that some signal exists in a given hour, and the anonymity set is the number of
+how many signals exist in a given hour, and the anonymity set is the number of
 failed authentications in that hour. On a product with few failures per hour
 that set is small, and the counts that remain in clear can make it smaller (see
 the residual weaknesses of the threat model).
@@ -1049,9 +1049,12 @@ this guide notes where they appear.
 From 0.29 a signal's subject tag carries a slot, and 0.29 nodes read both the
 slot tags and the single tag of 0.28. A 0.28 node reads only the single tag: its
 eraser does not find the signals that 0.29 nodes store, and its sweep does not
-see them, so it queues those attempts again as recovered. Once any node runs
-0.29, run erasure on a 0.29 node and upgrade the rest of the fleet before you
-rely on the sweep.
+see them, so it queues those attempts again as recovered. A recovered signal
+has no source, so its deduplication key differs from the live signal's and it
+raises a second High alert per decoy and hour, and
+`tasselli.detection.sweep_recovered` rises. A fleet behind a load balancer
+cannot choose the node that serves an erasure, so once the upgrade is complete,
+run again on 0.29 every erasure executed while any 0.28 node served.
 
 ## Privacy and legal
 
@@ -1084,7 +1087,7 @@ rely on the sweep.
 | T-4 | An insider or a stolen staff session acting on data | `decoy.staff.*`, `decoy.collision` | An insider who holds the keys |
 | T-5 | Internet scanning | Honeypot aggregates (Low) and the network limits | Not an alert |
 | T-6 | Compromise of the application host: memory, environment, secret store | Not by deception. Alerts already delivered survive | Stated residual risk |
-| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows that some signal exists in a bucket, the counts listed under the residual weaknesses, and on a shared database a row appearing live |
+| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows the signal count of a bucket and the other counts listed under the residual weaknesses; on a shared database a row appearing is visible live |
 | T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy and severity, exempt summaries, the mail digest | A distributed source set can fill the Low cap only |
 | T-9 | Suppression by deleting pending rows | Delivery within seconds; the sweep re-creates password-path signals | The window before delivery |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
@@ -1112,8 +1115,14 @@ These are known and accepted. Plan around them:
   never creates, so it is reachable only in a mixed fleet.
 - **Counts left in a dump.** The signals of one subject in one bucket spread
   over eight subject tags, so the row count of a tag no longer repeats the
-  subject's failed logins. Some counts remain in clear. A subject with one
-  signal in a bucket has a tag with one row. Rows written by 0.28 and earlier,
+  subject's failed logins. Some counts remain in clear. The hour bucket is
+  clear and Tasselli's rules are decoy, honeypot and summary rules, so unless
+  your product writes signals of its own, the number of signal rows in a bucket
+  is the number of decoy attempts in that hour plus any honeypot and summary
+  rows. In an hour without those rows, the accounts whose failed logins add up
+  to that number include the decoy, and when only one such set exists it names
+  the decoy. The number of distinct tags in a bucket is clear as well. A
+  subject with one signal in a bucket has a tag with one row. Rows written by 0.28 and earlier,
   or by a 0.28 node of a mixed fleet, keep one tag per subject and bucket until
   `SignalRetention` purges them. The deduplication marker of an alert keeps the
   hit count of one decoy and source in that hour, which repeats the failed

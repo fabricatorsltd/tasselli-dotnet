@@ -890,8 +890,8 @@ che contiene l'orario esatto, la regola, la gravità, l'origine, la chiave del
 soggetto, la chiave dell'attore e il dettaglio. Ogni riga di segnale ha la
 stessa dimensione, qualunque sia la regola. Ogni segnale prende a caso uno degli
 otto tag del soggetto del suo bucket, quindi i segnali di un soggetto in un'ora
-si distribuiscono su più tag. Un dump dice a chi ha rubato i dati che esiste un
-segnale in una certa ora, e l'anonymity set è il numero di autenticazioni
+si distribuiscono su più tag. Un dump dice a chi ha rubato i dati quanti
+segnali esistono in una certa ora, e l'anonymity set è il numero di autenticazioni
 fallite in quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme
 è piccolo, e i conteggi che restano in chiaro possono ridurlo ancora (vedi le
 debolezze residue del modello di minaccia).
@@ -1121,8 +1121,12 @@ Dalla 0.29 il tag del soggetto di un segnale contiene uno slot, e i nodi 0.29
 leggono sia i tag di slot sia il tag unico della 0.28. Un nodo 0.28 legge solo
 il tag unico: la sua cancellazione non trova i segnali che i nodi 0.29
 salvano, e il suo sweep non li vede, quindi rimette in coda quei tentativi come
-recuperati. Appena un nodo esegue la 0.29, esegui la cancellazione su un nodo
-0.29 e aggiorna il resto della flotta prima di affidarti allo sweep.
+recuperati. Un segnale recuperato non ha origine, quindi la sua chiave di
+deduplicazione è diversa da quella del segnale originale e genera un secondo
+alert High per decoy e ora, e `tasselli.detection.sweep_recovered` aumenta. Una
+flotta dietro un load balancer non può scegliere il nodo che esegue una
+cancellazione, quindi, finito l'aggiornamento, esegui di nuovo sulla 0.29 ogni
+cancellazione eseguita mentre un nodo 0.28 era in servizio.
 
 ## Privacy e aspetti legali
 
@@ -1156,7 +1160,7 @@ recuperati. Appena un nodo esegue la 0.29, esegui la cancellazione su un nodo
 | T-4 | Un insider o una sessione dello staff rubata che agisce sui dati | `decoy.staff.*`, `decoy.collision` | Un insider che possiede le chiavi |
 | T-5 | Scansione di Internet | Aggregati honeypot (Low) e i limiti di rete | Non è un avviso |
 | T-6 | Compromissione dell'host dell'applicazione: memoria, ambiente, secret store | Non tramite inganno. Gli avvisi già consegnati sopravvivono | Rischio residuo dichiarato |
-| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra che esiste un segnale in un bucket, i conteggi elencati tra le debolezze residue, e su un database condiviso una riga che compare in diretta |
+| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra il numero di segnali di un bucket e gli altri conteggi elencati tra le debolezze residue; su un database condiviso una riga che compare è visibile in diretta |
 | T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy e gravità, riepiloghi esenti, il digest delle email | Un insieme distribuito di origini può riempire solo il limite Low |
 | T-9 | Soppressione cancellando le righe in sospeso | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password | La finestra prima della consegna |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
@@ -1186,7 +1190,14 @@ Sono note e accettate. Pianifica tenendone conto:
 - **Conteggi che restano in un dump.** I segnali di un soggetto in un bucket si
   distribuiscono su otto tag del soggetto, quindi il numero di righe di un tag
   non ripete più i login falliti del soggetto. Alcuni conteggi restano in
-  chiaro. Un soggetto con un solo segnale in un bucket ha un tag con una riga.
+  chiaro. Il bucket orario è in chiaro e le regole di Tasselli sono regole
+  decoy, honeypot e di riepilogo, quindi, a meno che il tuo prodotto non scriva
+  segnali propri, il numero di righe di segnale in un bucket è il numero di
+  tentativi sui decoy in quell'ora più le eventuali righe honeypot e di
+  riepilogo. In un'ora senza quelle righe, gli account i cui login falliti
+  sommano a quel numero includono il decoy, e quando esiste un solo insieme del
+  genere lo indica. Anche il numero di tag distinti in un bucket è in chiaro. Un
+  soggetto con un solo segnale in un bucket ha un tag con una riga.
   Le righe scritte dalla 0.28 e dalle versioni precedenti, o da un nodo 0.28 di
   una flotta mista, tengono un tag per soggetto e bucket finché
   `SignalRetention` non le elimina. Il marker di deduplicazione di un alert
