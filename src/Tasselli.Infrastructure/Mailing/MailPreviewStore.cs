@@ -280,6 +280,13 @@ internal static partial class MailPreviewCapture
         );
         foreach (string entry in addresses)
         {
+            // The address the transport may read where System.Net.Mail
+            // disagrees (a trailing dot, an unbalanced bracket, inner spaces).
+            string candidate = MailAddressMatch.Candidate(entry);
+            if (candidate.Contains('@', StringComparison.Ordinal))
+            {
+                values.Add(candidate);
+            }
             if (
                 System.Net.Mail.MailAddress.TryCreate(
                     entry,

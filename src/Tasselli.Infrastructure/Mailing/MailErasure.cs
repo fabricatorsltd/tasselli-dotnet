@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Linq.Expressions;
 using System.Net;
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -664,12 +663,26 @@ internal sealed partial class EfMailErasure<TContext>(
             counts.UnreadableCopies++;
             return;
         }
-        ImmutableArray<string> cc = Without(content.Cc, scope.MailAddresses);
-        ImmutableArray<string> bcc = Without(content.Bcc, scope.MailAddresses);
+        bool doubt = false;
+        ImmutableArray<string> cc = Without(
+            content.Cc,
+            scope.MailAddresses,
+            ref doubt
+        );
+        ImmutableArray<string> bcc = Without(
+            content.Bcc,
+            scope.MailAddresses,
+            ref doubt
+        );
         ImmutableArray<string> replyTo = Without(
             content.ReplyTo,
-            scope.MailAddresses
+            scope.MailAddresses,
+            ref doubt
         );
+        if (doubt)
+        {
+            counts.UnreadableCopies++;
+        }
         if (
             cc.Length == content.Cc.Length
             && bcc.Length == content.Bcc.Length
@@ -735,25 +748,33 @@ internal sealed partial class EfMailErasure<TContext>(
         }
     }
 
-    // An entry is the subject's when its parsed address equals a request
-    // address, ignoring case; an entry that does not parse stays (the
-    // composer refuses it at send time anyway).
+    // An entry that names the subject is removed even where parsers
+    // disagree (see MailAddressMatch); an entry that might name it but
+    // cannot be read stays and marks the row unreadable, so the run does
+    // not report the copies done.
     private static ImmutableArray<string> Without(
         ImmutableArray<string> entries,
-        ImmutableArray<string> addresses
-    ) =>
-        [
-            .. (entries.IsDefault ? [] : entries).Where(entry =>
-                !MailAddress.TryCreate(entry, out MailAddress? parsed)
-                || !addresses.Any(address =>
-                    string.Equals(
-                        parsed.Address,
-                        address.Trim(),
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-            ),
-        ];
+        ImmutableArray<string> addresses,
+        ref bool doubt
+    )
+    {
+        ImmutableArray<string>.Builder kept =
+            ImmutableArray.CreateBuilder<string>();
+        foreach (string entry in entries.IsDefault ? [] : entries)
+        {
+            MailAddressMatch.Result match = MailAddressMatch.Of(
+                entry,
+                addresses
+            );
+            if (match == MailAddressMatch.Result.Yes)
+            {
+                continue;
+            }
+            doubt |= match == MailAddressMatch.Result.Doubt;
+            kept.Add(entry);
+        }
+        return kept.ToImmutable();
+    }
 
     // The delivery log keeps its retention: the recipient and the non-null
     // error texts are replaced, in batches by Id.
