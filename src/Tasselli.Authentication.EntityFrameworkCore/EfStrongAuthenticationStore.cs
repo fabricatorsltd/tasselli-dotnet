@@ -13,6 +13,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
 ) : IStrongAuthenticationStore, IInteractiveSessionStore
     where TContext : DbContext
 {
+    private bool? _sessionsMapped;
+
+    /// <summary>True when TContext maps the interactive sessions, so a password change or a factor commit can revoke the subject's other sessions.</summary>
+    public bool SupportsRevokeOthers
+    {
+        get
+        {
+            if (_sessionsMapped is { } known)
+            {
+                return known;
+            }
+            using TContext context = factory.CreateDbContext();
+            return SessionsMapped(context);
+        }
+    }
+
     public async Task<AuthenticationAccount?> ReadAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken
@@ -247,6 +263,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
             );
     }
 
+    private bool SessionsMapped(TContext context) =>
+        _sessionsMapped ??=
+            context.Model.FindEntityType(typeof(InteractiveSessionRecord))
+                is not null;
+
     private async Task<bool> TryCommitCoreAsync(
         AuthenticationCommit commit,
         CancellationToken cancellationToken
@@ -380,6 +401,51 @@ public sealed partial class EfStrongAuthenticationStore<TContext>(
                 {
                     return false;
                 }
+            }
+            if (commit.KeepSessionId is { } keep)
+            {
+                // As a password change with RevokeOthers: in this
+                // transaction, after the account row update, so a session
+                // started meanwhile is either revoked or waits.
+                if (
+                    commit.ExpectedAccountVersion == -1
+                    || !SessionsMapped(context)
+                )
+                {
+                    throw InvalidState();
+                }
+                long revokedAt = commit.Now.UtcTicks;
+                IQueryable<InteractiveSessionRecord> others = context
+                    .Set<InteractiveSessionRecord>()
+                    .Where(session =>
+                        session.AccountKey == key
+                        && session.RevokedUtcTicks == null
+                        && session.Id != keep
+                    );
+                List<EndedImpersonation> ended = [];
+                await EndImpersonationsAsync(
+                    context,
+                    others,
+                    changed.Subject.Authority,
+                    commit.Now,
+                    ended,
+                    cancellationToken
+                );
+                await others.ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(
+                            session => session.RevokedUtcTicks,
+                            revokedAt
+                        ),
+                    cancellationToken
+                );
+                await EndImpersonationsByAsync(
+                    context,
+                    changed.Subject,
+                    commit.Now,
+                    ended,
+                    cancellationToken
+                );
             }
             await SynchronizeIndexAsync(
                 context,

@@ -577,6 +577,180 @@ public sealed class LoginHttpTests
         );
     }
 
+    // A TOTP-only subject lost the phone. Its Recovery session swaps the one
+    // TOTP atomically: the old one goes only when a new code is proven, in
+    // one commit that also ends the subject's other sessions. Expired,
+    // wrong, stale and replayed completions leave the old TOTP in place.
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ARecoverySessionSwapsTheOnlyTotpAndEndsOtherSessions(
+        SessionProfile profile
+    )
+    {
+        var events = new RecordedEvents();
+        await using LoginHost host = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.Mfa.Required = true;
+                options.AllowRecoveryFactorReplacement = true;
+            },
+            services: services =>
+                services.AddSingleton<ISecurityEventObserver>(events)
+        );
+        string old = await host.SeedFactorsAsync();
+
+        // Device A signs in with the old TOTP; at MultiFactor it cannot swap.
+        LoginClient device = await host.ClientAsync(profile);
+        device.Remember(
+            await LoginHost.ValueAsync(
+                await device.SecondFactorAsync(
+                    "totp",
+                    (await LoginHost.ValueAsync(await device.LoginAsync()))
+                        .GetProperty("continuation")
+                        .GetString()!,
+                    host.Code(old),
+                    InteractiveSessionService.NewRequestId()
+                )
+            )
+        );
+        using (
+            HttpResponseMessage strong = await device.PostAsync(
+                "/auth/identity/factors/totp/enrollment",
+                new { name = "Second phone" }
+            )
+        )
+        {
+            Assert.Equal(
+                "Authentication.FactorAlreadyExists",
+                (await LoginHost.ErrorAsync(strong, HttpStatusCode.Conflict))
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+
+        // Device B signs in with the recovery code.
+        LoginClient recovery = await host.ClientAsync(profile);
+        recovery.Remember(
+            await LoginHost.ValueAsync(
+                await recovery.SecondFactorAsync(
+                    "recovery",
+                    (await LoginHost.ValueAsync(await recovery.LoginAsync()))
+                        .GetProperty("continuation")
+                        .GetString()!,
+                    RecoveryCode,
+                    InteractiveSessionService.NewRequestId()
+                )
+            )
+        );
+        async Task<JsonElement> BeginAsync() =>
+            await LoginHost.ValueAsync(
+                await recovery.PostAsync(
+                    "/auth/identity/factors/totp/enrollment",
+                    new { name = "New phone" }
+                )
+            );
+        Task<HttpResponseMessage> CompleteAsync(
+            JsonElement begun,
+            string code
+        ) =>
+            recovery.PostAsync(
+                "/auth/identity/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = begun.GetProperty("challengeId").GetString(),
+                    code,
+                }
+            );
+        string Secret(JsonElement begun) =>
+            begun.GetProperty("sharedSecret").GetString()!;
+        async Task OldTotpStaysAsync() =>
+            Assert.Equal("totp", (await host.F.AccountAsync()).Totp!.Id);
+
+        JsonElement expired = await BeginAsync();
+        host.F.Clock.Advance(TimeSpan.FromMinutes(6));
+        // Past the access lifetime: both devices refresh, so later answers
+        // come from the swap, not from an expired access token.
+        await recovery.RefreshedAsync();
+        await device.RefreshedAsync();
+        using (
+            HttpResponseMessage late = await CompleteAsync(
+                expired,
+                host.Code(Secret(expired))
+            )
+        )
+        {
+            Assert.False(late.IsSuccessStatusCode);
+        }
+        await OldTotpStaysAsync();
+
+        JsonElement wrong = await BeginAsync();
+        using (
+            HttpResponseMessage refused = await CompleteAsync(
+                wrong,
+                host.Code(old)
+            )
+        )
+        {
+            Assert.False(refused.IsSuccessStatusCode);
+        }
+        await OldTotpStaysAsync();
+
+        JsonElement first = await BeginAsync();
+        JsonElement stale = await BeginAsync();
+        await LoginHost.ValueAsync(
+            await CompleteAsync(first, host.Code(Secret(first)))
+        );
+        using (
+            HttpResponseMessage second = await CompleteAsync(
+                stale,
+                host.Code(Secret(stale))
+            )
+        )
+        {
+            Assert.False(second.IsSuccessStatusCode);
+        }
+        using (
+            HttpResponseMessage replay = await CompleteAsync(
+                first,
+                host.Code(Secret(first))
+            )
+        )
+        {
+            Assert.False(replay.IsSuccessStatusCode);
+        }
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.Equal(Secret(first), account.Totp!.Secret);
+        Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.RecoveryTotpReplaced")
+        );
+        Assert.Equal(
+            [
+                (SecurityEventKind.FactorEnrolled, true),
+                (SecurityEventKind.FactorRemoved, true),
+            ],
+            events.Items.Select(item => (item.Kind, item.RecoveryReplacement))
+        );
+
+        // Device A's session ended with the swap, under FactorChangeEffect
+        // Preserve; the Recovery session stays.
+        using (
+            HttpResponseMessage ended = await device.SendAsync(
+                "/auth/identity/state"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, ended.StatusCode);
+        }
+        using (HttpResponseMessage refresh = await device.RefreshAsync())
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        }
+        await LoginHost.ValueAsync(
+            await recovery.SendAsync("/auth/identity/state")
+        );
+    }
+
     [Theory]
     [MemberData(nameof(Profiles))]
     public async Task AForeignClientSpendsNoAttemptAndFiveWrongCodesEndTheLogin(
@@ -1726,6 +1900,7 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
     );
     private string? _binding;
     private string? _access;
+    private string? _refresh;
 
     public string Csrf { get; private set; } = "";
 
@@ -1783,9 +1958,38 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
             Csrf = value.GetProperty("csrfToken").GetString()!;
             return;
         }
-        _binding = value.GetProperty("binding").GetString();
+        // A refresh answer keeps the binding it was given.
+        if (value.TryGetProperty("binding", out JsonElement binding))
+        {
+            _binding = binding.GetString();
+        }
         _access = value.GetProperty("accessToken").GetString();
+        _refresh = value.GetProperty("refreshToken").GetString();
     }
+
+    // Refreshes and keeps the new credentials; the session routes answer
+    // the grant without the result envelope.
+    public async Task RefreshedAsync()
+    {
+        using HttpResponseMessage response = await RefreshAsync();
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync()
+        );
+        Remember(json.RootElement.Clone());
+    }
+
+    public Task<HttpResponseMessage> RefreshAsync() =>
+        PostAsync(
+            "/auth/session/" + Profile + "/refresh",
+            profile == SessionProfile.Browser
+                ? new { requestId = InteractiveSessionService.NewRequestId() }
+                : new
+                {
+                    refreshToken = _refresh,
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+        );
 
     public Task<HttpResponseMessage> LoginAsync(
         string login = LoginHostDefaults.Login,

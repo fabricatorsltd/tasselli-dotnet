@@ -75,6 +75,14 @@ public sealed class PostgresSessionTests
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
+    public Task ARecoveryTotpSwapCommitsOnceAndRevokesTheOtherSessions() =>
+        RecoveryTotpSwapAsync(postgres: true);
+
+    [Fact]
+    public Task ARecoveryTotpSwapCommitsOnceAndRevokesTheOtherSessionsOnSqlite() =>
+        RecoveryTotpSwapAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
     public async Task OtherSessionRefreshRacingRevocationCannotResurrectTheOtherSession()
     {
         await using var f = new SessionFixture(postgres: true);
@@ -302,6 +310,87 @@ public sealed class PostgresSessionTests
             )
                 .Session
                 .TokenExpiresAt
+        );
+    }
+
+    // Two completions of one Recovery-level TOTP swap race: one commits, in
+    // the same transaction the subject's other sessions are revoked and the
+    // actor's session stays, under FactorChangeEffect Preserve.
+    private static async Task RecoveryTotpSwapAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        SessionGrant keep = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync(SessionProfile.Native);
+        await f.Base.EnrollTotpAsync();
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(1));
+        AuthenticationAccount before = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
+            Assurance = AuthenticationAssurance.Recovery,
+            SecurityVersion = before.SecurityVersion,
+            SessionId = keep.Session.Id,
+        };
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Recovery,
+            RequireEnrolledFactor = false,
+        };
+        TotpEnrollment swap = await f.Base.Service.BeginTotpEnrollmentAsync(
+            "New phone"
+        );
+        string code = f.Base.Code(swap.SharedSecret);
+        bool[] committed = await Task.WhenAll([
+            .. new[] { f.Base.Service, f.Base.CreateService() }.Select(
+                service =>
+                    Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await service.CompleteTotpEnrollmentAsync(
+                                swap.ChallengeId,
+                                code
+                            );
+                            return true;
+                        }
+                        catch (StrongAuthenticationException)
+                        {
+                            return false;
+                        }
+                    })
+            ),
+        ]);
+        Assert.Single(committed, value => value);
+        AuthenticationAccount after = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        Assert.Equal(swap.SharedSecret, after.Totp!.Secret);
+        Assert.NotEqual(before.Totp!.Id, after.Totp.Id);
+        Assert.Equal(before.SecurityVersion, after.SecurityVersion);
+
+        await f.Sessions.AuthenticateAsync(keep.AccessToken, f.Client(keep));
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                other.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(other)
+            )
+        );
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.RecoveryTotpReplaced"
+                )
         );
     }
 }

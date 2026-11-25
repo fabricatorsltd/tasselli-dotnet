@@ -145,7 +145,9 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
         RequireMethod(context.Policy, StrongAuthenticationMethods.Totp);
-        if (context.Account.Totp is not null)
+        // A Recovery-level replacement may swap the one TOTP: the old one
+        // goes only when the new one is proven, in the same commit.
+        if (context.Account.Totp is not null && !Replacing(context))
         {
             throw Error("Authentication.FactorAlreadyExists");
         }
@@ -162,6 +164,9 @@ public sealed partial class StrongAuthenticationService(
         string secret = Totp.CreateSecret();
         string state = JsonSerializer.Serialize(
             new TotpSetup(AuthenticationRules.Text(name, 80), secret)
+            {
+                Replaces = context.Account.Totp?.Id,
+            }
         );
         AuthenticationChallenge challenge = Challenge(
             context.Actor,
@@ -211,13 +216,23 @@ public sealed partial class StrongAuthenticationService(
         );
         CheckEpoch(challenge, context.Account);
         CheckCarried(challenge, context);
-        if (context.Account.Totp is not null)
-        {
-            throw Error("Authentication.FactorAlreadyExists");
-        }
         TotpSetup setup = JsonSerializer.Deserialize<TotpSetup>(
             challenge.VerifierState
         )!;
+        // The challenge binds the credential version (CheckEpoch), so the
+        // TOTP it would replace is still the current one.
+        string? replaces = setup.Replaces;
+        bool replacing = Replacing(context);
+        if (
+            context.Account.Totp?.Id != replaces
+            || replaces is not null && !replacing
+        )
+        {
+            throw Error("Authentication.FactorAlreadyExists");
+        }
+        (Guid? keep, bool bump) = replaces is null
+            ? (null, false)
+            : EndOthers(context);
         long? step = Totp.Verify(setup.Secret, code, clock.GetUtcNow(), -1);
         if (step is null)
         {
@@ -233,17 +248,21 @@ public sealed partial class StrongAuthenticationService(
         await CommitRetryingAsync(
             context.Account,
             challenge,
-            Replacing(context)
-                ? "Authentication.RecoveryTotpEnrolled"
+            replaces is not null ? "Authentication.RecoveryTotpReplaced"
+                : replacing ? "Authentication.RecoveryTotpEnrolled"
                 : "Authentication.TotpEnrolled",
             fresh =>
-                fresh.Totp is not null
+                fresh.Totp?.Id != replaces
                     ? throw Error("Authentication.FactorAlreadyExists")
-                    : ChangedCredentials(fresh, context.Policy) with
+                    : Bumped(
+                        ChangedCredentials(fresh, context.Policy),
+                        bump
+                    ) with
                     {
                         Totp = enrolled,
                     },
-            cancellationToken
+            cancellationToken,
+            keep
         );
         await EmitAsync(
             SecurityEventKind.FactorEnrolled,
@@ -251,8 +270,19 @@ public sealed partial class StrongAuthenticationService(
             StrongAuthenticationMethods.Totp,
             null,
             cancellationToken,
-            Replacing(context)
+            replacing
         );
+        if (replaces is not null)
+        {
+            await EmitAsync(
+                SecurityEventKind.FactorRemoved,
+                context.Account.Subject,
+                StrongAuthenticationMethods.Totp,
+                null,
+                cancellationToken,
+                true
+            );
+        }
     }
 
     public async Task<AuthenticationOptions> BeginPasskeyEnrollmentAsync(
@@ -557,14 +587,18 @@ public sealed partial class StrongAuthenticationService(
 
             changed = changed with { RecoveryHashes = [] };
         }
+        (Guid? keep, bool bump) = replacing
+            ? EndOthers(context)
+            : (null, false);
         await CommitAsync(
-            changed,
+            Bumped(changed, bump),
             context.Account.Version,
             null,
             replacing
                 ? "Authentication.RecoveryFactorRemoved"
                 : "Authentication.FactorRemoved",
-            cancellationToken
+            cancellationToken,
+            keep
         );
         await EmitAsync(
             SecurityEventKind.FactorRemoved,
@@ -1358,7 +1392,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationChallenge challenge,
         string eventCode,
         Func<AuthenticationAccount, AuthenticationAccount> rebuild,
-        CancellationToken token
+        CancellationToken token,
+        Guid? keepSession = null
     )
     {
         AuthenticationAccount changed = rebuild(read);
@@ -1372,7 +1407,8 @@ public sealed partial class StrongAuthenticationService(
                     expectedVersion,
                     challenge,
                     eventCode,
-                    token
+                    token,
+                    keepSession
                 )
             )
             {
@@ -1780,7 +1816,8 @@ public sealed partial class StrongAuthenticationService(
         long expectedVersion,
         AuthenticationChallenge? challenge,
         string eventCode,
-        CancellationToken token
+        CancellationToken token,
+        Guid? keepSession = null
     )
     {
         if (
@@ -1789,7 +1826,8 @@ public sealed partial class StrongAuthenticationService(
                 expectedVersion,
                 challenge,
                 eventCode,
-                token
+                token,
+                keepSession
             )
         )
         {
@@ -1802,7 +1840,8 @@ public sealed partial class StrongAuthenticationService(
         long expectedVersion,
         AuthenticationChallenge? challenge,
         string eventCode,
-        CancellationToken token
+        CancellationToken token,
+        Guid? keepSession = null
     ) =>
         store.TryCommitAsync(
             new(
@@ -1812,7 +1851,10 @@ public sealed partial class StrongAuthenticationService(
                 clock.GetUtcNow(),
                 _options.MaximumAttempts,
                 eventCode
-            ),
+            )
+            {
+                KeepSessionId = keepSession,
+            },
             token
         );
 
@@ -2120,6 +2162,28 @@ public sealed partial class StrongAuthenticationService(
         context.Policy.RequiredAssurance == AuthenticationAssurance.Recovery
         && context.Actor.Assurance == AuthenticationAssurance.Recovery;
 
+    // A completed Recovery-level replacement ends every other session, in
+    // the commit: the store revokes them and keeps the actor's session, or
+    // the security version moves and every session ends. RevokeAll already
+    // moves it.
+    private (Guid? Keep, bool Bump) EndOthers(ManagementContext context) =>
+        context.Policy.SessionEffect == FactorChangeSessionEffect.RevokeAll
+            ? (null, false)
+        : store.SupportsRevokeOthers && context.Actor.SessionId is { } id
+            ? (id, false)
+        : (null, true);
+
+    private static AuthenticationAccount Bumped(
+        AuthenticationAccount account,
+        bool bump
+    ) =>
+        bump
+            ? account with
+            {
+                SecurityVersion = checked(account.SecurityVersion + 1),
+            }
+            : account;
+
     private static StrongAuthenticationException Error(string code) =>
         new(code);
 
@@ -2132,5 +2196,9 @@ public sealed partial class StrongAuthenticationService(
         ChallengeStepUp? StepUp
     );
 
-    private sealed record TotpSetup(string Name, string Secret);
+    // Replaces: the TOTP a Recovery-level swap replaces at completion.
+    private sealed record TotpSetup(string Name, string Secret)
+    {
+        public string? Replaces { get; init; }
+    }
 }

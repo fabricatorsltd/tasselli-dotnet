@@ -109,9 +109,27 @@ itself. The rules:
 - New factor first: a removal from the Recovery session must leave a factor
   enrolled since that session's authentication, otherwise 409
   `Authentication.FactorRequired`. The session cannot remove the factor it just
-  enrolled, nor remove the lost one before enrolling a replacement. TOTP is one
-  per account, so a subject whose only factor is a lost TOTP enrolls a passkey
-  first or uses the staff path ([reset a subject's factors](doc:strong-authentication#reset-a-subjects-factors)).
+  enrolled, nor remove the lost one before enrolling a replacement.
+- TOTP swap: TOTP is one per account, so the Recovery session enrolls a new
+  TOTP over the existing one. The challenge records the TOTP it replaces and
+  the account's credential version; the completion verifies the new code and
+  replaces the old TOTP in the same commit. A wrong code, an expired or
+  replayed challenge, or a factor change after the begin (another completion
+  included) leaves the old TOTP in place. At MultiFactor an existing TOTP
+  still answers 409 `Authentication.FactorAlreadyExists`.
+- A completed replacement (a Recovery removal or a TOTP swap) ends every other
+  session of the subject in the same commit, whatever `FactorChangeEffect`
+  says; the Recovery session stays. It needs the session id on the actor
+  (`AuthenticationActor.SessionId`, set by Tasselli's session authority) and a
+  store with `SupportsRevokeOthers` (the EF store when it maps the sessions);
+  otherwise the security version moves and every session ends, this one too.
+  A Recovery enrollment alone revokes nothing. Access tokens and refresh are
+  checked against the store on every request, so the other sessions stop at
+  once; a realtime connection closes at its access token expiry and a signed
+  session assertion in a BFF stays valid until its own expiry, both at most
+  one access lifetime (`InteractiveSessionOptions.AccessLifetime`). A client
+  that retries a completion after a lost response gets an error, not a second
+  success: the change is already committed.
 - The proof age is `StepUpMaximumAge` from the recovery sign-in, as for any
   factor change: after it the session signs in again with another code.
 - With `FactorChangeEffect` RevokeAll the enrollment ends every session of the
@@ -120,8 +138,9 @@ itself. The rules:
 - The audit rows mark the Recovery level: `Authentication.RecoveryTotpEnrolled`,
   `Authentication.RecoveryPasskeyEnrolled` and `Authentication.RecoveryFactorRemoved`
   replace `Authentication.TotpEnrolled`, `Authentication.PasskeyEnrolled` and
-  `Authentication.FactorRemoved`, and the `SecurityEvent` of the enrollment and
-  of the removal has `RecoveryReplacement` set. Tasselli forces
+  `Authentication.FactorRemoved`, a TOTP swap writes one
+  `Authentication.RecoveryTotpReplaced`, and the `SecurityEvent` of each
+  enrollment and removal (a swap emits both) has `RecoveryReplacement` set. Tasselli forces
   no password change and sends no mail; observe the event to notify the user.
 
 With the option on, the password plus one leaked recovery code is a full MFA

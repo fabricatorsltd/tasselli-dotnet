@@ -181,6 +181,7 @@ public static class TasselliAssurance
             Elevation = session.Elevation,
             Impersonator = session.Actor,
             ImpersonationAllowed = ImpersonationAllowed(http),
+            SessionId = session.Id,
         };
     }
 

@@ -88,6 +88,9 @@ public sealed record AuthenticationActor(
     /// <summary>The endpoint carries AllowImpersonation(): assurance checks run normally in an impersonation session instead of answering Impersonation.ActorRefused.</summary>
     public bool ImpersonationAllowed { get; init; }
 
+    /// <summary>Since 0.29.0: the id of the session the host validated, copied from it. A Recovery-level factor replacement keeps this session and revokes the subject's others; without it every session ends.</summary>
+    public Guid? SessionId { get; init; }
+
     public override string ToString() => "[authentication actor]";
 }
 
@@ -213,6 +216,9 @@ public sealed record AuthenticationCommit(
 {
     /// <summary>Opaque key of the trusted operator or service that triggered the change, never an email or name.</summary>
     public string? ActorKey { get; init; }
+
+    /// <summary>Since 0.29.0: set only for a store with SupportsRevokeOthers. The commit revokes every other session of the subject in its transaction and keeps this one.</summary>
+    public Guid? KeepSessionId { get; init; }
 }
 
 public sealed record AuthenticationOptions(

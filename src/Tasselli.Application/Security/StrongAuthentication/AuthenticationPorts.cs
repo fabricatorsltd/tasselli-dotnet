@@ -58,6 +58,9 @@ public interface IStrongAuthenticationStore
         CancellationToken cancellationToken
     );
 
+    /// <summary>Since 0.29.0: TryCommitAsync honors AuthenticationCommit.KeepSessionId. Without it a Recovery-level factor replacement bumps the security version instead, which ends every session.</summary>
+    bool SupportsRevokeOthers => false;
+
     /// <summary>Returns one summary per distinct user ID, at most AuthenticationFactorSummary.MaximumBatchSize, in one query; users without state report no factors.</summary>
     Task<IReadOnlyList<AuthenticationFactorSummary>> ReadFactorSummariesAsync(
         string authority,

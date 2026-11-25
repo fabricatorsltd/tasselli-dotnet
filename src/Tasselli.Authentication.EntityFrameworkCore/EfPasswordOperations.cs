@@ -18,8 +18,6 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private readonly IPasswordWriteParticipant<TContext>[] _passwordParticipants =
     [];
 
-    public bool SupportsRevokeOthers => true;
-
     async Task<PasswordCredential?> IPasswordCredentialStore.ReadAsync(
         AuthenticationSubject subject,
         CancellationToken cancellationToken

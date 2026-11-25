@@ -133,9 +133,30 @@ Recovery. Le regole:
   un fattore registrato dopo l'autenticazione di quella sessione, altrimenti
   409 `Authentication.FactorRequired`. La sessione non può rimuovere il fattore
   appena registrato, né rimuovere quello perso prima di registrarne un
-  sostituto. Il TOTP è uno per account, quindi un soggetto il cui unico fattore
-  è un TOTP perso registra prima una passkey o usa il percorso dello staff
-  ([reimposta i fattori di un soggetto](doc:strong-authentication#reset-a-subjects-factors)).
+  sostituto.
+- Sostituzione del TOTP: il TOTP è uno per account, quindi la sessione Recovery
+  registra un nuovo TOTP sopra quello esistente. La sfida registra il TOTP che
+  sostituisce e la versione delle credenziali dell'account; il completamento
+  verifica il nuovo codice e sostituisce il vecchio TOTP nello stesso commit.
+  Un codice errato, una sfida scaduta o riusata, o una modifica dei fattori
+  dopo l'inizio (compreso un altro completamento) lasciano il vecchio TOTP al
+  suo posto. A livello MultiFactor un TOTP esistente risponde ancora 409
+  `Authentication.FactorAlreadyExists`.
+- Una sostituzione completata (una rimozione Recovery o una sostituzione del
+  TOTP) chiude ogni altra sessione del soggetto nello stesso commit, qualunque
+  cosa indichi `FactorChangeEffect`; la sessione Recovery resta. Serve l'id
+  della sessione sull'attore (`AuthenticationActor.SessionId`, impostato
+  dall'autorità di sessione di Tasselli) e uno store con `SupportsRevokeOthers`
+  (lo store EF quando mappa le sessioni); altrimenti la versione di sicurezza
+  avanza e si chiudono tutte le sessioni, compresa questa. Una registrazione
+  Recovery da sola non revoca nulla. Token di accesso e refresh sono
+  controllati sullo store a ogni richiesta, quindi le altre sessioni si fermano
+  subito; una connessione realtime si chiude alla scadenza del suo token di
+  accesso e un'asserzione di sessione firmata in un BFF resta valida fino alla
+  propria scadenza, in entrambi i casi al massimo una durata di accesso
+  (`InteractiveSessionOptions.AccessLifetime`). Un client che ripete un
+  completamento dopo una risposta persa riceve un errore, non un secondo
+  successo: la modifica è già salvata.
 - L'età della prova è `StepUpMaximumAge` dall'accesso di recupero, come per
   ogni modifica dei fattori: dopo, la sessione accede di nuovo con un altro
   codice.
@@ -146,8 +167,10 @@ Recovery. Le regole:
   `Authentication.RecoveryTotpEnrolled`, `Authentication.RecoveryPasskeyEnrolled`
   e `Authentication.RecoveryFactorRemoved` sostituiscono
   `Authentication.TotpEnrolled`, `Authentication.PasskeyEnrolled` e
-  `Authentication.FactorRemoved`, e il `SecurityEvent` della registrazione e
-  della rimozione ha `RecoveryReplacement` impostato. Tasselli
+  `Authentication.FactorRemoved`, una sostituzione del TOTP scrive un solo
+  `Authentication.RecoveryTotpReplaced`, e il `SecurityEvent` di ogni
+  registrazione e rimozione (una sostituzione li emette entrambi) ha
+  `RecoveryReplacement` impostato. Tasselli
   non impone un cambio di password e non invia mail; osserva l'evento per
   avvisare l'utente.
 
