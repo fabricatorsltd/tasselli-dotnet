@@ -887,6 +887,57 @@ public sealed partial class SessionHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    // A host JSON option that writes Guids its own way does not change the
+    // user id text of a session reply: it stays lowercase "D".
+    [Fact]
+    public async Task TheSessionReplyKeepsTheCanonicalUserIdWhateverTheHostJsonOptions()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync(services: services =>
+            services.ConfigureHttpJsonOptions(options =>
+                options.SerializerOptions.Converters.Add(
+                    new UppercaseGuidConverter()
+                )
+            )
+        );
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+
+        JsonElement grant = await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = TestUserIds.Text("user-1"),
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            grant.GetProperty("session").GetProperty("userId").GetString()
+        );
+        // The converter is live: other Guids of the reply use it.
+        string id = grant.GetProperty("session").GetProperty("id").GetString()!;
+        Assert.Equal(id.ToUpperInvariant(), id);
+    }
+
+    private sealed class UppercaseGuidConverter
+        : System.Text.Json.Serialization.JsonConverter<Guid>
+    {
+        public override Guid Read(
+            ref Utf8JsonReader reader,
+            Type typeToConvert,
+            JsonSerializerOptions options
+        ) => reader.GetGuid();
+
+        public override void Write(
+            Utf8JsonWriter writer,
+            Guid value,
+            JsonSerializerOptions options
+        ) => writer.WriteStringValue(value.ToString("D").ToUpperInvariant());
+    }
+
     private sealed class Browser(HttpFixture host)
     {
         private readonly Dictionary<string, string> _cookies = new(
