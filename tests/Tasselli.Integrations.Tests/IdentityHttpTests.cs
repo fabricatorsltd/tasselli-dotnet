@@ -2203,9 +2203,9 @@ public sealed partial class SessionHttpTests
                 );
             }
             // An empty set admits no restricted session, unlike
-            // AllowRestrictedSession() with no kinds.
-            Assert.Null(Kinds("/step-up/totp"));
-            Assert.Null(Kinds("/step-up/passkey/complete"));
+            // AllowRestrictedSession() with no kinds: refused below.
+            Assert.Empty(Kinds("/step-up/totp")!);
+            Assert.Empty(Kinds("/step-up/passkey/complete")!);
             Assert.Equal(
                 [SessionRestrictionKind.PasswordChangeRequired],
                 Kinds("/password")
@@ -2271,6 +2271,124 @@ public sealed partial class SessionHttpTests
                 )
             );
         }
+    }
+
+    [Fact]
+    public async Task AnEmptyRouteSetRefusesUnderAnOuterRestrictedSessionOptIn()
+    {
+        await using var host = new HttpFixture();
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.EnrollmentOnly,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        await StartIdentityAsync(host, facts, map: app => app.MapGroup("/outer")
+                .AllowRestrictedSession()
+                .MapTasselliIdentity(
+                    routes =>
+                    {
+                        routes.RepairKinds = [];
+                        routes.SetupKinds = [];
+                    },
+                    "/identity"
+                ));
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        await ValueAsync(await caller.SendAsync("/outer/identity/state"));
+        await ValueAsync(await caller.SendAsync(Identity + "/factors"));
+        foreach (
+            (string path, object? body) in new (string, object?)[]
+            {
+                ("/factors", null),
+                ("/step-up/totp", new { }),
+            }
+        )
+        {
+            using HttpResponseMessage refused = await caller.SendAsync(
+                "/outer/identity" + path,
+                body
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Contains(
+                "Authentication.SessionRestricted",
+                await refused.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
+    }
+
+    [Fact]
+    public async Task AWidenedRouteSetAdmitsAKindOutsideTheDefaults()
+    {
+        await using var host = new HttpFixture();
+        var facts = new IdentityFactsSource();
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = new(
+                SessionRestrictionKind.PasswordChangeRequired,
+                TimeSpan.FromHours(1)
+            ),
+        };
+        await StartIdentityAsync(host, facts, map: app =>
+            app.MapTasselliIdentity(
+                routes =>
+                    routes.SetupKinds = [
+                        SessionRestrictionKind.PasswordChangeRequired,
+                    ],
+                "/wide/identity"
+            )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        using (
+            HttpResponseMessage refused = await caller.SendAsync(
+                Identity + "/step-up/totp",
+                new { }
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Contains(
+                "Authentication.SessionRestricted",
+                await refused.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
+        // The repair routes admit PasswordChangeRequired by default, so the
+        // session enrolls TOTP there and then steps up on the widened route.
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(
+                        totp.GetProperty("sharedSecret").GetString()!
+                    ),
+                }
+            )
+        );
+        JsonElement challenge = await ValueAsync(
+            await caller.SendAsync("/wide/identity/step-up/totp", new { })
+        );
+        Assert.False(
+            string.IsNullOrEmpty(
+                challenge.GetProperty("challengeId").GetString()
+            )
+        );
     }
 
     [Fact]

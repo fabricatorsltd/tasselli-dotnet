@@ -197,12 +197,14 @@ public sealed class InteractiveSessionHandler(
             : RejectAsync(403);
 
     // Restricted sessions are rejected unless the routed endpoint opts in;
-    // no endpoint (authentication before routing) also rejects.
+    // no endpoint (authentication before routing) also rejects, and so does
+    // an empty configured set (RefuseRestrictedSessionMetadata).
     private bool Admits(SessionRestrictionKind kind) =>
         Context
             .GetEndpoint()
             ?.Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
             is { } allowed
+                and not RefuseRestrictedSessionMetadata
         && (allowed.Kinds.Count == 0 || allowed.Kinds.Contains(kind));
 
     private Task RejectAsync(

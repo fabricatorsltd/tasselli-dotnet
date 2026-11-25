@@ -113,11 +113,31 @@ public static class SessionRestrictionExtensions
     }
 
     // AllowRestrictedSession() with no kinds admits every kind; an empty
-    // configured set must refuse them all, so it adds no metadata.
+    // configured set must refuse them all, even under an outer
+    // AllowRestrictedSession() on a parent group, so it adds the sentinel.
     internal static TBuilder AllowRestrictedSessionKinds<TBuilder>(
         this TBuilder builder,
         IList<SessionRestrictionKind> kinds
     )
-        where TBuilder : IEndpointConventionBuilder =>
-        kinds.Count == 0 ? builder : builder.AllowRestrictedSession([.. kinds]);
+        where TBuilder : IEndpointConventionBuilder
+    {
+        if (kinds.Count > 0)
+        {
+            return builder.AllowRestrictedSession([.. kinds]);
+        }
+        builder.Add(endpoint =>
+            endpoint.Metadata.Add(RefuseRestrictedSessionMetadata.Instance)
+        );
+        return builder;
+    }
+}
+
+// The most specific restriction opt-in of an endpoint whose configured set is
+// empty: InteractiveSessionHandler admits no restricted session under it.
+internal sealed class RefuseRestrictedSessionMetadata
+    : IAllowRestrictedSessionMetadata
+{
+    public static readonly RefuseRestrictedSessionMetadata Instance = new();
+
+    public IReadOnlyList<SessionRestrictionKind> Kinds => [];
 }
