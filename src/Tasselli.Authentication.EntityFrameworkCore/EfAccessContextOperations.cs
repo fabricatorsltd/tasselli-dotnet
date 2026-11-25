@@ -82,6 +82,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     /// context), every event also gets its
     /// chain and pending rows in the same SaveChanges, in the partition
     /// partitionResolver returns ("default" without one).
+    /// passwordWriteParticipants run inside every password write (see
+    /// IPasswordWriteParticipant).
     /// </summary>
     public EfStrongAuthenticationStore(
         IDbContextFactory<TContext> factory,
@@ -91,10 +93,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         IEnumerable<IAccessContextObserver>? accessObservers = null,
         TimeProvider? clock = null,
         IAuditPartitionResolver? partitionResolver = null,
-        IOptions<AccessChainOptions>? accessChainOptions = null
+        IOptions<AccessChainOptions>? accessChainOptions = null,
+        IEnumerable<
+            IPasswordWriteParticipant<TContext>
+        >? passwordWriteParticipants = null
     )
         : this(factory, protector)
     {
+        _passwordParticipants = [.. passwordWriteParticipants ?? []];
         _partitions = partitionResolver;
         AccessChainOptions chain = accessChainOptions?.Value ?? new();
         _chainOptions = chain.IsValid()

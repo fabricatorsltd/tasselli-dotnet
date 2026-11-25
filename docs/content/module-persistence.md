@@ -29,6 +29,12 @@ must deliberately use the same context/transaction or the provider's explicit
 transaction-sharing mechanism. Do not rely on a repository-per-save convention.
 Never cache a DbContext or use it concurrently across requests.
 
+A password write participant (since 0.29.0, see
+[write product rows with the password](doc:passwords#write-product-rows-with-the-password))
+is the one place where Tasselli runs product code inside its own transaction:
+the participant receives the store's context, so its entities must be mapped in
+the same `TContext`.
+
 ## Describe a variable model explicitly
 
 A `ModuleModelSet` is an ordered immutable snapshot of approved contributions,

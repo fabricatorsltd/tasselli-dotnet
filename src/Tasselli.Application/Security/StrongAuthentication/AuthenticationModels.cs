@@ -326,11 +326,9 @@ public sealed record VerifiedPasskey(
     PasskeyCredential Credential
 );
 
-public class StrongAuthenticationException(string code)
-    : Exception(code),
-        IRetryAfterException
+public class StrongAuthenticationException : Exception, IRetryAfterException
 {
-    public string Code { get; } = code;
+    public string Code { get; }
 
     /// <summary>Set with Authentication.AttemptsExceeded; UseTasselliExceptionHandler sends it as Retry-After.</summary>
     public int? RetryAfterSeconds { get; init; }
@@ -352,7 +350,8 @@ public class StrongAuthenticationException(string code)
     /// Authentication.InvalidProof, 409 for Authentication.Conflict, 403 for
     /// Authentication.AccountBlocked (an AccountBlockedError) and
     /// Authentication.AccountNotLinked, 409 for
-    /// Authentication.LastLoginMethod; 403 for Authentication.AccessDenied
+    /// Authentication.LastLoginMethod, 409 for
+    /// Authentication.PasswordWriteRefused; 403 for Authentication.AccessDenied
     /// from the tenant MFA check only; null for every other code.
     /// </summary>
     public Error? ClientError =>
@@ -409,8 +408,19 @@ public class StrongAuthenticationException(string code)
                 Code,
                 "The last sign-in method cannot be removed."
             ),
+            "Authentication.PasswordWriteRefused" => Error.Conflict(
+                Code,
+                "The password could not be written; nothing changed."
+            ),
             _ => null,
         };
+
+    public StrongAuthenticationException(string code)
+        : base(code) => Code = code;
+
+    /// <summary>The same exception, with the exception that caused it as InnerException.</summary>
+    public StrongAuthenticationException(string code, Exception? innerException)
+        : base(code, innerException) => Code = code;
 
     // A Tasselli operation refused in an impersonation session (409).
     internal static StrongAuthenticationException ImpersonationRefused(

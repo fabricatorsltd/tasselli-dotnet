@@ -843,6 +843,73 @@ della password non li invalida. Per chiuderli prima, chiama
 Per un blocco immediato combina la chiamata con `RequireChangeAtLogin` o revoca
 la credenziale nel tuo host.
 
+## Scrivi righe del prodotto con la password
+
+Disponibile dalla **0.29.0**, solo con lo store EF. `ISecurityEventObserver`
+viene eseguito dopo il commit della scrittura e un observer che fallisce viene
+ignorato, quindi non può rendere atomico con la password un effetto del
+prodotto, come un'epoca delle credenziali che chiude i token API personali. Un
+`IPasswordWriteParticipant<TContext>` può farlo: viene eseguito dentro la
+transazione dello store, con il lock dell'account, sul contesto che contiene la
+nuova riga della password, dopo che le righe dell'account e dell'audit sono
+cambiate e prima di `SaveChanges`.
+
+```csharp
+public sealed class TokenEpoch : IPasswordWriteParticipant<AppDbContext>
+{
+    public async Task OnWritingAsync(
+        AppDbContext context,
+        PasswordWriteNotice write,
+        CancellationToken cancellationToken
+    )
+    {
+        // Product entity mapped in AppDbContext; saved with the password.
+        ApiTokenEpoch epoch = await context.TokenEpochs.SingleAsync(
+            row => row.UserId == write.Subject.UserId,
+            cancellationToken
+        );
+        epoch.CredentialVersion = write.CredentialVersion;
+    }
+}
+
+services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
+```
+
+- Viene eseguito per ogni scrittura che salva un hash: `Set` (impostazione da
+  parte dello staff e cambio self-service), `Reset` (link self-service ed
+  emessi dallo staff) e `Import`, compreso un import `OnlyIfAbsent` che riempie
+  uno slot vuoto, dove `PasswordWriteNotice.ChangesCredential` è false e
+  `CredentialVersion` non è cambiata. Non viene mai eseguito per `Rehash` né per
+  una scrittura che termina `Unchanged`, `Present` o `Conflict`.
+- `PasswordWriteNotice` porta il soggetto, il tipo, la chiave attore, l'ora, la
+  versione delle credenziali dopo la scrittura e `ChangesCredential`; mai
+  l'hash.
+- Un partecipante che lancia un'eccezione annulla la password, le modifiche
+  all'account, la riga di audit e ogni modifica del prodotto su quel contesto.
+  Il chiamante riceve una `StrongAuthenticationException` con
+  `Authentication.PasswordWriteRefused` (409 tramite `ClientError` e le route di
+  identità) e l'eccezione del partecipante come `InnerException`; Tasselli non
+  scrive log, quindi registra nel partecipante. A quel punto un link di reset è
+  consumato: l'utente ne richiede uno nuovo. Una `OperationCanceledException`
+  del partecipante non viene incapsulata.
+- La riga dell'account di una prima password viene creata prima della
+  transazione, quindi può restare dopo un rifiuto; non contiene credenziali.
+- Una strategia di esecuzione del provider (per esempio `EnableRetryOnFailure`)
+  ripete l'intera scrittura su un nuovo contesto dopo un errore transitorio,
+  compresa un'eccezione transitoria lanciata dal partecipante, quindi il
+  partecipante viene eseguito di nuovo e deve dare lo stesso risultato quando
+  viene ripetuto.
+- L'atomicità copre solo le entità mappate nello stesso `TContext`, o un
+  contesto che il prodotto arruola in quella transazione sulla stessa
+  connessione. Una chiamata a un altro servizio o database non viene annullata.
+- Il partecipante tiene il lock dell'account e la transazione aperta: limitalo
+  a poche istruzioni brevi (un budget di decine di millisecondi), senza
+  chiamate di rete.
+- Registrare due volte lo stesso tipo lo aggiunge una sola volta. Lo store
+  riceve i partecipanti tramite il parametro facoltativo del costruttore
+  `passwordWriteParticipants`, che la dependency injection valorizza; uno store
+  costruito a mano senza di esso non ne esegue nessuno.
+
 ## Audit e telemetria
 
 Ogni scrittura aggiunge una riga di audit nella stessa transazione:

@@ -15,6 +15,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private const string PasswordResetIssued =
         "Authentication.PasswordResetIssued";
 
+    private readonly IPasswordWriteParticipant<TContext>[] _passwordParticipants =
+    [];
+
     public bool SupportsRevokeOthers => true;
 
     async Task<PasswordCredential?> IPasswordCredentialStore.ReadAsync(
@@ -86,7 +89,193 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             // The password row needs its account row; a rehash implies one.
             await EnsureAccountAsync(write, cancellationToken);
         }
-        return await SessionTransactionAsync<PasswordWriteReport>(
+        // The participant exception of the last attempt: it leaves the
+        // execution strategy unwrapped, so a transient one is retried, and
+        // is wrapped only after.
+        Exception? refusal = null;
+        try
+        {
+            return await WritePasswordAsync(
+                write,
+                key,
+                error => refusal = error,
+                cancellationToken
+            );
+        }
+        catch (Exception error)
+            when (refusal is not null
+                && refusal is not OperationCanceledException
+                && (error == refusal || error.InnerException == refusal)
+            )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.PasswordWriteRefused",
+                refusal
+            );
+        }
+    }
+
+    public Task<bool> MarkComplianceAsync(
+        AuthenticationSubject subject,
+        long expectedCredentialVersion,
+        bool compliant,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        // Judged on the decoded account, so legacy rows without summary
+        // columns are covered; a set, reset or changing import that commits
+        // first bumps the credential version, and the marker is not written.
+        return SessionTransactionAsync(
+            async context =>
+            {
+                AuthenticationAccountRecord row;
+                try
+                {
+                    row = await LockAccountAsync(
+                        context,
+                        key,
+                        cancellationToken
+                    );
+                }
+                catch (StrongAuthenticationException)
+                {
+                    return false;
+                }
+                if (
+                    DecodeAccount(row).CredentialVersion
+                    != expectedCredentialVersion
+                )
+                {
+                    return false;
+                }
+                long? marker = compliant ? null : now.UtcTicks;
+                if (
+                    row.PasswordChangeRequiredUtcTicks is null
+                    != marker is null
+                )
+                {
+                    row.PasswordChangeRequiredUtcTicks = marker;
+                    await context.SaveChangesAsync(cancellationToken);
+                }
+                return true;
+            },
+            cancellationToken
+        );
+    }
+
+    public async Task RecordRejectionAsync(
+        string authority,
+        AuthenticationSubject? subject,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationRules.Text(authority, 128);
+        string? key = subject is null
+            ? null
+            : AuthenticationRules.SubjectKey(subject);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await AddAuditAsync(
+            context,
+            Audit(authority, key, "Authentication.PasswordRejected", now),
+            cancellationToken: cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+    }
+
+    public async Task RecordLoginBlockedAsync(
+        string authority,
+        AuthenticationSubject subject,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        AuthenticationRules.Text(authority, 128);
+        string key = AuthenticationRules.SubjectKey(subject);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await AddAuditAsync(
+            context,
+            Audit(authority, key, "Authentication.LoginBlocked", now),
+            cancellationToken: cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+    }
+
+    public async Task RecordEventAsync(
+        AuthenticationSubject subject,
+        string eventCode,
+        string? actorKey,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        AuthenticationRules.Text(eventCode, 100);
+        if (actorKey is not null)
+        {
+            AuthenticationRules.ActorKey(actorKey);
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await AddAuditAsync(
+            context,
+            Audit(subject.Authority, key, eventCode, now, actorKey),
+            cancellationToken: cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+    }
+
+    public async Task<string?> FindResetIssuerAsync(
+        AuthenticationSubject subject,
+        string actorDigest,
+        CancellationToken cancellationToken
+    )
+    {
+        string key = AuthenticationRules.SubjectKey(subject);
+        if (actorDigest is not { Length: 32 })
+        {
+            return null;
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        // Few staff reset one subject, so the digest is matched here rather
+        // than in SQL, which has no portable SHA-256.
+        List<string?> actors = await context
+            .Set<AuthenticationAuditRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.AccountKey == key
+                && row.EventCode == PasswordResetIssued
+                && row.ActorKey != null
+            )
+            .Select(row => row.ActorKey)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        return actors.FirstOrDefault(actor =>
+            AuthenticationRules
+                .Hash(actor!)
+                .StartsWith(actorDigest, StringComparison.Ordinal)
+        );
+    }
+
+    private Task<PasswordWriteReport> WritePasswordAsync(
+        PasswordWrite write,
+        string key,
+        Action<Exception> refused,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync<PasswordWriteReport>(
             async context =>
             {
                 AuthenticationAccountRecord row = await LockAccountAsync(
@@ -249,166 +438,47 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     ),
                     cancellationToken: cancellationToken
                 );
+                if (
+                    write.Kind != PasswordWriteKind.Rehash
+                    && _passwordParticipants.Length > 0
+                )
+                {
+                    var notice = new PasswordWriteNotice(
+                        write.Subject,
+                        write.Kind,
+                        write.Now
+                    )
+                    {
+                        ActorKey = write.ActorKey,
+                        CredentialVersion = changesCredential
+                            ? checked(account.CredentialVersion + 1)
+                            : account.CredentialVersion,
+                        ChangesCredential = changesCredential,
+                    };
+                    foreach (
+                        IPasswordWriteParticipant<TContext> participant in _passwordParticipants
+                    )
+                    {
+                        try
+                        {
+                            await participant.OnWritingAsync(
+                                context,
+                                notice,
+                                cancellationToken
+                            );
+                        }
+                        catch (Exception error)
+                        {
+                            refused(error);
+                            throw;
+                        }
+                    }
+                }
                 await context.SaveChangesAsync(cancellationToken);
                 return new(PasswordWriteStatus.Written, ended);
             },
             cancellationToken
         );
-    }
-
-    public Task<bool> MarkComplianceAsync(
-        AuthenticationSubject subject,
-        long expectedCredentialVersion,
-        bool compliant,
-        DateTimeOffset now,
-        CancellationToken cancellationToken
-    )
-    {
-        string key = AuthenticationRules.SubjectKey(subject);
-        // Judged on the decoded account, so legacy rows without summary
-        // columns are covered; a set, reset or changing import that commits
-        // first bumps the credential version, and the marker is not written.
-        return SessionTransactionAsync(
-            async context =>
-            {
-                AuthenticationAccountRecord row;
-                try
-                {
-                    row = await LockAccountAsync(
-                        context,
-                        key,
-                        cancellationToken
-                    );
-                }
-                catch (StrongAuthenticationException)
-                {
-                    return false;
-                }
-                if (
-                    DecodeAccount(row).CredentialVersion
-                    != expectedCredentialVersion
-                )
-                {
-                    return false;
-                }
-                long? marker = compliant ? null : now.UtcTicks;
-                if (
-                    row.PasswordChangeRequiredUtcTicks is null
-                    != marker is null
-                )
-                {
-                    row.PasswordChangeRequiredUtcTicks = marker;
-                    await context.SaveChangesAsync(cancellationToken);
-                }
-                return true;
-            },
-            cancellationToken
-        );
-    }
-
-    public async Task RecordRejectionAsync(
-        string authority,
-        AuthenticationSubject? subject,
-        DateTimeOffset now,
-        CancellationToken cancellationToken
-    )
-    {
-        AuthenticationRules.Text(authority, 128);
-        string? key = subject is null
-            ? null
-            : AuthenticationRules.SubjectKey(subject);
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        await AddAuditAsync(
-            context,
-            Audit(authority, key, "Authentication.PasswordRejected", now),
-            cancellationToken: cancellationToken
-        );
-        await context.SaveChangesAsync(cancellationToken);
-        await NotifyAccessAsync(context, cancellationToken);
-    }
-
-    public async Task RecordLoginBlockedAsync(
-        string authority,
-        AuthenticationSubject subject,
-        DateTimeOffset now,
-        CancellationToken cancellationToken
-    )
-    {
-        AuthenticationRules.Text(authority, 128);
-        string key = AuthenticationRules.SubjectKey(subject);
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        await AddAuditAsync(
-            context,
-            Audit(authority, key, "Authentication.LoginBlocked", now),
-            cancellationToken: cancellationToken
-        );
-        await context.SaveChangesAsync(cancellationToken);
-        await NotifyAccessAsync(context, cancellationToken);
-    }
-
-    public async Task RecordEventAsync(
-        AuthenticationSubject subject,
-        string eventCode,
-        string? actorKey,
-        DateTimeOffset now,
-        CancellationToken cancellationToken
-    )
-    {
-        string key = AuthenticationRules.SubjectKey(subject);
-        AuthenticationRules.Text(eventCode, 100);
-        if (actorKey is not null)
-        {
-            AuthenticationRules.ActorKey(actorKey);
-        }
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        await AddAuditAsync(
-            context,
-            Audit(subject.Authority, key, eventCode, now, actorKey),
-            cancellationToken: cancellationToken
-        );
-        await context.SaveChangesAsync(cancellationToken);
-        await NotifyAccessAsync(context, cancellationToken);
-    }
-
-    public async Task<string?> FindResetIssuerAsync(
-        AuthenticationSubject subject,
-        string actorDigest,
-        CancellationToken cancellationToken
-    )
-    {
-        string key = AuthenticationRules.SubjectKey(subject);
-        if (actorDigest is not { Length: 32 })
-        {
-            return null;
-        }
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
-        // Few staff reset one subject, so the digest is matched here rather
-        // than in SQL, which has no portable SHA-256.
-        List<string?> actors = await context
-            .Set<AuthenticationAuditRecord>()
-            .AsNoTracking()
-            .Where(row =>
-                row.AccountKey == key
-                && row.EventCode == PasswordResetIssued
-                && row.ActorKey != null
-            )
-            .Select(row => row.ActorKey)
-            .Distinct()
-            .ToListAsync(cancellationToken);
-        return actors.FirstOrDefault(actor =>
-            AuthenticationRules
-                .Hash(actor!)
-                .StartsWith(actorDigest, StringComparison.Ordinal)
-        );
-    }
 
     private async Task EnsureAccountAsync(
         PasswordWrite write,

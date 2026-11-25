@@ -775,6 +775,70 @@ issued earlier stay valid until a password write. To end them first, call
 For immediate lockout combine the call with `RequireChangeAtLogin` or revoke the
 credential in your host.
 
+## Write product rows with the password
+
+Available since **0.29.0**, EF store only. `ISecurityEventObserver` runs after
+the write committed and a failing observer is swallowed, so it cannot make a
+product side effect, such as a credential epoch that ends personal API tokens,
+atomic with the password. An `IPasswordWriteParticipant<TContext>` can: it runs
+inside the store's transaction, under the account lock, on the context that
+holds the new password row, after the account and audit rows changed and
+before `SaveChanges`.
+
+```csharp
+public sealed class TokenEpoch : IPasswordWriteParticipant<AppDbContext>
+{
+    public async Task OnWritingAsync(
+        AppDbContext context,
+        PasswordWriteNotice write,
+        CancellationToken cancellationToken
+    )
+    {
+        // Product entity mapped in AppDbContext; saved with the password.
+        ApiTokenEpoch epoch = await context.TokenEpochs.SingleAsync(
+            row => row.UserId == write.Subject.UserId,
+            cancellationToken
+        );
+        epoch.CredentialVersion = write.CredentialVersion;
+    }
+}
+
+services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
+```
+
+- It runs for every write that stores a hash: `Set` (staff set and
+  self-service change), `Reset` (self-service and staff-issued links) and
+  `Import`, including an `OnlyIfAbsent` import that fills an empty slot, where
+  `PasswordWriteNotice.ChangesCredential` is false and `CredentialVersion` did
+  not move. It never runs for `Rehash` or for a write that ends `Unchanged`,
+  `Present` or `Conflict`.
+- `PasswordWriteNotice` carries the subject, the kind, the actor key, the time,
+  the credential version after the write and `ChangesCredential`; never the
+  hash.
+- A participant that throws rolls back the password, the account changes, the
+  audit row and every product change on that context. The caller gets
+  `StrongAuthenticationException` with `Authentication.PasswordWriteRefused`
+  (409 through `ClientError` and the identity routes) and the participant's
+  exception as `InnerException`; Tasselli logs nothing, so log in the
+  participant. A reset link is spent by then: the user requests a new one. A
+  participant's `OperationCanceledException` is not wrapped.
+- The account row of a first password is created before the transaction, so
+  it can remain after a refusal; it carries no credential.
+- A provider execution strategy (for example `EnableRetryOnFailure`) runs the
+  whole write again on a new context after a transient failure, including a
+  transient exception the participant throws, so the participant runs again
+  and must give the same result when repeated.
+- Atomicity covers only entities mapped in the same `TContext`, or a context
+  the product enlists in that transaction on the same connection. A call to
+  another service or database is not rolled back.
+- The participant holds the account lock and the open transaction: keep it to
+  a few short statements (a budget of tens of milliseconds), with no network
+  calls.
+- Registering the same type twice adds it once. The store takes the
+  participants through the optional `passwordWriteParticipants` constructor
+  parameter, which dependency injection fills; a store built by hand without
+  it runs none.
+
 ## Audit and telemetry
 
 Every write adds one audit row in the same transaction:
