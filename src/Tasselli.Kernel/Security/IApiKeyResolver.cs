@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Security;
+namespace Tasselli.Kernel.Security;
 
 /// <summary>
 /// Resolves a presented API key from an in-memory snapshot. Resolution is

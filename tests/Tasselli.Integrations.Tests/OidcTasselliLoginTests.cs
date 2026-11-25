@@ -2,23 +2,23 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.OpenIdConnect;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.OpenIdConnect;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// Section 6.6: OIDC login through Foundation, the provider simulated by
+// Section 6.6: OIDC login through Tasselli, the provider simulated by
 // OidcFixture and the session stack over the real stores (SQLite).
-public sealed class OidcFoundationLoginTests
+public sealed class OidcTasselliLoginTests
 {
     private const string ContinuationCookie = "__Host-foundation-continuation";
 
@@ -247,7 +247,7 @@ public sealed class OidcFoundationLoginTests
         Assert.Empty(hook.Logins);
         Dictionary<string, string> registeredContext = browser.Save();
 
-        // Foundation starts the session through the ordinary finish route.
+        // Tasselli starts the session through the ordinary finish route.
         JsonElement signedIn = await LoginHost.ValueAsync(
             await browser.FinishAsync(InteractiveSessionService.NewRequestId())
         );
@@ -378,7 +378,7 @@ public sealed class OidcFoundationLoginTests
         OidcBrowser browser = await h.BrowserAsync();
         h.Links.Resolution = null;
         string handle = await h.NotLinkedHandleAsync(browser);
-        // The product did not link: Foundation never falls back to the email.
+        // The product did not link: Tasselli never falls back to the email.
         JsonElement error = await ErrorAsync(
             await browser.RegisterAsync(handle, link: false),
             HttpStatusCode.Forbidden,
@@ -567,7 +567,7 @@ public sealed class OidcFoundationLoginTests
     }
 
     [Fact]
-    public async Task ProviderIdentitiesFoundationRefusesAreAudited()
+    public async Task ProviderIdentitiesTasselliRefusesAreAudited()
     {
         await using Harness h = await Harness.StartAsync();
         OidcBrowser browser = await h.BrowserAsync();
@@ -591,7 +591,7 @@ public sealed class OidcFoundationLoginTests
                 "Authentication.ExternalLoginRejected"
             )
         );
-        // A context Foundation did not make is refused at the callback.
+        // A context Tasselli did not make is refused at the callback.
         OidcBrowserStart start = await h.Oidc.BeginAsync();
         using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
             start,
@@ -615,13 +615,13 @@ public sealed class OidcFoundationLoginTests
             WebApplicationBuilder builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             prepared.AddServices(builder.Services);
-            builder.Services.AddFoundationIdentityOidcLogin();
+            builder.Services.AddTasselliIdentityOidcLogin();
             await using WebApplication app = builder.Build();
             Assert.Contains(
                 "ILoginProviderLinks",
                 Assert
                     .Throws<InvalidOperationException>(() =>
-                        app.MapFoundationLogin()
+                        app.MapTasselliLogin()
                     )
                     .Message
             );
@@ -633,12 +633,12 @@ public sealed class OidcFoundationLoginTests
         }
         WebApplicationBuilder bare = WebApplication.CreateBuilder();
         bare.WebHost.UseTestServer();
-        bare.Services.AddFoundationIdentityOidcLogin();
+        bare.Services.AddTasselliIdentityOidcLogin();
         await using WebApplication without = bare.Build();
         Exception identity = await Assert.ThrowsAnyAsync<Exception>(() =>
             without.StartAsync()
         );
-        Assert.Contains("AddFoundationIdentity", identity.Message);
+        Assert.Contains("AddTasselliIdentity", identity.Message);
     }
 
     private static async Task<JsonElement> ErrorAsync(
@@ -666,7 +666,7 @@ public sealed class OidcFoundationLoginTests
             OidcProviderProfile profile = OidcProviderProfile.Google,
             IPostLoginHook? hook = null,
             bool productFirst = false,
-            Action<FoundationIdentityOptions>? identity = null
+            Action<TasselliIdentityOptions>? identity = null
         )
         {
             Harness harness = new();
@@ -776,7 +776,7 @@ public sealed class OidcFoundationLoginTests
                 services: (fixture, services) =>
                 {
                     host.AddServices(services);
-                    // One clock for the provider handler and Foundation.
+                    // One clock for the provider handler and Tasselli.
                     services.AddSingleton<TimeProvider>(fixture.Clock);
                     services.Configure<SessionHttpOptions>(options =>
                         options.BrowserOrigins = [
@@ -793,17 +793,17 @@ public sealed class OidcFoundationLoginTests
                             fixture.Completion
                         );
                     }
-                    services.AddFoundationIdentityOidcLogin();
+                    services.AddTasselliIdentityOidcLogin();
                 },
                 map: (fixture, app) =>
                 {
                     app.UseCors();
                     app.UseAuthorization();
-                    app.MapFoundationSessions();
-                    app.MapFoundationIdentity();
-                    app.MapFoundationLogin();
+                    app.MapTasselliSessions();
+                    app.MapTasselliIdentity();
+                    app.MapTasselliLogin();
                     // The product's registration route: redeem, create and
-                    // link the account (simulated), then let Foundation
+                    // link the account (simulated), then let Tasselli
                     // continue the login.
                     app.MapPost(
                         "/foundation/register",
@@ -813,7 +813,7 @@ public sealed class OidcFoundationLoginTests
                             try
                             {
                                 RedeemedOidcRegistration registration =
-                                    await FoundationOidcRegistration.RedeemAsync(
+                                    await TasselliOidcRegistration.RedeemAsync(
                                         http,
                                         input.Handle
                                     );
@@ -825,7 +825,7 @@ public sealed class OidcFoundationLoginTests
                                         AccountResolutionStatus.Active
                                     );
                                 }
-                                await FoundationOidcRegistration.ContinueLoginAsync(
+                                await TasselliOidcRegistration.ContinueLoginAsync(
                                     http,
                                     registration
                                 );
@@ -865,7 +865,7 @@ public sealed class OidcFoundationLoginTests
                             OidcLoginContext context;
                             try
                             {
-                                context = FoundationOidcLogin.CreateContext(
+                                context = TasselliOidcLogin.CreateContext(
                                     http,
                                     "/done"
                                 );

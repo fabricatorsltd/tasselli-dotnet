@@ -1,9 +1,9 @@
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 internal static class OidcImpersonation
 {

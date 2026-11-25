@@ -2,14 +2,14 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed class CredentialOptions
 {
@@ -431,7 +431,7 @@ public sealed class CredentialService(
 
 public static class CredentialServiceCollectionExtensions
 {
-    public static IServiceCollection AddFoundationCredentials(
+    public static IServiceCollection AddTasselliCredentials(
         this IServiceCollection services,
         Action<CredentialOptions>? configure = null
     )

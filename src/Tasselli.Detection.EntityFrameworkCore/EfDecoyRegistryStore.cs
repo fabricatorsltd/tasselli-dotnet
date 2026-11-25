@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Fabricators.Detection.Crypto;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // The 64 rows of security_decoy_registry. On a true first start (no row at
 // all) the 64 rows are inserted already sealed (an empty entry list at

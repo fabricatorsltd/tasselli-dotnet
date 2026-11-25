@@ -1,10 +1,10 @@
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 /// <summary>
 /// Action limits in their own context and transaction, committed before the

@@ -1,10 +1,10 @@
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GraphMailTests
 {
@@ -18,7 +18,7 @@ public sealed class GraphMailTests
             (MailAuthority)
                 provider.GetRequiredService<IMailConnectionAuthority>()
         );
-        services.AddFabricatorsGraphMail(options =>
+        services.AddTasselliGraphMail(options =>
         {
             options.ServiceRoot = server.Root;
             options.AllowUnencryptedLoopback = true;
@@ -69,7 +69,7 @@ public sealed class GraphMailTests
         var services = new ServiceCollection();
         services.AddSingleton<IMailConnectionAuthority>(authority);
         services.AddSingleton<IMailAccessTokenSource>(authority);
-        services.AddFabricatorsGraphMail(options =>
+        services.AddTasselliGraphMail(options =>
         {
             options.ServiceRoot = server.Root;
             options.AllowUnencryptedLoopback = true;

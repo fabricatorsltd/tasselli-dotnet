@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Mailing.Google;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Tasselli.Mailing.Google;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed record GmailUpload(
     string Mailbox,

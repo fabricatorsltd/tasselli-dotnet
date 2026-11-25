@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>A newly generated key. Plaintext must be displayed once and discarded.</summary>
 public sealed class GeneratedApiKey(string plaintext, string prefix)

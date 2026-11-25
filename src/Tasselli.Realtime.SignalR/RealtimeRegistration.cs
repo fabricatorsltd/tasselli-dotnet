@@ -1,17 +1,17 @@
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Notifications;
-using Fabricators.Application.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Services;
 
-namespace Fabricators.Realtime.SignalR;
+namespace Tasselli.Realtime.SignalR;
 
 public static class RealtimeRegistration
 {
-    public static IServiceCollection AddFabricatorsRealtime<THub>(
+    public static IServiceCollection AddTasselliRealtime<THub>(
         this IServiceCollection services
     )
         where THub : Hub
@@ -27,7 +27,7 @@ public static class RealtimeRegistration
         return services;
     }
 
-    public static HubEndpointConventionBuilder MapFabricatorsRealtime<THub>(
+    public static HubEndpointConventionBuilder MapTasselliRealtime<THub>(
         this IEndpointRouteBuilder endpoints,
         string route,
         string authorizationPolicy

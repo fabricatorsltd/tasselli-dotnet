@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>A newly minted refresh token. The plaintext must be returned to the client once and never persisted; store its hash.</summary>
 public sealed class GeneratedRefreshToken(string plaintext)

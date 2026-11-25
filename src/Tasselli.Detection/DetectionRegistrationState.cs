@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // What the detection registrations of one service collection agreed on:
 // the context that maps the detection tables and the one that maps

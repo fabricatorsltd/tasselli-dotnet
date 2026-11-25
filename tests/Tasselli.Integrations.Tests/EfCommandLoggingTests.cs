@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using Fabricators.Observability;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,8 +8,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog.Core;
 using Serilog.Events;
+using Tasselli.Observability;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection("Process-wide Serilog")]
 public sealed class EfCommandLoggingTests
@@ -24,7 +24,7 @@ public sealed class EfCommandLoggingTests
     {
         var sink = new CaptureSink();
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
-        builder.AddFoundationObservability(
+        builder.AddTasselliObservability(
             options =>
             {
                 options.ServiceName = "startup-fixture";
@@ -63,7 +63,7 @@ public sealed class EfCommandLoggingTests
     {
         var sink = new CaptureSink();
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
-        builder.AddFoundationObservability(
+        builder.AddTasselliObservability(
             options =>
             {
                 options.ServiceName = "ef-command-failure-fixture";

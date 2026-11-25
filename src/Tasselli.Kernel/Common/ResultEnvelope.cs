@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// Wire format for all WebAPI responses. The client unwraps this envelope, then

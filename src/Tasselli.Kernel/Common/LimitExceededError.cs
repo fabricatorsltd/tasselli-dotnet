@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// A write refused by a plan or quota limit, returned as a 409 that carries the limit key, the maximum and the

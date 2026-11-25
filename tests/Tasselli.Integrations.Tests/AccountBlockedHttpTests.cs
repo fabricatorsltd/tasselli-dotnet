@@ -1,18 +1,18 @@
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class ErrorRegistryCollection
@@ -34,11 +34,11 @@ public sealed class AccountBlockedHttpTests
         var services = new ServiceCollection();
         if (identity)
         {
-            services.AddFoundationIdentity(_ => { }, passwords: false);
+            services.AddTasselliIdentity(_ => { }, passwords: false);
         }
         else
         {
-            services.AddFoundationPasswords();
+            services.AddTasselliPasswords();
         }
         JsonSerializerOptions options = new JsonSerializerOptions(
             JsonSerializerDefaults.Web
@@ -57,11 +57,11 @@ public sealed class AccountBlockedHttpTests
     public async Task ExceptionHandlerAnswers403WithTheBlockedError()
     {
         ErrorPolymorphism.Reset();
-        new ServiceCollection().AddFoundationPasswords();
+        new ServiceCollection().AddTasselliPasswords();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFoundationExceptionHandler();
+        app.UseTasselliExceptionHandler();
         app.MapGet("/blocked", IResult () =>
             throw new StrongAuthenticationException(
                 "Authentication.AccountBlocked"

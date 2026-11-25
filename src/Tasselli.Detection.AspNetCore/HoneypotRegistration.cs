@@ -1,15 +1,15 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Authentication;
-using Fabricators.Detection.AspNetCore.Honeypots;
-using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication;
+using Tasselli.Detection.AspNetCore.Honeypots;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 /// <summary>Adds the honeypot middleware.</summary>
 public static class HoneypotRegistration
@@ -18,10 +18,10 @@ public static class HoneypotRegistration
 
     /// <summary>
     /// Records requests to honeypot paths and passes them on unchanged.
-    /// Requires AddFoundationSecurityAlerts, and LoginNetworkKeys (from
-    /// AddFoundationIdentity) to spend login budgets.
+    /// Requires AddTasselliSecurityAlerts, and LoginNetworkKeys (from
+    /// AddTasselliIdentity) to spend login budgets.
     /// </summary>
-    public static IApplicationBuilder UseFoundationHoneypots(
+    public static IApplicationBuilder UseTasselliHoneypots(
         this IApplicationBuilder app,
         Action<HoneypotOptions>? configure = null
     )
@@ -35,7 +35,7 @@ public static class HoneypotRegistration
         ISecuritySignalWriter signals =
             services.GetService<ISecuritySignalWriter>()
             ?? throw new InvalidOperationException(
-                "UseFoundationHoneypots requires AddFoundationSecurityAlerts."
+                "UseTasselliHoneypots requires AddTasselliSecurityAlerts."
             );
         if (
             options.TrustedClientAddress
@@ -43,7 +43,7 @@ public static class HoneypotRegistration
         )
         {
             throw new InvalidOperationException(
-                "Spending login budgets (TrustedClientAddress) requires AddFoundationIdentity, which registers LoginNetworkKeys."
+                "Spending login budgets (TrustedClientAddress) requires AddTasselliIdentity, which registers LoginNetworkKeys."
             );
         }
 

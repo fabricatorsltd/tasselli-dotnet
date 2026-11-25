@@ -1,9 +1,9 @@
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GraphMailSizeTests
 {

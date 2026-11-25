@@ -5,8 +5,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -16,8 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
 {
@@ -428,7 +428,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         productBuilder.Services.AddSingleton<IExternalLoginCompletion>(
             CompletionStore
         );
-        productBuilder.Services.AddFoundationExternalProviders(
+        productBuilder.Services.AddTasselliExternalProviders(
             new(new Uri("https://login.example.test"))
             {
                 AdditionalPublicOrigins = _multipleOrigins
@@ -461,7 +461,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             )
         );
         _product = productBuilder.Build();
-        _product.UseFoundationExternalLoginCallbacks();
+        _product.UseTasselliExternalLoginCallbacks();
         _product.MapPost(
             "/start/{tenant}/{provider}",
             async (

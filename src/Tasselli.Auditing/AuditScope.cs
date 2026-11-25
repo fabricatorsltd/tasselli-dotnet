@@ -1,7 +1,7 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 /// <summary>
 /// IAuditScope over the async flow: a scope opened by a use case is seen by

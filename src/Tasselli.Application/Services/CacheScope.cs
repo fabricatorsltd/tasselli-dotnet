@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Fabricators.Application.Services;
+namespace Tasselli.Application.Services;
 
 public sealed record CacheScope(string Tenant, string Company, string App)
 {

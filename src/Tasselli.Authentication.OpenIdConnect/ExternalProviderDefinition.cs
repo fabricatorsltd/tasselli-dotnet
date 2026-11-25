@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 /// <summary>Versioned runtime data from an authorized product configuration source; contains no secret.</summary>
 public sealed record ExternalProviderDefinition(

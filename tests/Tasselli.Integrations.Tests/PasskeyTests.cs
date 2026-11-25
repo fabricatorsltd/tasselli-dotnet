@@ -2,15 +2,15 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PasskeyTests
 {

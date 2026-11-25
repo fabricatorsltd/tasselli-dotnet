@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>
 /// The kernel's generic error subtypes serialize their members without any runtime registration, and their JSON is

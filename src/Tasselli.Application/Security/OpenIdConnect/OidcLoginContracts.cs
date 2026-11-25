@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Security.OpenIdConnect;
+namespace Tasselli.Application.Security.OpenIdConnect;
 
 public enum OidcProviderProfile
 {
@@ -59,7 +59,7 @@ public sealed record OidcExternalIdentity(
     public string? DisplayName { get; init; }
 
     /// <summary>
-    /// Optional signed HTTPS picture claim. Never fetched by Foundation; products
+    /// Optional signed HTTPS picture claim. Never fetched by Tasselli; products
     /// own rendering, image proxying and any outbound destination restrictions.
     /// </summary>
     public Uri? PictureUrl { get; init; }
@@ -76,9 +76,9 @@ public sealed record OidcExternalIdentity(
 /// <summary>
 /// An OIDC login whose external identity no account is linked to: a 403
 /// carrying a single-use registration handle the product redeems with
-/// FoundationOidcRegistration.RedeemAsync. Register it with
-/// <c>ErrorPolymorphism.Register</c> (AddFoundationIdentity and
-/// AddFoundationIdentityOidcLogin do).
+/// TasselliOidcRegistration.RedeemAsync. Register it with
+/// <c>ErrorPolymorphism.Register</c> (AddTasselliIdentity and
+/// AddTasselliIdentityOidcLogin do).
 /// </summary>
 public sealed record AccountNotLinkedError : Error
 {

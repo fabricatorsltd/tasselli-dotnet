@@ -5,13 +5,6 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Authentication;
-using Fabricators.Detection;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -19,9 +12,16 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication;
+using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Detection.Signals;
 using Xunit.Abstractions;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // No SQL Server is started: these tests generate the DDL, count the
 // parameters EF Core 10 sends for every Contains the detection stores
@@ -1038,8 +1038,8 @@ internal sealed class DetectionDdlContext(
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.AddFoundationDecoyRegistryTable("detect");
-        modelBuilder.AddFoundationSecurityAlertTables("detect");
+        modelBuilder.AddTasselliDecoyRegistryTable("detect");
+        modelBuilder.AddTasselliSecurityAlertTables("detect");
     }
 }
 
@@ -1103,7 +1103,7 @@ internal sealed class DetectionPlainDdlContext(
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.AddFoundationDecoyRegistryTable();
-        modelBuilder.AddFoundationSecurityAlertTables();
+        modelBuilder.AddTasselliDecoyRegistryTable();
+        modelBuilder.AddTasselliSecurityAlertTables();
     }
 }

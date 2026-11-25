@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.OpenIdConnect;
+namespace Tasselli.Application.Security.OpenIdConnect;
 
 /// <summary>
 /// Server-issued raw nonce. Pass it to the native SDK using its configured nonce

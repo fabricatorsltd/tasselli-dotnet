@@ -1,38 +1,38 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public static partial class IdentityEndpoints
 {
     /// <summary>
-    /// Maps the Foundation login routes under prefix: password login
-    /// (with AddFoundationIdentity passwords) and the second factor, per
+    /// Maps the Tasselli login routes under prefix: password login
+    /// (with AddTasselliIdentity passwords) and the second factor, per
     /// profile (browser and native), through LoginFlowService; the email link
     /// request and completion per profile when an IEmailLinkLoginMailer is
     /// registered; POST /login/browser/oidc/complete after
-    /// AddFoundationIdentityOidcLogin. MapFoundationIdentity does not map
-    /// them. Same group conventions as MapFoundationIdentity. Requires
-    /// AddFoundationIdentity, an ILoginContinuationStore and an
-    /// IAuthenticationAttemptLimiter (for example AddFoundationPasswordStore);
+    /// AddTasselliIdentityOidcLogin. MapTasselliIdentity does not map
+    /// them. Same group conventions as MapTasselliIdentity. Requires
+    /// AddTasselliIdentity, an ILoginContinuationStore and an
+    /// IAuthenticationAttemptLimiter (for example AddTasselliPasswordStore);
     /// password login also needs an IAuthenticationAccountResolver, email
     /// links (also required by LoginMethods.EmailLink) the resolver,
-    /// AddFoundationOneTimeIntents with an IOneTimeIntentStore and an
+    /// AddTasselliOneTimeIntents with an IOneTimeIntentStore and an
     /// ISessionPrincipalSource, and OIDC login an ILoginProviderLinks. A
     /// missing dependency throws InvalidOperationException here.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationLogin(
+    public static RouteGroupBuilder MapTasselliLogin(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
@@ -40,20 +40,20 @@ public static partial class IdentityEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
         IdentityRegistration registration = Registered(
             endpoints,
-            nameof(MapFoundationLogin)
+            nameof(MapTasselliLogin)
         );
         IServiceProviderIsService services =
             endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
         if (!services.IsService(typeof(ILoginContinuationStore)))
         {
             throw new InvalidOperationException(
-                "Foundation login needs an ILoginContinuationStore, for example AddFoundationLoginContinuationStore or AddFoundationPasswordStore."
+                "Tasselli login needs an ILoginContinuationStore, for example AddTasselliLoginContinuationStore or AddTasselliPasswordStore."
             );
         }
         if (!services.IsService(typeof(IAuthenticationAttemptLimiter)))
         {
             throw new InvalidOperationException(
-                "Foundation login needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+                "Tasselli login needs an IAuthenticationAttemptLimiter, for example AddTasselliPasswordStore."
             );
         }
         if (
@@ -62,7 +62,7 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "Foundation password login needs an IAuthenticationAccountResolver."
+                "Tasselli password login needs an IAuthenticationAccountResolver."
             );
         }
         // Before the identity options are read: their start check names the
@@ -71,7 +71,7 @@ public static partial class IdentityEndpoints
         if (oidc && !services.IsService(typeof(ILoginProviderLinks)))
         {
             throw new InvalidOperationException(
-                "Foundation OIDC login needs an ILoginProviderLinks."
+                "Tasselli OIDC login needs an ILoginProviderLinks."
             );
         }
         bool emailLink = services.IsService(typeof(IEmailLinkLoginMailer));
@@ -80,7 +80,7 @@ public static partial class IdentityEndpoints
             && (
                 endpoints
                     .ServiceProvider.GetRequiredService<
-                        IOptions<FoundationIdentityOptions>
+                        IOptions<TasselliIdentityOptions>
                     >()
                     .Value.LoginMethods & LoginMethods.EmailLink
             ) != 0
@@ -101,7 +101,7 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "Foundation email link login needs an IAuthenticationAccountResolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore and an ISessionPrincipalSource."
+                "Tasselli email link login needs an IAuthenticationAccountResolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore and an ISessionPrincipalSource."
             );
         }
         RouteGroupBuilder group = Group(endpoints, prefix);
@@ -122,20 +122,20 @@ public static partial class IdentityEndpoints
     /// <summary>
     /// Maps DELETE /login-providers/{providerId} under prefix: unlinks an
     /// external login provider from the session subject after a current
-    /// step-up (browsers send X-Session-CSRF; AcceptFoundationStepUp). When
+    /// step-up (browsers send X-Session-CSRF; AcceptTasselliStepUp). When
     /// the subject has no password and no passkey the port refuses to remove
     /// the last link: 409 Authentication.LastLoginMethod. Same group
-    /// conventions as MapFoundationIdentity. Requires AddFoundationIdentity
+    /// conventions as MapTasselliIdentity. Requires AddTasselliIdentity
     /// and an ILoginProviderLinks with UnlinkAsync; a missing dependency
     /// throws InvalidOperationException here.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationLoginProviders(
+    public static RouteGroupBuilder MapTasselliLoginProviders(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        Registered(endpoints, nameof(MapFoundationLoginProviders));
+        Registered(endpoints, nameof(MapTasselliLoginProviders));
         if (
             !endpoints
                 .ServiceProvider.GetRequiredService<IServiceProviderIsService>()
@@ -143,7 +143,7 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "MapFoundationLoginProviders needs an ILoginProviderLinks."
+                "MapTasselliLoginProviders needs an ILoginProviderLinks."
             );
         }
         RouteGroupBuilder group = Group(endpoints, prefix);
@@ -212,7 +212,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.LoginProviderUnlink)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         return group;
     }
 
@@ -220,24 +220,19 @@ public static partial class IdentityEndpoints
     /// Maps the password routes under prefix: GET /password-policy, POST
     /// /password (change, session routes that admit the repair restrictions)
     /// and, with PasswordCredentialOptions.ResetEnabled, the reset request and
-    /// completion per profile. Same group conventions as MapFoundationIdentity.
-    /// Requires AddFoundationIdentity with passwords.
+    /// completion per profile. Same group conventions as MapTasselliIdentity.
+    /// Requires AddTasselliIdentity with passwords.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationPasswordRoutes(
+    public static RouteGroupBuilder MapTasselliPasswordRoutes(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        if (
-            !Registered(
-                endpoints,
-                nameof(MapFoundationPasswordRoutes)
-            ).Passwords
-        )
+        if (!Registered(endpoints, nameof(MapTasselliPasswordRoutes)).Passwords)
         {
             throw new InvalidOperationException(
-                "Call AddFoundationIdentity with passwords before MapFoundationPasswordRoutes."
+                "Call AddTasselliIdentity with passwords before MapTasselliPasswordRoutes."
             );
         }
         RouteGroupBuilder group = Group(endpoints, prefix);
@@ -267,7 +262,7 @@ public static partial class IdentityEndpoints
     ) =>
         endpoints.ServiceProvider.GetService<IdentityRegistration>()
         ?? throw new InvalidOperationException(
-            $"Call AddFoundationIdentity before {method}."
+            $"Call AddTasselliIdentity before {method}."
         );
 
     private static RouteGroupBuilder Group(
@@ -277,7 +272,7 @@ public static partial class IdentityEndpoints
         endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)
-            .WithFoundationDenials();
+            .WithTasselliDenials();
 
     private static RouteGroupBuilder ProfileGroup(
         RouteGroupBuilder group,
@@ -562,9 +557,7 @@ public static partial class IdentityEndpoints
                             transport,
                             SessionProfile.Browser
                         );
-                        FoundationOidcLogin.RequireEnabled(
-                            http.RequestServices
-                        );
+                        TasselliOidcLogin.RequireEnabled(http.RequestServices);
                         OidcFinishInput input =
                             await SessionEndpoints.ReadAsync<OidcFinishInput>(
                                 http
@@ -594,14 +587,14 @@ public static partial class IdentityEndpoints
                             step = outcome switch
                             {
                                 {
-                                    Status: FoundationOidcLogin.Continuation,
+                                    Status: TasselliOidcLogin.Continuation,
                                     Continuation: { } token,
                                 } => await flow.FinishAsync(
                                     token,
                                     start,
                                     http.RequestAborted
                                 ),
-                                { Status: FoundationOidcLogin.NotLinked } =>
+                                { Status: TasselliOidcLogin.NotLinked } =>
                                     throw new StrongAuthenticationException(
                                         AccountNotLinkedError.DefaultCode
                                     )
@@ -638,7 +631,7 @@ public static partial class IdentityEndpoints
         if (
             (
                 services
-                    .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
                     .Value.LoginMethods & LoginMethods.EmailLink
             ) == 0
             || (
@@ -795,7 +788,7 @@ public static partial class IdentityEndpoints
         if (
             (
                 services
-                    .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
                     .Value.LoginMethods & LoginMethods.Password
             ) == 0
             || (

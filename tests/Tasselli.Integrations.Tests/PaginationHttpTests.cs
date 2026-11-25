@@ -1,13 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PaginationHttpTests
 {

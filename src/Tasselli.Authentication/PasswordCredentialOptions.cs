@@ -1,17 +1,17 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed class PasswordCredentialOptions
 {
@@ -165,13 +165,13 @@ public static class PasswordCredentialRegistration
     /// IPasswordHasher that implements IsSupportedHash (probed at start), an
     /// IPasswordCredentialStore, an IAuthenticationAttemptLimiter and, for
     /// login, an IAuthenticationAccountResolver. ResetEnabled also requires
-    /// the resolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore,
+    /// the resolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore,
     /// an IPasswordResetMailer and AddInteractiveSessions with its
-    /// ISessionPrincipalSource, checked at start. With AddFoundationIdentity,
-    /// FoundationIdentityOptions.Password replaces these settings and the
+    /// ISessionPrincipalSource, checked at start. With AddTasselliIdentity,
+    /// TasselliIdentityOptions.Password replaces these settings and the
     /// identity login and reauthentication methods apply.
     /// </summary>
-    public static IServiceCollection AddFoundationPasswords(
+    public static IServiceCollection AddTasselliPasswords(
         this IServiceCollection services,
         Action<PasswordCredentialOptions>? configure = null
     )
@@ -196,7 +196,7 @@ public static class PasswordCredentialRegistration
             .Validate<IServiceProviderIsService>(
                 (options, registered) =>
                     !options.ResetEnabled || ResetReady(registered),
-                "Password reset needs an IAuthenticationAccountResolver, AddFoundationOneTimeIntents with an IOneTimeIntentStore, an IPasswordResetMailer and AddInteractiveSessions with an ISessionPrincipalSource."
+                "Password reset needs an IAuthenticationAccountResolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore, an IPasswordResetMailer and AddInteractiveSessions with an ISessionPrincipalSource."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);

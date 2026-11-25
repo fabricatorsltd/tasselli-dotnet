@@ -1,16 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public static class SessionEndpoints
 {
@@ -35,7 +35,7 @@ public static class SessionEndpoints
         "delegate_permission/common.get_login_creds",
     ];
 
-    public static IServiceCollection AddFoundationSessionHttp(
+    public static IServiceCollection AddTasselliSessionHttp(
         this IServiceCollection services,
         Action<SessionHttpOptions> configure
     )
@@ -112,7 +112,7 @@ public static class SessionEndpoints
         return services;
     }
 
-    public static RouteGroupBuilder MapFoundationSessions(
+    public static RouteGroupBuilder MapTasselliSessions(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/session"
     )
@@ -185,7 +185,7 @@ public static class SessionEndpoints
         return group;
     }
 
-    public static IEndpointRouteBuilder MapFoundationAppAssociations(
+    public static IEndpointRouteBuilder MapTasselliAppAssociations(
         this IEndpointRouteBuilder endpoints
     )
     {
@@ -263,7 +263,7 @@ public static class SessionEndpoints
     }
 
     // Writes the grant to the transport and returns the login response value.
-    // Only with AddFoundationSessionAssertions: the assertion cookie (browser)
+    // Only with AddTasselliSessionAssertions: the assertion cookie (browser)
     // or the "context" member (native, null when none was issued).
     internal static async Task<object> GrantAsync(
         HttpContext http,
@@ -706,11 +706,7 @@ public static class SessionEndpoints
                     ? 403
                 : 401;
             return Results.Json(
-                new
-                {
-                    code = error.Code,
-                    traceId = FoundationTraceId.Get(http),
-                },
+                new { code = error.Code, traceId = TasselliTraceId.Get(http) },
                 statusCode: status
             );
         }
@@ -721,7 +717,7 @@ public static class SessionEndpoints
                 new
                 {
                     code = "Authentication.InvalidInput",
-                    traceId = FoundationTraceId.Get(http),
+                    traceId = TasselliTraceId.Get(http),
                 },
                 statusCode: 400
             );

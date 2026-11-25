@@ -2,12 +2,12 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public enum OneTimeIntentStatus
 {
@@ -354,7 +354,7 @@ public sealed partial class OneTimeIntentService(
 public static class OneTimeIntentRegistration
 {
     /// <summary>Registers the service; the host registers an IOneTimeIntentStore.</summary>
-    public static IServiceCollection AddFoundationOneTimeIntents(
+    public static IServiceCollection AddTasselliOneTimeIntents(
         this IServiceCollection services
     )
     {

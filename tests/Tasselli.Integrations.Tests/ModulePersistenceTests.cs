@@ -1,11 +1,11 @@
-using Fabricators.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Tasselli.Infrastructure.Persistence;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ModulePersistenceTests
 {
@@ -54,7 +54,7 @@ public sealed class ModulePersistenceTests
         DbContextOptions<SharedContext> options =
             new DbContextOptionsBuilder<SharedContext>()
                 .UseSqlite("Data Source=:memory:")
-                .UseFoundationModuleModelCache()
+                .UseTasselliModuleModelCache()
                 .Options;
         ModuleModelSet notes = Models(new("notes", "1", new NoteModel()));
         using var first = new SharedContext(options, notes);
@@ -119,13 +119,13 @@ public sealed class ModulePersistenceTests
             Models(new("", "1", new NoteModel()))
         );
         var services = new ServiceCollection();
-        services.AddFoundationModuleDbContext<SharedContext>();
-        services.AddFoundationModuleDbContext<SharedContext>();
+        services.AddTasselliModuleDbContext<SharedContext>();
+        services.AddTasselliModuleDbContext<SharedContext>();
         Assert.Single(services, value =>
             value.ServiceType == typeof(IModuleDbContextFactory)
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationModuleDbContext<DbContext>()
+            services.AddTasselliModuleDbContext<DbContext>()
         );
         using ServiceProvider provider = services.BuildServiceProvider();
         using IServiceScope scope = provider.CreateScope();
@@ -143,9 +143,9 @@ public sealed class ModulePersistenceTests
         services.AddDbContextFactory<SharedContext>(options =>
         {
             configure(options);
-            options.UseFoundationModuleModelCache();
+            options.UseTasselliModuleModelCache();
         });
-        services.AddFoundationModuleDbContext<SharedContext>();
+        services.AddTasselliModuleDbContext<SharedContext>();
         await using ServiceProvider provider = services.BuildServiceProvider(
             new ServiceProviderOptions
             {

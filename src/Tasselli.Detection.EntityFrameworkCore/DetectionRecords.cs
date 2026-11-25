@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // One of the 64 encrypted decoy registry shards; Version is the CAS token.
 internal sealed class DecoyRegistryShardRecord

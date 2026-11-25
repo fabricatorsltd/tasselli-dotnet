@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Templating.Scriban;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MailLayoutTests
 {

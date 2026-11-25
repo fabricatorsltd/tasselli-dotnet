@@ -2,10 +2,6 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -15,8 +11,12 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -371,7 +371,7 @@ public sealed partial class SessionHttpTests
         await using var host = new HttpFixture();
         await host.StartAsync(map: app =>
             app.MapPost("/assurance/primary", StepUpSeen)
-                .RequireFoundationAssurance(
+                .RequireTasselliAssurance(
                     AuthenticationAssurance.Primary,
                     TimeSpan.FromMinutes(5)
                 )
@@ -381,24 +381,24 @@ public sealed partial class SessionHttpTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 caller.SendAsync("/assurance/primary", new { })
             );
-        Assert.Contains("AddFoundationAssurance", error.Message);
+        Assert.Contains("AddTasselliAssurance", error.Message);
     }
 
     [Fact]
     public void AssuranceOptionsRejectInvalidHeaders()
     {
-        Assert.True(new FoundationAssuranceOptions().IsValid());
+        Assert.True(new TasselliAssuranceOptions().IsValid());
         Assert.False(
-            new FoundationAssuranceOptions { StepUpHeader = "" }.IsValid()
+            new TasselliAssuranceOptions { StepUpHeader = "" }.IsValid()
         );
         Assert.False(
-            new FoundationAssuranceOptions
+            new TasselliAssuranceOptions
             {
                 StepUpHeader = "X-Step Up",
             }.IsValid()
         );
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new RouteGroupProbe().RequireFoundationAssurance(
+            new RouteGroupProbe().RequireTasselliAssurance(
                 AuthenticationAssurance.Recovery,
                 TimeSpan.FromMinutes(5)
             )
@@ -407,14 +407,14 @@ public sealed partial class SessionHttpTests
 
     private static Task StartAssuranceAsync(
         HttpFixture host,
-        Action<FoundationAssuranceOptions>? configure = null,
+        Action<TasselliAssuranceOptions>? configure = null,
         Action<IServiceCollection>? more = null
     ) =>
         host.StartAsync(
             services: services =>
             {
                 more?.Invoke(services);
-                services.AddFoundationAssurance(configure);
+                services.AddTasselliAssurance(configure);
                 services
                     .AddAuthentication()
                     .AddScheme<AuthenticationSchemeOptions, OtherScheme>(
@@ -445,22 +445,22 @@ public sealed partial class SessionHttpTests
     {
         var five = TimeSpan.FromMinutes(5);
         app.MapPost("/assurance/primary", StepUpSeen)
-            .RequireFoundationAssurance(AuthenticationAssurance.Primary, five);
+            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
         app.MapPost("/assurance/ten-seconds", StepUpSeen)
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.Primary,
                 TimeSpan.FromSeconds(10)
             );
         app.MapPost("/assurance/mfa", StepUpSeen)
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.MultiFactor,
                 five
             );
-        app.MapPost("/assurance/accept", StepUpSeen).AcceptFoundationStepUp();
+        app.MapPost("/assurance/accept", StepUpSeen).AcceptTasselliStepUp();
         app.MapPost("/assurance/plain", StepUpSeen).RequireAuthorization();
         app.MapPost("/assurance/denied", StepUpSeen)
-            .RequireFoundationAssurance(AuthenticationAssurance.Primary, five)
-            .RequireFoundationPermission("test.secret.denied");
+            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five)
+            .RequireTasselliPermission("test.secret.denied");
         foreach (
             (string path, string permission) in new[]
             {
@@ -470,12 +470,12 @@ public sealed partial class SessionHttpTests
         )
         {
             app.MapPost(path, StepUpSeen)
-                .RequireFoundationAssurance(
+                .RequireTasselliAssurance(
                     AuthenticationAssurance.Primary,
                     five,
                     allowElevation: true
                 )
-                .RequireFoundationPermission(permission)
+                .RequireTasselliPermission(permission)
                 .AllowRestrictedSession(SessionRestrictionKind.EnrollmentOnly);
         }
         // A step-up through the seam that restricted sessions may also use.
@@ -526,9 +526,9 @@ public sealed partial class SessionHttpTests
                     AuthenticationSchemes = OtherScheme.Name,
                 }
             )
-            .RequireFoundationAssurance(AuthenticationAssurance.Primary, five);
+            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
         RouteGroupBuilder group = app.MapGroup("/assurance/group")
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.Primary,
                 TimeSpan.FromMinutes(10),
                 allowElevation: true
@@ -536,7 +536,7 @@ public sealed partial class SessionHttpTests
         group.MapPost("/open", StepUpSeen);
         group
             .MapPost("/folded", StepUpSeen)
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.Primary,
                 TimeSpan.FromMinutes(1)
             );
@@ -581,9 +581,9 @@ public sealed partial class SessionHttpTests
                     return await next(context);
                 }
             )
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         app.MapControllers()
-            .RequireFoundationAssurance(AuthenticationAssurance.Primary, five);
+            .RequireTasselliAssurance(AuthenticationAssurance.Primary, five);
     }
 
     private static IResult StepUpSeen(AuthenticationActorScope scope) =>

@@ -1,8 +1,5 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Security.DataProtection;
-using Fabricators.Security.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -11,8 +8,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Security.DataProtection;
+using Tasselli.Security.DataProtection.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SecretProtectionTests
 {
@@ -265,7 +265,7 @@ public sealed class SecretProtectionTests
     {
         var services = new ServiceCollection();
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationDataProtection(
+            services.AddTasselliDataProtection(
                 new EnvironmentInfo(environment),
                 options =>
                 {
@@ -281,7 +281,7 @@ public sealed class SecretProtectionTests
     public async Task DevelopmentPlaintextKeyOptInStillRequiresExplicitStorageAndAppNameIsStable()
     {
         var services = new ServiceCollection();
-        services.AddFoundationDataProtection(
+        services.AddTasselliDataProtection(
             new EnvironmentInfo("Development"),
             options =>
             {
@@ -320,7 +320,7 @@ public sealed class SecretProtectionTests
             );
         var services = new ServiceCollection();
         Assert.Throws<ArgumentException>(() =>
-            services.AddFoundationDataProtection(
+            services.AddTasselliDataProtection(
                 new EnvironmentInfo("Production"),
                 options =>
                 {
@@ -356,7 +356,7 @@ public sealed class SecretProtectionTests
         await database.CreateAsync();
         var services = new ServiceCollection();
         services.AddScoped(_ => database.Context());
-        services.AddFoundationDataProtectionEf<KeyRingContext>(
+        services.AddTasselliDataProtectionEf<KeyRingContext>(
             new EnvironmentInfo("Development"),
             options =>
             {
@@ -558,7 +558,7 @@ public sealed class SecretProtectionTests
                     options.UseSqlite(source.Database.GetConnectionString());
                 }
             });
-            services.AddFoundationDataProtectionEf<KeyRingContext>(
+            services.AddTasselliDataProtectionEf<KeyRingContext>(
                 new EnvironmentInfo("Production"),
                 options =>
                 {

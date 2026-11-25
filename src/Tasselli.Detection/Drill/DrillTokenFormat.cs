@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The per-request drill token: "Drill <runId>.<nonce>.<timestamp>.<mac>",
 // runId as 32 hex digits, a fresh 128-bit nonce as 32 lowercase hex

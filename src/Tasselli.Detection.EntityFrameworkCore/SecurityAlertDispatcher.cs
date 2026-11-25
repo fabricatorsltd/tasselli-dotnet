@@ -1,12 +1,12 @@
 using System.Data.Common;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // Why a delivery row last failed, stored as int in LastFailure.
 internal enum AlertFailureClass

@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.Common.Pagination;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Common.Pagination;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class PaginationTests
 {

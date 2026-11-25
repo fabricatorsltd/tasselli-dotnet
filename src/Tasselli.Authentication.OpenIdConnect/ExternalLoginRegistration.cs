@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 public static class ExternalLoginRegistration
 {
@@ -13,7 +13,7 @@ public static class ExternalLoginRegistration
     /// Register trusted drivers once. Products supply source, revision-scoped
     /// secrets, durable intents and completion; OAuth readers are keyed by driver ID.
     /// </summary>
-    public static IServiceCollection AddFoundationExternalProviders(
+    public static IServiceCollection AddTasselliExternalProviders(
         this IServiceCollection services,
         OidcBffOptions publicOptions,
         params ExternalProviderDriver[] drivers
@@ -131,7 +131,7 @@ public static class ExternalLoginRegistration
     /// Only the fixed callback is handled. Start requests remain product-owned,
     /// CSRF-protected POSTs using server-admitted tenant/provider keys.
     /// </summary>
-    public static IApplicationBuilder UseFoundationExternalLoginCallbacks(
+    public static IApplicationBuilder UseTasselliExternalLoginCallbacks(
         this IApplicationBuilder app
     )
     {

@@ -1,24 +1,24 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Npgsql;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Infrastructure.Security;
 using Xunit.Abstractions;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The concurrency reference of the detection stores (design 10.3): the
 // scenarios of DetectionProviderTests on a real PostgreSQL server, plus two
@@ -328,14 +328,14 @@ internal sealed class PostgresDecoyNode : IAsyncDisposable
             value.Methods = StrongAuthenticationMethods.Primary;
         });
         services.AddStrongAuthenticationStore<DecoyHostContext>();
-        services.AddFoundationActionLimiter<DecoyHostContext>(value =>
+        services.AddTasselliActionLimiter<DecoyHostContext>(value =>
             value.PartitionKey = [
                 .. Enumerable.Range(1, 32).Select(i => (byte)i),
             ]
         );
-        services.AddFoundationPasswordStore<DecoyHostContext>();
-        services.AddFoundationPasswords(null);
-        services.AddFoundationOneTimeIntents();
+        services.AddTasselliPasswordStore<DecoyHostContext>();
+        services.AddTasselliPasswords(null);
+        services.AddTasselliOneTimeIntents();
         services.AddSingleton<IOneTimeIntentStore>(
             new RecordingIntentStore(log, true)
         );
@@ -344,10 +344,10 @@ internal sealed class PostgresDecoyNode : IAsyncDisposable
         services.AddSingleton<ISecuritySignalWriter>(
             new RecordingSignalWriter()
         );
-        services.AddFoundationSecurityAlerts<DecoyHostContext>(value =>
+        services.AddTasselliSecurityAlerts<DecoyHostContext>(value =>
             value.Key = DetectionTestTime.Key(20)
         );
-        services.AddFoundationDecoys<DecoyHostContext>(value =>
+        services.AddTasselliDecoys<DecoyHostContext>(value =>
         {
             value.Key = Key;
             value.EscrowRecipients = [Escrow.ExportSubjectPublicKeyInfoPem()];

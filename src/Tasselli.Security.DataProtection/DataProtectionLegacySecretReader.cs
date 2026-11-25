@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.AspNetCore.DataProtection;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Security.DataProtection;
+namespace Tasselli.Security.DataProtection;
 
 /// <summary>
-/// Unprotects text under an allowlisted raw purpose, with no Foundation purpose
+/// Unprotects text under an allowlisted raw purpose, with no Tasselli purpose
 /// prefix. It needs the key ring and application name that protected the data.
 /// </summary>
 public sealed class DataProtectionLegacySecretReader(

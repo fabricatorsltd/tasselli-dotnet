@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Drill;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // What the drill needs of the detection tables (design 9): the deliveries of
 // a run with the rule of each alert (the rule lives only inside the sealed

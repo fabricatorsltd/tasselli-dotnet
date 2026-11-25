@@ -1,14 +1,14 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 /// <summary>Registers signals and alerts.</summary>
 public static class SecurityAlertsRegistration
@@ -16,7 +16,7 @@ public static class SecurityAlertsRegistration
     /// <summary>
     /// Registers ISecuritySignalWriter, ISecuritySignalEraser, admission, the
     /// alert dispatcher, the default ISecurityAlertRouter and the retention
-    /// purge over TContext, which maps AddFoundationSecurityAlertTables.
+    /// purge over TContext, which maps AddTasselliSecurityAlertTables.
     /// Requires the detection key and an IDbContextFactory of TContext;
     /// sinks are added through sinks. The options are checked here and on
     /// start: the key, the bucket size, and a MaxDeliveryAge of at least
@@ -28,7 +28,7 @@ public static class SecurityAlertsRegistration
     /// least 90 seconds: the sink timeout (up to 60 seconds) plus 30 seconds for
     /// the delivery marks.
     /// </summary>
-    public static IServiceCollection AddFoundationSecurityAlerts<TContext>(
+    public static IServiceCollection AddTasselliSecurityAlerts<TContext>(
         this IServiceCollection services,
         Action<DetectionOptions> configure,
         Action<SecurityAlertsBuilder>? sinks = null

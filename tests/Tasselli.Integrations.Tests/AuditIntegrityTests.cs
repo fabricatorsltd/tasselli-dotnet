@@ -1,8 +1,8 @@
 using System.Buffers.Text;
-using Fabricators.Application.Auditing;
-using Fabricators.Auditing;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Expected bytes and hashes come from an independent encoder written from
 // the format description and cross-checked with shasum; they are never

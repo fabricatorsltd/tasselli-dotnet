@@ -3,10 +3,10 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Mcp.Contracts;
 using Microsoft.Extensions.Logging;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 public sealed class McpDispatcher(
     McpToolCatalog catalog,

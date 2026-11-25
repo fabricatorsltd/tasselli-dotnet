@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 public enum ConfirmationMode
 {

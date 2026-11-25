@@ -1,11 +1,11 @@
-using Fabricators.Application.Messaging;
-using Fabricators.Kernel.Common;
-using Fabricators.Validation;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Messaging;
+using Tasselli.Kernel.Common;
+using Tasselli.Validation;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class HandlerRegistrationTests
 {
@@ -13,11 +13,9 @@ public sealed class HandlerRegistrationTests
     public void RegistrationRequiresApprovedAssemblies()
     {
         var services = new ServiceCollection();
+        Assert.Throws<ArgumentException>(() => services.AddTasselliHandlers());
         Assert.Throws<ArgumentException>(() =>
-            services.AddFoundationHandlers()
-        );
-        Assert.Throws<ArgumentException>(() =>
-            services.AddFoundationHandlers(
+            services.AddTasselliHandlers(
                 HandlerDecorators.None,
                 [typeof(Ping).Assembly, null!]
             )
@@ -111,12 +109,12 @@ public sealed class HandlerRegistrationTests
         var probe = new Probe();
         var services = new ServiceCollection();
         services.AddSingleton(probe);
-        services.AddFabricatorsValidation(typeof(Ping).Assembly);
+        services.AddTasselliValidation(typeof(Ping).Assembly);
         const HandlerDecorators both =
             HandlerDecorators.Validation | HandlerDecorators.Logging;
         services.AddLogging();
-        services.AddFoundationHandlers(both, typeof(Ping).Assembly);
-        services.AddFoundationHandlers(
+        services.AddTasselliHandlers(both, typeof(Ping).Assembly);
+        services.AddTasselliHandlers(
             both,
             typeof(Ping).Assembly,
             typeof(Result).Assembly
@@ -151,8 +149,8 @@ public sealed class HandlerRegistrationTests
         services.AddLogging(x =>
             x.SetMinimumLevel(LogLevel.Trace).AddProvider(sink)
         );
-        services.AddFabricatorsValidation(typeof(Ping).Assembly);
-        services.AddFoundationHandlers(
+        services.AddTasselliValidation(typeof(Ping).Assembly);
+        services.AddTasselliHandlers(
             HandlerDecorators.Validation | HandlerDecorators.Logging,
             typeof(Ping).Assembly
         );
@@ -217,8 +215,8 @@ public sealed class HandlerRegistrationTests
         var services = new ServiceCollection();
         services.AddSingleton(probe);
         services.AddLogging();
-        services.AddFabricatorsValidation(typeof(Ping).Assembly);
-        services.AddFoundationHandlers(decorators, typeof(Ping).Assembly);
+        services.AddTasselliValidation(typeof(Ping).Assembly);
+        services.AddTasselliHandlers(decorators, typeof(Ping).Assembly);
         return services.BuildServiceProvider(
             new ServiceProviderOptions
             {

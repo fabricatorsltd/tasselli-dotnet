@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 public enum OidcNonceMode
 {

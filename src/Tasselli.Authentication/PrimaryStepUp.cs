@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed partial class StrongAuthenticationService
 {

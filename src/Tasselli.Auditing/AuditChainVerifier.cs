@@ -2,9 +2,9 @@ using System.Buffers.Text;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 public enum AuditVerificationIssueKind
 {

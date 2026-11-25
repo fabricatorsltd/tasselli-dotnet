@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 public interface IApiKeyHasher
 {

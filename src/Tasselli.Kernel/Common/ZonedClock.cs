@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>Calendar days in one time zone, built on an injected clock.</summary>
 public interface IZonedClock

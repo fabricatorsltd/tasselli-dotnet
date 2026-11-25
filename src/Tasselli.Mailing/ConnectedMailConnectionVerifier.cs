@@ -1,6 +1,6 @@
-using Fabricators.Application.Mailing;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 public sealed class ConnectedMailConnectionVerifier(
     IMailConnectionAuthority authority,

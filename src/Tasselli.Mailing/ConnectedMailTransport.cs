@@ -1,8 +1,8 @@
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 public sealed class ConnectedMailTransport(
     IMailConnectionAuthority authority,
@@ -53,7 +53,7 @@ public sealed class ConnectedMailTransport(
 
 public static class ConnectedMailRegistration
 {
-    public static IServiceCollection AddFabricatorsConnectedMail(
+    public static IServiceCollection AddTasselliConnectedMail(
         this IServiceCollection services
     )
     {

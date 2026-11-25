@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using System.Text;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SignalAdmissionTests
 {

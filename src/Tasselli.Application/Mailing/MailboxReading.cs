@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 /// <summary>Graph immutable item ID, or IMAP UID with UIDVALIDITY in Epoch. Never use Message-ID alone.</summary>
 public sealed record MailboxItemKey(

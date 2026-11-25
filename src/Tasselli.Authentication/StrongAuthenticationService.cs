@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed partial class StrongAuthenticationService(
     IStrongAuthenticationStore store,

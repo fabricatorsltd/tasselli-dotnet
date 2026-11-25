@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.AspNetCore.Drill;
+namespace Tasselli.Detection.AspNetCore.Drill;
 
 // POST SecurityDrillRegistration.RoutePath with {"runId":"<guid>"} and an
 // optional "includeStaffSteps"; the answer is the DrillReport as JSON. The
@@ -62,7 +62,7 @@ internal static class DrillRoute
         }
         catch (InvalidOperationException error)
             when (error.Message
-                == Fabricators
+                == Tasselli
                     .Application
                     .Security
                     .Detection

@@ -1,13 +1,13 @@
 using System.Data.Common;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection;
-using Fabricators.Detection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection;
+using Tasselli.Detection.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SignalErasureTests
 {

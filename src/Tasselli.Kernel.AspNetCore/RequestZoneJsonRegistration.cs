@@ -1,20 +1,20 @@
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class RequestZoneJsonRegistration
 {
     /// <summary>
     /// Explicit HTTP-only DateTimeOffset output conversion using the presentation
-    /// already resolved by UseFoundationPresentation. Missing request/middleware
+    /// already resolved by UseTasselliPresentation. Missing request/middleware
     /// throws; durable/background serializers must choose their own policy.
     /// Number parsing is preserved unless configure opts into ConfigureNumbers.
-    /// Register after other Foundation runtime JSON defaults.
+    /// Register after other Tasselli runtime JSON defaults.
     /// </summary>
-    public static IServiceCollection AddFoundationRequestZoneJson(
+    public static IServiceCollection AddTasselliRequestZoneJson(
         this IServiceCollection services,
         Action<JsonTimeOptions>? configure = null
     )
@@ -42,7 +42,7 @@ public static class RequestZoneJsonRegistration
         >(
             provider => new ConfigureOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>(
                 options =>
-                    FoundationRuntime.ConfigureJson(
+                    TasselliRuntime.ConfigureJson(
                         options.SerializerOptions,
                         new JsonTimeOptions
                         {
@@ -59,7 +59,7 @@ public static class RequestZoneJsonRegistration
                                     ?.RequireHttpRequest()
                                     .TimeZone
                                     ?? throw new InvalidOperationException(
-                                        "Presentation.NoHttpRequest: request-zone JSON requires UseFoundationPresentation."
+                                        "Presentation.NoHttpRequest: request-zone JSON requires UseTasselliPresentation."
                                     );
                             },
                         }

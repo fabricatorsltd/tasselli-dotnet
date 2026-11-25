@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>(
     IDbContextFactory<TContext> factory,

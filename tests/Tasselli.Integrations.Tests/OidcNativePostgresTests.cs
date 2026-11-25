@@ -1,10 +1,10 @@
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class OidcNativePostgresTests
 {
@@ -80,7 +80,7 @@ public sealed class OidcNativePostgresTests
         }
     }
 
-    // Consumer-owned durable store fixture, not a Foundation persistence fallback.
+    // Consumer-owned durable store fixture, not a Tasselli persistence fallback.
     private sealed class DurableIntentStore(
         DbContextOptions<IntentContext> options
     ) : IOidcLoginIntentStore

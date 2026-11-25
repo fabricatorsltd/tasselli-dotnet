@@ -1,6 +1,6 @@
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 /// <summary>
 /// A chain source the hosted sealer seals. The Records stream registers one;

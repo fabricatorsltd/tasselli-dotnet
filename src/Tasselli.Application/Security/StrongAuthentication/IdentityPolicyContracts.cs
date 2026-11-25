@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>Who a policy is resolved for. Subject null: anonymous forms (reset, policy route) and logins that did not resolve.</summary>
 public sealed record IdentityPolicyContext(string ApplicationId)
@@ -72,7 +72,7 @@ public sealed record MfaPolicy
 /// Product policy, resolved on each check and cached only for the request
 /// scope. Keep it cheap (an in-memory or cached read). An invalid result is a
 /// host bug and throws InvalidOperationException; nothing falls back silently.
-/// A registered provider replaces the Foundation options entirely.
+/// A registered provider replaces the Tasselli options entirely.
 /// </summary>
 public interface IIdentityPolicyProvider
 {

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 public sealed class ApiKeyGenerator : IApiKeyGenerator
 {

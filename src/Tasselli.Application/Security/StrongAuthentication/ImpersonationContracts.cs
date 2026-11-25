@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>A staff subject asking to act as Target. ReasonCode is a product code, 1 to 64 of [A-Za-z0-9._-].</summary>
 public sealed record ImpersonationRequest(
@@ -17,7 +17,7 @@ public sealed record ImpersonationRequest(
     public ImmutableArray<string> TargetRoles { get; init; } = [];
 }
 
-/// <summary>A product grant; MaximumLifetime is clamped to 1 minute and FoundationImpersonationOptions.MaximumLifetime.</summary>
+/// <summary>A product grant; MaximumLifetime is clamped to 1 minute and TasselliImpersonationOptions.MaximumLifetime.</summary>
 public sealed record ImpersonationGrant(TimeSpan MaximumLifetime);
 
 /// <summary>

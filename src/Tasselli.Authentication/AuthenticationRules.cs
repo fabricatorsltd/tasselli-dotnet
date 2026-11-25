@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public static class AuthenticationRules
 {

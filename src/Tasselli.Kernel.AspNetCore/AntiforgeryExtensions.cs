@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>Registration and endpoint conventions for enforced antiforgery validation.</summary>
 public static class AntiforgeryExtensions

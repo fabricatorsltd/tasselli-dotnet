@@ -1,10 +1,10 @@
 using System.Reflection;
-using Fabricators.Application.Messaging;
-using Fabricators.Kernel.Common;
-using Fabricators.Validation;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Messaging;
+using Tasselli.Kernel.Common;
+using Tasselli.Validation;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class HandlerReviewTests
 {
@@ -17,7 +17,7 @@ public sealed class HandlerReviewTests
             typeof(SecondHandler<ReviewCommand>),
         ]);
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationHandlers(
+            services.AddTasselliHandlers(
                 HandlerDecorators.Validation | HandlerDecorators.Logging,
                 assembly
             )
@@ -33,7 +33,7 @@ public sealed class HandlerReviewTests
             ICommandHandler<ReviewCommand>,
             SecondHandler<ReviewCommand>
         >("host-only");
-        services.AddFoundationHandlers(
+        services.AddTasselliHandlers(
             new CountingAssembly([typeof(FirstHandler<ReviewCommand>)])
         );
         using ServiceProvider provider = services.BuildServiceProvider();
@@ -60,10 +60,10 @@ public sealed class HandlerReviewTests
             typeof(FirstHandler<ReviewCommand>),
         ]);
         var first = new ServiceCollection();
-        first.AddFoundationHandlers(assembly);
-        first.AddFoundationHandlers(assembly);
+        first.AddTasselliHandlers(assembly);
+        first.AddTasselliHandlers(assembly);
         var second = new ServiceCollection();
-        second.AddFoundationHandlers(assembly);
+        second.AddTasselliHandlers(assembly);
         Assert.Equal(1, assembly.Reads);
     }
 
@@ -72,7 +72,7 @@ public sealed class HandlerReviewTests
     {
         var services = new ServiceCollection();
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            services.AddFoundationHandlers(
+            services.AddTasselliHandlers(
                 (HandlerDecorators)8,
                 typeof(ReviewCommand).Assembly
             )

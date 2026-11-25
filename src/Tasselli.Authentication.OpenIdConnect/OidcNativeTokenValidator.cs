@@ -1,14 +1,14 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 internal sealed class OidcNativeTokenValidator(
     IOptionsMonitor<OpenIdConnectOptions> options,

@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public enum PresentationPreferenceErrorKind
 {

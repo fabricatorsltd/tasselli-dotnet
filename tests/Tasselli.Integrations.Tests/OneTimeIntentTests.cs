@@ -1,12 +1,12 @@
 using System.Buffers.Text;
 using System.Text;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class OneTimeIntentTests
 {

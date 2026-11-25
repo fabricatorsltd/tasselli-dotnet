@@ -2,9 +2,9 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // Registry shard encryption under the decoy key. Subkeys, HKDF-SHA256 with
 // an empty salt as in DetectionCrypto:

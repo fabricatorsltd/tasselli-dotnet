@@ -1,10 +1,10 @@
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
 using Isopoh.Cryptography.Argon2;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Section 4.9: tightening the password policy never locks anyone out.
 public sealed class PasswordComplianceTests
@@ -277,7 +277,7 @@ public sealed class PasswordComplianceTests
             await flow.CompleteSecondFactorAsync(
                 step.Continuation!,
                 StrongAuthenticationMethods.Totp,
-                Fabricators.Authentication.Totp.Compute(
+                Tasselli.Authentication.Totp.Compute(
                     secret,
                     f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
                 ),
@@ -371,7 +371,7 @@ public sealed class PasswordComplianceTests
                 options.Authority = "cloud";
                 options.ApplicationId = "test-product";
             });
-            services.AddFoundationIdentityPolicy(_ => { });
+            services.AddTasselliIdentityPolicy(_ => { });
             more?.Invoke(services);
         });
         facts.Principals[f.Subject] = new(f.Subject, ["member"]);
@@ -510,7 +510,7 @@ public sealed class PasswordComplianceTests
     )
     {
         AuthenticationAccount account = await f.AccountAsync();
-        string secret = Fabricators.Authentication.Totp.CreateSecret();
+        string secret = Tasselli.Authentication.Totp.CreateSecret();
         Assert.True(
             await f.Store.TryCommitAsync(
                 new(

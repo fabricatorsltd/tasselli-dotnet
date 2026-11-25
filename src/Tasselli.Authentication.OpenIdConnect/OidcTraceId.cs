@@ -2,9 +2,9 @@ using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
-// Mirrors Fabricators.Kernel.AspNetCore.FoundationTraceId, which this package does not reference.
+// Mirrors Tasselli.Kernel.AspNetCore.TasselliTraceId, which this package does not reference.
 internal static class OidcTraceId
 {
     public static string Get(HttpContext context)

@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed class InteractiveSessionConfiguration(string? schema = null)
     : IEntityTypeConfiguration<InteractiveSessionRecord>

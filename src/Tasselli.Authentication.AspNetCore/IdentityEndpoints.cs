@@ -1,11 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -14,18 +8,24 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
 /// IStrongAuthenticationAuthority for hosts without their own: the actor is
-/// the request's FoundationSession, the policy is FoundationAuthenticationPolicy.
-/// A request without a session is denied; Foundation's anonymous flows set
+/// the request's FoundationSession, the policy is TasselliAuthenticationPolicy.
+/// A request without a session is denied; Tasselli's anonymous flows set
 /// their actor through AuthenticationActorScope.RunAsAsync.
 /// </summary>
-public sealed class FoundationHttpAuthenticationAuthority(
+public sealed class TasselliHttpAuthenticationAuthority(
     IHttpContextAccessor http,
-    FoundationAuthenticationPolicy policy
+    TasselliAuthenticationPolicy policy
 ) : IStrongAuthenticationAuthority
 {
     public Task<AuthenticationActor> GetActorAsync(
@@ -36,7 +36,7 @@ public sealed class FoundationHttpAuthenticationAuthority(
             http.HttpContext?.Features.Get<SessionHttpIdentityFeature>()
             ?? throw AuthenticationPolicyEvaluator.Denied();
         return Task.FromResult(
-            FoundationAssurance.SessionActor(feature, http.HttpContext)
+            TasselliAssurance.SessionActor(feature, http.HttpContext)
         );
     }
 
@@ -78,22 +78,22 @@ public static partial class IdentityEndpoints
     ];
 
     /// <summary>
-    /// Registers the Foundation identity: AddFoundationAssurance,
-    /// AddFoundationIdentityPolicy, AddFoundationAuthorizationResults,
+    /// Registers the Tasselli identity: AddTasselliAssurance,
+    /// AddTasselliIdentityPolicy, AddTasselliAuthorizationResults,
     /// AuthenticationStateService, the InteractiveSessionDefaults.IdentityCors
-    /// policy, FoundationHttpAuthenticationAuthority unless the host
-    /// registered its own authority and, with passwords, AddFoundationPasswords
-    /// configured from FoundationIdentityOptions.Password. Requires an
+    /// policy, TasselliHttpAuthenticationAuthority unless the host
+    /// registered its own authority and, with passwords, AddTasselliPasswords
+    /// configured from TasselliIdentityOptions.Password. Requires an
     /// IAuthenticationFactsSource, AddStrongAuthentication,
-    /// AddInteractiveSessions and AddFoundationSessionHttp; passwords also
-    /// need the AddFoundationPasswords services, and start fails without an
+    /// AddInteractiveSessions and AddTasselliSessionHttp; passwords also
+    /// need the AddTasselliPasswords services, and start fails without an
     /// IPasswordCredentialStore or IAuthenticationAttemptLimiter. Passkey
     /// login needs an IAuthenticationAttemptLimiter. Also registers
     /// LoginNetworkKeys.
     /// </summary>
-    public static IServiceCollection AddFoundationIdentity(
+    public static IServiceCollection AddTasselliIdentity(
         this IServiceCollection services,
-        Action<FoundationIdentityOptions> configure,
+        Action<TasselliIdentityOptions> configure,
         bool passwords = true
     )
     {
@@ -103,14 +103,14 @@ public static partial class IdentityEndpoints
             typeof(AccountBlockedError),
             typeof(AccountNotLinkedError)
         );
-        services.AddFoundationAssurance();
-        services.AddFoundationIdentityPolicy(configure);
+        services.AddTasselliAssurance();
+        services.AddTasselliIdentityPolicy(configure);
         if (passwords)
         {
-            services.AddFoundationPasswords();
+            services.AddTasselliPasswords();
             services
                 .AddOptions<PasswordCredentialOptions>()
-                .Configure<IOptions<FoundationIdentityOptions>>(
+                .Configure<IOptions<TasselliIdentityOptions>>(
                     (target, identity) => identity.Value.Password.CopyTo(target)
                 )
                 .Validate<IServiceProviderIsService>(
@@ -119,7 +119,7 @@ public static partial class IdentityEndpoints
                         && registered.IsService(
                             typeof(IAuthenticationAttemptLimiter)
                         ),
-                    "Foundation identity passwords need an IPasswordCredentialStore and an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore, or AddFoundationIdentity with passwords: false."
+                    "Tasselli identity passwords need an IPasswordCredentialStore and an IAuthenticationAttemptLimiter, for example AddTasselliPasswordStore, or AddTasselliIdentity with passwords: false."
                 );
         }
         services.TryAddSingleton(new IdentityRegistration(passwords));
@@ -131,23 +131,23 @@ public static partial class IdentityEndpoints
         services.AddHttpContextAccessor();
         services.TryAddScoped<
             IStrongAuthenticationAuthority,
-            FoundationHttpAuthenticationAuthority
+            TasselliHttpAuthenticationAuthority
         >();
         services.TryAddScoped<AuthenticationStateService>();
         IdentityCors.Add(services);
-        services.AddFoundationAuthorizationResults();
+        services.AddTasselliAuthorizationResults();
         return services;
     }
 
     /// <summary>
-    /// Maps the Foundation identity routes under prefix: the authentication
-    /// state, password reauthentication (only with AddFoundationIdentity
+    /// Maps the Tasselli identity routes under prefix: the authentication
+    /// state, password reauthentication (only with AddTasselliIdentity
     /// passwords), factor management, step-up and discoverable passkey login.
     /// Responses are a ResultEnvelope with Cache-Control: no-store and
     /// Vary: Origin; the group uses the InteractiveSessionDefaults.IdentityCors
-    /// policy and WithFoundationDenials. Requires AddFoundationIdentity.
+    /// policy and WithTasselliDenials. Requires AddTasselliIdentity.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationIdentity(
+    public static RouteGroupBuilder MapTasselliIdentity(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
@@ -156,7 +156,7 @@ public static partial class IdentityEndpoints
         IdentityRegistration registration =
             endpoints.ServiceProvider.GetService<IdentityRegistration>()
             ?? throw new InvalidOperationException(
-                "Call AddFoundationIdentity before MapFoundationIdentity."
+                "Call AddTasselliIdentity before MapTasselliIdentity."
             );
         if (
             PasskeyLoginEnabled(endpoints.ServiceProvider)
@@ -166,13 +166,13 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "Foundation passkey login needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+                "Tasselli passkey login needs an IAuthenticationAttemptLimiter, for example AddTasselliPasswordStore."
             );
         }
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)
-            .WithFoundationDenials();
+            .WithTasselliDenials();
 
         group
             .MapGet(
@@ -211,7 +211,7 @@ public static partial class IdentityEndpoints
                                 );
                             AuthenticationTicket proof = await Scope(http)
                                 .RunAsAsync(
-                                    FoundationAssurance.SessionActor(
+                                    TasselliAssurance.SessionActor(
                                         Feature(http),
                                         http
                                     ),
@@ -238,8 +238,8 @@ public static partial class IdentityEndpoints
 
     /// <summary>
     /// The change-password handler (POST /password, 4.3), mounted by
-    /// MapFoundationPasswordRoutes on a session route that admits RepairKinds;
-    /// MapFoundationIdentity does not map it.
+    /// MapTasselliPasswordRoutes on a session route that admits RepairKinds;
+    /// MapTasselliIdentity does not map it.
     /// </summary>
     internal static Task<IResult> ChangePasswordAsync(
         HttpContext http,
@@ -251,17 +251,15 @@ public static partial class IdentityEndpoints
             PasswordChangeInput input =
                 await SessionEndpoints.ReadAsync<PasswordChangeInput>(http);
             bool revoked = await Scope(http)
-                .RunAsAsync(
-                    FoundationAssurance.SessionActor(feature, http),
-                    () =>
-                        passwords.ChangePasswordAsync(
-                            input.CurrentPassword,
-                            input.NewPassword,
-                            http.GetClientIpPartition(),
-                            feature.Identity.Session.Id,
-                            true,
-                            http.RequestAborted
-                        )
+                .RunAsAsync(TasselliAssurance.SessionActor(feature, http), () =>
+                    passwords.ChangePasswordAsync(
+                        input.CurrentPassword,
+                        input.NewPassword,
+                        http.GetClientIpPartition(),
+                        feature.Identity.Session.Id,
+                        true,
+                        http.RequestAborted
+                    )
                 );
             bool? lifted = await LiftRepairedAsync(http, feature);
             return Ok(
@@ -275,7 +273,7 @@ public static partial class IdentityEndpoints
 
     /// <summary>
     /// The password-policy handler (GET /password-policy, 3.4), mounted by
-    /// MapFoundationPasswordRoutes. It takes no login, so it reveals nothing
+    /// MapTasselliPasswordRoutes. It takes no login, so it reveals nothing
     /// per account.
     /// </summary>
     internal static Task<IResult> PasswordPolicyAsync(
@@ -360,7 +358,7 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSession(RepairKinds)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         group
             .MapPost(
                 "/factors/totp/enrollment/complete",
@@ -389,7 +387,7 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSession(RepairKinds)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         group
             .MapPost(
                 "/factors/passkeys/enrollment",
@@ -416,7 +414,7 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSession(RepairKinds)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         group
             .MapPost(
                 "/factors/passkeys/enrollment/complete",
@@ -450,7 +448,7 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSession(RepairKinds)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         group
             .MapDelete(
                 "/factors/{factorId}",
@@ -466,7 +464,7 @@ public static partial class IdentityEndpoints
             )
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         group
             .MapPost(
                 "/factors/recovery-codes",
@@ -488,7 +486,7 @@ public static partial class IdentityEndpoints
             .RequireAuthorization(SessionScheme)
             .RefuseImpersonation(ImpersonationActions.FactorManagement)
             .AllowRestrictedSession(RepairKinds)
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
     }
 
     // A new factor of a kind outside the subject's AllowedFactors is refused
@@ -732,8 +730,8 @@ public static partial class IdentityEndpoints
                 "Authentication.MethodUnavailable"
             );
         }
-        FoundationIdentityOptions options = services
-            .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+        TasselliIdentityOptions options = services
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value;
         string network = http.GetClientIpPartition();
         ActionLimitKey key =
@@ -774,7 +772,7 @@ public static partial class IdentityEndpoints
     private static bool PasskeyLoginEnabled(IServiceProvider services) =>
         (
             services
-                .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                .GetRequiredService<IOptions<TasselliIdentityOptions>>()
                 .Value.LoginMethods & LoginMethods.Passkey
         ) != 0
         && (
@@ -906,20 +904,19 @@ public static partial class IdentityEndpoints
         {
             SessionHttpIdentityFeature feature = Feature(http);
             RefuseImpersonation(http, feature);
-            StrongAuthenticationService service = FoundationAssurance.Service(
+            StrongAuthenticationService service = TasselliAssurance.Service(
                 http.RequestServices,
                 passkeys
                     ? http.RequestServices.GetService<IPasskeyVerifier>()
                     : null
             );
             return Scope(http)
-                .RunAsAsync(
-                    FoundationAssurance.SessionActor(feature, http),
-                    () => action(service, feature)
+                .RunAsAsync(TasselliAssurance.SessionActor(feature, http), () =>
+                    action(service, feature)
                 );
         });
 
-    // Foundation routes refuse these operations themselves, so a host
+    // Tasselli routes refuse these operations themselves, so a host
     // authority that does not copy the actor cannot open them here.
     private static RouteHandlerBuilder RefuseImpersonation(
         this RouteHandlerBuilder builder,
@@ -1087,7 +1084,7 @@ public static partial class IdentityEndpoints
         return Results.Json(
             new ResultEnvelope<object>(false, null, error)
             {
-                TraceId = FoundationTraceId.Get(http),
+                TraceId = TasselliTraceId.Get(http),
             },
             Json,
             statusCode: status
@@ -1135,7 +1132,7 @@ public static partial class IdentityEndpoints
         http.RequestServices.GetRequiredService<AuthenticationActorScope>();
 
     private static StrongAuthenticationService Passkeys(HttpContext http) =>
-        FoundationAssurance.Service(
+        TasselliAssurance.Service(
             http.RequestServices,
             http.RequestServices.GetService<IPasskeyVerifier>()
         );

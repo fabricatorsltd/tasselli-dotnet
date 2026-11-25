@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common.Pagination;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 /// <summary>The stored value of each status is fixed: Accepted is 0, Failed is 1 and UnknownOutcome is 2.</summary>
 public enum MailDeliveryStatus

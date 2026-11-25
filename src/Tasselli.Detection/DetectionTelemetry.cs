@@ -1,6 +1,6 @@
 using System.Diagnostics.Metrics;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // Every instrument of the "Fabricators.Detection" meter. Tags never carry a
 // source, a login, a subject or a decoy rule name: decoy rules report the

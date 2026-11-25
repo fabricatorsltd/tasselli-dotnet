@@ -4,10 +4,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.Google;
+namespace Tasselli.Mailing.Google;
 
 /// <summary>A Google service account with domain-wide delegation; the host supplies the key material.</summary>
 public sealed class GoogleServiceAccountOptions

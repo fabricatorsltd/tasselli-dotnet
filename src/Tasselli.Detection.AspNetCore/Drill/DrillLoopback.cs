@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 
-namespace Fabricators.Detection.AspNetCore.Drill;
+namespace Tasselli.Detection.AspNetCore.Drill;
 
 // The client the drill route hands ISecurityDrill: it reaches this host's own
 // pipeline. The address comes from the server's own bound addresses, never

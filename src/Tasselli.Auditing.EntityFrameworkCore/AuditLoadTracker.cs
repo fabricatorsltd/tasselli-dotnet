@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 /// <summary>
 /// Remembers, per context lease, the audited entities whose original values

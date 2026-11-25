@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>
 /// The result of IMailOutboxWriter.EnqueueAsync. Record is the tracked row,

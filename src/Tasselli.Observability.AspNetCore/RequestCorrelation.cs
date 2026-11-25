@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -14,8 +13,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using OpenTelemetry.Context.Propagation;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Observability.AspNetCore;
+namespace Tasselli.Observability.AspNetCore;
 
 /// <summary>Which callers may continue their incoming W3C trace context.</summary>
 public enum TraceContextTrust
@@ -65,10 +65,10 @@ public static class RequestCorrelation
 
     /// <summary>
     /// Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Fabricators-TraceId on every
-    /// response and opens a TraceId log scope for each request. AddFabricatorsHttpDiagnostics calls this with
+    /// response and opens a TraceId log scope for each request. AddTasselliHttpDiagnostics calls this with
     /// defaults; call it again to configure the policy.
     /// </summary>
-    public static IServiceCollection AddFoundationRequestCorrelation(
+    public static IServiceCollection AddTasselliRequestCorrelation(
         this IServiceCollection services,
         Action<RequestCorrelationOptions>? configure = null
     )
@@ -458,7 +458,7 @@ internal sealed class CorrelationStartupFilter : IStartupFilter
             )
             {
                 throw new InvalidOperationException(
-                    "Another DistributedContextPropagator replaced the Foundation trace-context trust policy."
+                    "Another DistributedContextPropagator replaced the Tasselli trace-context trust policy."
                 );
             }
             app.UseMiddleware<CorrelationMiddleware>();
@@ -492,12 +492,12 @@ internal sealed class CorrelationMiddleware(
                 activity.SetTag(RequestCorrelation.UntrustedParentTag, true);
             }
         }
-        string traceId = FoundationTraceId.Pin(context);
+        string traceId = TasselliTraceId.Pin(context);
         context.Response.OnStarting(
             static state =>
             {
                 (HttpContext http, string id) = ((HttpContext, string))state;
-                http.Response.Headers[FoundationTraceId.HeaderName] = id;
+                http.Response.Headers[TasselliTraceId.HeaderName] = id;
                 return Task.CompletedTask;
             },
             (context, traceId)

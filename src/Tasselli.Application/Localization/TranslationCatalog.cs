@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Fabricators.Application.Localization;
+namespace Tasselli.Application.Localization;
 
 /// <summary>Resolved by the host after authorization, never by locale/tenant headers.</summary>
 public sealed record TranslationCatalogScope(

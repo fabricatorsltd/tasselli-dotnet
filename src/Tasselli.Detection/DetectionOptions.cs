@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>How much of a client network partition signals keep.</summary>
 public enum NetworkPrecision

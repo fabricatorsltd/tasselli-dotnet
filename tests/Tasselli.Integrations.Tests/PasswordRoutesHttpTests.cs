@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// Section 6.4: MapFoundationPasswordRoutes over the real stores, on both
+// Section 6.4: MapTasselliPasswordRoutes over the real stores, on both
 // profiles: the policy and change routes and the reset routes.
 public sealed class PasswordRoutesHttpTests
 {

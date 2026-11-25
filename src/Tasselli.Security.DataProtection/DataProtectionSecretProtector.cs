@@ -1,8 +1,8 @@
 using System.Text;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.AspNetCore.DataProtection;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Security.DataProtection;
+namespace Tasselli.Security.DataProtection;
 
 /// <summary>Bounded text and binary protection with separate cryptographic purpose segments.</summary>
 public sealed class DataProtectionSecretProtector(

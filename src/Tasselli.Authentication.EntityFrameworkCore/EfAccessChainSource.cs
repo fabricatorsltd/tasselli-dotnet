@@ -1,14 +1,14 @@
 using System.Runtime.CompilerServices;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Auditing;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 /// <summary>
 /// The Access stream over authentication_audit, authentication_audit_chain
@@ -926,15 +926,15 @@ public sealed class EfAuditInspectionRecorder<TContext>(
 public static class AccessChainRegistration
 {
     /// <summary>
-    /// Plugs the access stream into the audit sealer (AddFoundationAuditSealer,
+    /// Plugs the access stream into the audit sealer (AddTasselliAuditSealer,
     /// checked at start) and into export and verification, and registers
     /// AccessChainMaintenance and the inspection recorder. TContext must apply
-    /// ApplyFoundationAccessChainTables; once mapped, the stores chain every
+    /// ApplyTasselliAccessChainTables; once mapped, the stores chain every
     /// event in the same SaveChanges with or without this call.
     /// sealerContextFactory should connect as the sealer database principal;
     /// without it the application factory is used.
     /// </summary>
-    public static IServiceCollection AddFoundationAccessChain<TContext>(
+    public static IServiceCollection AddTasselliAccessChain<TContext>(
         this IServiceCollection services,
         Action<AccessChainOptions>? configure = null,
         Func<
@@ -955,11 +955,11 @@ public static class AccessChainRegistration
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(IAuditCheckpointSigner)),
-                "Call AddFoundationAuditSealer with AddFoundationAccessChain."
+                "Call AddTasselliAuditSealer with AddTasselliAccessChain."
             )
             .Validate<IDbContextFactory<TContext>>(
                 (_, factory) => ChainTablesMapped(factory),
-                "Apply ApplyFoundationAccessChainTables (with AuthenticationAuditConfiguration) to the context."
+                "Apply ApplyTasselliAccessChainTables (with AuthenticationAuditConfiguration) to the context."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
@@ -990,7 +990,7 @@ public static class AccessChainRegistration
         services.AddSingleton<IAuditMaintenance>(provider =>
             provider.GetRequiredService<AccessChainMaintenance<TContext>>()
         );
-        services.AddFoundationAuditInspectionRecorder<TContext>();
+        services.AddTasselliAuditInspectionRecorder<TContext>();
         return services;
     }
 
@@ -999,12 +999,12 @@ public static class AccessChainRegistration
     /// event (Audit.Exported, Audit.Verified) through TContext, with the
     /// inspected chain, range and format when TContext applies
     /// AuthenticationAuditInspectionConfiguration. Needs a singleton
-    /// IDbContextFactory of TContext. Called by AddFoundationAccessChain;
+    /// IDbContextFactory of TContext. Called by AddTasselliAccessChain;
     /// hosts that export without the access chain call it themselves
-    /// (MapFoundationAuditExport refuses to map without a recorder).
+    /// (MapTasselliAuditExport refuses to map without a recorder).
     /// Idempotent.
     /// </summary>
-    public static IServiceCollection AddFoundationAuditInspectionRecorder<TContext>(
+    public static IServiceCollection AddTasselliAuditInspectionRecorder<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

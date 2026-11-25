@@ -2,11 +2,11 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Net.Mail;
 using System.Security.Cryptography;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Sinks;
+namespace Tasselli.Detection.Sinks;
 
 // A validated copy of MailSinkOptions, taken when the sink is registered.
 internal sealed record MailSinkSettings(
@@ -491,7 +491,7 @@ internal sealed class MailAlertSink : ISecurityAlertSink, IDisposable
         IMailTransport transport =
             scope.ServiceProvider.GetService<IMailTransport>()
             ?? throw new InvalidOperationException(
-                "The mail alert sink needs an IMailTransport; register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+                "The mail alert sink needs an IMailTransport; register one of AddTasselliMail, AddTasselliGraphSystemMail or AddTasselliGoogleSystemMail."
             );
         try
         {

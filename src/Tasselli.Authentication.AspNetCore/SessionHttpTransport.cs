@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public enum NativePlatform
 {
@@ -131,10 +131,10 @@ public sealed class SessionHttpTransport(
     public string RefreshCookie => _options.CookiePrefix + "refresh";
     public string BindingCookie => _options.CookiePrefix + "client";
 
-    /// <summary>The Foundation OIDC login outcome between the provider callback and the finish route.</summary>
+    /// <summary>The Tasselli OIDC login outcome between the provider callback and the finish route.</summary>
     public string ContinuationCookie => _options.CookiePrefix + "continuation";
 
-    /// <summary>The session assertion; written only with AddFoundationSessionAssertions.</summary>
+    /// <summary>The session assertion; written only with AddTasselliSessionAssertions.</summary>
     public string ContextCookie => _options.CookiePrefix + "context";
     public IReadOnlyList<NativeSessionClient> NativeClients =>
         _options.NativeClients;

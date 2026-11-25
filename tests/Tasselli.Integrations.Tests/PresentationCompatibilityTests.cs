@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PresentationCompatibilityTests
 {
@@ -133,7 +133,7 @@ public sealed class PresentationCompatibilityTests
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationPresentation(options =>
+        builder.Services.AddTasselliPresentation(options =>
         {
             options.DefaultLocale = "it-IT";
             options.SupportedLocales = ["it-IT", "en-US"];
@@ -143,7 +143,7 @@ public sealed class PresentationCompatibilityTests
             options.AcceptAnyResolvableTimeZone = anyZone;
         });
         WebApplication app = builder.Build();
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         app.MapGet("/presentation", (RequestPresentation presentation) => new
             {
                 locale = presentation.Culture.Name,

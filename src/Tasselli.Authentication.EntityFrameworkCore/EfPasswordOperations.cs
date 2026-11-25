@@ -1,11 +1,11 @@
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
     : IPasswordCredentialStore
@@ -445,12 +445,12 @@ public static class PasswordStoreRegistration
     /// <summary>
     /// The password store on the strong authentication tables, plus an
     /// attempt limiter that commits in its own transaction and the login
-    /// continuation store (AddFoundationLoginContinuationStore). Apply
+    /// continuation store (AddTasselliLoginContinuationStore). Apply
     /// AuthenticationPasswordConfiguration and ActionLimitConfiguration to
-    /// TContext, and call AddFoundationActionLimiter for the partition key;
-    /// the Foundation login flow also needs LoginContinuationConfiguration.
+    /// TContext, and call AddTasselliActionLimiter for the partition key;
+    /// the Tasselli login flow also needs LoginContinuationConfiguration.
     /// </summary>
-    public static IServiceCollection AddFoundationPasswordStore<TContext>(
+    public static IServiceCollection AddTasselliPasswordStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext
@@ -468,7 +468,7 @@ public static class PasswordStoreRegistration
                     .Value
             )
         );
-        services.AddFoundationLoginContinuationStore<TContext>();
+        services.AddTasselliLoginContinuationStore<TContext>();
         return services;
     }
 }

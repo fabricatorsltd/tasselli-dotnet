@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection.Registry;
+namespace Tasselli.Detection.Registry;
 
 // The in-memory IDecoyCatalog: lookups read the current DecoySnapshot and
 // never perform I/O. RefreshAsync reads the 64 shard versions in one query

@@ -1,8 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -13,8 +11,10 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 /// <summary>
 /// Attack tests for the fixed web code flow, native token exchange, Microsoft
@@ -704,7 +704,7 @@ public sealed class SecurityOidcAttackTests
         builder.Logging.ClearProviders();
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFoundationOidcBff(
+        app.UseTasselliOidcBff(
             new OidcBffOptions(new Uri("https://login.example.test"), "/api")
             {
                 AdditionalPublicOrigins =

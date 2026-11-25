@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Routing;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// One route (or a small set of related routes) mapped by the host through

@@ -1,12 +1,12 @@
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The 0.26 schema: nullable columns on accounts and sessions, and the login
 // continuation table. No server is needed for the DDL checks; they read what

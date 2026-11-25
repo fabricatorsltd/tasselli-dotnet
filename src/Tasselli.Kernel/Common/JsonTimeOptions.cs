@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>Output policy for offset-qualified JSON timestamps.</summary>
 public sealed class JsonTimeOptions

@@ -1,12 +1,12 @@
-using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // The database side of the signal path, implemented over the detection
-// context by Fabricators.Detection.EntityFrameworkCore.
+// context by Tasselli.Detection.EntityFrameworkCore.
 internal interface ISignalStore
 {
     // Seals and stores the batch with its admission in one transaction.

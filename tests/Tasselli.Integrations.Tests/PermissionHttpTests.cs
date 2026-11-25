@@ -2,10 +2,6 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
-using Fabricators.Observability;
-using Fabricators.Observability.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -16,8 +12,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Serilog.Core;
 using Serilog.Events;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
+using Tasselli.Observability;
+using Tasselli.Observability.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection("Process-wide Serilog")]
 public sealed class PermissionHttpTests
@@ -30,7 +30,7 @@ public sealed class PermissionHttpTests
             Environments.Development,
             authority
         );
-        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        builder.Services.AddTasselliDiagnosticDisclosure(options =>
         {
             options.Enabled = true;
             options.AllowedEnvironments = [Environments.Development];
@@ -38,10 +38,10 @@ public sealed class PermissionHttpTests
         builder.Services.AddAuthorization(options =>
         {
             AuthorizationPolicy policy = options.GetPolicy(
-                FoundationDiagnosticDisclosure.Policy
+                TasselliDiagnosticDisclosure.Policy
             )!;
             options.AddPolicy(
-                FoundationDiagnosticDisclosure.Policy,
+                TasselliDiagnosticDisclosure.Policy,
                 new AuthorizationPolicyBuilder(policy)
                     .RequireClaim("recent-step-up", "true")
                     .Build()
@@ -65,7 +65,7 @@ public sealed class PermissionHttpTests
             Environments.Production,
             authority
         );
-        builder.AddFoundationObservability(
+        builder.AddTasselliObservability(
             options =>
             {
                 options.ServiceName = "disclosure-fixture";
@@ -73,7 +73,7 @@ public sealed class PermissionHttpTests
             },
             logger => logger.WriteTo.Sink(sink)
         );
-        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        builder.Services.AddTasselliDiagnosticDisclosure(options =>
         {
             options.Enabled = true;
             options.AllowedEnvironments = [Environments.Production];
@@ -115,7 +115,7 @@ public sealed class PermissionHttpTests
             authority,
             adapters
         );
-        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        builder.Services.AddTasselliDiagnosticDisclosure(options =>
         {
             options.Enabled = enabled;
             options.AllowedEnvironments = ["Development"];
@@ -137,7 +137,7 @@ public sealed class PermissionHttpTests
             Environments.Development,
             authority
         );
-        builder.Services.AddFoundationDiagnosticDisclosure();
+        builder.Services.AddTasselliDiagnosticDisclosure();
         await using WebApplication app = App(builder, authority);
         await app.StartAsync();
         using HttpClient client = Client(app);
@@ -153,7 +153,7 @@ public sealed class PermissionHttpTests
             Environments.Production,
             authority
         );
-        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        builder.Services.AddTasselliDiagnosticDisclosure(options =>
         {
             options.Enabled = true;
             options.AllowedEnvironments = [Environments.Production];
@@ -181,7 +181,7 @@ public sealed class PermissionHttpTests
             Environments.Production,
             authority
         );
-        builder.Services.AddFoundationDiagnosticDisclosure();
+        builder.Services.AddTasselliDiagnosticDisclosure();
         await using WebApplication app = App(builder, authority);
         await app.StartAsync();
         using HttpClient anonymous = Client(app, false);
@@ -211,7 +211,7 @@ public sealed class PermissionHttpTests
             authority
         );
         DiagnosticDisclosureOptions? captured = null;
-        builder.Services.AddFoundationDiagnosticDisclosure(options =>
+        builder.Services.AddTasselliDiagnosticDisclosure(options =>
         {
             captured = options;
             options.Enabled = true;
@@ -235,7 +235,7 @@ public sealed class PermissionHttpTests
         );
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFoundationRequestDiagnosticsWithPolicy();
+        app.UseTasselliRequestDiagnosticsWithPolicy();
         app.MapGet("/", () => "ok");
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
@@ -248,20 +248,20 @@ public sealed class PermissionHttpTests
     {
         var services = new ServiceCollection();
         Assert.Throws<ArgumentException>(() =>
-            services.AddFoundationAuthorization(
+            services.AddTasselliAuthorization(
                 new PermissionDefinition(
-                    FoundationPermissions.DiagnosticsRead,
+                    TasselliPermissions.DiagnosticsRead,
                     "other",
                     "Hijack operation"
                 )
             )
         );
-        services.AddFoundationAuthorization();
+        services.AddTasselliAuthorization();
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationAuthorization()
+            services.AddTasselliAuthorization()
         );
         Assert.Throws<ArgumentException>(() =>
-            services.AddFoundationDiagnosticDisclosure(options =>
+            services.AddTasselliDiagnosticDisclosure(options =>
                 options.AllowedEnvironments = ["\n"]
             )
         );
@@ -275,7 +275,7 @@ public sealed class PermissionHttpTests
             Environments.Production,
             authority
         );
-        builder.Services.AddFoundationDiagnosticDisclosure();
+        builder.Services.AddTasselliDiagnosticDisclosure();
         builder
             .Services.AddAuthorizationBuilder()
             .AddPolicy("step-up", policy =>
@@ -283,7 +283,7 @@ public sealed class PermissionHttpTests
             );
         await using WebApplication app = App(builder, authority);
         app.MapGet("/sensitive", () => "ok")
-            .RequireFoundationPermission("acme.helpdesk.read")
+            .RequireTasselliPermission("acme.helpdesk.read")
             .RequireAuthorization("step-up");
         await app.StartAsync();
         using HttpClient client = Client(app);
@@ -309,7 +309,7 @@ public sealed class PermissionHttpTests
                 "fixture",
                 _ => { }
             );
-        builder.Services.AddFoundationAuthorization(
+        builder.Services.AddTasselliAuthorization(
             new PermissionDefinition(
                 "acme.helpdesk.read",
                 "acme.helpdesk",
@@ -336,7 +336,7 @@ public sealed class PermissionHttpTests
     {
         WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnostics(options =>
+        app.UseTasselliRequestDiagnostics(options =>
         {
             // These low-level settings must not bypass the public policy.
             options.ExposeInDevelopment = true;
@@ -353,9 +353,9 @@ public sealed class PermissionHttpTests
         app.UseAuthorization();
         app.MapGet("/probe", () => "ok");
         app.MapGet("/protected", () => "ok")
-            .RequireFoundationPermission("acme.helpdesk.read");
+            .RequireTasselliPermission("acme.helpdesk.read");
         app.MapGet("/unknown", () => "ok")
-            .RequireFoundationPermission("unknown.read");
+            .RequireTasselliPermission("unknown.read");
         return app;
     }
 

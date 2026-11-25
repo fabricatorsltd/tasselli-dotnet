@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>
 /// One row of a rotating refresh-token family. Only a digest of the token is

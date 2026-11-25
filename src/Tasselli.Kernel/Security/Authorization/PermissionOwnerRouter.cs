@@ -1,6 +1,6 @@
 using System.Collections.Frozen;
 
-namespace Fabricators.Kernel.Security.Authorization;
+namespace Tasselli.Kernel.Security.Authorization;
 
 /// <summary>
 /// Sends each request only to the authorizer of the permission's exact owner.

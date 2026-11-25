@@ -1,14 +1,14 @@
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -40,7 +40,7 @@ public sealed partial class SessionHttpTests
                 services.Configure<StrongAuthenticationOptions>(options =>
                     options.Methods |= StrongAuthenticationMethods.Totp
                 );
-                services.AddFoundationIdentity(_ => { }, passwords: false);
+                services.AddTasselliIdentity(_ => { }, passwords: false);
             },
             map: app => MapTenantFixtures(app, host)
         );
@@ -157,13 +157,13 @@ public sealed partial class SessionHttpTests
 
     private static void MapTenantFixtures(WebApplication app, HttpFixture host)
     {
-        // Answers as UseFoundationExceptionHandler does: the exception's
+        // Answers as UseTasselliExceptionHandler does: the exception's
         // ClientError at its ErrorHttpStatus.
         app.MapPost("/tenant/{id}", async (HttpContext http, string id) =>
             {
                 try
                 {
-                    await http.RequireFoundationTenantMfaAsync(id);
+                    await http.RequireTasselliTenantMfaAsync(id);
                     return Results.Ok();
                 }
                 catch (StrongAuthenticationException error)
@@ -175,9 +175,9 @@ public sealed partial class SessionHttpTests
                     );
                 }
             })
-            .AcceptFoundationStepUp();
+            .AcceptTasselliStepUp();
         app.MapPost("/tenant/elevated", () => Results.Ok())
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.MultiFactor,
                 TimeSpan.FromMinutes(5),
                 allowElevation: true

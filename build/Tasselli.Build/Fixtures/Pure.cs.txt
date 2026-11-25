@@ -1,8 +1,8 @@
-using Fabricators.Application.Services;
-using Fabricators.Caching.FusionCache;
-using Fabricators.Mcp.Contracts;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.Common.Pagination;
+using Tasselli.Application.Services;
+using Tasselli.Caching.FusionCache;
+using Tasselli.Mcp.Contracts;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Common.Pagination;
 using Microsoft.Extensions.Options;
 using ZiggyCreatures.Caching.Fusion;
 using System.Globalization;
@@ -10,7 +10,7 @@ using System.Text.Json;
 if (args.Length == 1)
     CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(args[0]);
 var jsonDefaults = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-FoundationRuntime.ConfigureJson(jsonDefaults);
+TasselliRuntime.ConfigureJson(jsonDefaults);
 var technical = JsonSerializer.Serialize(new
 {
     amount = 1234.56m,
@@ -19,11 +19,11 @@ var technical = JsonSerializer.Serialize(new
 if (technical != "{\"amount\":1234.56,\"at\":\"2026-11-16T14:00:00+02:00\"}")
     throw new Exception("Technical serialization changed with culture/timezone.");
 var utcJsonDefaults = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-FoundationRuntime.ConfigureJson(utcJsonDefaults, new JsonTimeOptions { NormalizeOutputToUtc = true });
+TasselliRuntime.ConfigureJson(utcJsonDefaults, new JsonTimeOptions { NormalizeOutputToUtc = true });
 if (JsonSerializer.Serialize(new DateTimeOffset(2026, 11, 16, 14, 0, 0, TimeSpan.FromHours(2)), utcJsonDefaults)
     != "\"2026-11-16T12:00:00+00:00\"")
     throw new Exception("Explicit UTC-only timestamp output was not applied.");
-FoundationRuntime.UseInvariantCulture();
+TasselliRuntime.UseInvariantCulture();
 if (CultureInfo.CurrentCulture != CultureInfo.InvariantCulture
     || CultureInfo.CurrentUICulture != CultureInfo.InvariantCulture
     || await Task.Run(() => 1234.56m.ToString()) != "1234.56")
@@ -34,7 +34,7 @@ var key = new CacheScope("tenant", "company", "maker.app").Key("probe");
 await cache.SetAsync(key, "ok", TimeSpan.FromSeconds(30));
 if (await cache.GetOrDefaultAsync<string>(key) != "ok") throw new Exception();
 Console.WriteLine(typeof(IMcpToolContribution).FullName);
-Console.WriteLine(typeof(Fabricators.Application.Mailing.IMailboxReader).FullName);
+Console.WriteLine(typeof(Tasselli.Application.Mailing.IMailboxReader).FullName);
 Result<PaginationRequest> parsed = PaginationParser.Parse(new(Page: 2, PageSize: 2));
 var pageRequest = (PageRequest)parsed.Value;
 var rangeRequest = (RangeRequest)PaginationParser.Parse(new(From: 2, To: 4)).Value;

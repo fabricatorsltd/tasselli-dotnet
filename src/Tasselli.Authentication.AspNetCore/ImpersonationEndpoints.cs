@@ -1,12 +1,12 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public static partial class IdentityEndpoints
 {
@@ -21,12 +21,12 @@ public static partial class IdentityEndpoints
     /// Authentication.MfaSetupRequired, product denial or an unknown target
     /// 403 Authentication.AccessDenied, the actor as target 400
     /// Authentication.InvalidInput. Same group conventions as
-    /// MapFoundationIdentity. Requires AddFoundationIdentity,
-    /// FoundationIdentityOptions.Impersonation.Enabled and an
+    /// MapTasselliIdentity. Requires AddTasselliIdentity,
+    /// TasselliIdentityOptions.Impersonation.Enabled and an
     /// IImpersonationAuthorizer; otherwise throws InvalidOperationException
     /// here.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationImpersonation(
+    public static RouteGroupBuilder MapTasselliImpersonation(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
@@ -36,16 +36,16 @@ public static partial class IdentityEndpoints
         if (services.GetService<IdentityRegistration>() is null)
         {
             throw new InvalidOperationException(
-                "Call AddFoundationIdentity before MapFoundationImpersonation."
+                "Call AddTasselliIdentity before MapTasselliImpersonation."
             );
         }
-        FoundationImpersonationOptions options = services
-            .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+        TasselliImpersonationOptions options = services
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value.Impersonation;
         if (!options.Enabled)
         {
             throw new InvalidOperationException(
-                "MapFoundationImpersonation needs FoundationIdentityOptions.Impersonation.Enabled; enable it once every node runs 0.26."
+                "MapTasselliImpersonation needs TasselliIdentityOptions.Impersonation.Enabled; enable it once every node runs 0.26."
             );
         }
         if (
@@ -55,13 +55,13 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "MapFoundationImpersonation needs an IImpersonationAuthorizer."
+                "MapTasselliImpersonation needs an IImpersonationAuthorizer."
             );
         }
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)
-            .WithFoundationDenials();
+            .WithTasselliDenials();
         foreach (
             (string path, SessionProfile profile) in new[]
             {
@@ -88,7 +88,7 @@ public static partial class IdentityEndpoints
                         )
                 )
                 .RequireAuthorization(SessionScheme)
-                .RequireFoundationAssurance(
+                .RequireTasselliAssurance(
                     AuthenticationAssurance.MultiFactor,
                     options.StartFreshness,
                     allowElevation: true
@@ -179,7 +179,7 @@ public static partial class IdentityEndpoints
             )
             ?? throw AuthenticationPolicyEvaluator.Denied();
         TimeSpan maximum = services
-            .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value.Impersonation.MaximumLifetime;
         TimeSpan lifetime =
             grant.MaximumLifetime < TimeSpan.FromMinutes(1)

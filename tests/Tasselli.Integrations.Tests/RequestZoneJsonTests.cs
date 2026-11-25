@@ -3,16 +3,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Services;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Services;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class RequestZoneJsonTests
 {
@@ -116,7 +116,7 @@ public sealed class RequestZoneJsonTests
     public void NumberAndTimestampPoliciesCanBeConfiguredIndependently()
     {
         var dates = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        FoundationRuntime.ConfigureJson(
+        TasselliRuntime.ConfigureJson(
             dates,
             new JsonTimeOptions { ConfigureNumbers = false }
         );
@@ -131,7 +131,7 @@ public sealed class RequestZoneJsonTests
             )
         );
         var numbers = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        FoundationRuntime.ConfigureJson(
+        TasselliRuntime.ConfigureJson(
             numbers,
             new JsonTimeOptions { ConfigureTimestamps = false }
         );
@@ -145,8 +145,8 @@ public sealed class RequestZoneJsonTests
     public void ApiHostedBackgroundWorkHasAnExplicitPresenceFlagAndStrictOptIn()
     {
         var services = new ServiceCollection();
-        services.AddFoundationPresentation(_ => { });
-        services.AddFoundationRequestZoneJson();
+        services.AddTasselliPresentation(_ => { });
+        services.AddTasselliRequestZoneJson();
         using ServiceProvider provider = services.BuildServiceProvider();
         using IServiceScope scope = provider.CreateScope();
         RequestPresentation fallback =
@@ -164,7 +164,7 @@ public sealed class RequestZoneJsonTests
             JsonSerializer.Serialize(DateTimeOffset.UtcNow, json)
         );
         var strictServices = new ServiceCollection();
-        strictServices.AddFoundationPresentation(options =>
+        strictServices.AddTasselliPresentation(options =>
             options.RequireHttpContext = true
         );
         using ServiceProvider strict = strictServices.BuildServiceProvider();
@@ -179,7 +179,7 @@ public sealed class RequestZoneJsonTests
         var adapter = new PresentationTimeZoneContext(workerPreferences);
         Assert.Same(workerPreferences.TimeZone, adapter.TimeZone);
         var workerJson = new JsonSerializerOptions();
-        FoundationRuntime.ConfigureJson(
+        TasselliRuntime.ConfigureJson(
             workerJson,
             new JsonTimeOptions
             {
@@ -205,7 +205,7 @@ public sealed class RequestZoneJsonTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddAuthentication();
-        builder.Services.AddFoundationPresentation(options =>
+        builder.Services.AddTasselliPresentation(options =>
             options.RequireAuthenticationMiddleware = true
         );
         await using WebApplication app = builder.Build();
@@ -213,7 +213,7 @@ public sealed class RequestZoneJsonTests
         {
             app.UseAuthentication();
         }
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         if (!correctOrder)
         {
             app.UseAuthentication();
@@ -240,12 +240,12 @@ public sealed class RequestZoneJsonTests
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationPresentation(options =>
+        builder.Services.AddTasselliPresentation(options =>
             options.AcceptAnyResolvableTimeZone = true
         );
-        builder.Services.AddFoundationRequestZoneJson();
+        builder.Services.AddTasselliRequestZoneJson();
         WebApplication app = builder.Build();
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         app.MapGet("/view", (DateTimeOffset at) => new { at });
         app.MapPost("/echo", (Echo value) => value);
         await app.StartAsync();

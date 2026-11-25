@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
-using Fabricators.Application.Services;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Services;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class RuntimeDefaultsTests
 {
@@ -40,8 +40,8 @@ public sealed class RuntimeDefaultsTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(locale);
             var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-            FoundationRuntime.ConfigureJson(options);
-            FoundationRuntime.ConfigureJson(options);
+            TasselliRuntime.ConfigureJson(options);
+            TasselliRuntime.ConfigureJson(options);
             Assert.Equal(2, options.Converters.Count);
             Assert.Equal(
                 "1234.56",
@@ -107,7 +107,7 @@ public sealed class RuntimeDefaultsTests
     public void AmbiguousInputCannotInheritDeploymentTimezone(string value)
     {
         var options = new JsonSerializerOptions();
-        FoundationRuntime.ConfigureJson(options);
+        TasselliRuntime.ConfigureJson(options);
         Assert.Throws<JsonException>(() =>
             JsonSerializer.Deserialize<DateTimeOffset>(
                 JsonSerializer.Serialize(value),

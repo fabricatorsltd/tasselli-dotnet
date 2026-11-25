@@ -3,10 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 // Version 1 envelope: [1][int32 header length][UTF-8 JSON header][image bytes].
 // The header binds the item id, so a payload copied to another row fails.

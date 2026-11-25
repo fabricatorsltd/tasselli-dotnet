@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Security;
+namespace Tasselli.Kernel.Security;
 
 /// <summary>
 /// The authenticated human principal behind a request. Sibling of

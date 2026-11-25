@@ -1,8 +1,8 @@
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>The account versions read before the primary was verified; every later step re-checks them.</summary>
 public sealed record LoginEpoch(

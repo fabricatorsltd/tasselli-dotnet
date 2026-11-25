@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>Non-blocking request-path sink for API-key last-used observations.</summary>
 public interface IApiKeyUsageSink

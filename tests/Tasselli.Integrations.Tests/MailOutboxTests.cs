@@ -1,15 +1,15 @@
 using System.Data.Common;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Kernel.Common.Pagination;
-using Fabricators.Security.DataProtection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Kernel.Common.Pagination;
+using Tasselli.Security.DataProtection;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MailOutboxTests
 {

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>Trusted host configuration of decoys. ToString is redacted.</summary>
 public sealed class DecoyOptions

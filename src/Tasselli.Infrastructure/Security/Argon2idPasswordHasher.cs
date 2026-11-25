@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security;
 using Isopoh.Cryptography.Argon2;
 using Isopoh.Cryptography.SecureArray;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 /// <summary>
 /// Argon2id password hasher, OWASP's first choice, at OWASP's minimum

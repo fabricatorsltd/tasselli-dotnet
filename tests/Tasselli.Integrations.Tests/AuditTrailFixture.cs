@@ -1,16 +1,16 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Auditing;
-using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Security.DataProtection;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Security.DataProtection;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [AuditedRecord]
 internal sealed class AuditBatch
@@ -97,7 +97,7 @@ internal sealed class AuditTestContext(
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.ApplyFoundationAuditTables();
+        modelBuilder.ApplyTasselliAuditTables();
         modelBuilder.Entity<AuditBatch>(batch =>
         {
             batch.ToTable("batches");
@@ -243,7 +243,7 @@ internal sealed class AuditFixture
                 TenantPartitionResolver
             >();
         }
-        services.AddFoundationAuditTrail<AuditTestContext>(configure);
+        services.AddTasselliAuditTrail<AuditTestContext>(configure);
         Services = services.BuildServiceProvider(validateScopes: true);
         var options = new DbContextOptionsBuilder<AuditTestContext>();
         if (postgres)
@@ -266,7 +266,7 @@ internal sealed class AuditFixture
                 "Data Source=" + Path + ";Pooling=False;Default Timeout=30"
             );
         }
-        _options = options.UseFoundationAuditTrail(Services).Options;
+        _options = options.UseTasselliAuditTrail(Services).Options;
         Signer = new PemAuditCheckpointSigner(
             new AuditCheckpointSigningOptions { Keys = [new("k1", Pem())] }
         );

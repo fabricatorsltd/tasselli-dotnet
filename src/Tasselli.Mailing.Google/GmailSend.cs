@@ -1,10 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.Google;
+namespace Tasselli.Mailing.Google;
 
 /// <summary>Raw MIME media upload to Gmail messages.send; callers own sender admission.</summary>
 internal static class GmailSend

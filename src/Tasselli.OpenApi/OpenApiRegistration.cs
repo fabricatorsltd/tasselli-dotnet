@@ -5,11 +5,11 @@ using Microsoft.OpenApi;
 using Scalar.AspNetCore;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
-namespace Fabricators.OpenApi;
+namespace Tasselli.OpenApi;
 
 public static class OpenApiRegistration
 {
-    public static IServiceCollection AddFoundationOpenApi(
+    public static IServiceCollection AddTasselliOpenApi(
         this IServiceCollection services,
         string title,
         string version = "v1",
@@ -31,7 +31,7 @@ public static class OpenApiRegistration
         return services;
     }
 
-    public static WebApplication MapFoundationOpenApi(
+    public static WebApplication MapTasselliOpenApi(
         this WebApplication app,
         Action<OpenApiEndpointOptions>? configure = null
     )

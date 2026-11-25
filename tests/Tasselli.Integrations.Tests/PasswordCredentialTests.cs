@@ -1,19 +1,19 @@
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Kernel.Common;
 using Isopoh.Cryptography.Argon2;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PasswordCredentialTests
 {
@@ -664,7 +664,7 @@ public sealed class PasswordCredentialTests
 
         await using ServiceProvider legacy = new ServiceCollection()
             .AddSingleton<IPasswordHasher, LegacyHasher>()
-            .AddFoundationPasswords()
+            .AddTasselliPasswords()
             .BuildServiceProvider();
         OptionsValidationException probe =
             Assert.Throws<OptionsValidationException>(() =>
@@ -680,7 +680,7 @@ public sealed class PasswordCredentialTests
 
         await using ServiceProvider current = new ServiceCollection()
             .AddSingleton<IPasswordHasher, Argon2idPasswordHasher>()
-            .AddFoundationPasswords(options => options.MinimumLength = 16)
+            .AddTasselliPasswords(options => options.MinimumLength = 16)
             .BuildServiceProvider();
         Assert.Equal(
             16,
@@ -716,7 +716,7 @@ public sealed class PasswordCredentialTests
             Assert.Equal(legacy, f.Hasher.VerifiedHashes.Last());
         }
 
-        // FoundationIdentityOptions.Password carries it too.
+        // TasselliIdentityOptions.Password carries it too.
         var facts = new IdentityFactsSource();
         await using var identity = new PasswordFixture(more: services =>
         {
@@ -726,7 +726,7 @@ public sealed class PasswordCredentialTests
                 options.ApplicationId = "test-product";
             });
             services.AddSingleton<IAuthenticationFactsSource>(facts);
-            services.AddFoundationIdentity(options =>
+            services.AddTasselliIdentity(options =>
                 options.Password.DummyHash = legacy
             );
         });
@@ -759,7 +759,7 @@ public sealed class PasswordCredentialTests
         {
             using ServiceProvider provider = new ServiceCollection()
                 .AddSingleton<IPasswordHasher, Argon2idPasswordHasher>()
-                .AddFoundationPasswords(options => options.DummyHash = dummy)
+                .AddTasselliPasswords(options => options.DummyHash = dummy)
                 .BuildServiceProvider();
             OptionsValidationException error =
                 Assert.Throws<OptionsValidationException>(() =>

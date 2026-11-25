@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 /// <summary>Partitions EF models by context type, ordered composition and design time.</summary>
 public sealed class ModuleModelCacheKeyFactory : IModelCacheKeyFactory

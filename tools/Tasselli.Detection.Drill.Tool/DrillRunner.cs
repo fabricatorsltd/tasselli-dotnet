@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Detection.Drill.Tool;
+namespace Tasselli.Detection.Drill.Tool;
 
 // Runs one drill: reads the key, builds the request-bound token, posts the
 // run body and turns the answer into a report and an exit code. The key and

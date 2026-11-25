@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Events;
+using Tasselli.Kernel.Events;
 
-namespace Fabricators.Infrastructure.DomainEvents;
+namespace Tasselli.Infrastructure.DomainEvents;
 
 public interface IDomainEventsDispatcher
 {

@@ -1,13 +1,13 @@
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Observability.AspNetCore;
+namespace Tasselli.Observability.AspNetCore;
 
 /// <summary>
 /// Explicit host enablement; Development alone never permits disclosure.
@@ -21,15 +21,15 @@ public sealed class DiagnosticDisclosureOptions
 /// <summary>
 /// Environment and current permission must both allow response timing.
 /// </summary>
-public static class FoundationDiagnosticDisclosure
+public static class TasselliDiagnosticDisclosure
 {
     public const string Policy = "FoundationDiagnosticsDisclosure";
 
     /// <summary>
-    /// Register after AddFoundationAuthorization. Products supply current binding,
+    /// Register after AddTasselliAuthorization. Products supply current binding,
     /// grants and any additional assurance/ownership restrictions in their adapters.
     /// </summary>
-    public static IServiceCollection AddFoundationDiagnosticDisclosure(
+    public static IServiceCollection AddTasselliDiagnosticDisclosure(
         this IServiceCollection services,
         Action<DiagnosticDisclosureOptions>? configure = null
     )
@@ -59,8 +59,8 @@ public static class FoundationDiagnosticDisclosure
             .AddPolicy(Policy, policy => policy
                     .RequireAuthenticatedUser()
                     .AddRequirements(
-                        new FoundationPermissionRequirement(
-                            FoundationPermissions.DiagnosticsRead
+                        new TasselliPermissionRequirement(
+                            TasselliPermissions.DiagnosticsRead
                         )
                     )
                     .RequireAssertion(context =>
@@ -85,11 +85,11 @@ public static class FoundationDiagnosticDisclosure
     /// Missing optional disclosure is not an endpoint authorization failure.
     /// Additional requirements on the named policy still apply.
     /// </summary>
-    public static IApplicationBuilder UseFoundationRequestDiagnostics(
+    public static IApplicationBuilder UseTasselliRequestDiagnostics(
         this IApplicationBuilder app,
         Action<RequestDiagnosticsOptions>? configure = null
     ) =>
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
         {
             configure?.Invoke(options);
             options.ExposeInDevelopment = false;

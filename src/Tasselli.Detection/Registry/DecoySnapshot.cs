@@ -1,11 +1,11 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection.Registry;
+namespace Tasselli.Detection.Registry;
 
 // The decoy registry as one node last read it. Immutable: a refresh builds a
 // new instance and the catalog swaps the reference. Every lookup reads the

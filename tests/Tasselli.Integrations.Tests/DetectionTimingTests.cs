@@ -8,26 +8,26 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Isopoh.Cryptography.Argon2;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.Registry;
+using Tasselli.Detection.Signals;
 using Xunit.Abstractions;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Design section 15: a decoy answers in the time a real account takes. Each
 // test runs one path over Kestrel on loopback and one keep-alive connection
@@ -741,10 +741,10 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
             _app.UseCors();
             _app.UseAuthentication();
             _app.UseAuthorization();
-            _app.MapFoundationSessions();
-            _app.MapFoundationIdentity();
-            _app.MapFoundationLogin();
-            _app.MapFoundationPasswordRoutes();
+            _app.MapTasselliSessions();
+            _app.MapTasselliIdentity();
+            _app.MapTasselliLogin();
+            _app.MapTasselliPasswordRoutes();
             // A product's bearer handler in its simplest form.
             _app.MapGet("/timing/credential", async (HttpContext http) =>
             {

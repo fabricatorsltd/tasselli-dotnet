@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // The signal plaintext: exactly 1,024 bytes whatever the rule, severity or
 // field lengths, so a sealed row's size says nothing about its content.

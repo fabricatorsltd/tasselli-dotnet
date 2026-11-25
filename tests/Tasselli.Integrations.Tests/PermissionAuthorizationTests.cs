@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Security.Authorization;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PermissionAuthorizationTests
 {
@@ -20,13 +20,13 @@ public sealed class PermissionAuthorizationTests
     public void CatalogIsImmutableExactAndRejectsConflictingOwners()
     {
         PermissionDefinition original =
-            FoundationPermissions.Definitions.Single();
+            TasselliPermissions.Definitions.Single();
         PermissionDefinition[] input = [original];
         var catalog = new PermissionCatalog(input);
         input[0] = new("other.read", "other", "Other operation");
         Assert.Same(
             original,
-            catalog.Find(FoundationPermissions.DiagnosticsRead)
+            catalog.Find(TasselliPermissions.DiagnosticsRead)
         );
         Assert.Null(catalog.Find("example.diagnostics.read"));
         Assert.Null(catalog.Find("FOUNDATION.DIAGNOSTICS.READ"));
@@ -42,7 +42,7 @@ public sealed class PermissionAuthorizationTests
     [Fact]
     public async Task MissingAuthorizerAndUnknownOperationsDenyWithoutCallingTheProduct()
     {
-        var catalog = new PermissionCatalog(FoundationPermissions.Definitions);
+        var catalog = new PermissionCatalog(TasselliPermissions.Definitions);
         var actor = new PermissionActor(
             "cloud",
             "subject",
@@ -51,7 +51,7 @@ public sealed class PermissionAuthorizationTests
         Assert.False(
             await new PermissionChecker(catalog).IsGrantedAsync(
                 actor,
-                FoundationPermissions.DiagnosticsRead
+                TasselliPermissions.DiagnosticsRead
             )
         );
         var authority = new Authority();
@@ -75,13 +75,13 @@ public sealed class PermissionAuthorizationTests
     {
         var evaluator = new Authority();
         var checker = new PermissionChecker(
-            new PermissionCatalog(FoundationPermissions.Definitions),
+            new PermissionCatalog(TasselliPermissions.Definitions),
             evaluator
         );
         Assert.False(
             await checker.IsGrantedAsync(
                 new(authority, subject, kind),
-                FoundationPermissions.DiagnosticsRead
+                TasselliPermissions.DiagnosticsRead
             )
         );
         Assert.Equal(0, evaluator.Calls);
@@ -92,7 +92,7 @@ public sealed class PermissionAuthorizationTests
     {
         var evaluator = new Authority();
         var checker = new PermissionChecker(
-            new PermissionCatalog(FoundationPermissions.Definitions),
+            new PermissionCatalog(TasselliPermissions.Definitions),
             evaluator
         );
         var actor = new PermissionActor(
@@ -105,7 +105,7 @@ public sealed class PermissionAuthorizationTests
         Assert.True(
             await checker.IsGrantedAsync(
                 actor,
-                FoundationPermissions.DiagnosticsRead,
+                TasselliPermissions.DiagnosticsRead,
                 resource,
                 cancellation.Token
             )
@@ -117,7 +117,7 @@ public sealed class PermissionAuthorizationTests
         Assert.False(
             await checker.IsGrantedAsync(
                 actor,
-                FoundationPermissions.DiagnosticsRead,
+                TasselliPermissions.DiagnosticsRead,
                 resource
             )
         );
@@ -125,7 +125,7 @@ public sealed class PermissionAuthorizationTests
         Assert.False(
             await checker.IsGrantedAsync(
                 actor,
-                FoundationPermissions.DiagnosticsRead,
+                TasselliPermissions.DiagnosticsRead,
                 new("mailbox", "", "tenant")
             )
         );
@@ -133,7 +133,7 @@ public sealed class PermissionAuthorizationTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             checker.IsGrantedAsync(
                 actor,
-                FoundationPermissions.DiagnosticsRead,
+                TasselliPermissions.DiagnosticsRead,
                 cancellationToken: cancellation.Token
             )
         );
@@ -144,13 +144,13 @@ public sealed class PermissionAuthorizationTests
     public async Task ProductFailureCannotTurnIntoAnAllowDecision()
     {
         var checker = new PermissionChecker(
-            new PermissionCatalog(FoundationPermissions.Definitions),
+            new PermissionCatalog(TasselliPermissions.Definitions),
             new FailingAuthority()
         );
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             checker.IsGrantedAsync(
                 new("cloud", "subject", PermissionActorKind.Human),
-                FoundationPermissions.DiagnosticsRead
+                TasselliPermissions.DiagnosticsRead
             )
         );
     }

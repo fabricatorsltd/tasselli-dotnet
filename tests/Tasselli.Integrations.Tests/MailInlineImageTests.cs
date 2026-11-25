@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
 using System.Text;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MailInlineImageTests
 {

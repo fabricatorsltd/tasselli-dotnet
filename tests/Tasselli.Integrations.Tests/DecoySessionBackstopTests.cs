@@ -1,14 +1,14 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The session backstop of InteractiveSessionService (design 5.3, plan items
 // 1 and 2): a valid proof for a decoy subject ends in a revoked session and

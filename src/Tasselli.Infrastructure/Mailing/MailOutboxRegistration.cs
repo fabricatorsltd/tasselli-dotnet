@@ -1,11 +1,11 @@
-using Fabricators.Application.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 public static class MailOutboxRegistration
 {
@@ -15,7 +15,7 @@ public static class MailOutboxRegistration
     /// records in TContext, registers an IBinarySecretProtector and generates
     /// the migrations.
     /// </summary>
-    public static IServiceCollection AddFoundationMailOutbox<TContext>(
+    public static IServiceCollection AddTasselliMailOutbox<TContext>(
         this IServiceCollection services,
         Action<MailOutboxOptions> configure,
         Action<MailPreviewOptions>? configurePreviews = null
@@ -67,7 +67,7 @@ public static class MailOutboxRegistration
     /// Registers the hosted dispatcher and requires MailOutboxOptions.DefaultFrom.
     /// API-only hosts that only enqueue leave it out.
     /// </summary>
-    public static IServiceCollection AddFoundationMailOutboxDispatcher<TContext>(
+    public static IServiceCollection AddTasselliMailOutboxDispatcher<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

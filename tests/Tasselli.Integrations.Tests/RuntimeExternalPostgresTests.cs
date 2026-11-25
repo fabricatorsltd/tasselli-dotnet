@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class RuntimeExternalPostgresTests
 {
@@ -123,7 +123,7 @@ public sealed class RuntimeExternalPostgresTests
         }
     }
 
-    // Consumer-owned PostgreSQL fixture, not a Foundation persistence implementation.
+    // Consumer-owned PostgreSQL fixture, not a Tasselli persistence implementation.
     private sealed class DurableStore(DbContextOptions<IntentContext> options)
         : IExternalLoginIntentStore
     {

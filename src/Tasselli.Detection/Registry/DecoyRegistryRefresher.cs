@@ -2,7 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Fabricators.Detection.Registry;
+namespace Tasselli.Detection.Registry;
 
 // Loads the decoy registry before the host serves requests and refreshes it
 // every RefreshInterval. Start fails when the first load fails (a missing

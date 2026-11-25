@@ -1,4 +1,4 @@
-namespace Fabricators.Documentation;
+namespace Tasselli.Documentation;
 
 public sealed record DocumentationManifest(
     int SchemaVersion,

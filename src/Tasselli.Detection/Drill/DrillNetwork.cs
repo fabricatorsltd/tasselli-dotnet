@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The source address of a drill run: one host of 198.51.100.0/24 (TEST-NET-2,
 // never routed), stable for the run so the honeypot threshold trips and

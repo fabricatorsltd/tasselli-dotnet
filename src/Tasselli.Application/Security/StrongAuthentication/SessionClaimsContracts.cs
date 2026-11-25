@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>The session a session assertion is issued for.</summary>
 public sealed record SessionClaimsRequest(
@@ -16,7 +16,7 @@ public sealed record SessionClaimsRequest(
     public AuthenticationSubject? Actor { get; init; }
 }
 
-/// <summary>Opaque product claims, 2 KB or less serialized. Foundation never reads them.</summary>
+/// <summary>Opaque product claims, 2 KB or less serialized. Tasselli never reads them.</summary>
 public sealed record SessionClaims(JsonElement? Product);
 
 /// <summary>

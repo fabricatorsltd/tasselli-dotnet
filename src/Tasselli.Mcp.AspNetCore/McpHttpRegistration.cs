@@ -8,21 +8,21 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.AspNetCore;
 
-namespace Fabricators.Mcp.AspNetCore;
+namespace Tasselli.Mcp.AspNetCore;
 
 public static class McpHttpRegistration
 {
-    public static IMcpServerBuilder AddFabricatorsMcpHttp(
+    public static IMcpServerBuilder AddTasselliMcpHttp(
         this IServiceCollection services,
         McpToolCatalog catalog
     ) =>
         services
-            .AddFabricatorsMcp(catalog)
+            .AddTasselliMcp(catalog)
             .WithHttpTransport(options =>
                 options.SessionMode = HttpServerSessionMode.Stateless
             );
 
-    public static IEndpointConventionBuilder MapFabricatorsMcp(
+    public static IEndpointConventionBuilder MapTasselliMcp(
         this IEndpointRouteBuilder endpoints,
         string route,
         string authorizationPolicy

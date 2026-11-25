@@ -1,11 +1,11 @@
 using System.Net;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The 11.2 events whose call sites sit behind HTTP routes and sessions.
 public sealed partial class SessionHttpTests
@@ -41,7 +41,7 @@ public sealed partial class SessionHttpTests
         using PasskeyTests.SoftwareAuthenticator device =
             await StaffDeviceAsync(host);
         AuthenticationSubject staff = host.State.Base.Subject;
-        // The passkey enrollment route reports through FoundationAssurance.
+        // The passkey enrollment route reports through TasselliAssurance.
         SecurityEvent enrolled = Assert.Single(
             sink.Of(SecurityEventKind.FactorEnrolled)
         );
@@ -105,7 +105,7 @@ public sealed partial class SessionHttpTests
                 services.AddSingleton<ILoginProviderLinks>(links);
                 services.AddSingleton<ISecurityEventObserver>(sink);
             },
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         Caller caller = await Caller.LoginAsync(host, profile);
 

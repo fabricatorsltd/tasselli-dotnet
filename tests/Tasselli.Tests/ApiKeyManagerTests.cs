@@ -1,10 +1,10 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.Common;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiKeyManagerTests
 {

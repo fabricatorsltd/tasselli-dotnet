@@ -1,21 +1,21 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Auditing;
-using Fabricators.Auditing.AspNetCore;
-using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Auditing;
+using Tasselli.Auditing.AspNetCore;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -334,16 +334,16 @@ public sealed partial class SessionHttpTests
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 host.StartAsync(
-                    services: services => services.AddFoundationAuditExport(),
+                    services: services => services.AddTasselliAuditExport(),
                     map: app =>
-                        app.MapFoundationAuditExport(options =>
+                        app.MapTasselliAuditExport(options =>
                         {
                             options.ExportPermission = "test.secret.read";
                             options.VerifyPermission = "test.secret.read";
                             options.ProtectedValuesPermission =
                                 "test.secret.read";
                             options.RequireStepUp = routes =>
-                                routes.RequireFoundationAssurance(
+                                routes.RequireTasselliAssurance(
                                     AuthenticationAssurance.Primary,
                                     TimeSpan.FromMinutes(5)
                                 );
@@ -360,9 +360,9 @@ public sealed partial class SessionHttpTests
         InvalidOperationException missing =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 bare.StartAsync(
-                    services: services => services.AddFoundationAuditExport(),
+                    services: services => services.AddTasselliAuditExport(),
                     map: app =>
-                        app.MapFoundationAuditExport(options =>
+                        app.MapTasselliAuditExport(options =>
                         {
                             options.ExportPermission = "test.secret.read";
                             options.VerifyPermission = "test.secret.read";
@@ -385,11 +385,11 @@ public sealed partial class SessionHttpTests
                 );
                 services.AddSingleton<IAuditChainSource>(chain.Source);
                 services.AddSingleton<IAuditCheckpointSigner>(chain.Signer);
-                services.AddFoundationAuditExport();
-                services.AddFoundationAuditInspectionRecorder<AccessChainContext>();
+                services.AddTasselliAuditExport();
+                services.AddTasselliAuditInspectionRecorder<AccessChainContext>();
             },
             map: app =>
-                app.MapFoundationAuditExport(options =>
+                app.MapTasselliAuditExport(options =>
                 {
                     options.ExportPermission = "test.secret.read";
                     options.VerifyPermission = "test.secret.read";
@@ -427,14 +427,14 @@ public sealed partial class SessionHttpTests
             services: services =>
             {
                 more?.Invoke(services);
-                services.AddFoundationAssurance();
+                services.AddTasselliAssurance();
                 services.AddSingleton<IDbContextFactory<AccessChainContext>>(
                     chain
                 );
                 services.AddSingleton<IAuditChainSource>(chain.Source);
                 services.AddSingleton<IAuditCheckpointSigner>(chain.Signer);
-                services.AddFoundationAuditExport();
-                services.AddFoundationAuditInspectionRecorder<AccessChainContext>();
+                services.AddTasselliAuditExport();
+                services.AddTasselliAuditInspectionRecorder<AccessChainContext>();
             },
             map: app =>
             {
@@ -446,7 +446,7 @@ public sealed partial class SessionHttpTests
                     }
                 )
                 {
-                    app.MapFoundationAuditExport(options =>
+                    app.MapTasselliAuditExport(options =>
                     {
                         options.Prefix = prefix;
                         options.ExportPermission = permission;
@@ -454,7 +454,7 @@ public sealed partial class SessionHttpTests
                         options.ProtectedValuesPermission =
                             "test.secret.denied";
                         options.RequireStepUp = routes =>
-                            routes.RequireFoundationAssurance(
+                            routes.RequireTasselliAssurance(
                                 AuthenticationAssurance.Primary,
                                 TimeSpan.FromMinutes(5)
                             );

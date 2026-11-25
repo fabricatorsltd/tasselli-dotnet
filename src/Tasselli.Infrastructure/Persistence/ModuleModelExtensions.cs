@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 public static class ModuleModelExtensions
 {

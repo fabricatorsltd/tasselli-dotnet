@@ -2,9 +2,9 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 /// <summary>
 /// Canonical byte encoding of every hashed or signed structure (format 1).

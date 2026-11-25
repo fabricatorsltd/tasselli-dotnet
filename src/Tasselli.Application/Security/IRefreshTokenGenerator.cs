@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>
 /// Mints refresh tokens. Opacity is this port's guarantee and nowhere else's:

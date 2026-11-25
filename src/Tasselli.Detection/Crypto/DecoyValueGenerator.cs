@@ -4,12 +4,12 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // Decoy values. Seeds come from the "fab-decoy/1/values" subkey of the
 // decoy key (HKDF-SHA256, empty salt):

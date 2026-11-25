@@ -1,6 +1,5 @@
 using System.Net;
 using System.Threading.RateLimiting;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -8,9 +7,10 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Kernel.AspNetCore;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ClientIpSecurityTests
 {

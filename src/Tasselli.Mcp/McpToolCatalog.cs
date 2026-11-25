@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Mcp.Contracts;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 public sealed class McpToolCatalog
 {

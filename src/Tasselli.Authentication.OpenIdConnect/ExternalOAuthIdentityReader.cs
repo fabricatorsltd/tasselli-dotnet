@@ -1,8 +1,8 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 public interface IExternalOAuthIdentityReader
 {

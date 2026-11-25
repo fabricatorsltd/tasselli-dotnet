@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed class StrongAuthenticationOptions
 {

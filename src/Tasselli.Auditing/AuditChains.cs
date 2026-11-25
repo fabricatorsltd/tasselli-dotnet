@@ -1,6 +1,6 @@
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 /// <summary>
 /// Partition keys and chain ids. Keys are restricted to [a-z0-9._-], 1 to

@@ -5,11 +5,11 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MailKit;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MailKit;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SmtpTlsTests
 {

@@ -2,16 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -21,11 +11,21 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// The Foundation identity routes with the Foundation defaults: the session
-// authority and principal source come from AddFoundationIdentity, not from
+// The Tasselli identity routes with the Tasselli defaults: the session
+// authority and principal source come from AddTasselliIdentity, not from
 // the HTTP fixture.
 public sealed partial class SessionHttpTests
 {
@@ -35,7 +35,7 @@ public sealed partial class SessionHttpTests
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]
-    public async Task IdentityRoutesManageFactorsAndStepUpWithFoundationDefaults(
+    public async Task IdentityRoutesManageFactorsAndStepUpWithTasselliDefaults(
         SessionProfile profile
     )
     {
@@ -396,7 +396,7 @@ public sealed partial class SessionHttpTests
             map: app =>
             {
                 app.MapPost("/identity-test/multi-factor", () => Results.Ok())
-                    .RequireFoundationAssurance(
+                    .RequireTasselliAssurance(
                         AuthenticationAssurance.MultiFactor,
                         TimeSpan.FromMinutes(10)
                     );
@@ -1499,7 +1499,7 @@ public sealed partial class SessionHttpTests
             host,
             Admitted(host),
             more: services => services.AddSingleton<ILoginProviderLinks>(links),
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         Caller caller = await Caller.LoginAsync(host, profile);
 
@@ -1538,7 +1538,7 @@ public sealed partial class SessionHttpTests
             host,
             Admitted(host),
             more: services => services.AddSingleton<ILoginProviderLinks>(links),
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
 
@@ -1574,7 +1574,7 @@ public sealed partial class SessionHttpTests
             host,
             Admitted(host),
             more: services => services.AddSingleton<ILoginProviderLinks>(links),
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         var browser = new Browser(host);
         await browser.BeginAsync();
@@ -1618,7 +1618,7 @@ public sealed partial class SessionHttpTests
                 services.AddSingleton<IPasswordCredentialStore>(passwords);
                 services.AddSingleton<ILoginProviderLinks>(links);
             },
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
 
@@ -1640,7 +1640,7 @@ public sealed partial class SessionHttpTests
             host,
             Admitted(host),
             more: services => services.AddSingleton<ILoginProviderLinks>(links),
-            map: app => app.MapFoundationLoginProviders()
+            map: app => app.MapTasselliLoginProviders()
         );
         Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
 
@@ -1658,7 +1658,7 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task MapFoundationLoginProvidersNeedsTheNewPort()
+    public async Task MapTasselliLoginProvidersNeedsTheNewPort()
     {
         await using var host = new HttpFixture();
         InvalidOperationException error =
@@ -1674,7 +1674,7 @@ public sealed partial class SessionHttpTests
                         );
 #pragma warning restore CS0618
                     },
-                    map: app => app.MapFoundationLoginProviders()
+                    map: app => app.MapTasselliLoginProviders()
                 )
             );
         Assert.Contains("ILoginProviderLinks", error.Message);
@@ -1701,7 +1701,7 @@ public sealed partial class SessionHttpTests
     {
         await using var plain = new HttpFixture();
         await StartIdentityAsync(plain, Admitted(plain));
-        // MapFoundationIdentity alone maps none of the 0.26 routes.
+        // MapTasselliIdentity alone maps none of the 0.26 routes.
         foreach (
             (string path, object? body) in new (string, object?)[]
             {
@@ -1721,7 +1721,7 @@ public sealed partial class SessionHttpTests
 
         await using var host = new HttpFixture();
         await StartIdentityAsync(host, Admitted(host), map: app =>
-            app.MapFoundationPasswordRoutes()
+            app.MapTasselliPasswordRoutes()
         );
         using HttpResponseMessage response = await host.SendAsync(
             Identity + "/password-policy"
@@ -1770,7 +1770,7 @@ public sealed partial class SessionHttpTests
                 options.Mfa.AllowedFactors =
                     StrongAuthenticationMethods.Passkey;
             },
-            map: app => app.MapFoundationPasswordRoutes()
+            map: app => app.MapTasselliPasswordRoutes()
         );
 
         JsonElement value = await ValueAsync(
@@ -1861,7 +1861,7 @@ public sealed partial class SessionHttpTests
             Admitted(host),
             more: services =>
                 services.AddSingleton<IPasswordCredentialStore>(passwords),
-            map: app => app.MapFoundationPasswordRoutes()
+            map: app => app.MapTasselliPasswordRoutes()
         );
         Caller caller = await Caller.LoginAsync(host, profile);
 
@@ -1909,7 +1909,7 @@ public sealed partial class SessionHttpTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFoundationExceptionHandler();
+        app.UseTasselliExceptionHandler();
         app.MapGet("/policy", IResult () =>
             throw new StrongAuthenticationException(
                 "Authentication.PasswordPolicy"
@@ -2003,7 +2003,7 @@ public sealed partial class SessionHttpTests
             );
             Assert.All(routes, route =>
                 Assert.NotNull(
-                    route.Metadata.GetMetadata<FoundationDenialMetadata>()
+                    route.Metadata.GetMetadata<TasselliDenialMetadata>()
                 )
             );
             Assert.Equal(
@@ -2070,7 +2070,7 @@ public sealed partial class SessionHttpTests
                 ],
                 routes
                     .Where(route =>
-                        route.Metadata.GetMetadata<FoundationAssuranceMetadata>()
+                        route.Metadata.GetMetadata<TasselliAssuranceMetadata>()
                             is not null
                     )
                     .Select(route => route.RoutePattern.RawText!)
@@ -2119,9 +2119,9 @@ public sealed partial class SessionHttpTests
         {
             InvalidOperationException error =
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    host.StartAsync(map: app => app.MapFoundationIdentity())
+                    host.StartAsync(map: app => app.MapTasselliIdentity())
                 );
-            Assert.Contains("AddFoundationIdentity", error.Message);
+            Assert.Contains("AddTasselliIdentity", error.Message);
         }
     }
 
@@ -2247,7 +2247,7 @@ public sealed partial class SessionHttpTests
                                 new MemoryLimiter()
                             );
                         }
-                        services.AddFoundationIdentity(_ => { });
+                        services.AddTasselliIdentity(_ => { });
                     })
                 );
             Assert.Contains(
@@ -2261,7 +2261,7 @@ public sealed partial class SessionHttpTests
         var services = new ServiceCollection();
         services.AddSingleton<IPasswordHasher>(new PlainHasher());
         services.AddSingleton<IPasswordCredentialStore>(new MemoryPasswords());
-        services.AddFoundationIdentity(_ => { });
+        services.AddTasselliIdentity(_ => { });
         await using ServiceProvider provider = services.BuildServiceProvider();
         Assert.Throws<OptionsValidationException>(() =>
             provider
@@ -2293,7 +2293,7 @@ public sealed partial class SessionHttpTests
             {
                 services.AddCors();
             }
-            services.AddFoundationIdentity(_ => { }, passwords: false);
+            services.AddTasselliIdentity(_ => { }, passwords: false);
             services.AddCors();
             using ServiceProvider provider = services.BuildServiceProvider();
             Assert.Equal(
@@ -2307,7 +2307,7 @@ public sealed partial class SessionHttpTests
 
         var plain = new ServiceCollection();
         plain.AddLogging();
-        plain.AddFoundationSessionHttp(options =>
+        plain.AddTasselliSessionHttp(options =>
             options.BrowserOrigins = ["https://example.test"]
         );
         using ServiceProvider unchanged = plain.BuildServiceProvider();
@@ -2351,7 +2351,7 @@ public sealed partial class SessionHttpTests
     private static Task StartIdentityAsync(
         HttpFixture host,
         IAuthenticationFactsSource facts,
-        Action<FoundationIdentityOptions>? configure = null,
+        Action<TasselliIdentityOptions>? configure = null,
         Action<IServiceCollection>? more = null,
         bool passwords = true,
         Action<WebApplication>? map = null,
@@ -2378,7 +2378,7 @@ public sealed partial class SessionHttpTests
                 services.TryAddSingleton<IPasswordCredentialStore>(
                     new MemoryPasswords()
                 );
-                services.AddFoundationIdentity(
+                services.AddTasselliIdentity(
                     configure ?? (_ => { }),
                     passwords
                 );
@@ -2386,7 +2386,7 @@ public sealed partial class SessionHttpTests
             },
             map: app =>
             {
-                app.MapFoundationIdentity();
+                app.MapTasselliIdentity();
                 map?.Invoke(app);
             }
         );

@@ -6,16 +6,16 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class CredentialTests
 {
@@ -398,10 +398,10 @@ public sealed class CredentialTests
         builder.Services.AddSingleton<TimeProvider>(f);
         builder.Services.AddSingleton<ICredentialStore>(f);
         builder.Services.AddSingleton<ICredentialAuthority>(f);
-        builder.Services.AddFoundationCredentials();
+        builder.Services.AddTasselliCredentials();
         builder
             .Services.AddAuthentication(CredentialHttpDefaults.Scheme)
-            .AddFoundationCredentialBearer(options =>
+            .AddTasselliCredentialBearer(options =>
             {
                 options.Audience = "api";
                 options.ClientIpSource = source;
@@ -437,7 +437,7 @@ public sealed class CredentialTests
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapFoundationClientCredentials();
+        app.MapTasselliClientCredentials();
         app.MapGet("/private", () => "ok").RequireAuthorization("read");
         await app.StartAsync();
         return app;

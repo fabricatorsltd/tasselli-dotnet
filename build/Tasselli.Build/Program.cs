@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Fabricators.Build;
+namespace Tasselli.Build;
 
 internal static class Program
 {
@@ -134,6 +134,6 @@ internal static class Program
                 return directory.FullName;
             }
         }
-        throw new InvalidOperationException("Foundation checkout required.");
+        throw new InvalidOperationException("Tasselli checkout required.");
     }
 }

@@ -1,7 +1,7 @@
-using Fabricators.Application.Messaging;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Messaging;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Validation;
+namespace Tasselli.Validation;
 
 internal sealed class ValidatingCommandHandler<TCommand>(
     ICommandHandler<TCommand> inner,

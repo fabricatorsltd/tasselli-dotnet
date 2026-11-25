@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// Runtime registration of product-defined <see cref="Error"/> subtypes for

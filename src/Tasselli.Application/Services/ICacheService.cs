@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Services;
+namespace Tasselli.Application.Services;
 
 public interface ICacheService
 {

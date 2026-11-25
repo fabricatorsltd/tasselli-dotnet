@@ -1,12 +1,12 @@
 using System.Net;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PresentationControlTests
 {
@@ -184,9 +184,9 @@ public sealed class PresentationControlTests
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationPresentation(configure);
+        builder.Services.AddTasselliPresentation(configure);
         WebApplication app = builder.Build();
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         app.Use(
             async (http, next) =>
             {

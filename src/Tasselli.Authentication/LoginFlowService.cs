@@ -3,15 +3,15 @@ using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>The request half of a login step: the client, the retry key and the per-login options.</summary>
 public sealed record LoginStart(SessionClient Client, string RequestId)
@@ -101,7 +101,7 @@ public sealed class LoginFlowService
     private readonly LoginFlowScope _flow;
     private readonly AuthenticationActorScope _actorScope;
     private readonly StrongAuthenticationService _proofs;
-    private readonly FoundationIdentityOptions _identity;
+    private readonly TasselliIdentityOptions _identity;
     private readonly StrongAuthenticationOptions _strong;
     private readonly InteractiveSessionOptions _session;
     private readonly AttemptLimit _networkLimit;
@@ -121,7 +121,7 @@ public sealed class LoginFlowService
         InteractiveSessionService sessions,
         LoginFlowScope flow,
         AuthenticationActorScope actorScope,
-        IOptions<FoundationIdentityOptions> identity,
+        IOptions<TasselliIdentityOptions> identity,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> session,
         AttemptLimit networkLimit,
@@ -158,7 +158,7 @@ public sealed class LoginFlowService
         InteractiveSessionService sessions,
         LoginFlowScope flow,
         AuthenticationActorScope actorScope,
-        IOptions<FoundationIdentityOptions> identity,
+        IOptions<TasselliIdentityOptions> identity,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> session,
         AttemptLimit networkLimit,
@@ -181,9 +181,9 @@ public sealed class LoginFlowService
         _identity = identity.Value.IsValid()
             ? identity.Value
             : throw new OptionsValidationException(
-                nameof(FoundationIdentityOptions),
-                typeof(FoundationIdentityOptions),
-                ["Invalid Foundation identity configuration."]
+                nameof(TasselliIdentityOptions),
+                typeof(TasselliIdentityOptions),
+                ["Invalid Tasselli identity configuration."]
             );
         _strong = strong.Value;
         _session = session.Value;
@@ -198,7 +198,7 @@ public sealed class LoginFlowService
     }
 
     /// <summary>
-    /// After a primary verified by Foundation or trusted host code. Always
+    /// After a primary verified by Tasselli or trusted host code. Always
     /// stores a continuation, then either finishes it in the same call (no
     /// second factor needed) or answers SecondFactorRequired. epoch is the
     /// LoginEpoch read before the primary was verified.
@@ -1463,7 +1463,7 @@ public sealed class LoginFlowService
             ? await BlockedPolicyAsync(current.Subject, ct)
             : null;
 
-    // The Login row of FoundationAuthenticationPolicy, from the same
+    // The Login row of TasselliAuthenticationPolicy, from the same
     // per-subject MfaPolicy the active path resolves, so blocked and active
     // subjects are offered the same factors. A host authority whose Login
     // policy differs (Primary for a subject with factors, say) is not asked
@@ -1529,13 +1529,13 @@ public sealed class LoginFlowService
     private ILoginContinuationStore Continuations() =>
         _continuations
         ?? throw new InvalidOperationException(
-            "The Foundation login flow needs an ILoginContinuationStore, for example AddFoundationLoginContinuationStore or AddFoundationPasswordStore."
+            "The Tasselli login flow needs an ILoginContinuationStore, for example AddTasselliLoginContinuationStore or AddTasselliPasswordStore."
         );
 
     private IAuthenticationAttemptLimiter Limiter() =>
         _limiter
         ?? throw new InvalidOperationException(
-            "The Foundation login flow needs an IAuthenticationAttemptLimiter, for example AddFoundationPasswordStore."
+            "The Tasselli login flow needs an IAuthenticationAttemptLimiter, for example AddTasselliPasswordStore."
         );
 
     private static string TokenHash(string secret) =>

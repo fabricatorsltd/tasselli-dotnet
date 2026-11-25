@@ -1,9 +1,9 @@
-using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The environment gate of the drill (design 9), with the semantics of
 // SecretProtectionRegistration: the drill runs only when it is enabled and

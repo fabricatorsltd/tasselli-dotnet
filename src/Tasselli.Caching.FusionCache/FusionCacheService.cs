@@ -1,9 +1,9 @@
-using Fabricators.Application.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Services;
 using ZiggyCreatures.Caching.Fusion;
 
-namespace Fabricators.Caching.FusionCache;
+namespace Tasselli.Caching.FusionCache;
 
 public class FusionCacheService(IFusionCache cache) : ICacheService
 {
@@ -46,7 +46,7 @@ public class FusionCacheService(IFusionCache cache) : ICacheService
 
 public static class FusionCacheRegistration
 {
-    public static IServiceCollection AddFabricatorsCache(
+    public static IServiceCollection AddTasselliCache(
         this IServiceCollection services
     )
     {

@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// An action refused because the caller is impersonating the subject user. A 409 that names the refused action and

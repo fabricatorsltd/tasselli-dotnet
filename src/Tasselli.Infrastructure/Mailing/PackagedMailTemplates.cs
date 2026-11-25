@@ -1,12 +1,12 @@
 using System.Collections.Frozen;
 using System.Reflection;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>
 /// Validated mail templates shipped with the application as JSON files, one
@@ -451,7 +451,7 @@ public static class PackagedMailTemplateStoreRegistration
     /// Registers the packaged templates and a read-only IMailTemplateStore over
     /// them. Fails when an IMailTemplateStore is already registered.
     /// </summary>
-    public static IServiceCollection AddFoundationPackagedMailTemplateStore(
+    public static IServiceCollection AddTasselliPackagedMailTemplateStore(
         this IServiceCollection services,
         PackagedMailTemplates templates
     )
@@ -466,7 +466,7 @@ public static class PackagedMailTemplateStoreRegistration
         )
         {
             throw new InvalidOperationException(
-                "An IMailTemplateStore is already registered. Register one of AddFoundationMailTemplateStore or AddFoundationPackagedMailTemplateStore."
+                "An IMailTemplateStore is already registered. Register one of AddTasselliMailTemplateStore or AddTasselliPackagedMailTemplateStore."
             );
         }
         services.TryAddSingleton(templates);

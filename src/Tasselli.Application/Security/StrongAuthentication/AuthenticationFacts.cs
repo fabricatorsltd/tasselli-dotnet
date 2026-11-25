@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 [Flags]
 public enum LoginMethods
@@ -60,7 +60,7 @@ public sealed record AuthenticationFacts(AuthenticationPrincipalFacts Principal)
 }
 
 /// <summary>
-/// Product-owned facts behind the Foundation identity policy. Foundation
+/// Product-owned facts behind the Tasselli identity policy. Tasselli
 /// evaluates the MFA rules; roles, tenants and permissions stay product data.
 /// Null from any method denies.
 /// </summary>

@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common.Pagination;
+namespace Tasselli.Kernel.Common.Pagination;
 
 /// <summary>Untrusted parameters. Normalize before constructing a database query.</summary>
 public sealed record PaginationInput(

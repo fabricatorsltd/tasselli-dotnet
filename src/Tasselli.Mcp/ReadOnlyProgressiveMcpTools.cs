@@ -4,7 +4,7 @@ using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 [McpServerToolType]
 public sealed class ReadOnlyProgressiveMcpTools(ProgressiveMcpTools tools)

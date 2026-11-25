@@ -1,16 +1,16 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // LoginNetworkKeys returns, key by key, the network keys the password login,
 // email link request and passkey login routes acquire for one partition.
@@ -108,7 +108,7 @@ public sealed class LoginNetworkKeysTests
     {
         var keys = new LoginNetworkKeys(
             Options.Create(new PasswordCredentialOptions()),
-            Options.Create(new FoundationIdentityOptions())
+            Options.Create(new TasselliIdentityOptions())
         );
         Assert.Empty(keys.For("anonymous"));
         Assert.Empty(keys.For(""));

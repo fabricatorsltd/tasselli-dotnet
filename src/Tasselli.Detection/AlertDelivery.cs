@@ -1,9 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>
-/// Adds alert sinks to AddFoundationSecurityAlerts. Each sink is registered
+/// Adds alert sinks to AddTasselliSecurityAlerts. Each sink is registered
 /// as one singleton ISecurityAlertSink; the dispatcher and the default router
 /// read every registered sink and match ISecurityAlertSink.Name ordinally.
 /// Names are 1 to 64 characters of [a-z0-9._-] and unique per host.

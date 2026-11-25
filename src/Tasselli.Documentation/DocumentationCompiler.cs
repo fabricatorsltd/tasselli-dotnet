@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 
-namespace Fabricators.Documentation;
+namespace Tasselli.Documentation;
 
 /// <summary>Compiles reviewed documentation; does not execute source or Markdown.</summary>
 public static partial class DocumentationCompiler

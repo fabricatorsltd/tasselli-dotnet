@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>Enrolled factors. TOTP or at least one passkey is a factor; recovery codes alone are not.</summary>
 public sealed record AuthenticationFactorState(
@@ -42,7 +42,7 @@ public sealed record AuthenticationTenantRequirements(
 );
 
 /// <summary>
-/// Evaluates FoundationIdentityOptions over product facts. Scoped, one per
+/// Evaluates TasselliIdentityOptions over product facts. Scoped, one per
 /// request: it caches the facts and factor state per subject for the
 /// request (the session principal source rereads the factor state), and is
 /// not for concurrent use inside one scope.
@@ -75,7 +75,7 @@ public sealed class AuthenticationPolicyEvaluator
 
     private readonly IIdentityPolicyProvider? _policies;
 
-    internal FoundationIdentityOptions Options { get; }
+    internal TasselliIdentityOptions Options { get; }
 
     internal string ApplicationId { get; }
 
@@ -87,7 +87,7 @@ public sealed class AuthenticationPolicyEvaluator
     public AuthenticationPolicyEvaluator(
         IAuthenticationFactsSource facts,
         IStrongAuthenticationStore store,
-        IOptions<FoundationIdentityOptions> options,
+        IOptions<TasselliIdentityOptions> options,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock
@@ -98,7 +98,7 @@ public sealed class AuthenticationPolicyEvaluator
     public AuthenticationPolicyEvaluator(
         IAuthenticationFactsSource facts,
         IStrongAuthenticationStore store,
-        IOptions<FoundationIdentityOptions> options,
+        IOptions<TasselliIdentityOptions> options,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock,
@@ -116,9 +116,9 @@ public sealed class AuthenticationPolicyEvaluator
         Options = options.Value.IsValid()
             ? options.Value
             : throw new OptionsValidationException(
-                nameof(FoundationIdentityOptions),
-                typeof(FoundationIdentityOptions),
-                ["Invalid Foundation identity configuration."]
+                nameof(TasselliIdentityOptions),
+                typeof(TasselliIdentityOptions),
+                ["Invalid Tasselli identity configuration."]
             );
         _strong = strong.Value;
         ApplicationId = sessions.Value.ApplicationId;
@@ -574,11 +574,11 @@ public sealed class AuthenticationPolicyEvaluator
 }
 
 /// <summary>
-/// Foundation's strong-authentication policy per operation, over the
+/// Tasselli's strong-authentication policy per operation, over the
 /// evaluator. Host authorities may delegate to it and add their own branches.
 /// Null principal facts give Authentication.AccessDenied.
 /// </summary>
-public sealed class FoundationAuthenticationPolicy(
+public sealed class TasselliAuthenticationPolicy(
     AuthenticationPolicyEvaluator evaluator
 )
 {
@@ -590,7 +590,7 @@ public sealed class FoundationAuthenticationPolicy(
     )
     {
         ArgumentNullException.ThrowIfNull(actor);
-        FoundationIdentityOptions options = evaluator.Options;
+        TasselliIdentityOptions options = evaluator.Options;
         if (operation == AuthenticationOperation.Login && subject is null)
         {
             // Discoverable passkey login: the subject is not known yet.
@@ -672,26 +672,26 @@ public sealed class FoundationAuthenticationPolicy(
 }
 
 /// <summary>
-/// ISessionPrincipalSource over the product facts and the Foundation identity
+/// ISessionPrincipalSource over the product facts and the Tasselli identity
 /// policy. Session admission applies only the global and role rules; tenant
 /// rules are checked per tenant by RequireTenantMfaAsync. With passwords, a
 /// subject whose password-change marker is set while its password policy says
 /// RequireChangeAtLogin gets a PasswordChangeRequired restriction.
 /// </summary>
-public sealed class FoundationSessionPrincipalSource : ISessionPrincipalSource
+public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
 {
     private readonly AuthenticationPolicyEvaluator _evaluator;
     private readonly IOptions<StrongAuthenticationOptions> _strong;
     private readonly PasswordPolicyChecker? _passwords;
 
-    public FoundationSessionPrincipalSource(
+    public TasselliSessionPrincipalSource(
         AuthenticationPolicyEvaluator evaluator,
         IOptions<StrongAuthenticationOptions> strong
     )
         : this(evaluator, strong, null) { }
 
     /// <summary>passwords resolves the password policy of a subject whose marker is set; null never restricts for the password.</summary>
-    public FoundationSessionPrincipalSource(
+    public TasselliSessionPrincipalSource(
         AuthenticationPolicyEvaluator evaluator,
         IOptions<StrongAuthenticationOptions> strong,
         PasswordPolicyChecker? passwords = null
@@ -748,7 +748,7 @@ public sealed class FoundationSessionPrincipalSource : ISessionPrincipalSource
             _evaluator.Now,
             mfa
         );
-        FoundationIdentityOptions options = _evaluator.Options;
+        TasselliIdentityOptions options = _evaluator.Options;
         // Precedence: the product's restriction, then SetupRequired, then a
         // pending password change. The policy is resolved only for a marked
         // subject, so a compliant one costs nothing extra.

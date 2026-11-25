@@ -1,18 +1,18 @@
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Scheduling;
-using Fabricators.Application.Services;
-using Fabricators.Caching.FusionCache;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Observability;
-using Fabricators.Scheduling.Cronos;
-using Fabricators.Templating.Scriban;
-using Fabricators.Validation;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Scheduling;
+using Tasselli.Application.Services;
+using Tasselli.Caching.FusionCache;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Observability;
+using Tasselli.Scheduling.Cronos;
+using Tasselli.Templating.Scriban;
+using Tasselli.Validation;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ServiceTests
 {
@@ -20,7 +20,7 @@ public sealed class ServiceTests
     public async Task CacheAdapterIsUsableWithoutEfAndScopeKeysCannotCollide()
     {
         var services = new ServiceCollection();
-        services.AddFabricatorsCache();
+        services.AddTasselliCache();
         using ServiceProvider provider = services.BuildServiceProvider();
         ICacheService cache = provider.GetRequiredService<ICacheService>();
         string a = new CacheScope("tenant", "a", "maker.app").Key("contact:1");
@@ -208,13 +208,13 @@ public sealed class ServiceTests
     }
 
     [Fact]
-    public async Task ExplicitValidatorRegistrationReturnsFoundationErrors()
+    public async Task ExplicitValidatorRegistrationReturnsTasselliErrors()
     {
         var services = new ServiceCollection();
         Assert.Throws<ArgumentException>(() =>
-            services.AddFabricatorsValidation()
+            services.AddTasselliValidation()
         );
-        services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
+        services.AddTasselliValidation(typeof(PayloadValidator).Assembly);
         using ServiceProvider provider = services.BuildServiceProvider();
         using IServiceScope scope = provider.CreateScope();
         RequestValidation<Payload> validation =

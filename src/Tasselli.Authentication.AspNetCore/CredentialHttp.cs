@@ -3,8 +3,6 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -13,8 +11,10 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public enum CredentialClientIpSource
 {
@@ -118,7 +118,7 @@ public sealed class CredentialBearerHandler(
 
 public static class CredentialHttpExtensions
 {
-    public static AuthenticationBuilder AddFoundationCredentialBearer(
+    public static AuthenticationBuilder AddTasselliCredentialBearer(
         this AuthenticationBuilder builder,
         Action<CredentialHttpOptions> configure
     )
@@ -143,7 +143,7 @@ public static class CredentialHttpExtensions
     }
 
     /// <summary>OAuth client_credentials subset. No browser cookies, refresh grant or anonymous issuance.</summary>
-    public static RouteHandlerBuilder MapFoundationClientCredentials(
+    public static RouteHandlerBuilder MapTasselliClientCredentials(
         this IEndpointRouteBuilder endpoints,
         string path = "/oauth/token"
     )
@@ -207,7 +207,7 @@ public static class CredentialHttpExtensions
                     new
                     {
                         error = "invalid_request",
-                        traceId = FoundationTraceId.Get(context),
+                        traceId = TasselliTraceId.Get(context),
                     },
                     statusCode: 400
                 );
@@ -238,7 +238,7 @@ public static class CredentialHttpExtensions
                     new
                     {
                         error = "invalid_request",
-                        traceId = FoundationTraceId.Get(context),
+                        traceId = TasselliTraceId.Get(context),
                     },
                     statusCode: 400
                 );
@@ -249,7 +249,7 @@ public static class CredentialHttpExtensions
                     new
                     {
                         error = "unsupported_grant_type",
-                        traceId = FoundationTraceId.Get(context),
+                        traceId = TasselliTraceId.Get(context),
                     },
                     statusCode: 400
                 );
@@ -332,7 +332,7 @@ public static class CredentialHttpExtensions
                 new
                 {
                     error = "invalid_client",
-                    traceId = FoundationTraceId.Get(context),
+                    traceId = TasselliTraceId.Get(context),
                 },
                 statusCode: 401
             );
@@ -343,7 +343,7 @@ public static class CredentialHttpExtensions
                 new
                 {
                     error = "invalid_request",
-                    traceId = FoundationTraceId.Get(context),
+                    traceId = TasselliTraceId.Get(context),
                 },
                 statusCode: 400
             );

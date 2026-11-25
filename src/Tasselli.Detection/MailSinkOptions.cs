@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>Mail alert sink settings. ToString is redacted.</summary>
 public sealed class MailSinkOptions

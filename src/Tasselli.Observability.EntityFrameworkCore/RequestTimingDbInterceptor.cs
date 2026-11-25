@@ -1,7 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
-namespace Fabricators.Observability.EntityFrameworkCore;
+namespace Tasselli.Observability.EntityFrameworkCore;
 
 public sealed class RequestTimingDbInterceptor : DbCommandInterceptor
 {

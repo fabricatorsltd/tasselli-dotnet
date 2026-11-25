@@ -3,9 +3,9 @@ using System.Text.Json;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Fabricators.Mcp.Contracts;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 public sealed class TypedMcpTool<TInput, TOutput> : IMcpTool
 {

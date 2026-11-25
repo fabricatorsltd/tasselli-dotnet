@@ -1,6 +1,6 @@
-using Fabricators.Application.Mailing;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MailKit;
+namespace Tasselli.Mailing.MailKit;
 
 internal sealed class SmtpConnectionAccess(
     ISmtpConnectionSettingsSource settings,

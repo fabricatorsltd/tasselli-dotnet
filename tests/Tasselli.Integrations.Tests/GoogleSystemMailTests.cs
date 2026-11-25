@@ -1,15 +1,15 @@
 using System.Collections.Immutable;
 using System.Text;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Mailing.Google;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Mailing.Google;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GoogleSystemMailTests
 {
@@ -534,22 +534,22 @@ public sealed class GoogleSystemMailTests
     {
         await using GoogleServer server = await GoogleServer.StartAsync();
         var smtpFirst = new ServiceCollection();
-        smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1");
+        smtpFirst.AddTasselliMail(options => options.Host = "127.0.0.1");
         Assert.Throws<InvalidOperationException>(() =>
-            smtpFirst.AddFoundationGoogleSystemMail(options =>
+            smtpFirst.AddTasselliGoogleSystemMail(options =>
                 Configure(options, server)
             )
         );
 
         var services = new ServiceCollection();
-        services.AddFoundationGoogleSystemMail(options =>
+        services.AddTasselliGoogleSystemMail(options =>
             Configure(options, server)
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+            services.AddTasselliMail(options => options.Host = "127.0.0.1")
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationGraphSystemMail(_ => { })
+            services.AddTasselliGraphSystemMail(_ => { })
         );
         await using ServiceProvider provider = services.BuildServiceProvider(
             new ServiceProviderOptions
@@ -572,7 +572,7 @@ public sealed class GoogleSystemMailTests
         Assert.Single(server.Uploads);
 
         var invalid = new ServiceCollection();
-        invalid.AddFoundationGoogleSystemMail(options =>
+        invalid.AddTasselliGoogleSystemMail(options =>
         {
             Configure(options, server);
             options.AllowedSenders.Clear();

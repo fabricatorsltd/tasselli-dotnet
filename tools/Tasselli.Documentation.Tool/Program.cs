@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Fabricators.Documentation.Tool;
+namespace Tasselli.Documentation.Tool;
 
 internal static class Program
 {

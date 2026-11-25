@@ -1,15 +1,15 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Threading.Channels;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Authentication;
-using Fabricators.Detection.Drill;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Authentication;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.AspNetCore.Honeypots;
+namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // Counts honeypot hits in memory (no I/O on the request thread), flags a
 // source that reaches the threshold within the window, and hands the budget

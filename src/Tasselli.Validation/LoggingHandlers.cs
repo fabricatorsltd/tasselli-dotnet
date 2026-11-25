@@ -1,8 +1,8 @@
-using Fabricators.Application.Messaging;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Messaging;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Validation;
+namespace Tasselli.Validation;
 
 /// <summary>
 /// Log category and messages shared by the logging decorators. Failure and

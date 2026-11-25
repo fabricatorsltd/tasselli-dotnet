@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Messaging;
+namespace Tasselli.Application.Messaging;
 
 public interface IQueryHandler<in TQuery, TResponse>
     where TQuery : IQuery<TResponse>

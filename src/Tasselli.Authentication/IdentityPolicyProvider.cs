@@ -1,33 +1,33 @@
 using System.Collections.Immutable;
 using System.Text;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Default provider over IOptionsMonitor; the options are only its defaults,
-/// so configuration-bound options apply on reload. With AddFoundationIdentity
-/// and passwords the password settings come from FoundationIdentityOptions.Password.
+/// so configuration-bound options apply on reload. With AddTasselliIdentity
+/// and passwords the password settings come from TasselliIdentityOptions.Password.
 /// </summary>
 public sealed class OptionsIdentityPolicyProvider : IIdentityPolicyProvider
 {
     private readonly IOptionsMonitor<PasswordCredentialOptions> _passwords;
-    private readonly IOptionsMonitor<FoundationIdentityOptions> _identity;
+    private readonly IOptionsMonitor<TasselliIdentityOptions> _identity;
     private readonly bool _identityPasswords;
 
     public OptionsIdentityPolicyProvider(
         IOptionsMonitor<PasswordCredentialOptions> passwords,
-        IOptionsMonitor<FoundationIdentityOptions> identity
+        IOptionsMonitor<TasselliIdentityOptions> identity
     )
         : this(passwords, identity, false) { }
 
     internal OptionsIdentityPolicyProvider(
         IOptionsMonitor<PasswordCredentialOptions> passwords,
-        IOptionsMonitor<FoundationIdentityOptions> identity,
+        IOptionsMonitor<TasselliIdentityOptions> identity,
         bool identityPasswords
     )
     {
@@ -82,11 +82,11 @@ public sealed class OptionsIdentityPolicyProvider : IIdentityPolicyProvider
 
     /// <summary>The MFA policy the options give for these product roles.</summary>
     internal static MfaPolicy Mfa(
-        FoundationIdentityOptions options,
+        TasselliIdentityOptions options,
         ImmutableArray<string> roles
     )
     {
-        FoundationMfaOptions mfa = options.Mfa;
+        TasselliMfaOptions mfa = options.Mfa;
         return new()
         {
             Required =
@@ -343,7 +343,7 @@ internal static class IdentityPolicyRules
     public static MfaPolicy Check(MfaPolicy? policy) =>
         policy is not null
         && ValidFactors(policy.AllowedFactors)
-        && FoundationMfaOptions.ValidRoles(policy.TenantRoles)
+        && TasselliMfaOptions.ValidRoles(policy.TenantRoles)
         && policy.SetupSessionLifetime >= TimeSpan.FromMinutes(1)
         && policy.SetupSessionLifetime <= TimeSpan.FromDays(1)
             ? policy
@@ -353,7 +353,7 @@ internal static class IdentityPolicyRules
         new("The identity policy provider returned an invalid policy.");
 }
 
-/// <summary>Registered by AddFoundationIdentity with passwords: the default provider then reads FoundationIdentityOptions.Password.</summary>
+/// <summary>Registered by AddTasselliIdentity with passwords: the default provider then reads TasselliIdentityOptions.Password.</summary>
 internal sealed class IdentityPasswordSettings;
 
 internal static class IdentityPolicyRegistration
@@ -366,7 +366,7 @@ internal static class IdentityPolicyRegistration
                     IOptionsMonitor<PasswordCredentialOptions>
                 >(),
                 provider.GetRequiredService<
-                    IOptionsMonitor<FoundationIdentityOptions>
+                    IOptionsMonitor<TasselliIdentityOptions>
                 >(),
                 provider.GetService<IdentityPasswordSettings>() is not null
             )

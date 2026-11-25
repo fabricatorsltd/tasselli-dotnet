@@ -1,11 +1,11 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.DataProtection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class RuntimeExternalTransportTests
 {

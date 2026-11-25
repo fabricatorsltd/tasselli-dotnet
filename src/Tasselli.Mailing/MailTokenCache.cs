@@ -1,6 +1,6 @@
-using Fabricators.Application.Mailing;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 /// <summary>Caches one application token, refreshes it single-flight before expiry and honours Retry-After.</summary>
 public sealed class MailTokenCache<TToken>

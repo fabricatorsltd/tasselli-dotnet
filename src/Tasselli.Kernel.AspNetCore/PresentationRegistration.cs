@@ -1,5 +1,4 @@
 using System.Globalization;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -7,8 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public sealed class PresentationOptions
 {
@@ -37,11 +37,11 @@ public sealed class PresentationOptions
 
 public static class PresentationRegistration
 {
-    public static IServiceCollection AddFoundationRuntimeDefaults(
+    public static IServiceCollection AddTasselliRuntimeDefaults(
         this IServiceCollection services
-    ) => services.AddFoundationRuntimeDefaults(_ => { });
+    ) => services.AddTasselliRuntimeDefaults(_ => { });
 
-    public static IServiceCollection AddFoundationRuntimeDefaults(
+    public static IServiceCollection AddTasselliRuntimeDefaults(
         this IServiceCollection services,
         Action<JsonTimeOptions> configure
     )
@@ -59,11 +59,11 @@ public static class PresentationRegistration
             OutputZone = timeOptions.OutputZone,
         };
         return services.ConfigureHttpJsonOptions(options =>
-            FoundationRuntime.ConfigureJson(options.SerializerOptions, snapshot)
+            TasselliRuntime.ConfigureJson(options.SerializerOptions, snapshot)
         );
     }
 
-    public static IServiceCollection AddFoundationPresentation(
+    public static IServiceCollection AddTasselliPresentation(
         this IServiceCollection services,
         Action<PresentationOptions> configure
     )
@@ -85,7 +85,7 @@ public static class PresentationRegistration
         return services;
     }
 
-    public static IApplicationBuilder UseFoundationPresentation(
+    public static IApplicationBuilder UseTasselliPresentation(
         this IApplicationBuilder app
     ) =>
         app.Use(
@@ -99,7 +99,7 @@ public static class PresentationRegistration
                 )
                 {
                     throw new InvalidOperationException(
-                        "UseFoundationPresentation must follow UseAuthentication."
+                        "UseTasselliPresentation must follow UseAuthentication."
                     );
                 }
                 RequestPresentation presentation;
@@ -122,7 +122,7 @@ public static class PresentationRegistration
                             new
                             {
                                 code = "Presentation.InvalidPreferences",
-                                traceId = FoundationTraceId.Get(http),
+                                traceId = TasselliTraceId.Get(http),
                             },
                             http.RequestAborted
                         );

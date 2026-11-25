@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>A new session and how its login was made, for IPostLoginHook.</summary>
 public sealed record PostLoginContext(SessionState Session, LoginMethods Method)
@@ -45,7 +45,7 @@ public interface IPostLoginHook
 }
 
 /// <summary>
-/// Scoped carrier of how the current login was made. Foundation flows fill it;
+/// Scoped carrier of how the current login was made. Tasselli flows fill it;
 /// a host that calls LoginWithInformationAsync itself may fill it first. Values
 /// apply to the next session start in this scope only.
 /// </summary>

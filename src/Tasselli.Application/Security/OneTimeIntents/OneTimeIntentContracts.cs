@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Application.Security.OneTimeIntents;
+namespace Tasselli.Application.Security.OneTimeIntents;
 
 /// <summary>
 /// A stored single-use intent. Only a SHA-256 digest of the token secret is

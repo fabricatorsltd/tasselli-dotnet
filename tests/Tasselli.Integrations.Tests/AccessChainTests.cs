@@ -1,12 +1,4 @@
 using System.Text;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Auditing;
-using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
@@ -14,8 +6,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class AccessChainTests
 {
@@ -789,10 +789,10 @@ public sealed class AccessChainTests
             partial.Factory
         );
         services.AddSingleton<IAuditCheckpointSigner>(signer);
-        services.AddFoundationAccessChain<AccessContextContext>();
+        services.AddTasselliAccessChain<AccessContextContext>();
         await using ServiceProvider provider = services.BuildServiceProvider();
         Assert.Contains(
-            "ApplyFoundationAccessChainTables",
+            "ApplyTasselliAccessChainTables",
             Assert
                 .Throws<OptionsValidationException>(() =>
                     provider
@@ -906,7 +906,7 @@ public sealed class AccessChainTests
         services.AddLogging();
         services.AddSingleton<TimeProvider>(f.Clock);
         services.AddSingleton<IDbContextFactory<AccessChainContext>>(f);
-        services.AddFoundationAuditSealer<AccessChainContext>(
+        services.AddTasselliAuditSealer<AccessChainContext>(
             options =>
                 options.Signing.Keys = [
                     new("k-old", AuditFixture.Pem())
@@ -1101,7 +1101,7 @@ public sealed class AccessChainTests
     }
 
     [Fact]
-    public async Task AddFoundationAccessChainPlugsIntoTheSealerAndNeedsIt()
+    public async Task AddTasselliAccessChainPlugsIntoTheSealerAndNeedsIt()
     {
         // Records and identity in two contexts, as most hosts keep them.
         await using var records = new AuditFixture();
@@ -1116,11 +1116,11 @@ public sealed class AccessChainTests
         services.AddSingleton<IDbContextFactory<AccessChainContext>>(f);
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(records);
         services.AddSingleton(f.StateProtector);
-        services.AddFoundationAuditSealer<AuditTestContext>(
+        services.AddTasselliAuditSealer<AuditTestContext>(
             options => options.Signing.Keys = [new("k1", pem)],
             _ => records
         );
-        services.AddFoundationAccessChain<AccessChainContext>();
+        services.AddTasselliAccessChain<AccessChainContext>();
         await using ServiceProvider provider = services.BuildServiceProvider(
             validateScopes: true
         );
@@ -1154,13 +1154,13 @@ public sealed class AccessChainTests
 
         var missing = new ServiceCollection();
         missing.AddSingleton<IDbContextFactory<AccessChainContext>>(f);
-        missing.AddFoundationAccessChain<AccessChainContext>();
+        missing.AddTasselliAccessChain<AccessChainContext>();
         await using ServiceProvider bare = missing.BuildServiceProvider();
         OptionsValidationException error =
             Assert.Throws<OptionsValidationException>(() =>
                 bare.GetRequiredService<IOptions<AccessChainOptions>>().Value
             );
-        Assert.Contains("AddFoundationAuditSealer", error.Message);
+        Assert.Contains("AddTasselliAuditSealer", error.Message);
     }
 
     [Fact]
@@ -1272,7 +1272,7 @@ public sealed class AccessChainTests
     }
 }
 
-public sealed class FoundationSessionAuditActorTests
+public sealed class TasselliSessionAuditActorTests
 {
     private static readonly AuthenticationSubject Target = new(
         "cloud",
@@ -1320,12 +1320,12 @@ public sealed class FoundationSessionAuditActorTests
             HttpContext = new DefaultHttpContext(),
         };
         Assert.Null(
-            await new FoundationSessionAuditActorSource(
-                accessor
-            ).GetCurrentAsync(default)
+            await new TasselliSessionAuditActorSource(accessor).GetCurrentAsync(
+                default
+            )
         );
         Assert.Null(
-            await new FoundationSessionAuditActorSource(
+            await new TasselliSessionAuditActorSource(
                 new HttpContextAccessor()
             ).GetCurrentAsync(default)
         );
@@ -1339,16 +1339,16 @@ public sealed class FoundationSessionAuditActorTests
         var services = new ServiceCollection();
         if (trailFirst)
         {
-            services.AddFoundationAuditTrail<AuditTestContext>();
-            services.AddFoundationAuditSessionActor();
+            services.AddTasselliAuditTrail<AuditTestContext>();
+            services.AddTasselliAuditSessionActor();
         }
         else
         {
-            services.AddFoundationAuditSessionActor();
-            services.AddFoundationAuditTrail<AuditTestContext>();
+            services.AddTasselliAuditSessionActor();
+            services.AddTasselliAuditTrail<AuditTestContext>();
         }
         using ServiceProvider provider = services.BuildServiceProvider();
-        Assert.IsType<FoundationSessionAuditActorSource>(
+        Assert.IsType<TasselliSessionAuditActorSource>(
             provider.GetRequiredService<IAuditActorSource>()
         );
         Assert.Single(services, item =>
@@ -1356,7 +1356,7 @@ public sealed class FoundationSessionAuditActorTests
         );
     }
 
-    private static FoundationSessionAuditActorSource SourceFor(
+    private static TasselliSessionAuditActorSource SourceFor(
         SessionState session
     )
     {
@@ -1422,7 +1422,7 @@ internal abstract class AccessChainContextBase(
                 new AuthenticationAccessContextConfiguration()
             );
         }
-        modelBuilder.ApplyFoundationAccessChainTables();
+        modelBuilder.ApplyTasselliAccessChainTables();
         modelBuilder.ApplyConfiguration(
             new AuthenticationAuditInspectionConfiguration()
         );

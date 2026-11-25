@@ -1,7 +1,7 @@
-using Fabricators.Kernel.Validation;
+using Tasselli.Kernel.Validation;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>The codice fiscale shape and check character, and the partita IVA check digit.</summary>
 public sealed class ItalianTaxIdsTests

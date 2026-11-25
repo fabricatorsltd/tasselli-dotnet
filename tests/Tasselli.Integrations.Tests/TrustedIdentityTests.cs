@@ -1,12 +1,12 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using AuthenticationContext = Fabricators.Integrations.Tests.StrongAuthenticationTests.AuthenticationContext;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using AuthenticationContext = Tasselli.Integrations.Tests.StrongAuthenticationTests.AuthenticationContext;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class TrustedIdentityTests
 {

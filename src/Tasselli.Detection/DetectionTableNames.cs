@@ -1,4 +1,4 @@
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // The default detection table names. The sealed tables bind their plain
 // name, never schema-qualified, into the AES-GCM associated data

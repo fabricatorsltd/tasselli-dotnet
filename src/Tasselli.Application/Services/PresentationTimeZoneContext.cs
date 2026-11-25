@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Services;
+namespace Tasselli.Application.Services;
 
 /// <summary>
 /// Adapts the same immutable presentation snapshot for existing timezone-aware

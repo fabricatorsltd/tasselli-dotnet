@@ -1,15 +1,15 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public static class InteractiveSessionDefaults
 {
@@ -18,7 +18,7 @@ public static class InteractiveSessionDefaults
     public const string NativeCors = "FoundationSession.Native";
     public const string ReadCors = "FoundationSession.Read";
 
-    /// <summary>CORS policy of the MapFoundationIdentity routes, served by AddFoundationIdentity.</summary>
+    /// <summary>CORS policy of the MapTasselliIdentity routes, served by AddTasselliIdentity.</summary>
     public const string IdentityCors = "FoundationSession.Identity";
     public const string AuthorityClaim = "fabricators:authority";
     public const string AssuranceClaim = "fabricators:assurance";
@@ -78,7 +78,7 @@ public sealed class InteractiveSessionHandler(
             )
             {
                 Context.Items[RestrictedKey] = true;
-                Context.Features.Set<IFoundationAuthenticationFailureFeature>(
+                Context.Features.Set<ITasselliAuthenticationFailureFeature>(
                     new SessionFailure(
                         Scheme.Name,
                         "Authentication.SessionRestricted",
@@ -97,9 +97,9 @@ public sealed class InteractiveSessionHandler(
                     ClaimTypes.NameIdentifier,
                     AuthenticationRules.SubjectKey(proof.Subject)
                 ),
-                new(FabricatorsClaimTypes.UserId, proof.Subject.UserId),
+                new(TasselliClaimTypes.UserId, proof.Subject.UserId),
                 new(
-                    FabricatorsClaimTypes.SessionVersion,
+                    TasselliClaimTypes.SessionVersion,
                     proof.SessionVersion.ToString(CultureInfo.InvariantCulture)
                 ),
                 new(
@@ -125,7 +125,7 @@ public sealed class InteractiveSessionHandler(
                     identity.Session.Id.ToString("N")
                 ),
                 .. identity.Roles.Select(role => new Claim(
-                    FabricatorsClaimTypes.Role,
+                    TasselliClaimTypes.Role,
                     role
                 )),
                 .. identity.Session.Restriction is { } kind
@@ -153,8 +153,8 @@ public sealed class InteractiveSessionHandler(
                 new ClaimsIdentity(
                     claims,
                     Scheme.Name,
-                    FabricatorsClaimTypes.UserId,
-                    FabricatorsClaimTypes.Role
+                    TasselliClaimTypes.UserId,
+                    TasselliClaimTypes.Role
                 )
             );
             return AuthenticateResult.Success(
@@ -170,7 +170,7 @@ public sealed class InteractiveSessionHandler(
         }
         catch (StrongAuthenticationException)
         {
-            Context.Features.Set<IFoundationAuthenticationFailureFeature>(
+            Context.Features.Set<ITasselliAuthenticationFailureFeature>(
                 new SessionFailure(
                     Scheme.Name,
                     "Authentication.InvalidSession",
@@ -213,13 +213,13 @@ public sealed class InteractiveSessionHandler(
         Response.StatusCode = status;
         Response.Headers.CacheControl = "no-store";
         return Response.WriteAsJsonAsync(
-            new { code, traceId = FoundationTraceId.Get(Context) },
+            new { code, traceId = TasselliTraceId.Get(Context) },
             Context.RequestAborted
         );
     }
 }
 
-// Read by the Foundation denial handler on opted-in endpoints; the flat body
+// Read by the Tasselli denial handler on opted-in endpoints; the flat body
 // written by this scheme is unchanged.
 internal sealed record SessionFailure(string Scheme, string Code, int Status)
-    : IFoundationAuthenticationFailureFeature;
+    : ITasselliAuthenticationFailureFeature;

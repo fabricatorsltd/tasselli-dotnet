@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
-using Fabricators.Application.Security.Credentials;
+using Tasselli.Application.Security.Credentials;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public static class CredentialNetworks
 {

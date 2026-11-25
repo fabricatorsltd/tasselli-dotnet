@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Templating.Scriban;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class TemplateBatchTests
 {

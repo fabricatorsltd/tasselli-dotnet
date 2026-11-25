@@ -1,8 +1,8 @@
-using Fabricators.Application.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Persistence;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 public static class PersistenceServiceCollectionExtensions
 {

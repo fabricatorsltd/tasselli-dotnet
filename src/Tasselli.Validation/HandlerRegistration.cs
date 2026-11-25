@@ -1,9 +1,9 @@
 using System.Reflection;
-using Fabricators.Application.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Messaging;
 
-namespace Fabricators.Validation;
+namespace Tasselli.Validation;
 
 /// <summary>Optional wrappers applied around every scanned handler.</summary>
 [Flags]
@@ -44,7 +44,7 @@ public static class HandlerRegistration
     /// apply to the handlers this call registers: validation runs inside
     /// logging.
     /// </summary>
-    public static IServiceCollection AddFoundationHandlers(
+    public static IServiceCollection AddTasselliHandlers(
         this IServiceCollection services,
         HandlerDecorators decorators,
         params Assembly[] approvedAssemblies
@@ -109,11 +109,11 @@ public static class HandlerRegistration
     }
 
     /// <summary>Registers the handlers without decorators.</summary>
-    public static IServiceCollection AddFoundationHandlers(
+    public static IServiceCollection AddTasselliHandlers(
         this IServiceCollection services,
         params Assembly[] approvedAssemblies
     ) =>
-        services.AddFoundationHandlers(
+        services.AddTasselliHandlers(
             HandlerDecorators.None,
             approvedAssemblies
         );

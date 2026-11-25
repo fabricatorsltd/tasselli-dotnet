@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Fabricators.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class OidcReauthenticationAuthority
     : IOidcReauthenticationAuthority

@@ -1,13 +1,13 @@
 using System.Text.Json;
-using Fabricators.Application.Auditing;
-using Fabricators.Auditing;
-using Fabricators.Auditing.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditCaptureTests
 {
@@ -885,7 +885,7 @@ public sealed class AuditCaptureTests
     public async Task ReloadModeRefusesAuditedTypesWithoutAConcurrencyToken()
     {
         var services = new ServiceCollection();
-        services.AddFoundationAuditTrail<NoTokenContext>();
+        services.AddTasselliAuditTrail<NoTokenContext>();
         await using ServiceProvider provider = services.BuildServiceProvider();
         string path = Path.Combine(
             Path.GetTempPath(),
@@ -896,7 +896,7 @@ public sealed class AuditCaptureTests
             await using var db = new NoTokenContext(
                 new DbContextOptionsBuilder<NoTokenContext>()
                     .UseSqlite("Data Source=" + path + ";Pooling=False")
-                    .UseFoundationAuditTrail(provider)
+                    .UseTasselliAuditTrail(provider)
                     .Options
             );
             await db.Database.EnsureCreatedAsync();
@@ -1233,7 +1233,7 @@ public sealed class AuditCaptureTests
         services.AddDbContextFactory<AuditTestContext>(options =>
             options.UseSqlite("Data Source=" + path + ";Pooling=False")
         );
-        services.AddFoundationAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditTrail<AuditTestContext>();
         await using ServiceProvider provider = services.BuildServiceProvider();
         try
         {
@@ -1322,7 +1322,7 @@ internal sealed class NoTokenContext(DbContextOptions<NoTokenContext> options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.ApplyFoundationAuditTables();
+        modelBuilder.ApplyTasselliAuditTables();
         modelBuilder.Entity<NoTokenRecord>().IsAuditedRecord();
     }
 }

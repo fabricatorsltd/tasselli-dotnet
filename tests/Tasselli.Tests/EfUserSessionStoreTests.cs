@@ -1,7 +1,7 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security.Persistence;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>
 /// The shipped adapter against a real SQLite database, held to the state-machine

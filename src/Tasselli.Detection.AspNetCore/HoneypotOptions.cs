@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 /// <summary>Honeypot route settings. ToString is redacted.</summary>
 public sealed class HoneypotOptions

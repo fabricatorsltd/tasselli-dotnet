@@ -1,15 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Kestrel on loopback, because the server log of an escaped exception exists
 // only on a real server, captured by a raw provider with no filtering.
@@ -19,8 +19,8 @@ public sealed class ExceptionLogContainmentTests
         "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware";
     private const string KestrelCategory =
         "Microsoft.AspNetCore.Server.Kestrel";
-    private const string FoundationCategory =
-        "Fabricators.Kernel.AspNetCore.FoundationExceptionHandler";
+    private const string TasselliCategory =
+        "Tasselli.Kernel.AspNetCore.TasselliExceptionHandler";
 
     [Fact]
     public async Task FullLoggingLeaksBothPathsThroughAspNetCoreAndKestrel()
@@ -29,7 +29,7 @@ public sealed class ExceptionLogContainmentTests
         await using (
             WebApplication app = await StartAsync(
                 logs,
-                FoundationExceptionLogging.Full
+                TasselliExceptionLogging.Full
             )
         )
         {
@@ -75,7 +75,7 @@ public sealed class ExceptionLogContainmentTests
         await using (
             WebApplication app = await StartAsync(
                 logs,
-                FoundationExceptionLogging.Redacted
+                TasselliExceptionLogging.Redacted
             )
         )
         {
@@ -92,7 +92,7 @@ public sealed class ExceptionLogContainmentTests
             && entry.Level >= LogLevel.Error
         );
         LogEntry aborted = Assert.Single(logs.Entries, entry =>
-            entry.Category == FoundationCategory
+            entry.Category == TasselliCategory
             && entry.Text.Contains(
                 "after the response started",
                 StringComparison.Ordinal
@@ -104,7 +104,7 @@ public sealed class ExceptionLogContainmentTests
             StringComparison.Ordinal
         );
         LogEntry failed = Assert.Single(logs.Entries, entry =>
-            entry.Category == FoundationCategory
+            entry.Category == TasselliCategory
             && entry.Text.Contains(
                 "Exception handler failed",
                 StringComparison.Ordinal
@@ -116,7 +116,7 @@ public sealed class ExceptionLogContainmentTests
             StringComparison.Ordinal
         );
         LogEntry original = Assert.Single(logs.Entries, entry =>
-            entry.Category == FoundationCategory
+            entry.Category == TasselliCategory
             && entry.Text.StartsWith(
                 "Unhandled exception",
                 StringComparison.Ordinal
@@ -144,7 +144,7 @@ public sealed class ExceptionLogContainmentTests
         await using (
             WebApplication app = await StartAsync(
                 logs,
-                FoundationExceptionLogging.None
+                TasselliExceptionLogging.None
             )
         )
         {
@@ -156,7 +156,7 @@ public sealed class ExceptionLogContainmentTests
         Assert.DoesNotContain(logs.Entries, entry =>
             entry.Text.Contains("secret-", StringComparison.Ordinal)
             || entry.Exception is not null
-            || entry.Category == FoundationCategory
+            || entry.Category == TasselliCategory
         );
     }
 
@@ -166,11 +166,11 @@ public sealed class ExceptionLogContainmentTests
         using var logs = new CaptureLogs();
         var answers = new List<string>();
         foreach (
-            FoundationExceptionLogging logging in new[]
+            TasselliExceptionLogging logging in new[]
             {
-                FoundationExceptionLogging.Full,
-                FoundationExceptionLogging.Redacted,
-                FoundationExceptionLogging.None,
+                TasselliExceptionLogging.Full,
+                TasselliExceptionLogging.Redacted,
+                TasselliExceptionLogging.None,
             }
         )
         {
@@ -201,7 +201,7 @@ public sealed class ExceptionLogContainmentTests
         await using (
             WebApplication app = await StartAsync(
                 logs,
-                FoundationExceptionLogging.Redacted
+                TasselliExceptionLogging.Redacted
             )
         )
         {
@@ -218,8 +218,7 @@ public sealed class ExceptionLogContainmentTests
                 }
         );
         Assert.DoesNotContain(logs.Entries, entry =>
-            entry.Category == FoundationCategory
-            || entry.Level >= LogLevel.Error
+            entry.Category == TasselliCategory || entry.Level >= LogLevel.Error
         );
     }
 
@@ -228,10 +227,10 @@ public sealed class ExceptionLogContainmentTests
     {
         using var logs = new CaptureLogs();
         foreach (
-            FoundationExceptionLogging logging in new[]
+            TasselliExceptionLogging logging in new[]
             {
-                FoundationExceptionLogging.Redacted,
-                FoundationExceptionLogging.None,
+                TasselliExceptionLogging.Redacted,
+                TasselliExceptionLogging.None,
             }
         )
         {
@@ -292,7 +291,7 @@ public sealed class ExceptionLogContainmentTests
 
     private static async Task<WebApplication> StartAsync(
         CaptureLogs logs,
-        FoundationExceptionLogging logging,
+        TasselliExceptionLogging logging,
         Action<WebApplication>? before = null
     )
     {
@@ -309,8 +308,8 @@ public sealed class ExceptionLogContainmentTests
             .AddProvider(logs);
         WebApplication app = builder.Build();
         before?.Invoke(app);
-        app.UseFoundationExceptionHandler(
-            new FoundationExceptionHandlerOptions { Logging = logging }
+        app.UseTasselliExceptionHandler(
+            new TasselliExceptionHandlerOptions { Logging = logging }
         );
         app.MapGet("/started", async Task (HttpContext context) =>
         {

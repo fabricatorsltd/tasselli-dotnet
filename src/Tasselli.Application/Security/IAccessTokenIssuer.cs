@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Security;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>
 /// Signs a short-lived access token for a human principal. Issuance is

@@ -1,12 +1,12 @@
 using System.Security.Claims;
 using System.Text.Json;
-using Fabricators.Mcp;
-using Fabricators.Mcp.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
+using Tasselli.Mcp;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class McpTests
 {
@@ -183,7 +183,7 @@ public sealed class McpTests
         );
         Assert.Equal("operation-1", received);
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFabricatorsMcp(
+            new ServiceCollection().AddTasselliMcp(
                 catalog,
                 readOnlyCatalog: true
             )

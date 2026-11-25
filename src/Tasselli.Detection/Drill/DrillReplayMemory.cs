@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The (runId, nonce) pairs of tokens already accepted. A token is valid for
 // plus or minus DrillTokenFormat.Window around its timestamp, so a pair is

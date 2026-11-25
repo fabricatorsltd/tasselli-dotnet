@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 public interface IStrongAuthenticationAuthority
 {
@@ -143,7 +143,7 @@ public sealed record AccountDisplayNames(string Name, string DisplayName)
 /// registration, or with a null result, the passkey name and the TOTP account
 /// are the subject's UserId and the passkey display name is "Account". A TOTP
 /// Name holding ':' also falls back. The passkey user handle stays the
-/// Foundation subject key. Unlike IIdentityPolicyProvider, an invalid name
+/// Tasselli subject key. Unlike IIdentityPolicyProvider, an invalid name
 /// falls back to its default; an exception propagates.
 /// </summary>
 public interface IAccountDisplayNameSource

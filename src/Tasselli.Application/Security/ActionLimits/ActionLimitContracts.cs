@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Security.ActionLimits;
+namespace Tasselli.Application.Security.ActionLimits;
 
 /// <summary>
 /// At most Max acquisitions per sliding Window for one partition. Name and

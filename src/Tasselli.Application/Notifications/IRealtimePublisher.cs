@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Notifications;
+namespace Tasselli.Application.Notifications;
 
 public sealed record NotificationAudience(
     string Tenant,

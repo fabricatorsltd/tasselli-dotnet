@@ -1,15 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class AlertDispatcherTests
 {
@@ -605,7 +605,7 @@ public sealed class AlertDispatcherTests
     ) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.AddFoundationSecurityAlertTables();
+            modelBuilder.AddTasselliSecurityAlertTables();
     }
 
     internal sealed class ScriptedSink(string name) : ISecurityAlertSink

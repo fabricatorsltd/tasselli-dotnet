@@ -1,9 +1,9 @@
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Section 8.2: a commit that loses only to another completion or factor-usage
 // write is retried; one that loses to a security write never mints a proof.
@@ -199,14 +199,14 @@ public sealed class LoginConflictTests
             Service(two)
                 .CompleteVerificationAsync(
                     earlier.ChallengeId,
-                    Fabricators.Authentication.Totp.Compute(secret, step),
+                    Tasselli.Authentication.Totp.Compute(secret, step),
                     AuthenticationPurpose.Login
                 );
 
         await Service(one)
             .CompleteVerificationAsync(
                 later.ChallengeId,
-                Fabricators.Authentication.Totp.Compute(secret, step + 1),
+                Tasselli.Authentication.Totp.Compute(secret, step + 1),
                 AuthenticationPurpose.Login
             );
 
@@ -459,7 +459,7 @@ public sealed class LoginConflictTests
     {
         await f.SeedAsync();
         AuthenticationAccount account = await f.AccountAsync();
-        string secret = Fabricators.Authentication.Totp.CreateSecret();
+        string secret = Tasselli.Authentication.Totp.CreateSecret();
         Assert.True(
             await f.Store.TryCommitAsync(
                 new(
@@ -505,7 +505,7 @@ public sealed class LoginConflictTests
         f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30;
 
     private static string Code(PasswordFixture f, string secret) =>
-        Fabricators.Authentication.Totp.Compute(secret, Step(f));
+        Tasselli.Authentication.Totp.Compute(secret, Step(f));
 
     // Runs Hook once (or on every matching commit with Repeat) right before
     // the commit it intercepts reaches the store.

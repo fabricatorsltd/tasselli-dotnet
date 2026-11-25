@@ -1,11 +1,11 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security.Persistence;
-using Fabricators.Kernel.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 public static class ApiKeyServiceCollectionExtensions
 {
@@ -13,7 +13,7 @@ public static class ApiKeyServiceCollectionExtensions
     /// Registers the storage-backed API-key provider and its hosted lifecycle.
     /// Initial snapshot hydration is fail-closed and completes during host startup.
     /// </summary>
-    public static IServiceCollection AddFabricatorsApiKeys<TContext>(
+    public static IServiceCollection AddTasselliApiKeys<TContext>(
         this IServiceCollection services,
         Func<TContext, DbSet<ApiConsumer>> consumerSetSelector,
         Func<TContext, DbSet<ApiKeyRecord>> keySetSelector,

@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Sockets;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// The IHttpContextAccessor pattern: an AsyncLocal holder that the request

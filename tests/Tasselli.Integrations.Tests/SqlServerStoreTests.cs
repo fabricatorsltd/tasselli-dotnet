@@ -1,14 +1,14 @@
 using System.Data;
 using System.Data.Common;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Infrastructure.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Mailing;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // No SQL Server is started: these tests check the generated DDL and the SQL
 // each store operation sends, with connection opening and execution suppressed.

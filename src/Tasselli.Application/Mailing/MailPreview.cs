@@ -4,7 +4,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Text.Json;
 
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 /// <summary>
 /// Opt-in redacted previews of accepted outbox mail. A preview renders the

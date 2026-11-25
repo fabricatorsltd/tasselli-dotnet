@@ -1,19 +1,19 @@
 using System.Collections.Concurrent;
 using System.Net;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Authentication;
-using Fabricators.Detection.AspNetCore;
-using Fabricators.Detection.AspNetCore.Honeypots;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Authentication;
+using Tasselli.Detection.AspNetCore;
+using Tasselli.Detection.AspNetCore.Honeypots;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The honeypot middleware: in-memory counting, one queued budget acquisition
 // per flagged source, nothing spent without a trusted address, and a
@@ -346,7 +346,7 @@ public sealed class HoneypotTests
         services.AddSingleton(
             new LoginNetworkKeys(
                 Options.Create(new PasswordCredentialOptions()),
-                Options.Create(new FoundationIdentityOptions())
+                Options.Create(new TasselliIdentityOptions())
             )
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
@@ -424,7 +424,7 @@ public sealed class HoneypotTests
             TestClock clock = DetectionTestTime.Clock();
             var keys = new LoginNetworkKeys(
                 Options.Create(new PasswordCredentialOptions()),
-                Options.Create(new FoundationIdentityOptions())
+                Options.Create(new TasselliIdentityOptions())
             );
             builder.Services.AddSingleton<ISecuritySignalWriter>(signals);
             builder.Services.AddSingleton<IAuthenticationAttemptLimiter>(
@@ -458,7 +458,7 @@ public sealed class HoneypotTests
             map?.Invoke(app);
             if (honeypots)
             {
-                app.UseFoundationHoneypots(options =>
+                app.UseTasselliHoneypots(options =>
                 {
                     options.TrustedClientAddress = trusted;
                     configure?.Invoke(options);

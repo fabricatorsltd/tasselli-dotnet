@@ -1,4 +1,4 @@
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed class InteractiveSessionRecord
 {

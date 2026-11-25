@@ -1,18 +1,18 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Net;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.Signals;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The security drill (design 9). A run refuses outside the environment gate,
 // then fires every drillable rule of phase 1 with the drill's own decoys
@@ -73,12 +73,12 @@ internal sealed class SecurityDrill(
         }
         IDrillStore store = services.GetService<IDrillStore>()
             ?? throw new InvalidOperationException(
-                "The drill needs AddFoundationSecurityAlerts."
+                "The drill needs AddTasselliSecurityAlerts."
             );
         ISecuritySignalWriter signals =
             services.GetService<ISecuritySignalWriter>()
             ?? throw new InvalidOperationException(
-                "The drill needs AddFoundationSecurityAlerts."
+                "The drill needs AddTasselliSecurityAlerts."
             );
         DetectionOptions detection = services
             .GetRequiredService<IOptions<DetectionOptions>>()

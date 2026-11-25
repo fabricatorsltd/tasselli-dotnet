@@ -1,13 +1,13 @@
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.Sinks;
-using Fabricators.Infrastructure.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.Sinks;
+using Tasselli.Infrastructure.Mailing;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MailSinkTests
 {
@@ -523,7 +523,7 @@ public sealed class MailSinkTests
     public async Task ItWorksWithAnyTransportRegistration()
     {
         // Provider neutral: only IMailTransport is used. A transient
-        // transport, as AddFabricatorsMail registers, works under scope
+        // transport, as AddTasselliMail registers, works under scope
         // validation.
         var transport = new RecordingTransport();
         using Harness harness = Build(register: services =>
@@ -656,7 +656,7 @@ public sealed class MailSinkTests
             );
         Assert.Contains("ops.mail", error.Message, StringComparison.Ordinal);
         Assert.Contains(
-            "AddFabricatorsMail",
+            "AddTasselliMail",
             error.Message,
             StringComparison.Ordinal
         );

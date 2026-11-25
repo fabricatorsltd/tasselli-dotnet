@@ -1,15 +1,15 @@
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Section 5.7: the login continuation store and LoginFlowService.
 public sealed class LoginContinuationTests
@@ -55,7 +55,7 @@ public sealed class LoginContinuationTests
             }
         );
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new ServiceCollection().AddFoundationLoginContinuationStore<PasswordContext>(
+            new ServiceCollection().AddTasselliLoginContinuationStore<PasswordContext>(
                 1001
             )
         );
@@ -234,7 +234,7 @@ public sealed class LoginContinuationTests
         AuthenticationPolicyEvaluator? evaluator = null;
         Harness h = new(
             f,
-            authority: new FoundationAuthority(() => evaluator!),
+            authority: new TasselliAuthority(() => evaluator!),
             evaluator: identity =>
                 evaluator = new(
                     facts,
@@ -793,25 +793,25 @@ public sealed class LoginContinuationTests
     public async Task ContinuationLifetimeIsClampedToStepUpMaximumAge()
     {
         Assert.True(
-            new FoundationIdentityOptions
+            new TasselliIdentityOptions
             {
                 StepUpMaximumAge = TimeSpan.FromSeconds(30),
             }.IsValid()
         );
         Assert.False(
-            new FoundationIdentityOptions
+            new TasselliIdentityOptions
             {
                 ContinuationLifetime = TimeSpan.FromSeconds(29),
             }.IsValid()
         );
         Assert.False(
-            new FoundationIdentityOptions
+            new TasselliIdentityOptions
             {
                 ContinuationLifetime = TimeSpan.FromMinutes(16),
             }.IsValid()
         );
         Assert.True(
-            new FoundationIdentityOptions
+            new TasselliIdentityOptions
             {
                 ContinuationLifetime = TimeSpan.FromMinutes(15),
             }.IsValid()
@@ -1236,7 +1236,7 @@ public sealed class LoginContinuationTests
         await f.SeedAsync();
         f.Authority.LoginAssurance = AuthenticationAssurance.Recovery;
         AuthenticationAccount account = await f.AccountAsync();
-        string secret = Fabricators.Authentication.Totp.CreateSecret();
+        string secret = Tasselli.Authentication.Totp.CreateSecret();
         Assert.True(
             await f.Store.TryCommitAsync(
                 new(
@@ -1270,10 +1270,10 @@ public sealed class LoginContinuationTests
         f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30;
 
     private static string Code(PasswordFixture f, string secret) =>
-        Fabricators.Authentication.Totp.Compute(secret, Step(f));
+        Tasselli.Authentication.Totp.Compute(secret, Step(f));
 
     private static string Wrong(PasswordFixture f, string secret) =>
-        Fabricators.Authentication.Totp.Compute(secret, Step(f) - 20);
+        Tasselli.Authentication.Totp.Compute(secret, Step(f) - 20);
 
     private static async Task AssertInvalidProofAsync(Func<Task> action) =>
         Assert.Equal(
@@ -1297,16 +1297,16 @@ public sealed class LoginContinuationTests
             PasswordFixture f,
             ILoginContinuationStore? store = null,
             IStrongAuthenticationStore? accounts = null,
-            Action<FoundationIdentityOptions>? configure = null,
+            Action<TasselliIdentityOptions>? configure = null,
             bool missing = false,
             IStrongAuthenticationAuthority? authority = null,
             Func<
-                FoundationIdentityOptions,
+                TasselliIdentityOptions,
                 AuthenticationPolicyEvaluator
             >? evaluator = null
         )
         {
-            var identity = new FoundationIdentityOptions();
+            var identity = new TasselliIdentityOptions();
             configure?.Invoke(identity);
             var flow = new LoginFlowScope();
             IOptions<InteractiveSessionOptions> session = Options.Create(
@@ -1539,8 +1539,8 @@ public sealed class LoginContinuationTests
             );
     }
 
-    // A host authority that delegates to the Foundation policy.
-    private sealed class FoundationAuthority(
+    // A host authority that delegates to the Tasselli policy.
+    private sealed class TasselliAuthority(
         Func<AuthenticationPolicyEvaluator> evaluator
     ) : IStrongAuthenticationAuthority
     {
@@ -1554,7 +1554,7 @@ public sealed class LoginContinuationTests
             AuthenticationOperation operation,
             CancellationToken cancellationToken
         ) =>
-            new FoundationAuthenticationPolicy(evaluator()).AuthorizeAsync(
+            new TasselliAuthenticationPolicy(evaluator()).AuthorizeAsync(
                 actor,
                 subject,
                 operation,

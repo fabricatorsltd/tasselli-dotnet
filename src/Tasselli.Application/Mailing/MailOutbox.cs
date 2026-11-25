@@ -2,9 +2,9 @@ using System.Collections.Immutable;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Kernel.Common.Pagination;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 /// <summary>
 /// One mail to persist before delivery. Model holds the template data and is
@@ -112,7 +112,7 @@ public sealed record MailKeyRingProbe(int Sampled, int Failed);
 
 /// <summary>
 /// Context-free outbox operations. Hosts that enqueue inside their own
-/// transaction use IMailOutboxWriter from Fabricators.Infrastructure instead.
+/// transaction use IMailOutboxWriter from Tasselli.Infrastructure instead.
 /// </summary>
 public interface IMailOutbox
 {

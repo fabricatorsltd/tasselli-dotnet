@@ -1,12 +1,12 @@
 using System.Net;
 using System.Security.Claims;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiScopeAuthorizationTests
 {
@@ -36,7 +36,7 @@ public sealed class ApiScopeAuthorizationTests
     {
         ApiScopeRequirement requirement = new(["read"]);
         ClaimsPrincipal principal = new(
-            new ClaimsIdentity([new Claim(FabricatorsClaimTypes.Scope, "read")])
+            new ClaimsIdentity([new Claim(TasselliClaimTypes.Scope, "read")])
         );
         AuthorizationHandlerContext context = new(
             [requirement],
@@ -67,7 +67,7 @@ public sealed class ApiScopeAuthorizationTests
         context.User = Principal("read");
         context.User.AddIdentity(
             new ClaimsIdentity(
-                [new Claim(FabricatorsClaimTypes.ConsumerId, "mirror")],
+                [new Claim(TasselliClaimTypes.ConsumerId, "mirror")],
                 "ApiKey"
             )
         );
@@ -100,7 +100,7 @@ public sealed class ApiScopeAuthorizationTests
         new(
             new ClaimsIdentity(
                 scopes.Select(static scope => new Claim(
-                    FabricatorsClaimTypes.Scope,
+                    TasselliClaimTypes.Scope,
                     scope
                 )),
                 "ApiKey"

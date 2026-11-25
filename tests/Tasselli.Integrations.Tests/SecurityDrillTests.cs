@@ -3,17 +3,6 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection;
-using Fabricators.Detection.AspNetCore;
-using Fabricators.Detection.AspNetCore.Drill;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -21,8 +10,19 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection;
+using Tasselli.Detection.AspNetCore;
+using Tasselli.Detection.AspNetCore.Drill;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The security drill (design 9): the environment gate at registration, map
 // time and run time, the request-bound token with its replay memory, a full
@@ -120,7 +120,7 @@ public sealed class SecurityDrillTests
 
         InvalidOperationException error =
             Assert.Throws<InvalidOperationException>(() =>
-                services.AddFoundationSecurityDrill(options =>
+                services.AddTasselliSecurityDrill(options =>
                 {
                     options.Enabled = true;
                     options.Key = Key;
@@ -149,7 +149,7 @@ public sealed class SecurityDrillTests
 
         InvalidOperationException error =
             Assert.Throws<InvalidOperationException>(() =>
-                host.App.MapFoundationSecurityDrill()
+                host.App.MapTasselliSecurityDrill()
             );
 
         Assert.Equal(DetectionErrors.DrillRefused, error.Message);
@@ -621,14 +621,12 @@ public sealed class SecurityDrillTests
                 services.AddSingleton<IDecoyPersonaSource>(
                     new TestPersonaSource()
                 );
-                services.AddFoundationSecurityAlerts<DrillDecoyContext>(
-                    options =>
-                    {
-                        options.Key = DetectionTestTime.Key(20);
-                        options.FlushInterval = TimeSpan.FromMilliseconds(100);
-                    }
-                );
-                services.AddFoundationDecoys<PasswordContext>(options =>
+                services.AddTasselliSecurityAlerts<DrillDecoyContext>(options =>
+                {
+                    options.Key = DetectionTestTime.Key(20);
+                    options.FlushInterval = TimeSpan.FromMilliseconds(100);
+                });
+                services.AddTasselliDecoys<PasswordContext>(options =>
                 {
                     options.Key = DetectionTestTime.Key(60);
                     options.EscrowRecipients =
@@ -646,7 +644,7 @@ public sealed class SecurityDrillTests
                     ];
                     options.ProvisioningActorKey = "svc:provisioning";
                 });
-                services.AddFoundationCredentials();
+                services.AddTasselliCredentials();
                 services.AddSingleton<EmptyCredentials>();
                 services.AddSingleton<ICredentialStore>(provider =>
                     provider.GetRequiredService<EmptyCredentials>()
@@ -655,7 +653,7 @@ public sealed class SecurityDrillTests
                     provider.GetRequiredService<EmptyCredentials>()
                 );
                 services.AddSingleton<IDrillStaffSessionSource>(staff);
-                services.AddFoundationSecurityDrill(options =>
+                services.AddTasselliSecurityDrill(options =>
                 {
                     options.Enabled = true;
                     options.Key = Key;
@@ -736,7 +734,7 @@ public sealed class SecurityDrillTests
         await using PasswordContext identity = host.F.Factory.CreateDbContext();
         string accountKey = AuthenticationRules.SubjectKey(subject);
         string[] codes = await identity
-            .Set<Fabricators.Authentication.EntityFrameworkCore.AuthenticationAuditRecord>()
+            .Set<Tasselli.Authentication.EntityFrameworkCore.AuthenticationAuditRecord>()
             .Where(row => row.AccountKey == accountKey)
             .Select(row => row.EventCode)
             .Distinct()
@@ -782,7 +780,7 @@ public sealed class SecurityDrillTests
             UserId = "u",
             Drill = true,
         };
-        var observer = new Fabricators.Detection.Decoys.DecoyAttemptObserver(
+        var observer = new Tasselli.Detection.Decoys.DecoyAttemptObserver(
             inner,
             _ => entry,
             () => "cloud"
@@ -804,7 +802,7 @@ public sealed class SecurityDrillTests
         Assert.False(signal.Drill);
         Assert.Null(signal.DrillRunId);
         // The always-on writer also refuses a drill flag without a run.
-        var writer = new Fabricators.Detection.Signals.SecuritySignalWriter(
+        var writer = new Tasselli.Detection.Signals.SecuritySignalWriter(
             Microsoft.Extensions.Options.Options.Create(
                 new DetectionOptions { Key = DetectionTestTime.Key(20) }
             )
@@ -1047,7 +1045,7 @@ public sealed class SecurityDrillTests
         : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.AddFoundationSecurityAlertTables();
+            modelBuilder.AddTasselliSecurityAlertTables();
     }
 
     private sealed class DrillDecoyContext(
@@ -1056,8 +1054,8 @@ public sealed class SecurityDrillTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.AddFoundationSecurityAlertTables();
-            modelBuilder.AddFoundationDecoyRegistryTable();
+            modelBuilder.AddTasselliSecurityAlertTables();
+            modelBuilder.AddTasselliDecoyRegistryTable();
         }
     }
 
@@ -1124,24 +1122,22 @@ public sealed class SecurityDrillTests
             );
             builder.Services.AddSingleton<ISecurityAlertSink>(Sink);
             more?.Invoke(builder.Services);
-            builder.Services.AddFoundationSecurityAlerts<DrillContext>(
-                options =>
-                {
-                    options.Key = DetectionTestTime.Key(20);
-                    options.FlushInterval = TimeSpan.FromMilliseconds(100);
-                }
-            );
+            builder.Services.AddTasselliSecurityAlerts<DrillContext>(options =>
+            {
+                options.Key = DetectionTestTime.Key(20);
+                options.FlushInterval = TimeSpan.FromMilliseconds(100);
+            });
             builder.Services.AddSingleton(
                 new LoginNetworkKeys(
                     Microsoft.Extensions.Options.Options.Create(
                         new PasswordCredentialOptions()
                     ),
                     Microsoft.Extensions.Options.Options.Create(
-                        new FoundationIdentityOptions()
+                        new TasselliIdentityOptions()
                     )
                 )
             );
-            builder.Services.AddFoundationSecurityDrill(options =>
+            builder.Services.AddTasselliSecurityDrill(options =>
             {
                 options.Enabled = true;
                 options.Key = Key;
@@ -1154,13 +1150,13 @@ public sealed class SecurityDrillTests
             App = builder.Build();
             if (map)
             {
-                App.UseFoundationHoneypots(options =>
+                App.UseTasselliHoneypots(options =>
                 {
                     options.TrustedClientAddress = true;
                     options.AggregateWindow = TimeSpan.FromSeconds(1);
                 });
                 App.UseRouting();
-                App.MapFoundationSecurityDrill();
+                App.MapTasselliSecurityDrill();
                 App.MapGet("/whoami", (HttpContext http) =>
                     http.Connection.RemoteIpAddress?.ToString() ?? "none"
                 );

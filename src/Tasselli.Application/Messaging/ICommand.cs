@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Messaging;
+namespace Tasselli.Application.Messaging;
 
 public interface ICommand;
 

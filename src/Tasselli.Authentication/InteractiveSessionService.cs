@@ -1,11 +1,11 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public sealed class InteractiveSessionOptions
 {
@@ -1223,7 +1223,7 @@ public sealed partial class InteractiveSessionService(
         new("Authentication.InvalidSession");
 }
 
-/// <summary>The ImpersonationRefusedError action names Foundation answers in an impersonation session.</summary>
+/// <summary>The ImpersonationRefusedError action names Tasselli answers in an impersonation session.</summary>
 public static class ImpersonationActions
 {
     public const string StepUp = "foundation.step-up";

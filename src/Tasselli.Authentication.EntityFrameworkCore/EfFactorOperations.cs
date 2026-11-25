@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
     where TContext : DbContext

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // The packaged dictionary of crackable decoy passwords: common English
 // words, 4 to 10 lowercase ASCII letters, one per line. The list was

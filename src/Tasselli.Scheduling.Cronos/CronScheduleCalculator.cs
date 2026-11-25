@@ -1,9 +1,9 @@
 using Cronos;
-using Fabricators.Application.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Scheduling;
 
-namespace Fabricators.Scheduling.Cronos;
+namespace Tasselli.Scheduling.Cronos;
 
 public sealed class CronScheduleCalculator : IScheduleCalculator
 {
@@ -30,7 +30,7 @@ public sealed class CronScheduleCalculator : IScheduleCalculator
 
 public static class CronRegistration
 {
-    public static IServiceCollection AddFabricatorsScheduling(
+    public static IServiceCollection AddTasselliScheduling(
         this IServiceCollection services
     )
     {

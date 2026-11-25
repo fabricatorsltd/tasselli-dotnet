@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common.Pagination;
+namespace Tasselli.Kernel.Common.Pagination;
 
 public sealed class OffsetPage<T>
 {

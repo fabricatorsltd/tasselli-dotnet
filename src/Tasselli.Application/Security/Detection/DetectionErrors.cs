@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.Detection;
+namespace Tasselli.Application.Security.Detection;
 
 /// <summary>Error codes of the detection packages.</summary>
 public static class DetectionErrors

@@ -1,19 +1,19 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Security.DataProtection;
+namespace Tasselli.Security.DataProtection;
 
 public static class SecretProtectionRegistration
 {
     /// <summary>Configure storage explicitly on the returned builder, or use the EF adapter.</summary>
-    public static IDataProtectionBuilder AddFoundationDataProtection(
+    public static IDataProtectionBuilder AddTasselliDataProtection(
         this IServiceCollection services,
         IHostEnvironment environment,
         Action<SecretProtectionOptions> configure

@@ -1,8 +1,8 @@
 using System.Net;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MicrosoftCommonFlowTests
 {

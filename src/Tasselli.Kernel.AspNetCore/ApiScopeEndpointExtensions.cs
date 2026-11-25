@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class ApiScopeEndpointExtensions
 {

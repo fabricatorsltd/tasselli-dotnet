@@ -1,17 +1,17 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Infrastructure.Security.Persistence;
 using Isopoh.Cryptography.Argon2;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class UserSessionInfrastructureTests
 {
@@ -265,7 +265,7 @@ public sealed class UserSessionInfrastructureTests
         services.AddSingleton<IDbContextFactory<UserSessionContext>>(
             new UnusableFactory()
         );
-        services.AddFabricatorsUserSessions<UserSessionContext>(
+        services.AddTasselliUserSessions<UserSessionContext>(
             static context => context.Sessions,
             static context => context.Counters
         );

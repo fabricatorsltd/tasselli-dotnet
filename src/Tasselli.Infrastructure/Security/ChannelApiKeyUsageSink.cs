@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 /// <summary>
 /// Bounded, non-blocking buffer for last-used observations. The request path

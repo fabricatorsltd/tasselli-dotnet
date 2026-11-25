@@ -2,16 +2,16 @@ using System.Collections;
 using System.Data.Common;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Templating.Scriban;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Application.Mailing;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PackagedMailTemplateTests
 {
@@ -232,7 +232,7 @@ public sealed class PackagedMailTemplateTests
         Assert.Throws<InvalidDataException>(() =>
             PackagedMailTemplates.FromAssembly(
                 typeof(PackagedMailTemplateTests).Assembly,
-                "Fabricators.Integrations.Tests.MailTemplates."
+                "Tasselli.Integrations.Tests.MailTemplates."
             )
         );
     }
@@ -299,13 +299,13 @@ public sealed class PackagedMailTemplateTests
     public async Task RegistrationLoadsOnceAndRejectsASecondStore()
     {
         var services = new ServiceCollection();
-        services.AddFoundationMailTemplates(options =>
+        services.AddTasselliMailTemplates(options =>
         {
             options.Locales.Add("en");
             options.Locales.Add("it");
             options.DefaultLocale = "en";
         });
-        services.AddFoundationPackagedMailTemplateStore(
+        services.AddTasselliPackagedMailTemplateStore(
             Package(("en.json", English), ("it.json", Italian))
         );
         await using (ServiceProvider provider = services.BuildServiceProvider())
@@ -322,14 +322,14 @@ public sealed class PackagedMailTemplateTests
         }
 
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationPackagedMailTemplateStore(
+            services.AddTasselliPackagedMailTemplateStore(
                 Package(("en.json", English))
             )
         );
         var efFirst = new ServiceCollection();
-        efFirst.AddFoundationMailTemplateStore<PrimitivesContext>();
+        efFirst.AddTasselliMailTemplateStore<PrimitivesContext>();
         Assert.Throws<InvalidOperationException>(() =>
-            efFirst.AddFoundationPackagedMailTemplateStore(
+            efFirst.AddTasselliPackagedMailTemplateStore(
                 Package(("en.json", English))
             )
         );

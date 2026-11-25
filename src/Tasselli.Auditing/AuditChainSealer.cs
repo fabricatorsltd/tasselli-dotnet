@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using Fabricators.Application.Auditing;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 public sealed class AuditSealerSettings
 {

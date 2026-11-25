@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 /// <summary>A module-facing view of a host-owned shared context factory.</summary>
 public interface IModuleDbContextFactory

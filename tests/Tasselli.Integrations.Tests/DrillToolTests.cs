@@ -4,10 +4,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Detection;
-using Fabricators.Detection.AspNetCore;
-using Fabricators.Detection.AspNetCore.Drill;
-using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -17,8 +13,12 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Detection;
+using Tasselli.Detection.AspNetCore;
+using Tasselli.Detection.AspNetCore.Drill;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // fab-drill (design 9, WP-12): the built tool runs as a process against a
 // loopback host that carries the real drill middleware and route over a fake

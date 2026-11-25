@@ -1,17 +1,17 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Authentication;
-using Fabricators.Detection;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication;
+using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection(DecoyRegistryCollection.Name)]
 public sealed class DecoyRegistryTests
@@ -745,7 +745,7 @@ internal sealed class RegistryContext(DbContextOptions<RegistryContext> options)
     : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.AddFoundationDecoyRegistryTable();
+        modelBuilder.AddTasselliDecoyRegistryTable();
 }
 
 // One registry database (SQLite file or disposable PostgreSQL database), the

@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // The bounds of DetectionOptions, checked at registration and on start.
 internal static class DetectionOptionsRules

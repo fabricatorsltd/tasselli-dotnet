@@ -1,8 +1,8 @@
-using Fabricators.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>
 /// The refresh-family store over EF Core. Every decision the port describes as a

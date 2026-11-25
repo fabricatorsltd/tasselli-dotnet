@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 public sealed record OutgoingMail(
     string MessageId,
@@ -72,7 +72,7 @@ public sealed record MailSubmission(string MessageId, DateTimeOffset AcceptedAt)
 }
 
 /// <summary>
-/// Names the Foundation adapters set on MailSubmission.Transport and
+/// Names the Tasselli adapters set on MailSubmission.Transport and
 /// MailSubmissionException.Transport. A custom transport may set any name of
 /// 1 to 32 lower-case letters, digits or hyphens.
 /// </summary>

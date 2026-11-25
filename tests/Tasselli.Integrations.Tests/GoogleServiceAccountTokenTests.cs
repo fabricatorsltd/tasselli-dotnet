@@ -2,11 +2,11 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.Google;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.Google;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GoogleServiceAccountTokenTests
 {

@@ -2,16 +2,16 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed class ActionLimitRecord
 {
@@ -350,7 +350,7 @@ public sealed class EfActionLimiter<TContext>(
 public static class ActionLimiterRegistration
 {
     /// <summary>Uses the scoped TContext, so acquisitions join its current transaction.</summary>
-    public static IServiceCollection AddFoundationActionLimiter<TContext>(
+    public static IServiceCollection AddTasselliActionLimiter<TContext>(
         this IServiceCollection services,
         Action<ActionLimiterOptions> configure
     )

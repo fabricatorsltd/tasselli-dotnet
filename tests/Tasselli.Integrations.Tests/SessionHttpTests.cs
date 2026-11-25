@@ -1,17 +1,17 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -912,7 +912,7 @@ public sealed partial class SessionHttpTests
             );
             builder.Services.AddAuthorization();
             AddRestrictionFixtures(builder.Services);
-            builder.Services.AddFoundationSessionHttp(options =>
+            builder.Services.AddTasselliSessionHttp(options =>
             {
                 options.BrowserOrigins = ["https://example.test"];
                 options.NativeClients =
@@ -964,8 +964,8 @@ public sealed partial class SessionHttpTests
             App.UseCors();
             App.UseAuthentication();
             App.UseAuthorization();
-            App.MapFoundationSessions();
-            App.MapFoundationAppAssociations();
+            App.MapTasselliSessions();
+            App.MapTasselliAppAssociations();
             App.MapPost("/protected-write", () =>
                 {
                     Writes++;
@@ -1008,7 +1008,7 @@ public sealed partial class SessionHttpTests
                             transport.ValidateBrowserWrite(http, client);
                         }
                         SetActor(client, primary: true);
-                        // Through the seam only for hosts on the Foundation
+                        // Through the seam only for hosts on the Tasselli
                         // default authority; the others keep the 0.24 path.
                         return Results.Ok(
                             PrimaryThroughSeam

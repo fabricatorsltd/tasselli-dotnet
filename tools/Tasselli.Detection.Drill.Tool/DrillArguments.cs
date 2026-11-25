@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Fabricators.Detection.Drill.Tool;
+namespace Tasselli.Detection.Drill.Tool;
 
 // The parsed command line. A refusal names the option, never a value.
 internal sealed record DrillArguments(
@@ -14,7 +14,7 @@ internal sealed record DrillArguments(
     public const string Usage = """
         Usage: fab-drill run --url <base-url> [--key-file <path>] [options]
 
-        Runs the Foundation security drill against a test environment and
+        Runs the Tasselli security drill against a test environment and
         prints the report as JSON on stdout. Exit codes:
           0 every step passed or was skipped    3 no answer (network, TLS, timeout)
           1 at least one step failed            4 host refused the token (401)

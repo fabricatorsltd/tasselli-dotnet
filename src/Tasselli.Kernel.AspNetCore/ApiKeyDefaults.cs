@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// Defaults for the API key authentication scheme. A caller can override both

@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // Brings attacker-influenced text within the codec's byte limits. The
 // codec refuses a longer field and a lone surrogate, and a signal must never

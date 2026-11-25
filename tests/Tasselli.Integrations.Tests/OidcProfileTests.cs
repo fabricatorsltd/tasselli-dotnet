@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
 using System.Net;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class OidcProfileTests
 {
@@ -100,7 +100,7 @@ public sealed class OidcProfileTests
             Scopes = scopes?.ToImmutableArray() ?? default,
         };
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFoundationOidc(provider)
+            new ServiceCollection().AddTasselliOidc(provider)
         );
     }
 

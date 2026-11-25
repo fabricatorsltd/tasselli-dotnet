@@ -1,7 +1,7 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
-/// Wire contract for a product-owned step-up challenge. Foundation does not
+/// Wire contract for a product-owned step-up challenge. Tasselli does not
 /// supply generic action-confirmation middleware or a challenge store. The client
 /// retries the same request with the carried <see cref="ActionToken"/> in the
 /// <c>X-Auth-Confirmation</c> header; the BE binds the token to user + method +

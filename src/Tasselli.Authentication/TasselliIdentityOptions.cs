@@ -1,14 +1,14 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
-public sealed class FoundationMfaOptions
+public sealed class TasselliMfaOptions
 {
     /// <summary>Every subject needs a second factor.</summary>
     public bool Required { get; set; }
@@ -49,9 +49,9 @@ public sealed class FoundationMfaOptions
         );
 }
 
-public sealed class FoundationImpersonationOptions
+public sealed class TasselliImpersonationOptions
 {
-    /// <summary>Lets MapFoundationImpersonation map the start route. Enable only once every node runs 0.26: older nodes ignore the actor columns.</summary>
+    /// <summary>Lets MapTasselliImpersonation map the start route. Enable only once every node runs 0.26: older nodes ignore the actor columns.</summary>
     public bool Enabled { get; set; }
 
     /// <summary>Upper bound on an impersonation session's absolute lifetime, 5 minutes to 8 hours.</summary>
@@ -67,7 +67,7 @@ public sealed class FoundationImpersonationOptions
         && StartFreshness <= TimeSpan.FromMinutes(15);
 }
 
-public sealed class FoundationEmailLinkOptions
+public sealed class TasselliEmailLinkOptions
 {
     /// <summary>Email login link lifetime, 5 minutes to 1 hour.</summary>
     public TimeSpan Lifetime { get; set; } = TimeSpan.FromMinutes(15);
@@ -101,13 +101,13 @@ public sealed class FoundationEmailLinkOptions
 }
 
 /// <summary>
-/// The Foundation identity policy: MFA rules evaluated over product facts,
+/// The Tasselli identity policy: MFA rules evaluated over product facts,
 /// the methods offered for login, step-up and reauthentication, and the
 /// session policy given to every admitted subject.
 /// </summary>
-public sealed class FoundationIdentityOptions
+public sealed class TasselliIdentityOptions
 {
-    public FoundationMfaOptions Mfa { get; set; } = new();
+    public TasselliMfaOptions Mfa { get; set; } = new();
 
     public LoginMethods LoginMethods { get; set; } =
         LoginMethods.Password | LoginMethods.Passkey;
@@ -139,7 +139,7 @@ public sealed class FoundationIdentityOptions
 
     public SessionRevocationPolicy? Revocation { get; set; }
 
-    /// <summary>Password settings; AddFoundationIdentity applies them to PasswordCredentialOptions.</summary>
+    /// <summary>Password settings; AddTasselliIdentity applies them to PasswordCredentialOptions.</summary>
     public PasswordCredentialOptions Password { get; set; } = new();
 
     /// <summary>Anonymous passkey login attempts per client network (begin and complete each count).</summary>
@@ -166,10 +166,10 @@ public sealed class FoundationIdentityOptions
         TimeSpan.FromMinutes(10);
 
     /// <summary>Email login links; used only with LoginMethods.EmailLink.</summary>
-    public FoundationEmailLinkOptions EmailLink { get; set; } = new();
+    public TasselliEmailLinkOptions EmailLink { get; set; } = new();
 
     /// <summary>Staff impersonation; off by default.</summary>
-    public FoundationImpersonationOptions Impersonation { get; set; } = new();
+    public TasselliImpersonationOptions Impersonation { get; set; } = new();
 
     internal TimeSpan EffectiveContinuationLifetime
     {
@@ -244,43 +244,43 @@ public sealed class FoundationIdentityOptions
         && Impersonation.IsValid();
 }
 
-public static class FoundationIdentityRegistration
+public static class TasselliIdentityRegistration
 {
     /// <summary>
-    /// Registers the Foundation identity policy: IIdentityPolicyProvider over
+    /// Registers the Tasselli identity policy: IIdentityPolicyProvider over
     /// these options unless the host registered its own (which then replaces
     /// the MFA options entirely), AuthenticationPolicyEvaluator,
-    /// FoundationAuthenticationPolicy for host authorities to delegate to, and
-    /// FoundationSessionPrincipalSource as ISessionPrincipalSource unless the
+    /// TasselliAuthenticationPolicy for host authorities to delegate to, and
+    /// TasselliSessionPrincipalSource as ISessionPrincipalSource unless the
     /// host registered its own, LoginFlowService and EmailLinkLoginService. Requires an
     /// IAuthenticationFactsSource, AddStrongAuthentication and
     /// AddInteractiveSessions; LoginFlowService also needs an
     /// ILoginContinuationStore and an IAuthenticationAttemptLimiter (for
-    /// example AddFoundationPasswordStore), checked at its first use.
+    /// example AddTasselliPasswordStore), checked at its first use.
     /// </summary>
-    public static IServiceCollection AddFoundationIdentityPolicy(
+    public static IServiceCollection AddTasselliIdentityPolicy(
         this IServiceCollection services,
-        Action<FoundationIdentityOptions> configure
+        Action<TasselliIdentityOptions> configure
     )
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configure);
         services
-            .AddOptions<FoundationIdentityOptions>()
+            .AddOptions<TasselliIdentityOptions>()
             .Configure(configure)
             .Validate(
                 options => options.IsValid(),
-                "Invalid Foundation identity configuration."
+                "Invalid Tasselli identity configuration."
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();
         IdentityPolicyRegistration.Add(services);
         services.TryAddScoped<AuthenticationPolicyEvaluator>();
-        services.TryAddScoped<FoundationAuthenticationPolicy>();
+        services.TryAddScoped<TasselliAuthenticationPolicy>();
         services.TryAddScoped<
             ISessionPrincipalSource,
-            FoundationSessionPrincipalSource
+            TasselliSessionPrincipalSource
         >();
         services.TryAddScoped<LoginFlowScope>();
         // A factory, so a host without the continuation store or a limiter
@@ -294,7 +294,7 @@ public static class FoundationIdentityRegistration
             provider.GetRequiredService<InteractiveSessionService>(),
             provider.GetRequiredService<LoginFlowScope>(),
             provider.GetRequiredService<AuthenticationActorScope>(),
-            provider.GetRequiredService<IOptions<FoundationIdentityOptions>>(),
+            provider.GetRequiredService<IOptions<TasselliIdentityOptions>>(),
             provider.GetRequiredService<
                 IOptions<StrongAuthenticationOptions>
             >(),
@@ -309,7 +309,7 @@ public static class FoundationIdentityRegistration
             provider.GetService<IDecoyCatalog>(),
             provider.GetServices<IAuthenticationAttemptObserver>()
         ));
-        // Resolved only by the email link routes, which MapFoundationLogin
+        // Resolved only by the email link routes, which MapTasselliLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the
         // other dependencies of.
         services.TryAddScoped(provider => new EmailLinkLoginService(
@@ -320,7 +320,7 @@ public static class FoundationIdentityRegistration
             provider.GetRequiredService<IEmailLinkLoginMailer>(),
             provider.GetRequiredService<ISessionPrincipalSource>(),
             provider.GetRequiredService<LoginFlowService>(),
-            provider.GetRequiredService<IOptions<FoundationIdentityOptions>>(),
+            provider.GetRequiredService<IOptions<TasselliIdentityOptions>>(),
             provider.GetRequiredService<
                 IOptions<StrongAuthenticationOptions>
             >(),

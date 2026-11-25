@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 /// <summary>
 /// Hashes refresh tokens with SHA-256, the same digest and the same lowercase hex

@@ -1,17 +1,17 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Infrastructure.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PasswordResetTests
 {
@@ -591,7 +591,7 @@ public sealed class PasswordResetTests
 
         await using ServiceProvider missing = new ServiceCollection()
             .AddSingleton<IPasswordHasher, Argon2idPasswordHasher>()
-            .AddFoundationPasswords(options => options.ResetEnabled = true)
+            .AddTasselliPasswords(options => options.ResetEnabled = true)
             .BuildServiceProvider();
         OptionsValidationException error =
             Assert.Throws<OptionsValidationException>(() =>
@@ -618,7 +618,7 @@ public sealed class PasswordResetTests
         {
             ResetFixture.AddResetServices(services, intents, mailer);
             services.AddSingleton<IAuthenticationFactsSource>(facts);
-            services.AddFoundationIdentity(options =>
+            services.AddTasselliIdentity(options =>
             {
                 options.Password.ResetEnabled = true;
                 options.Password.ResetLifetime = TimeSpan.FromHours(2);
@@ -924,8 +924,8 @@ internal sealed class ResetFixture : IAsyncDisposable
     )
     {
         services.AddSingleton<IDbContextFactory<PrimitivesContext>>(intents);
-        services.AddFoundationOneTimeIntentStore<PrimitivesContext>();
-        services.AddFoundationOneTimeIntents();
+        services.AddTasselliOneTimeIntentStore<PrimitivesContext>();
+        services.AddTasselliOneTimeIntents();
         services.AddSingleton(mailer);
         services.AddInteractiveSessions(options =>
         {

@@ -1,9 +1,9 @@
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 using TransitionTime = System.TimeZoneInfo.TransitionTime;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ZonedClockTests
 {
@@ -147,7 +147,7 @@ public sealed class ZonedClockTests
         services.AddSingleton<TimeProvider>(
             new FixedClock { Now = Utc(2026, 6, 30, 22, 30) }
         );
-        services.AddFoundationZonedClock("Europe/Rome");
+        services.AddTasselliZonedClock("Europe/Rome");
         using ServiceProvider provider = services.BuildServiceProvider();
         IZonedClock clock = provider.GetRequiredService<IZonedClock>();
         using IServiceScope scope = provider.CreateScope();
@@ -171,12 +171,12 @@ public sealed class ZonedClockTests
     {
         var services = new ServiceCollection();
         Assert.Throws<TimeZoneNotFoundException>(() =>
-            services.AddFoundationZonedClock("Test/Unknown")
+            services.AddTasselliZonedClock("Test/Unknown")
         );
         Assert.Empty(services);
-        services.AddFoundationZonedClock("Europe/Rome");
+        services.AddTasselliZonedClock("Europe/Rome");
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationZonedClock("UTC")
+            services.AddTasselliZonedClock("UTC")
         );
     }
 
@@ -184,7 +184,7 @@ public sealed class ZonedClockTests
     public void PresentationNeverRegistersARequestZoneClock()
     {
         var services = new ServiceCollection();
-        services.AddFoundationPresentation(options =>
+        services.AddTasselliPresentation(options =>
         {
             options.DefaultTimeZone = "Europe/Rome";
             options.SupportedTimeZones = ["Europe/Rome"];

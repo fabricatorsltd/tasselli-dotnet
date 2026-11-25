@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
 using System.Net;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.Google;
+namespace Tasselli.Mailing.Google;
 
 public sealed class GmailOptions
 {
@@ -161,8 +161,8 @@ public sealed class GoogleSystemMailTransport : IMailTransport, IDisposable
 
 public static class GoogleSystemMailRegistration
 {
-    /// <summary>Registers delegated Gmail API sending as the IMailTransport; use instead of AddFabricatorsMail.</summary>
-    public static IServiceCollection AddFoundationGoogleSystemMail(
+    /// <summary>Registers delegated Gmail API sending as the IMailTransport; use instead of AddTasselliMail.</summary>
+    public static IServiceCollection AddTasselliGoogleSystemMail(
         this IServiceCollection services,
         Action<GoogleSystemMailOptions> configure
     )
@@ -177,7 +177,7 @@ public static class GoogleSystemMailRegistration
         )
         {
             throw new InvalidOperationException(
-                "An IMailTransport is already registered. Register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+                "An IMailTransport is already registered. Register one of AddTasselliMail, AddTasselliGraphSystemMail or AddTasselliGoogleSystemMail."
             );
         }
         services

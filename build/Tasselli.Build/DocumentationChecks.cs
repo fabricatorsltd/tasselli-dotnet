@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Fabricators.Build;
+namespace Tasselli.Build;
 
 internal static class DocumentationChecks
 {
@@ -58,7 +58,7 @@ internal static class DocumentationChecks
             .EnumerateArray()
             .Single(symbol =>
                 symbol.GetProperty("id").GetString()
-                == "T:Fabricators.Kernel.Security.UserIdentity"
+                == "T:Tasselli.Kernel.Security.UserIdentity"
             );
         if (
             !userIdentity
@@ -78,7 +78,7 @@ internal static class DocumentationChecks
         )
         {
             throw new InvalidOperationException(
-                "Foundation documentation is incomplete or has the wrong version."
+                "Tasselli documentation is incomplete or has the wrong version."
             );
         }
         await Program.RunAsync(

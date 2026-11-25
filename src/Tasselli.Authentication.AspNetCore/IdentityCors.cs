@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
 /// Serves InteractiveSessionDefaults.IdentityCors and passes every other
@@ -15,7 +15,7 @@ namespace Fabricators.Authentication.AspNetCore;
 internal sealed class IdentityCorsPolicyProvider(
     ICorsPolicyProvider inner,
     IOptions<SessionHttpOptions> sessions,
-    IOptions<FoundationAssuranceOptions> assurance
+    IOptions<TasselliAssuranceOptions> assurance
 ) : ICorsPolicyProvider
 {
     private static readonly string[] Methods = ["GET", "POST", "DELETE"];
@@ -67,9 +67,7 @@ internal sealed class IdentityCorsPolicyProvider(
         return Task.FromResult<CorsPolicy?>(policy);
     }
 
-    private static IEnumerable<string> Headers(
-        FoundationAssuranceOptions options
-    )
+    private static IEnumerable<string> Headers(TasselliAssuranceOptions options)
     {
         yield return HeaderNames.ContentType;
         yield return HeaderNames.Authorization;
@@ -90,7 +88,7 @@ internal static class IdentityCors
         }
         services.AddSingleton(new CorsCheck());
         // Registers the CORS services and the default provider when the host
-        // has not, so the order of AddCors and AddFoundationIdentity does not
+        // has not, so the order of AddCors and AddTasselliIdentity does not
         // matter.
         services.AddCors();
         ServiceDescriptor wrapped = services.Last(IsProvider);
@@ -100,7 +98,7 @@ internal static class IdentityCors
                 Inner(provider, wrapped),
                 provider.GetRequiredService<IOptions<SessionHttpOptions>>(),
                 provider.GetRequiredService<
-                    IOptions<FoundationAssuranceOptions>
+                    IOptions<TasselliAssuranceOptions>
                 >()
             ),
             wrapped.Lifetime
@@ -110,7 +108,7 @@ internal static class IdentityCors
             .AddOptions<CorsCheck>()
             .Validate(
                 _ => services.LastOrDefault(IsProvider) == decorator,
-                "Register your ICorsPolicyProvider before AddFoundationIdentity; Foundation wraps it."
+                "Register your ICorsPolicyProvider before AddTasselliIdentity; Tasselli wraps it."
             )
             .ValidateOnStart();
     }

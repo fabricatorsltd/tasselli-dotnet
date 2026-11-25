@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Templating.Scriban;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Templating.Scriban;
 using ZiggyCreatures.Caching.Fusion;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class TemplateCacheTests
 {
@@ -231,7 +231,7 @@ public sealed class TemplateCacheTests
         services.AddSingleton<IFusionCache>(_ =>
             throw new InvalidOperationException("Host cache unavailable.")
         );
-        services.AddFabricatorsTemplates();
+        services.AddTasselliTemplates();
         using ServiceProvider provider = services.BuildServiceProvider();
         ITemplateRenderer renderer =
             provider.GetRequiredService<ITemplateRenderer>();

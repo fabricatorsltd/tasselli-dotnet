@@ -1,9 +1,9 @@
 using System.Globalization;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class PaginationQuery
 {

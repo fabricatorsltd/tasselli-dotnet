@@ -1,8 +1,8 @@
 using System.Diagnostics;
-using Fabricators.Kernel.Validation;
+using Tasselli.Kernel.Validation;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>The slug validator caps length before matching and matches in linear time.</summary>
 public sealed class SlugTests

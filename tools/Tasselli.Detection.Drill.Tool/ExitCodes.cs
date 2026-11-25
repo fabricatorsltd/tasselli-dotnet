@@ -1,4 +1,4 @@
-namespace Fabricators.Detection.Drill.Tool;
+namespace Tasselli.Detection.Drill.Tool;
 
 // The process exit codes of fab-drill.
 internal static class ExitCodes

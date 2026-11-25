@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // The alert plaintext of a delivery row: exactly 4,096 bytes. Layout, in
 // the encoding of SignalPlaintextCodec:

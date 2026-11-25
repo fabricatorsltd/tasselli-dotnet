@@ -1,14 +1,14 @@
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
-using Fabricators.Observability;
-using Fabricators.OpenApi;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
+using Tasselli.Observability;
+using Tasselli.OpenApi;
 using Microsoft.AspNetCore.Builder;
 
-FoundationRuntime.UseInvariantCulture();
+TasselliRuntime.UseInvariantCulture();
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddFoundationRuntimeDefaults();
-builder.Services.AddFoundationOpenApi("First Foundation API");
-builder.AddFoundationObservability(options =>
+builder.Services.AddTasselliRuntimeDefaults();
+builder.Services.AddTasselliOpenApi("First Tasselli API");
+builder.AddTasselliObservability(options =>
 {
     options.ServiceName = "first-api";
     options.ServiceVersion = "1.0.0";
@@ -21,5 +21,5 @@ app.MapGet("/hello", () => new
     amount = 1234.56m,
     timestamp = TimeProvider.System.GetUtcNow(),
 });
-app.MapFoundationOpenApi();
+app.MapTasselliOpenApi();
 await app.RunAsync();

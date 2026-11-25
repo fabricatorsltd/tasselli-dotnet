@@ -1,7 +1,7 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 internal static class SecurityEventEmitter
 {

@@ -1,12 +1,12 @@
 using System.Security.Cryptography;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>The context-free outbox operations over the host's DbContext factory.</summary>
 public sealed class EfMailOutbox<TContext>(

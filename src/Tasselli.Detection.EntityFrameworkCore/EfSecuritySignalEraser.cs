@@ -1,12 +1,12 @@
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // Erasure for a real data subject (design 14). Tags change per bucket, so
 // the subject's tag is computed for every bucket inside the retention

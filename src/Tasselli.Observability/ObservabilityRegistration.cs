@@ -11,7 +11,7 @@ using Serilog.Core;
 using Serilog.Events;
 using Serilog.Formatting.Compact;
 
-namespace Fabricators.Observability;
+namespace Tasselli.Observability;
 
 public sealed class ObservabilityOptions
 {
@@ -23,7 +23,7 @@ public sealed class ObservabilityOptions
 
     /// <summary>
     /// Opt in to raw ASP.NET request events, which may include full URLs.
-    /// Foundation already supplies sanitized request completion events.
+    /// Tasselli already supplies sanitized request completion events.
     /// </summary>
     public bool IncludeFrameworkRequestLogs { get; set; }
 }
@@ -32,7 +32,7 @@ public static class ObservabilityRegistration
 {
     public const string SourceName = "Fabricators.Observability";
 
-    public static IHostApplicationBuilder AddFoundationObservability(
+    public static IHostApplicationBuilder AddTasselliObservability(
         this IHostApplicationBuilder builder,
         Action<ObservabilityOptions> configure,
         Action<LoggerConfiguration>? configureLogger = null
@@ -46,7 +46,7 @@ public static class ObservabilityRegistration
         return builder;
     }
 
-    public static IHostBuilder AddFoundationObservability(
+    public static IHostBuilder AddTasselliObservability(
         this IHostBuilder builder,
         Action<HostBuilderContext, ObservabilityOptions> configure,
         Action<HostBuilderContext, LoggerConfiguration>? configureLogger = null

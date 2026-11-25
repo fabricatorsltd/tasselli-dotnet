@@ -1,9 +1,9 @@
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MailKit;
+namespace Tasselli.Mailing.MailKit;
 
 public sealed record SmtpConnectionSettings(
     SmtpOptions Options,
@@ -136,11 +136,11 @@ public sealed class ConnectedSmtpTransport(
 
 public static class ConnectedSmtpRegistration
 {
-    public static IServiceCollection AddFabricatorsConnectedSmtp(
+    public static IServiceCollection AddTasselliConnectedSmtp(
         this IServiceCollection services
     )
     {
-        services.AddFabricatorsConnectedMail();
+        services.AddTasselliConnectedMail();
         services.AddTransient<
             IMailConnectionTransport,
             ConnectedSmtpTransport

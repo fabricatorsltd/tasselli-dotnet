@@ -1,11 +1,11 @@
 using System.Net;
-using Fabricators.Observability.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Observability.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class DiagnosticCachingTests
 {
@@ -23,7 +23,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
         {
             options.ExposeInDevelopment = true;
             options.JsonHeaderName = "X-Test-Timing";
@@ -74,7 +74,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/asset", (HttpContext http) =>
@@ -95,7 +95,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/private", (HttpContext http) =>

@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Routing.Patterns;
 
-namespace Fabricators.OpenApi;
+namespace Tasselli.OpenApi;
 
 public sealed class OpenApiEndpointOptions
 {

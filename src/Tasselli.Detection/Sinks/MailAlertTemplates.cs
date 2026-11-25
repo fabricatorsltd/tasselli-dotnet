@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Fabricators.Detection.Sinks;
+namespace Tasselli.Detection.Sinks;
 
 // The packaged alert mails, plain text in en and it. A template is a subject
 // line, a blank line and the body. A body line that holds a placeholder with

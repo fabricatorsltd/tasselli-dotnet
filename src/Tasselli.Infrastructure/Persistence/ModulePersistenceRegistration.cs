@@ -3,12 +3,12 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 public static class ModulePersistenceRegistration
 {
     /// <summary>Registers only the scoped adapter; the host supplies its authorized EF factory.</summary>
-    public static IServiceCollection AddFoundationModuleDbContext<TContext>(
+    public static IServiceCollection AddTasselliModuleDbContext<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext
@@ -37,7 +37,7 @@ public static class ModulePersistenceRegistration
     }
 
     /// <summary>Opt in to composition-aware EF caching; does not configure a database or model.</summary>
-    public static DbContextOptionsBuilder UseFoundationModuleModelCache(
+    public static DbContextOptionsBuilder UseTasselliModuleModelCache(
         this DbContextOptionsBuilder options
     )
     {
@@ -48,12 +48,12 @@ public static class ModulePersistenceRegistration
         >();
     }
 
-    public static DbContextOptionsBuilder<TContext> UseFoundationModuleModelCache<TContext>(
+    public static DbContextOptionsBuilder<TContext> UseTasselliModuleModelCache<TContext>(
         this DbContextOptionsBuilder<TContext> options
     )
         where TContext : DbContext
     {
-        ((DbContextOptionsBuilder)options).UseFoundationModuleModelCache();
+        ((DbContextOptionsBuilder)options).UseTasselliModuleModelCache();
         return options;
     }
 }

@@ -1,7 +1,7 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SessionAdmissionTests
 {

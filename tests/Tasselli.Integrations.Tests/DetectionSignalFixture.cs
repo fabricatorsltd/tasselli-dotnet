@@ -1,20 +1,20 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class SignalTestContext(
     DbContextOptions<SignalTestContext> options
 ) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-        modelBuilder.AddFoundationSecurityAlertTables();
+        modelBuilder.AddTasselliSecurityAlertTables();
 }
 
 internal sealed class NamedSink(string name) : ISecurityAlertSink

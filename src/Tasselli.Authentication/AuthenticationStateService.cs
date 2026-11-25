@@ -3,10 +3,10 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Authentication state, version 1. Members are only ever added; a breaking

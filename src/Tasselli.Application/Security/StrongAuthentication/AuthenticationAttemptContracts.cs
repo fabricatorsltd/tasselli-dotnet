@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>The login or staff path an AuthenticationAttempt came from.</summary>
 public enum AuthenticationAttemptMethod

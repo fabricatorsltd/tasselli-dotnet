@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using Fabricators.Kernel.Events;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Kernel.Events;
 
-namespace Fabricators.Infrastructure.DomainEvents;
+namespace Tasselli.Infrastructure.DomainEvents;
 
 /// <summary>
 /// Dispatches events after persistence. Handlers are best-effort side effects:

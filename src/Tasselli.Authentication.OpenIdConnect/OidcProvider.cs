@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 public sealed record OidcProvider(
     string Id,

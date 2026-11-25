@@ -1,10 +1,10 @@
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Authentication.PasswordPolicy with the check that refused the candidate, so
-/// the Foundation routes can give the reason. ClientError is the same
+/// the Tasselli routes can give the reason. ClientError is the same
 /// Error.Validation as for the plain code; the candidate is never carried.
 /// </summary>
 public sealed class PasswordPolicyException(

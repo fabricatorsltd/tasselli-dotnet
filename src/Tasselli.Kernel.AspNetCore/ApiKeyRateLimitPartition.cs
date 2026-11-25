@@ -1,7 +1,7 @@
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class ApiKeyRateLimitPartition
 {
@@ -14,7 +14,7 @@ public static class ApiKeyRateLimitPartition
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        string? consumerId = context.User.FindFirst(FabricatorsClaimTypes.ConsumerId)?.Value;
+        string? consumerId = context.User.FindFirst(TasselliClaimTypes.ConsumerId)?.Value;
         if (context.User.Identity?.IsAuthenticated == true && !string.IsNullOrWhiteSpace(consumerId))
         {
             return $"consumer:{consumerId}";

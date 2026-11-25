@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Mcp.Contracts;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 public static class McpContract
 {

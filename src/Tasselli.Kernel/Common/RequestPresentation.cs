@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>Explicit presentation only; never establishes data/tenant authority.</summary>
 public sealed record RequestPresentation(

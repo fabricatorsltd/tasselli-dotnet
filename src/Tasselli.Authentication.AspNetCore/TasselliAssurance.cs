@@ -1,21 +1,21 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
-public sealed class FoundationAssuranceOptions
+public sealed class TasselliAssuranceOptions
 {
     /// <summary>Request header that carries a step-up proof for one request.</summary>
     public string StepUpHeader { get; set; } = "X-Fabricators-Step-Up";
 
-    /// <summary>Writes a denial (error, status); null writes the Foundation ResultEnvelope.</summary>
+    /// <summary>Writes a denial (error, status); null writes the Tasselli ResultEnvelope.</summary>
     public Func<HttpContext, Error, int, Task>? WriteDenial { get; set; }
 
     public bool IsValid() => ValidHeader(StepUpHeader);
@@ -27,19 +27,19 @@ public sealed class FoundationAssuranceOptions
 }
 
 /// <summary>
-/// Endpoint assurance added by RequireFoundationAssurance (Requirement set) or
-/// AcceptFoundationStepUp (Requirement null). Several entries on one endpoint
+/// Endpoint assurance added by RequireTasselliAssurance (Requirement set) or
+/// AcceptTasselliStepUp (Requirement null). Several entries on one endpoint
 /// fold into the strictest level, the shortest age and elevation only when
 /// every entry allows it.
 /// </summary>
-public sealed class FoundationAssuranceMetadata : IAssuranceRequirementMetadata
+public sealed class TasselliAssuranceMetadata : IAssuranceRequirementMetadata
 {
     public AssuranceRequirement? Requirement { get; }
     public bool AllowElevation { get; }
 
     // Only the conventions create it, so the metadata never appears without
     // the wrapper that enforces it.
-    internal FoundationAssuranceMetadata(
+    internal TasselliAssuranceMetadata(
         AssuranceRequirement? requirement,
         bool allowElevation
     )
@@ -49,25 +49,25 @@ public sealed class FoundationAssuranceMetadata : IAssuranceRequirementMetadata
     }
 }
 
-public static class FoundationAssurance
+public static class TasselliAssurance
 {
     /// <summary>
-    /// Registers the step-up header wrapper used by RequireFoundationAssurance
-    /// and AcceptFoundationStepUp. Requires AddStrongAuthentication and
-    /// AddFoundationSessionHttp.
+    /// Registers the step-up header wrapper used by RequireTasselliAssurance
+    /// and AcceptTasselliStepUp. Requires AddStrongAuthentication and
+    /// AddTasselliSessionHttp.
     /// </summary>
-    public static IServiceCollection AddFoundationAssurance(
+    public static IServiceCollection AddTasselliAssurance(
         this IServiceCollection services,
-        Action<FoundationAssuranceOptions>? configure = null
+        Action<TasselliAssuranceOptions>? configure = null
     )
     {
         ArgumentNullException.ThrowIfNull(services);
         services
-            .AddOptions<FoundationAssuranceOptions>()
+            .AddOptions<TasselliAssuranceOptions>()
             .Configure(configure ?? (_ => { }))
             .Validate(
                 options => options.IsValid(),
-                "Invalid Foundation assurance configuration."
+                "Invalid Tasselli assurance configuration."
             )
             .ValidateOnStart();
         services.TryAddScoped<AuthenticationActorScope>();
@@ -80,9 +80,9 @@ public static class FoundationAssurance
     /// sent in the step-up header, meets level within maximumAge and the host
     /// step-up policy. The proof is redeemed only after authorization admitted
     /// the request. allowElevation also accepts the session's elevation window.
-    /// Composes with RequireFoundationPermission and AllowRestrictedSession.
+    /// Composes with RequireTasselliPermission and AllowRestrictedSession.
     /// </summary>
-    public static TBuilder RequireFoundationAssurance<TBuilder>(
+    public static TBuilder RequireTasselliAssurance<TBuilder>(
         this TBuilder builder,
         AuthenticationAssurance level,
         TimeSpan maximumAge,
@@ -102,9 +102,7 @@ public static class FoundationAssurance
     /// without requiring one; downstream StrongAuthenticationService calls see
     /// its assurance.
     /// </summary>
-    public static TBuilder AcceptFoundationStepUp<TBuilder>(
-        this TBuilder builder
-    )
+    public static TBuilder AcceptTasselliStepUp<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -113,7 +111,7 @@ public static class FoundationAssurance
 
     /// <summary>
     /// Lets an impersonation session through this endpoint's assurance
-    /// checks (RequireFoundationAssurance and the service-level
+    /// checks (RequireTasselliAssurance and the service-level
     /// RequireCurrentAssuranceAsync): they then compare the staff's copied
     /// authentication normally. Without it every assurance check answers 409
     /// Impersonation.ActorRefused inside impersonation. A step-up proof is
@@ -132,13 +130,13 @@ public static class FoundationAssurance
     /// <summary>
     /// Enforces the tenant MFA rule for the request's FoundationSession with
     /// AuthenticationPolicyEvaluator.RequireTenantMfaAsync; requires
-    /// AddFoundationIdentity. Throws StrongAuthenticationException:
+    /// AddTasselliIdentity. Throws StrongAuthenticationException:
     /// Authentication.Unauthorized (401) without a session,
     /// Authentication.AccessDenied (403) for an unknown or denied tenant,
     /// Authentication.MfaSetupRequired (403) or
     /// Authentication.MfaLoginRequired (401).
     /// </summary>
-    public static Task RequireFoundationTenantMfaAsync(
+    public static Task RequireTasselliTenantMfaAsync(
         this HttpContext http,
         string tenantId
     )
@@ -152,7 +150,7 @@ public static class FoundationAssurance
             {
                 MappedError = Error.Unauthorized(
                     "Authentication.Unauthorized",
-                    "A Foundation session is required."
+                    "A Tasselli session is required."
                 ),
             };
         return http
@@ -211,7 +209,7 @@ public static class FoundationAssurance
 
     private static TBuilder Protect<TBuilder>(
         TBuilder builder,
-        FoundationAssuranceMetadata metadata
+        TasselliAssuranceMetadata metadata
     )
         where TBuilder : IEndpointConventionBuilder
     {
@@ -248,16 +246,16 @@ public static class FoundationAssurance
         if (services.GetService<AssuranceRegistration>() is null)
         {
             throw new InvalidOperationException(
-                "Call AddFoundationAssurance to use RequireFoundationAssurance or AcceptFoundationStepUp."
+                "Call AddTasselliAssurance to use RequireTasselliAssurance or AcceptTasselliStepUp."
             );
         }
-        FoundationAssuranceOptions options = services
-            .GetRequiredService<IOptions<FoundationAssuranceOptions>>()
+        TasselliAssuranceOptions options = services
+            .GetRequiredService<IOptions<TasselliAssuranceOptions>>()
             .Value;
         (AssuranceRequirement? requirement, bool allowElevation) = Fold(
             context
                 .GetEndpoint()
-                ?.Metadata.GetOrderedMetadata<FoundationAssuranceMetadata>()
+                ?.Metadata.GetOrderedMetadata<TasselliAssuranceMetadata>()
                 ?? []
         );
         if (
@@ -270,7 +268,7 @@ public static class FoundationAssurance
                 options,
                 Error.Unauthorized(
                     "Authentication.Unauthorized",
-                    "A Foundation session is required."
+                    "A Tasselli session is required."
                 ),
                 StatusCodes.Status401Unauthorized
             );
@@ -426,10 +424,10 @@ public static class FoundationAssurance
     }
 
     private static (AssuranceRequirement?, bool) Fold(
-        IReadOnlyList<FoundationAssuranceMetadata> metadata
+        IReadOnlyList<TasselliAssuranceMetadata> metadata
     )
     {
-        FoundationAssuranceMetadata[] required =
+        TasselliAssuranceMetadata[] required =
         [
             .. metadata.Where(item => item.Requirement is not null),
         ];
@@ -457,19 +455,19 @@ public static class FoundationAssurance
 
     private static Task DenyAsync(
         HttpContext context,
-        FoundationAssuranceOptions options,
+        TasselliAssuranceOptions options,
         Error error,
         int status
     ) =>
         options.WriteDenial is { } write
             ? write(context, error, status)
-            : FoundationDenials.WriteAsync(context, error, status);
+            : TasselliDenials.WriteAsync(context, error, status);
 
     // A host authority that denies the actor or subject. ClientError keeps
     // this 0.24 code unmapped (500), so the wrapper maps it itself.
     private static Task AccessDeniedAsync(
         HttpContext context,
-        FoundationAssuranceOptions options
+        TasselliAssuranceOptions options
     ) =>
         DenyAsync(
             context,

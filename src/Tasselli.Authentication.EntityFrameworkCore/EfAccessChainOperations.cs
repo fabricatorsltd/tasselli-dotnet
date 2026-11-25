@@ -1,10 +1,10 @@
-using Fabricators.Application.Auditing;
-using Fabricators.Auditing;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
-/// <summary>The access chain over authentication_audit (AddFoundationAccessChain).</summary>
+/// <summary>The access chain over authentication_audit (AddTasselliAccessChain).</summary>
 public sealed class AccessChainOptions
 {
     public const string RefreshEventCode = "Authentication.SessionRefreshed";
@@ -69,7 +69,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     /// details are then also committed into the event's content hash. Like
     /// every impersonation row, an inspection made in an impersonation
     /// session belongs to the impersonated account (AccountKey) and names
-    /// the staff member present as ActorKey. Otherwise a Foundation subject
+    /// the staff member present as ActorKey. Otherwise a Tasselli subject
     /// key is the account; any other performer is kept as ActorKey when it
     /// fits that column. The inspection row keeps performer and on-behalf-of
     /// as given (at most 128 characters), so who inspected is never lost.
@@ -509,7 +509,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         )
         {
             throw new InvalidOperationException(
-                "Apply AccessPendingConfiguration with AuthenticationAuditChainConfiguration (ApplyFoundationAccessChainTables)."
+                "Apply AccessPendingConfiguration with AuthenticationAuditChainConfiguration (ApplyTasselliAccessChainTables)."
             );
         }
         _accessChainMapped = chain;
@@ -521,7 +521,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         if (!AccessChainMapped(context))
         {
             throw new InvalidOperationException(
-                "Apply the access chain tables to the context (ApplyFoundationAccessChainTables)."
+                "Apply the access chain tables to the context (ApplyTasselliAccessChainTables)."
             );
         }
     }

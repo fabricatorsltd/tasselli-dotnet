@@ -2,7 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Fabricators.Detection.Decoys;
+namespace Tasselli.Detection.Decoys;
 
 // Creates the product rows of planned decoys. It sleeps until the earliest
 // planned time the registry holds, so an account is created at the time

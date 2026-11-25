@@ -1,6 +1,6 @@
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 /// <summary>Refresh and audit-flush operations used by the host lifecycle.</summary>
 public sealed class ApiKeyMaintenance(

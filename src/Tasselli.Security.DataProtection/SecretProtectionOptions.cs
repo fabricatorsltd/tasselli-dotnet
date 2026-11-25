@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Fabricators.Security.DataProtection;
+namespace Tasselli.Security.DataProtection;
 
 /// <summary>Trusted host configuration; certificates remain owned by the host.</summary>
 public sealed class SecretProtectionOptions
@@ -21,7 +21,7 @@ public sealed class SecretProtectionOptions
 
     /// <summary>
     /// Raw purposes that ILegacySecretReader may unprotect, such as data a host
-    /// protected before it used Foundation. Empty registers no reader. At most 16
+    /// protected before it used Tasselli. Empty registers no reader. At most 16
     /// purposes; none may start with "foundation.".
     /// </summary>
     public ImmutableArray<string> LegacyReadPurposes { get; set; } = [];

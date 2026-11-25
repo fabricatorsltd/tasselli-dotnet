@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Fabricators.Infrastructure.DomainEvents;
+namespace Tasselli.Infrastructure.DomainEvents;
 
 public static class DomainEventsServiceCollectionExtensions
 {

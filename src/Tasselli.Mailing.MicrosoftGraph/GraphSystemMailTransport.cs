@@ -1,11 +1,11 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MicrosoftGraph;
+namespace Tasselli.Mailing.MicrosoftGraph;
 
 /// <summary>One host-configured mailbox sending through an app-only Graph identity.</summary>
 public sealed class GraphSystemMailOptions
@@ -121,8 +121,8 @@ public sealed class GraphSystemMailTransport : IMailTransport, IDisposable
 
 public static class GraphSystemMailRegistration
 {
-    /// <summary>Registers app-only Graph sendMail as the IMailTransport; use instead of AddFabricatorsMail.</summary>
-    public static IServiceCollection AddFoundationGraphSystemMail(
+    /// <summary>Registers app-only Graph sendMail as the IMailTransport; use instead of AddTasselliMail.</summary>
+    public static IServiceCollection AddTasselliGraphSystemMail(
         this IServiceCollection services,
         Action<GraphSystemMailOptions> configure
     )
@@ -137,7 +137,7 @@ public static class GraphSystemMailRegistration
         )
         {
             throw new InvalidOperationException(
-                "An IMailTransport is already registered. Register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+                "An IMailTransport is already registered. Register one of AddTasselliMail, AddTasselliGraphSystemMail or AddTasselliGoogleSystemMail."
             );
         }
         services

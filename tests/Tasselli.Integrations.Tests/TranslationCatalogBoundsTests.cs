@@ -1,6 +1,6 @@
-using Fabricators.Application.Localization;
+using Tasselli.Application.Localization;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class TranslationCatalogBoundsTests
 {

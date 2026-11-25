@@ -1,15 +1,15 @@
-using Fabricators.Kernel.Common.Pagination;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>
 /// Client data of the current request, server-observed or validated by the
 /// service that received it. Descriptive only: never identity or assurance
-/// proof, and Foundation never derives a location from an IP address.
+/// proof, and Tasselli never derives a location from an IP address.
 /// </summary>
 public interface IAccessContextAccessor
 {
-    /// <summary>Null outside a request that UseFoundationAccessContext started, or when no field was captured.</summary>
+    /// <summary>Null outside a request that UseTasselliAccessContext started, or when no field was captured.</summary>
     SessionLoginInformation? Current { get; }
 
     /// <summary>
@@ -90,7 +90,7 @@ public interface IAccessContextStore : IAccessHistory
 
 /// <summary>
 /// An authentication_audit row that committed, with the client data of its
-/// request. AccountKey is the Foundation subject key, null when the account
+/// request. AccountKey is the Tasselli subject key, null when the account
 /// is unknown.
 /// </summary>
 public sealed record AccessContextEvent(

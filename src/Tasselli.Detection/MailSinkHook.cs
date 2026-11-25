@@ -1,10 +1,10 @@
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Sinks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Sinks;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // The mail sink's services, added by AddMailSink after the name was
 // registered. The options are read and validated here, so a bad setting fails
@@ -52,7 +52,7 @@ internal sealed class MailSinkStartCheck(
             throw new InvalidOperationException(
                 "The mail alert sink '"
                     + name
-                    + "' needs an IMailTransport; register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+                    + "' needs an IMailTransport; register one of AddTasselliMail, AddTasselliGraphSystemMail or AddTasselliGoogleSystemMail."
             );
         }
         return Task.CompletedTask;

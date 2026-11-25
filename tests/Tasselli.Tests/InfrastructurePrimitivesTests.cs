@@ -1,12 +1,12 @@
-using Fabricators.Infrastructure.DomainEvents;
-using Fabricators.Infrastructure.Persistence;
-using Fabricators.Kernel.Events;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Infrastructure.DomainEvents;
+using Tasselli.Infrastructure.Persistence;
+using Tasselli.Kernel.Events;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class InfrastructurePrimitivesTests
 {

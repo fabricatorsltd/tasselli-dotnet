@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
 
-namespace Fabricators.Mcp.Contracts;
+namespace Tasselli.Mcp.Contracts;
 
 public sealed record McpCaller(
     ClaimsPrincipal User,

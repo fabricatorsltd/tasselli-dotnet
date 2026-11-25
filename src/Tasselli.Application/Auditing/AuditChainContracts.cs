@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Fabricators.Application.Auditing;
+namespace Tasselli.Application.Auditing;
 
 public enum AuditSealStatus
 {

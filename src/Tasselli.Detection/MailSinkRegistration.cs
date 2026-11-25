@@ -1,4 +1,4 @@
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>Registers the mail alert sink.</summary>
 public static class MailSinkRegistration

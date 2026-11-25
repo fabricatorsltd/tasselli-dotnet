@@ -1,17 +1,17 @@
 using System.Collections.Concurrent;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Separate from StrongAuthenticationTests.AuthenticationContext, which stays
 // the 0.24 model without the password table.
@@ -145,13 +145,13 @@ internal sealed class PasswordFixture : IAsyncDisposable
                 | StrongAuthenticationMethods.Recovery;
         });
         services.AddStrongAuthenticationStore<PasswordContext>();
-        services.AddFoundationActionLimiter<PasswordContext>(value =>
+        services.AddTasselliActionLimiter<PasswordContext>(value =>
             value.PartitionKey = [
                 .. Enumerable.Range(1, 32).Select(i => (byte)i),
             ]
         );
-        services.AddFoundationPasswordStore<PasswordContext>();
-        services.AddFoundationPasswords(configure);
+        services.AddTasselliPasswordStore<PasswordContext>();
+        services.AddTasselliPasswords(configure);
         more?.Invoke(services);
         _provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true }

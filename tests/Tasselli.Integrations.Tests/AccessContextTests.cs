@@ -2,11 +2,6 @@ using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -15,8 +10,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The access context: client data of authentication events, an
 // authentication security feature that needs no audit trail. The observer
@@ -700,10 +700,10 @@ public sealed class AccessContextTests
     {
         await using var f = new PasswordFixture(more: services =>
         {
-            services.AddFoundationAccessContext(options =>
+            services.AddTasselliAccessContext(options =>
                 options.CaptureIpAddress = true
             );
-            services.AddFoundationAccessContextStore<PasswordContext>();
+            services.AddTasselliAccessContextStore<PasswordContext>();
         });
         await f.InitializeAsync();
         IServiceProvider services = f.Services;
@@ -772,7 +772,7 @@ public sealed class AccessContextTests
     public async Task InvalidOptionsFailAtStart()
     {
         var services = new ServiceCollection();
-        services.AddFoundationAccessContext(options =>
+        services.AddTasselliAccessContext(options =>
             options.Retention = TimeSpan.FromDays(3651)
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
@@ -802,7 +802,7 @@ public sealed class AccessContextTests
         );
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationAccessContext(options =>
+        builder.Services.AddTasselliAccessContext(options =>
         {
             options.CaptureIpAddress = true;
             options.CaptureUserAgent = true;
@@ -819,7 +819,7 @@ public sealed class AccessContextTests
                 release.TrySetResult();
             }
         );
-        app.UseFoundationAccessContext();
+        app.UseTasselliAccessContext();
         app.MapGet("/context", (IAccessContextAccessor accessor) =>
         {
             // Fire-and-forget work that outlives the request.
@@ -857,10 +857,10 @@ public sealed class AccessContextTests
         await using (WebApplication app = plain.Build())
         {
             Assert.Contains(
-                "AddFoundationAccessContext",
+                "AddTasselliAccessContext",
                 Assert
                     .Throws<InvalidOperationException>(() =>
-                        app.UseFoundationAccessContext()
+                        app.UseTasselliAccessContext()
                     )
                     .Message
             );
@@ -868,9 +868,9 @@ public sealed class AccessContextTests
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationAccessContext(_ => { });
+        builder.Services.AddTasselliAccessContext(_ => { });
         await using WebApplication off = builder.Build();
-        off.UseFoundationAccessContext();
+        off.UseTasselliAccessContext();
         off.MapGet("/context", (IAccessContextAccessor accessor) =>
             accessor.Current is null
         );

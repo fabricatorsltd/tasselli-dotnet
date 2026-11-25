@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 public class Result
 {

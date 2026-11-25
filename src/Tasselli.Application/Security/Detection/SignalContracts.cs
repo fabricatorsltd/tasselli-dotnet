@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Application.Security.Detection;
+namespace Tasselli.Application.Security.Detection;
 
 /// <summary>How urgent a signal or alert is.</summary>
 public enum SecuritySeverity

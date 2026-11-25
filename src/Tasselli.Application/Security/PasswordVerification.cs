@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>
 /// Outcome of checking a password against a stored hash. The rehash case exists

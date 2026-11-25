@@ -1,11 +1,11 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>Endpoint opt-in that admits restricted sessions of the listed kinds, or of any kind when none is listed.</summary>
 public interface IAllowRestrictedSessionMetadata
@@ -57,7 +57,7 @@ public sealed class UnrestrictedSessionHandler
         else if (feature is not null)
         {
             context.Fail(
-                new FoundationAuthorizationFailureReason(
+                new TasselliAuthorizationFailureReason(
                     this,
                     Error.Forbidden(
                         "Authentication.SessionRestricted",

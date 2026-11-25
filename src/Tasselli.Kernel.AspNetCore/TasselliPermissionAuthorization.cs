@@ -1,12 +1,12 @@
 using System.Security.Claims;
-using Fabricators.Kernel.Security.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// A current authenticated actor and resource resolved by the product.
@@ -32,7 +32,7 @@ public interface IPermissionRequestBinder
 /// <summary>
 /// Requires a registered capability, not a claim or a role name.
 /// </summary>
-public sealed class FoundationPermissionRequirement(string permission)
+public sealed class TasselliPermissionRequirement(string permission)
     : IAuthorizationRequirement
 {
     public string Permission { get; } = permission;
@@ -41,14 +41,14 @@ public sealed class FoundationPermissionRequirement(string permission)
 /// <summary>
 /// Calls product binding and live authorization; absent adapters deny.
 /// </summary>
-public sealed class FoundationPermissionHandler(
+public sealed class TasselliPermissionHandler(
     PermissionChecker checker,
     IPermissionRequestBinder? binder = null
-) : AuthorizationHandler<FoundationPermissionRequirement>
+) : AuthorizationHandler<TasselliPermissionRequirement>
 {
     protected override async Task HandleRequirementAsync(
         AuthorizationHandlerContext context,
-        FoundationPermissionRequirement requirement
+        TasselliPermissionRequirement requirement
     )
     {
         if (
@@ -91,13 +91,13 @@ public sealed class FoundationPermissionHandler(
 /// <summary>
 /// Optional ASP.NET bindings for the provider-free permission contracts.
 /// </summary>
-public static class FoundationPermissionAuthorization
+public static class TasselliPermissionAuthorization
 {
     /// <summary>
     /// Configure once with approved definitions. Register scoped product binder and
     /// authorizer separately; there is no claim-based or allow-all fallback.
     /// </summary>
-    public static IServiceCollection AddFoundationAuthorization(
+    public static IServiceCollection AddTasselliAuthorization(
         this IServiceCollection services,
         params PermissionDefinition[] additionalPermissions
     )
@@ -107,11 +107,11 @@ public static class FoundationPermissionAuthorization
         if (services.Any(item => item.ServiceType == typeof(PermissionCatalog)))
         {
             throw new InvalidOperationException(
-                "Configure the Foundation permission catalog once."
+                "Configure the Tasselli permission catalog once."
             );
         }
         var catalog = new PermissionCatalog([
-            .. FoundationPermissions.Definitions,
+            .. TasselliPermissions.Definitions,
             .. additionalPermissions,
         ]);
         services.AddSingleton(catalog);
@@ -122,7 +122,7 @@ public static class FoundationPermissionAuthorization
         services.TryAddEnumerable(
             ServiceDescriptor.Scoped<
                 IAuthorizationHandler,
-                FoundationPermissionHandler
+                TasselliPermissionHandler
             >()
         );
         services.AddAuthorization();
@@ -133,7 +133,7 @@ public static class FoundationPermissionAuthorization
     /// Route permissions whose Owner equals owner to TAuthorizer. Duplicate
     /// owners and a plain IPermissionAuthorizer next to the router fail at startup.
     /// </summary>
-    public static IServiceCollection AddFoundationPermissionOwner<TAuthorizer>(
+    public static IServiceCollection AddTasselliPermissionOwner<TAuthorizer>(
         this IServiceCollection services,
         string owner
     )
@@ -155,7 +155,7 @@ public static class FoundationPermissionAuthorization
     /// Explicit opt-in authorizer for owners without a dedicated one; it never
     /// overrides a dedicated owner's decision.
     /// </summary>
-    public static IServiceCollection AddFoundationPermissionFallback<TAuthorizer>(
+    public static IServiceCollection AddTasselliPermissionFallback<TAuthorizer>(
         this IServiceCollection services
     )
         where TAuthorizer : class, IPermissionAuthorizer
@@ -176,7 +176,7 @@ public static class FoundationPermissionAuthorization
     /// Add a live permission requirement without removing other endpoint
     /// policies.
     /// </summary>
-    public static TBuilder RequireFoundationPermission<TBuilder>(
+    public static TBuilder RequireTasselliPermission<TBuilder>(
         this TBuilder builder,
         string permission
     )
@@ -187,9 +187,7 @@ public static class FoundationPermissionAuthorization
         return builder.RequireAuthorization(policy =>
             policy
                 .RequireAuthenticatedUser()
-                .AddRequirements(
-                    new FoundationPermissionRequirement(permission)
-                )
+                .AddRequirements(new TasselliPermissionRequirement(permission))
         );
     }
 

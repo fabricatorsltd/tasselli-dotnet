@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Scheduling;
+namespace Tasselli.Application.Scheduling;
 
 public sealed record ScheduleDefinition(string Expression, string TimeZoneId);
 

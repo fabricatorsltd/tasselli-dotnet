@@ -1,13 +1,13 @@
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Mailing.MailKit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Mailing.MailKit;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SmtpConnectionVerificationTests
 {
@@ -29,7 +29,7 @@ public sealed class SmtpConnectionVerificationTests
                 provider.GetRequiredService<ISecretProtector>()
             )
         );
-        services.AddFabricatorsConnectedSmtp();
+        services.AddTasselliConnectedSmtp();
         await using ServiceProvider provider = services.BuildServiceProvider();
         ISecretProtector protector =
             provider.GetRequiredService<ISecretProtector>();
@@ -314,7 +314,7 @@ public sealed class SmtpConnectionVerificationTests
         services.AddSingleton<IMailConnectionAuthority>(authority);
         services.AddSingleton<ISmtpConnectionSettingsSource>(authority);
         services.AddSingleton<IMailAccessTokenSource>(authority);
-        services.AddFabricatorsConnectedSmtp();
+        services.AddTasselliConnectedSmtp();
         return services.BuildServiceProvider();
     }
 

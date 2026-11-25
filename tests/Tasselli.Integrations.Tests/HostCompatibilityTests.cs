@@ -1,18 +1,18 @@
 using System.Collections.Concurrent;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Observability;
-using Fabricators.Templating.Scriban;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Serilog.Core;
 using Serilog.Events;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Observability;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection("Process-wide Serilog")]
 public sealed class HostCompatibilityTests
@@ -67,7 +67,7 @@ public sealed class HostCompatibilityTests
     public async Task ClassicWorkerAndModernHostCanConfigureTheirOwnSinks()
     {
         var classicSink = new CaptureSink();
-        IHostBuilder builder = new HostBuilder().AddFoundationObservability(
+        IHostBuilder builder = new HostBuilder().AddTasselliObservability(
             (_, options) =>
             {
                 options.ServiceName = "classic-worker";
@@ -100,7 +100,7 @@ public sealed class HostCompatibilityTests
 
         var modernSink = new CaptureSink();
         HostApplicationBuilder modern = Host.CreateApplicationBuilder();
-        modern.AddFoundationObservability(
+        modern.AddTasselliObservability(
             options =>
             {
                 options.ServiceName = "modern-worker";

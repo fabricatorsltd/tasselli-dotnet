@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // Deletes drill signals, markers and deliveries older than an hour, left by a
 // run that crashed before its own cleanup (design 9). It does nothing

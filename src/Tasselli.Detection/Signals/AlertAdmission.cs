@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // A deduplication or cap marker, as the ledger stores it.
 internal readonly record struct MarkerSpec(

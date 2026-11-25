@@ -1,29 +1,29 @@
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Scheduling;
-using Fabricators.Infrastructure.Persistence;
-using Fabricators.Caching.FusionCache;
-using Fabricators.Mailing.Google;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Mailing.MicrosoftGraph;
-using Fabricators.Observability;
-using Fabricators.Observability.AspNetCore;
-using Fabricators.Observability.EntityFrameworkCore;
-using Fabricators.OpenApi;
-using Fabricators.Realtime.SignalR;
-using Fabricators.Scheduling.Cronos;
-using Fabricators.Templating.Scriban;
-using Fabricators.Validation;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.OpenIdConnect;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Documentation;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.AspNetCore;
-using Fabricators.Detection.EntityFrameworkCore;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Scheduling;
+using Tasselli.Infrastructure.Persistence;
+using Tasselli.Caching.FusionCache;
+using Tasselli.Mailing.Google;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Mailing.MicrosoftGraph;
+using Tasselli.Observability;
+using Tasselli.Observability.AspNetCore;
+using Tasselli.Observability.EntityFrameworkCore;
+using Tasselli.OpenApi;
+using Tasselli.Realtime.SignalR;
+using Tasselli.Scheduling.Cronos;
+using Tasselli.Templating.Scriban;
+using Tasselli.Validation;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.OpenIdConnect;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Documentation;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.AspNetCore;
+using Tasselli.Detection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using FluentValidation;
 using Microsoft.AspNetCore.Builder;
@@ -33,15 +33,15 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serilog;
 using ModelContextProtocol.Client;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
-using Fabricators.Kernel.Common;
-using Fabricators.Application.Localization;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
+using Tasselli.Kernel.Common;
+using Tasselli.Application.Localization;
 
-FoundationRuntime.UseInvariantCulture();
+TasselliRuntime.UseInvariantCulture();
 var builder = WebApplication.CreateBuilder();
-builder.Services.AddFoundationRuntimeDefaults();
-builder.Services.AddFoundationPresentation(options =>
+builder.Services.AddTasselliRuntimeDefaults();
+builder.Services.AddTasselliPresentation(options =>
 {
     options.SupportedLocales = ["en-US", "it-IT"];
     options.SupportedTimeZones = ["UTC", "Europe/Rome"];
@@ -51,19 +51,19 @@ _ = typeof(OidcNativeTokenExchange);
 _ = new OidcNativeClient("ios", ["approved-native-client"])
     { NonceMode = OidcNonceMode.Sha256Hex };
 _ = new OidcBffOptions(new Uri("https://app.example.test"), "/api");
-_ = new ServiceCollection().AddFoundationRequestZoneJson();
+_ = new ServiceCollection().AddTasselliRequestZoneJson();
 var dateOnlyOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-FoundationRuntime.ConfigureJson(dateOnlyOptions,
+TasselliRuntime.ConfigureJson(dateOnlyOptions,
     new JsonTimeOptions { ConfigureNumbers = false });
 if (JsonSerializer.Deserialize<decimal>("\"12.34\"", dateOnlyOptions) != 12.34m)
     throw new Exception();
 _ = typeof(TranslationCatalogComposer);
 builder.Services.AddProtectedAuthenticationState();
-builder.Services.AddFoundationCredentials();
+builder.Services.AddTasselliCredentials();
 CredentialNetworks.Validate(new(
-    Fabricators.Application.Security.Credentials.CredentialNetworkMode.AllowList,
+    Tasselli.Application.Security.Credentials.CredentialNetworkMode.AllowList,
     ["192.0.2.0/24"]));
-builder.Services.AddFoundationOidc(new OidcProvider(
+builder.Services.AddTasselliOidc(new OidcProvider(
     "google", OidcProviderProfile.Google, "package-consumer",
     new Uri("https://login.example.test"))
 {
@@ -87,7 +87,7 @@ builder.Services.AddInteractiveSessions(x =>
     x.Authority = "cloud";
     x.ApplicationId = "package-consumer";
 });
-builder.Services.AddFoundationSessionHttp(x =>
+builder.Services.AddTasselliSessionHttp(x =>
 {
     x.BrowserOrigins = ["https://login.example.test"];
 });
@@ -99,14 +99,14 @@ _ = new AuthenticationAccountConfiguration();
 _ = new InteractiveSessionConfiguration();
 _ = new InteractiveSessionTokenConfiguration();
 _ = typeof(DocumentationManifest);
-_ = typeof(Fabricators.Security.DataProtection.EntityFrameworkCore.KeyRingRegistration);
-builder.AddFoundationObservability(options =>
+_ = typeof(Tasselli.Security.DataProtection.EntityFrameworkCore.KeyRingRegistration);
+builder.AddTasselliObservability(options =>
 {
     options.ServiceName = "package-consumer";
     options.EnableConsoleSink = false;
 }, logger => logger.WriteTo.Console(new Serilog.Formatting.Compact.CompactJsonFormatter()));
-builder.Services.AddFabricatorsCache();
-_ = new ServiceCollection().AddFoundationModuleDbContext<ConsumerContext>();
+builder.Services.AddTasselliCache();
+_ = new ServiceCollection().AddTasselliModuleDbContext<ConsumerContext>();
 var moduleModels = new ModuleModelSet([new("consumer", "1", new ConsumerModel())]);
 if (moduleModels.Fingerprint.Length != 64) throw new Exception();
 using (var context = new ConsumerContext(new Microsoft.EntityFrameworkCore.DbContextOptions<ConsumerContext>(), moduleModels))
@@ -114,17 +114,17 @@ using (var context = new ConsumerContext(new Microsoft.EntityFrameworkCore.DbCon
     var keys = new ModuleModelCacheKeyFactory();
     if (keys.Create(context, false).Equals(keys.Create(context, true))) throw new Exception();
 }
-builder.Services.AddFabricatorsScheduling();
-builder.Services.AddFabricatorsMail(x =>
+builder.Services.AddTasselliScheduling();
+builder.Services.AddTasselliMail(x =>
 {
     x.Host = "smtp.example.test";
     x.MaximumMimeBytes = 20L * 1024 * 1024;
 });
-_ = new ServiceCollection().AddFabricatorsGraphMail();
+_ = new ServiceCollection().AddTasselliGraphMail();
 if (!new GraphMailOptions().IsValid()) throw new Exception();
 if (new GraphMailOptions { MaximumRequestBytes = 4_000_001 }.IsValid())
     throw new Exception();
-_ = new ServiceCollection().AddFoundationGoogleSystemMail(_ => { });
+_ = new ServiceCollection().AddTasselliGoogleSystemMail(_ => { });
 if (!new GmailOptions().IsValid() || new GoogleSystemMailOptions().IsValid())
     throw new Exception();
 if (new MailSubmission("id", DateTimeOffset.UtcNow) { ProviderMessageId = "1" }.ProviderMessageId != "1")
@@ -134,23 +134,23 @@ if (sizePolicy.MaximumBytes != 1000) throw new Exception();
 _ = new MailSubmissionException(MailFailure.MessageTooLarge)
     { SizeViolation = new(MailSizeLimitKind.HostMime, 1000, 1001) };
 _ = new MailboxReadRequest("connection", "inbox");
-builder.Services.AddFabricatorsTemplates(configure: _ => { }, configureRendering: x =>
+builder.Services.AddTasselliTemplates(configure: _ => { }, configureRendering: x =>
 {
     x.MaximumOutputCharacters = 2 * 1024 * 1024;
 });
-builder.Services.AddFabricatorsValidation(typeof(PayloadValidator).Assembly);
-builder.Services.AddFoundationHandlers(
+builder.Services.AddTasselliValidation(typeof(PayloadValidator).Assembly);
+builder.Services.AddTasselliHandlers(
     HandlerDecorators.Validation | HandlerDecorators.Logging,
     typeof(PayloadHandler).Assembly);
-builder.Services.AddFabricatorsHttpDiagnostics();
-builder.Services.AddFoundationOpenApi("consumer");
-builder.Services.AddFabricatorsRealtime<ConsumerHub>();
+builder.Services.AddTasselliHttpDiagnostics();
+builder.Services.AddTasselliOpenApi("consumer");
+builder.Services.AddTasselliRealtime<ConsumerHub>();
 builder.Services.AddAuthorization();
-builder.Services.AddFoundationAuthorization();
-builder.Services.AddFoundationDiagnosticDisclosure();
+builder.Services.AddTasselliAuthorization();
+builder.Services.AddTasselliDiagnosticDisclosure();
 builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = TimeSpan.FromSeconds(90));
 builder.Services.AddDbContextFactory<ConsumerDetectionContext>(_ => { });
-builder.Services.AddFoundationSecurityAlerts<ConsumerDetectionContext>(
+builder.Services.AddTasselliSecurityAlerts<ConsumerDetectionContext>(
     x => x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 1))],
     sinks => sinks
         .AddWebhookSink("ops-webhook", x =>
@@ -165,7 +165,7 @@ builder.Services.AddFoundationSecurityAlerts<ConsumerDetectionContext>(
         }));
 builder.Services.AddSingleton<IDecoyAccountWriter, ConsumerDecoyWriter>();
 builder.Services.AddSingleton<IDecoyPersonaSource, ConsumerPersonaSource>();
-builder.Services.AddFoundationDecoys<ConsumerContext>(x =>
+builder.Services.AddTasselliDecoys<ConsumerContext>(x =>
 {
     x.Key = [.. new byte[32].Select((_, index) => (byte)(index + 33))];
     x.EscrowRecipients = [System.Security.Cryptography.ECDiffieHellman.Create(
@@ -174,7 +174,7 @@ builder.Services.AddFoundationDecoys<ConsumerContext>(x =>
 });
 if (builder.Environment.IsStaging())
 {
-    builder.Services.AddFoundationSecurityDrill(x =>
+    builder.Services.AddTasselliSecurityDrill(x =>
     {
         x.Enabled = true;
         x.AllowedEnvironments = ["Staging"];
@@ -182,25 +182,25 @@ if (builder.Environment.IsStaging())
     });
 }
 await using var app = builder.Build();
-app.UseFoundationPresentation();
-app.UseFoundationHoneypots();
+app.UseTasselliPresentation();
+app.UseTasselliHoneypots();
 if (app.Environment.IsStaging())
 {
-    app.MapFoundationSecurityDrill();
+    app.MapTasselliSecurityDrill();
 }
 using (var permissionScope = app.Services.CreateScope())
 {
     var checker = permissionScope.ServiceProvider.GetRequiredService<PermissionChecker>();
-    if (await checker.IsGrantedAsync(new PermissionActor("cloud", "subject", PermissionActorKind.Human), FoundationPermissions.DiagnosticsRead))
+    if (await checker.IsGrantedAsync(new PermissionActor("cloud", "subject", PermissionActorKind.Human), TasselliPermissions.DiagnosticsRead))
         throw new Exception("Missing permission adapters must deny.");
 }
-app.MapGet("/capability", () => "protected").RequireFoundationPermission(FoundationPermissions.DiagnosticsRead);
+app.MapGet("/capability", () => "protected").RequireTasselliPermission(TasselliPermissions.DiagnosticsRead);
 app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
     .LogInformation("sole-console-marker");
-app.UseFoundationRequestDiagnostics();
+app.UseTasselliRequestDiagnostics();
 _ = app.Services.GetRequiredService<ISecuritySignalWriter>();
 _ = app.Services.GetRequiredService<IDecoyCatalog>();
-app.MapFoundationOpenApi();
+app.MapTasselliOpenApi();
 _ = new RequestTimingDbInterceptor();
 _ = app.Services.GetRequiredService<IMailTransport>();
 var renderer = app.Services.GetRequiredService<ITemplateRenderer>();
@@ -215,9 +215,9 @@ using (var scope = app.Services.CreateScope())
     var validation = scope.ServiceProvider.GetRequiredService<RequestValidation<Payload>>();
     if (!(await validation.ValidateAsync(new("valid"))).IsSuccess) throw new Exception();
     var handler = scope.ServiceProvider.GetRequiredService<
-        Fabricators.Application.Messaging.ICommandHandler<Payload, string>>();
+        Tasselli.Application.Messaging.ICommandHandler<Payload, string>>();
     if ((await handler.Handle(new(""), default)).Error
-        is not Fabricators.Kernel.Common.ValidationError) throw new Exception();
+        is not Tasselli.Kernel.Common.ValidationError) throw new Exception();
 }
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var transport = new StdioClientTransport(new()
@@ -243,13 +243,13 @@ var read = await client.CallToolAsync("call_tool", new Dictionary<string, object
 if (read.IsError == true) throw new Exception(JsonSerializer.Serialize(read));
 Console.WriteLine("Independent adapters and installed MCP tool passed.");
 public sealed record Payload(string Name)
-    : Fabricators.Application.Messaging.ICommand<string>;
+    : Tasselli.Application.Messaging.ICommand<string>;
 internal sealed class PayloadHandler
-    : Fabricators.Application.Messaging.ICommandHandler<Payload, string>
+    : Tasselli.Application.Messaging.ICommandHandler<Payload, string>
 {
-    public Task<Fabricators.Kernel.Common.Result<string>> Handle(
+    public Task<Tasselli.Kernel.Common.Result<string>> Handle(
         Payload command, CancellationToken cancellationToken) =>
-        Task.FromResult(Fabricators.Kernel.Common.Result.Success(command.Name));
+        Task.FromResult(Tasselli.Kernel.Common.Result.Success(command.Name));
 }
 public sealed class PayloadValidator : AbstractValidator<Payload>
 {
@@ -270,7 +270,7 @@ public sealed class ConsumerDetectionContext(DbContextOptions<ConsumerDetectionC
     : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder builder) =>
-        builder.AddFoundationSecurityAlertTables().AddFoundationDecoyRegistryTable();
+        builder.AddTasselliSecurityAlertTables().AddTasselliDecoyRegistryTable();
 }
 public sealed class ConsumerDecoyWriter : IDecoyAccountWriter
 {

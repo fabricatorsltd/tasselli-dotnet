@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 // Standard Webhooks signing, v1 (HMAC-SHA256): the signature of a message is
 // base64(HMAC(key, id + "." + timestamp + "." + body)) behind "v1,", and the

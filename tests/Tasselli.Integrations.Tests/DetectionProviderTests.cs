@@ -2,24 +2,24 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Globalization;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Detection.Signals;
 using Xunit.Abstractions;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The provider matrix of the detection stores (design 10.3, 19). Every
 // scenario is written once in ProviderScenarios and run here on SQLite and in

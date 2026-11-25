@@ -1,10 +1,10 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 public static class UserSessionServiceCollectionExtensions
 {
@@ -18,7 +18,7 @@ public static class UserSessionServiceCollectionExtensions
     /// JWT needs a token-handler dependency this package does not take, so the
     /// product supplies the issuer and this extension stays free of it.
     /// </summary>
-    public static IServiceCollection AddFabricatorsUserSessions<TContext>(
+    public static IServiceCollection AddTasselliUserSessions<TContext>(
         this IServiceCollection services,
         Func<TContext, DbSet<RefreshSessionRecord>> sessionSetSelector,
         Func<TContext, DbSet<UserSessionCounter>> counterSetSelector)

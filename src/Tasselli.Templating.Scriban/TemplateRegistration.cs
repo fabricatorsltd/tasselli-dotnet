@@ -1,22 +1,22 @@
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Templating.Scriban;
+namespace Tasselli.Templating.Scriban;
 
 public static class TemplateRegistration
 {
-    public static IServiceCollection AddFabricatorsTemplates(
+    public static IServiceCollection AddTasselliTemplates(
         this IServiceCollection services
-    ) => services.AddFabricatorsTemplates(static _ => { });
+    ) => services.AddTasselliTemplates(static _ => { });
 
-    public static IServiceCollection AddFabricatorsTemplates(
+    public static IServiceCollection AddTasselliTemplates(
         this IServiceCollection services,
         Action<TemplateCacheOptions> configure
-    ) => services.AddFabricatorsTemplates(configure, static _ => { });
+    ) => services.AddTasselliTemplates(configure, static _ => { });
 
-    public static IServiceCollection AddFabricatorsTemplates(
+    public static IServiceCollection AddTasselliTemplates(
         this IServiceCollection services,
         Action<TemplateCacheOptions> configure,
         Action<TemplateRenderOptions> configureRendering
@@ -51,7 +51,7 @@ public static class TemplateRegistration
     /// template renderer; the host registers an IMailTemplateStore. Call it
     /// once: a second call fails before registering anything.
     /// </summary>
-    public static IServiceCollection AddFoundationMailTemplates(
+    public static IServiceCollection AddTasselliMailTemplates(
         this IServiceCollection services,
         Action<MailTemplateOptions> configure
     )
@@ -65,11 +65,11 @@ public static class TemplateRegistration
         )
         {
             throw new InvalidOperationException(
-                "AddFoundationMailTemplates is already registered. Call it once."
+                "AddTasselliMailTemplates is already registered. Call it once."
             );
         }
         services.AddSingleton(new MailTemplatesRegistered());
-        services.AddFabricatorsTemplates();
+        services.AddTasselliTemplates();
         services
             .AddOptions<MailTemplateOptions>()
             .Configure(configure)

@@ -1,5 +1,5 @@
-using Fabricators.Application.Services;
-using Fabricators.Caching.FusionCache;
+using Tasselli.Application.Services;
+using Tasselli.Caching.FusionCache;
 using Microsoft.Extensions.Options;
 using ZiggyCreatures.Caching.Fusion;
 

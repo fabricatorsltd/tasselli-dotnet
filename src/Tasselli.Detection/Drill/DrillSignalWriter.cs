@@ -1,7 +1,7 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Signals;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // Wraps the host's ISecuritySignalWriter inside the drill gate. A signal
 // written while a drill run is in scope (a verified drill request or an

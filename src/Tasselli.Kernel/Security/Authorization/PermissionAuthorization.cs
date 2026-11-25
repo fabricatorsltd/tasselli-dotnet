@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Security.Authorization;
+namespace Tasselli.Kernel.Security.Authorization;
 
 /// <summary>
 /// Separates human and workload subjects within an authority.
@@ -20,7 +20,7 @@ public sealed record PermissionActor(
 );
 
 /// <summary>
-/// Opaque product-owned resource and scope keys; Foundation imposes no tenancy
+/// Opaque product-owned resource and scope keys; Tasselli imposes no tenancy
 /// model.
 /// </summary>
 public sealed record PermissionResource(

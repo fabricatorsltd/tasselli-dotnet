@@ -1,8 +1,8 @@
-using Fabricators.Application.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 /// <summary>One operation audit entry; insert-only, never updated, not even by the sealer.</summary>
 public sealed class AuditEntryRecord
@@ -290,7 +290,7 @@ public sealed class AuditCheckpointConfiguration(
 public static class AuditModelExtensions
 {
     /// <summary>Applies the five operation audit table configurations under one schema.</summary>
-    public static ModelBuilder ApplyFoundationAuditTables(
+    public static ModelBuilder ApplyTasselliAuditTables(
         this ModelBuilder modelBuilder,
         string? schema = null
     )

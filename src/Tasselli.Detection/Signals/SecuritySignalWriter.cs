@@ -1,9 +1,9 @@
 using System.Threading.Channels;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Crypto;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // The non-blocking front of the signal path: one bounded queue per severity,
 // so a flood of one severity fills only its own queue. Nothing here touches a

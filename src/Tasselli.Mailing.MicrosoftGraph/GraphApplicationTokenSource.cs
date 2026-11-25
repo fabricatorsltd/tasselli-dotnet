@@ -5,10 +5,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MicrosoftGraph;
+namespace Tasselli.Mailing.MicrosoftGraph;
 
 public enum GraphClientAssertionAlgorithm
 {

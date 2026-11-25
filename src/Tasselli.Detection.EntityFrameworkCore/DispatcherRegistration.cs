@@ -2,9 +2,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
-// The alert dispatcher's services, added by AddFoundationSecurityAlerts.
+// The alert dispatcher's services, added by AddTasselliSecurityAlerts.
 internal static class DispatcherRegistration
 {
     public static void Add(

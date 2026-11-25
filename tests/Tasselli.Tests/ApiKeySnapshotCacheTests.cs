@@ -1,9 +1,9 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Kernel.Security;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiKeySnapshotCacheTests
 {

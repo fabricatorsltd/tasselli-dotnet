@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>Explicit host defaults for culture-independent technical contracts.</summary>
-public static class FoundationRuntime
+public static class TasselliRuntime
 {
     /// <summary>
     /// Call once at process entry, before constructing the host or workers.
@@ -32,7 +32,7 @@ public static class FoundationRuntime
 
     /// <summary>
     /// Applies an explicit timestamp output policy, snapshotted at configuration.
-    /// Reconfiguration replaces Foundation's converters, leaving others intact.
+    /// Reconfiguration replaces Tasselli's converters, leaving others intact.
     /// Configure serializers before their first use.
     /// </summary>
     public static void ConfigureJson(

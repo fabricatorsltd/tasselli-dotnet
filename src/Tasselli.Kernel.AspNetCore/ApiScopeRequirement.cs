@@ -1,7 +1,7 @@
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authorization;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>Requires every named API scope to be present on the current identity.</summary>
 public sealed class ApiScopeRequirement : IAuthorizationRequirement
@@ -29,7 +29,7 @@ public sealed class ApiScopeAuthorizationHandler : AuthorizationHandler<ApiScope
     {
         var granted = context.User.Identities
             .Where(static identity => identity.IsAuthenticated)
-            .SelectMany(static identity => identity.FindAll(FabricatorsClaimTypes.Scope))
+            .SelectMany(static identity => identity.FindAll(TasselliClaimTypes.Scope))
             .Select(static claim => claim.Value)
             .ToHashSet(StringComparer.Ordinal);
 

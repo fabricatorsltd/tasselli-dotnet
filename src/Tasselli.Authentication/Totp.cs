@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public static class Totp
 {

@@ -1,7 +1,7 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ResultTests
 {

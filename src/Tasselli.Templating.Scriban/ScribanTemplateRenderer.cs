@@ -5,14 +5,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using Scriban;
 using Scriban.Runtime;
+using Tasselli.Application.Mailing;
 using ZiggyCreatures.Caching.Fusion;
 
-namespace Fabricators.Templating.Scriban;
+namespace Tasselli.Templating.Scriban;
 
 public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
 {

@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public enum AccessIpPrecision
 {
@@ -62,12 +62,12 @@ public static class AccessContextRegistration
 {
     /// <summary>
     /// The access context accessor and options, validated at start. Needs
-    /// UseFoundationAccessContext in the request pipeline to capture
+    /// UseTasselliAccessContext in the request pipeline to capture
     /// anything, and the EF store with AuthenticationAccessContextConfiguration
-    /// mapped (AddFoundationAccessContextStore) to keep it. Needs no audit
+    /// mapped (AddTasselliAccessContextStore) to keep it. Needs no audit
     /// trail.
     /// </summary>
-    public static IServiceCollection AddFoundationAccessContext(
+    public static IServiceCollection AddTasselliAccessContext(
         this IServiceCollection services,
         Action<AccessContextOptions> configure
     )

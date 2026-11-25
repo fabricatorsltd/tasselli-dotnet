@@ -1,9 +1,9 @@
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PermissionRouterTests
 {
@@ -103,18 +103,18 @@ public sealed class PermissionRouterTests
             ])
         );
         var services = new ServiceCollection();
-        services.AddFoundationPermissionOwner<GrantSales>("acme.sales");
+        services.AddTasselliPermissionOwner<GrantSales>("acme.sales");
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationPermissionOwner<DenyAll>("acme.sales")
+            services.AddTasselliPermissionOwner<DenyAll>("acme.sales")
         );
-        services.AddFoundationPermissionFallback<DenyAll>();
+        services.AddTasselliPermissionFallback<DenyAll>();
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationPermissionFallback<GrantSales>()
+            services.AddTasselliPermissionFallback<GrantSales>()
         );
         var plain = new ServiceCollection();
         plain.AddScoped<IPermissionAuthorizer, DenyAll>();
         Assert.Throws<InvalidOperationException>(() =>
-            plain.AddFoundationPermissionOwner<GrantSales>("acme.sales")
+            plain.AddTasselliPermissionOwner<GrantSales>("acme.sales")
         );
     }
 
@@ -122,7 +122,7 @@ public sealed class PermissionRouterTests
     public void APlainAuthorizerAddedAfterTheRouterFailsStartup()
     {
         var services = new ServiceCollection();
-        services.AddFoundationPermissionOwner<GrantSales>("acme.sales");
+        services.AddTasselliPermissionOwner<GrantSales>("acme.sales");
         services.AddScoped<IPermissionAuthorizer, DenyAll>();
         using ServiceProvider provider = services.BuildServiceProvider();
         Assert.Throws<OptionsValidationException>(() =>
@@ -134,13 +134,9 @@ public sealed class PermissionRouterTests
     public async Task RegisteredRouterDrivesTheCheckerPerOwner()
     {
         var services = new ServiceCollection();
-        services.AddFoundationAuthorization(
-            SalesRead,
-            PayrollRead,
-            ReportsRead
-        );
-        services.AddFoundationPermissionOwner<GrantSales>("acme.sales");
-        services.AddFoundationPermissionOwner<DenyAll>("acme.payroll");
+        services.AddTasselliAuthorization(SalesRead, PayrollRead, ReportsRead);
+        services.AddTasselliPermissionOwner<GrantSales>("acme.sales");
+        services.AddTasselliPermissionOwner<DenyAll>("acme.payroll");
         await using ServiceProvider provider = services.BuildServiceProvider();
         provider.GetRequiredService<IStartupValidator>().Validate();
         await using AsyncServiceScope scope = provider.CreateAsyncScope();
@@ -152,7 +148,7 @@ public sealed class PermissionRouterTests
         Assert.False(
             await checker.IsGrantedAsync(
                 Actor,
-                FoundationPermissions.DiagnosticsRead
+                TasselliPermissions.DiagnosticsRead
             )
         );
     }

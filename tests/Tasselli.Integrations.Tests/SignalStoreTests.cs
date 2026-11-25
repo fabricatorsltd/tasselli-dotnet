@@ -1,15 +1,15 @@
 using System.Data.Common;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class SignalStoreTests
 {
@@ -343,7 +343,7 @@ public sealed class SignalStoreTests
                 options.UseSqlite("Data Source=" + path + ";Pooling=False")
             );
             services.AddSingleton<ISecurityAlertSink>(sink);
-            services.AddFoundationSecurityAlerts<SignalTestContext>(options =>
+            services.AddTasselliSecurityAlerts<SignalTestContext>(options =>
                 options.Key = DetectionTestTime.Key(7)
             );
             await using ServiceProvider provider =
@@ -427,12 +427,11 @@ public sealed class SignalStoreTests
 
         InvalidOperationException key =
             Assert.Throws<InvalidOperationException>(() =>
-                services.AddFoundationSecurityAlerts<SignalTestContext>(_ =>
-                { })
+                services.AddTasselliSecurityAlerts<SignalTestContext>(_ => { })
             );
         Assert.Equal(DetectionErrors.KeyMissing, key.Message);
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationSecurityAlerts<SignalTestContext>(options =>
+            services.AddTasselliSecurityAlerts<SignalTestContext>(options =>
             {
                 options.Key = DetectionTestTime.Key(1);
                 options.BucketSize = TimeSpan.FromHours(1);
@@ -440,10 +439,10 @@ public sealed class SignalStoreTests
             })
         );
 
-        services.AddFoundationSecurityAlerts<SignalTestContext>(options =>
+        services.AddTasselliSecurityAlerts<SignalTestContext>(options =>
             options.Key = DetectionTestTime.Key(1)
         );
-        services.AddFoundationSecurityAlerts<SignalTestContext>(options =>
+        services.AddTasselliSecurityAlerts<SignalTestContext>(options =>
             options.Key = DetectionTestTime.Key(1)
         );
         Assert.Equal(
@@ -451,7 +450,7 @@ public sealed class SignalStoreTests
             services.Count(d => d.ServiceType == typeof(IHostedService))
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationSecurityAlerts<OtherContext>(options =>
+            services.AddTasselliSecurityAlerts<OtherContext>(options =>
                 options.Key = DetectionTestTime.Key(1)
             )
         );

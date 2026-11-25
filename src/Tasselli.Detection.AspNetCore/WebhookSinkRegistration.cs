@@ -1,4 +1,4 @@
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 /// <summary>Registers the webhook alert sink.</summary>
 public static class WebhookSinkRegistration

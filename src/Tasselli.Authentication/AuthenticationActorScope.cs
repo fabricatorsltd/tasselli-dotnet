@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Scoped, one per request; not for concurrent use inside one scope. While
@@ -13,7 +13,7 @@ public sealed class AuthenticationActorScope
     private string? _stepUpBinding;
 
     /// <summary>
-    /// The step-up proof redeemed for this request by the Foundation assurance
+    /// The step-up proof redeemed for this request by the Tasselli assurance
     /// wrapper, or null. While set, actors of the same subject, session
     /// binding and security version carry its assurance and time when that
     /// does not lower them.

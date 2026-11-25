@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>Explicit trust contract for a BFF that overwrites and authenticates the visitor IP.</summary>
 public sealed class BffClientIpOptions

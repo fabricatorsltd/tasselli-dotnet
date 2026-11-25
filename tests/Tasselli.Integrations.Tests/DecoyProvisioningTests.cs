@@ -2,28 +2,28 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Infrastructure.Security;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Provisioning, retirement, rekey and export (design 5.1, 5.2, 5.5) over the
 // real registry store, catalog and password service on SQLite.
@@ -1036,8 +1036,8 @@ public sealed class DecoyProvisioningTests
 }
 
 // One SQLite database with the password and registry tables, the real
-// password services, product port doubles and AddFoundationDecoys with the
-// signal writer marker set by hand (AddFoundationSecurityAlerts is another
+// password services, product port doubles and AddTasselliDecoys with the
+// signal writer marker set by hand (AddTasselliSecurityAlerts is another
 // package's). Hosts created with shared use the same database, as nodes do.
 internal sealed class DecoyHost : IAsyncDisposable
 {
@@ -1127,20 +1127,20 @@ internal sealed class DecoyHost : IAsyncDisposable
             value.Methods = StrongAuthenticationMethods.Primary;
         });
         services.AddStrongAuthenticationStore<DecoyHostContext>();
-        services.AddFoundationActionLimiter<DecoyHostContext>(value =>
+        services.AddTasselliActionLimiter<DecoyHostContext>(value =>
             value.PartitionKey = [
                 .. Enumerable.Range(1, 32).Select(i => (byte)i),
             ]
         );
-        services.AddFoundationPasswordStore<DecoyHostContext>();
-        services.AddFoundationPasswords(null);
-        services.AddFoundationOneTimeIntents();
+        services.AddTasselliPasswordStore<DecoyHostContext>();
+        services.AddTasselliPasswords(null);
+        services.AddTasselliOneTimeIntents();
         services.AddSingleton<IOneTimeIntentStore>(Intents);
         services.AddSingleton<IDecoyAccountWriter>(Writer);
         services.AddSingleton<IDecoyPersonaSource>(Persona);
         services.AddSingleton<ISecuritySignalWriter>(Signals);
         more?.Invoke(services);
-        services.AddFoundationSecurityAlerts<DecoyHostContext>(value =>
+        services.AddTasselliSecurityAlerts<DecoyHostContext>(value =>
             value.Key = DetectionTestTime.Key(20)
         );
         void decoys(DecoyOptions value)
@@ -1155,7 +1155,7 @@ internal sealed class DecoyHost : IAsyncDisposable
         }
         if (identityPath is null)
         {
-            services.AddFoundationDecoys<DecoyHostContext>(decoys);
+            services.AddTasselliDecoys<DecoyHostContext>(decoys);
         }
         else
         {
@@ -1169,7 +1169,7 @@ internal sealed class DecoyHost : IAsyncDisposable
                         .Options
                 )
             );
-            services.AddFoundationDecoys<PasswordContext>(decoys);
+            services.AddTasselliDecoys<PasswordContext>(decoys);
         }
         _provider = services.BuildServiceProvider(
             new ServiceProviderOptions
@@ -1367,8 +1367,8 @@ internal sealed class DecoyHostContext(
             new AuthenticationPasswordConfiguration()
         );
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
-        modelBuilder.AddFoundationDecoyRegistryTable();
-        modelBuilder.AddFoundationSecurityAlertTables();
+        modelBuilder.AddTasselliDecoyRegistryTable();
+        modelBuilder.AddTasselliSecurityAlertTables();
     }
 }
 

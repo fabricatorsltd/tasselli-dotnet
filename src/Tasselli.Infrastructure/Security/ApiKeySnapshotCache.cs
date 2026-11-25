@@ -1,8 +1,8 @@
 using System.Collections.Frozen;
-using Fabricators.Application.Security;
-using Fabricators.Kernel.Security;
+using Tasselli.Application.Security;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 /// <summary>
 /// In-memory API-key resolver. Hydration is explicit and must succeed before a

@@ -1,12 +1,12 @@
-using Fabricators.Application.Services;
+using Tasselli.Application.Services;
 using ZiggyCreatures.Caching.Fusion;
 
-namespace Fabricators.Infrastructure.Caching;
+namespace Tasselli.Infrastructure.Caching;
 
 // Preserve the 0.5 type and declared methods while sharing implementation.
 public class FusionCacheService(IFusionCache cache) : ICacheService
 {
-    private readonly Fabricators.Caching.FusionCache.FusionCacheService _inner =
+    private readonly Tasselli.Caching.FusionCache.FusionCacheService _inner =
         new(cache);
 
     public Task<T?> GetOrSetAsync<T>(

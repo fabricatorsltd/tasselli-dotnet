@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 // Tell STJ to serialize the runtime type when an Error is nested inside an
 // envelope. Without this, derived members on subtypes (ValidationError.Errors,

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Application.Security.Credentials;
+namespace Tasselli.Application.Security.Credentials;
 
 public enum CredentialKind
 {

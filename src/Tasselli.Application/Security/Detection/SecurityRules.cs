@@ -1,8 +1,8 @@
-namespace Fabricators.Application.Security.Detection;
+namespace Tasselli.Application.Security.Detection;
 
 /// <summary>
-/// Rule names of the signals Foundation raises. Rule names are lowercase
-/// dotted identifiers of at most 64 characters. Foundation reserves the
+/// Rule names of the signals Tasselli raises. Rule names are lowercase
+/// dotted identifiers of at most 64 characters. Tasselli reserves the
 /// prefixes "fab.", "decoy." and "honeypot."; product rules use other
 /// prefixes, except DecoyCollision, which the product writes.
 /// </summary>
@@ -107,7 +107,7 @@ public static class SecurityRules
         return segments > 0 && length > 0;
     }
 
-    /// <summary>True for a name under a Foundation prefix other than DecoyCollision.</summary>
+    /// <summary>True for a name under a Tasselli prefix other than DecoyCollision.</summary>
     public static bool IsReserved(string rule)
     {
         ArgumentNullException.ThrowIfNull(rule);

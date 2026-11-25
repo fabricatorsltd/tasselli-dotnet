@@ -1,11 +1,11 @@
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed class OneTimeIntentRecord
 {
@@ -238,7 +238,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
 
 public static class OneTimeIntentStoreRegistration
 {
-    public static IServiceCollection AddFoundationOneTimeIntentStore<TContext>(
+    public static IServiceCollection AddTasselliOneTimeIntentStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

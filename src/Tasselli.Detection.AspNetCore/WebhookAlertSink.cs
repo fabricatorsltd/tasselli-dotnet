@@ -5,9 +5,9 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 // A validated copy of WebhookSinkOptions, taken when the sink is registered.
 // Messages never carry a secret or the endpoint.
@@ -89,7 +89,7 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
 {
     internal const string AlertType = "fab.security.alert";
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
-    private static readonly string FoundationVersion = ReadVersion();
+    private static readonly string TasselliVersion = ReadVersion();
 
     private readonly WebhookSinkSettings _settings;
     private readonly HttpClient _client;
@@ -142,7 +142,7 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
             WebhookSigning.Header(_settings.Keys, id, timestamp, body)
         );
         request.Headers.UserAgent.ParseAdd(
-            "Fabricators-Detection/" + FoundationVersion
+            "Fabricators-Detection/" + TasselliVersion
         );
         HttpResponseMessage response;
         try
@@ -222,7 +222,7 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
             {
                 json.WriteString("drillRunId", run.ToString("D"));
             }
-            json.WriteString("foundationVersion", FoundationVersion);
+            json.WriteString("foundationVersion", TasselliVersion);
             json.WriteEndObject();
         }
         return stream.ToArray();

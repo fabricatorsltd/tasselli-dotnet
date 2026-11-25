@@ -1,12 +1,12 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json;
-using Fabricators.Mcp.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Mcp;
+namespace Tasselli.Mcp;
 
 [McpServerToolType]
 public sealed class ProgressiveMcpTools(McpDispatcher dispatcher)
@@ -127,7 +127,7 @@ public sealed class ProgressiveMcpTools(McpDispatcher dispatcher)
 
 public static class McpRegistration
 {
-    public static IMcpServerBuilder AddFabricatorsMcp(
+    public static IMcpServerBuilder AddTasselliMcp(
         this IServiceCollection services,
         McpToolCatalog catalog,
         bool readOnlyCatalog = false

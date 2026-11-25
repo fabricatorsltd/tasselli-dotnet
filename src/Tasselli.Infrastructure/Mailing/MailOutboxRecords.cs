@@ -1,9 +1,9 @@
-using Fabricators.Application.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>
 /// One outbox row. Payload and RenderedPayload are encrypted and nulled at

@@ -1,18 +1,18 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Security.DataProtection;
-using Fabricators.Templating.Scriban;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Security.DataProtection;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class MailOutboxContext(
     DbContextOptions<MailOutboxContext> options,
@@ -189,19 +189,19 @@ internal sealed class MailOutboxFixture
         services.AddLogging();
         services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<IDbContextFactory<MailOutboxContext>>(this);
-        services.AddFoundationMailTemplates(options =>
+        services.AddTasselliMailTemplates(options =>
         {
             options.Locales.Add("en");
             options.Locales.Add("it");
             options.DefaultLocale = "en";
         });
-        services.AddFoundationMailTemplateStore<MailOutboxContext>();
+        services.AddTasselliMailTemplateStore<MailOutboxContext>();
         services.AddSingleton<IMailTextDeriver, HtmlMailTextDeriver>();
         services.AddSingleton(
             protector ?? new DataProtectionSecretProtector(Keys)
         );
         services.AddSingleton<IMailTransport>(transport);
-        services.AddFoundationMailOutbox<MailOutboxContext>(
+        services.AddTasselliMailOutbox<MailOutboxContext>(
             options =>
             {
                 options.MessageIdDomain = "mail.test";
@@ -210,7 +210,7 @@ internal sealed class MailOutboxFixture
             },
             previews
         );
-        services.AddFoundationMailOutboxDispatcher<MailOutboxContext>();
+        services.AddTasselliMailOutboxDispatcher<MailOutboxContext>();
         extra?.Invoke(services);
         return services.BuildServiceProvider(validateScopes: true);
     }

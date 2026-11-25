@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.ValueObjects;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.ValueObjects;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>The Email value object caps length before matching and matches in linear time.</summary>
 public sealed class EmailValueObjectTests

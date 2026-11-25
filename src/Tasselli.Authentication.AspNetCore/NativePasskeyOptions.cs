@@ -1,9 +1,9 @@
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public sealed class NativePasskeyOptions
 {

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -15,13 +14,14 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Observability.AspNetCore;
+namespace Tasselli.Observability.AspNetCore;
 
 public sealed class RequestDiagnosticsOptions
 {
     /// <summary>
-    /// Low-level compatibility opt-in; prefer the permission-gated Foundation
+    /// Low-level compatibility opt-in; prefer the permission-gated Tasselli
     /// middleware.
     /// </summary>
     public bool ExposeInDevelopment { get; set; }
@@ -58,7 +58,7 @@ public static class RequestDiagnostics
             "ms"
         );
 
-    public static IApplicationBuilder UseFoundationRequestDiagnosticsWithPolicy(
+    public static IApplicationBuilder UseTasselliRequestDiagnosticsWithPolicy(
         this IApplicationBuilder app,
         Action<RequestDiagnosticsOptions>? configure = null
     )
@@ -99,8 +99,8 @@ public static class RequestDiagnostics
                             context.Response.StatusCode
                         )
                     );
-                    context.Response.Headers[FoundationTraceId.HeaderName] =
-                        FoundationTraceId.Get(context);
+                    context.Response.Headers[TasselliTraceId.HeaderName] =
+                        TasselliTraceId.Get(context);
                     if (!AllowsDiagnosticHeaders(context.Response))
                     {
                         return;
@@ -220,12 +220,12 @@ public static class RequestDiagnostics
         );
     }
 
-    public static IServiceCollection AddFabricatorsHttpDiagnostics(
+    public static IServiceCollection AddTasselliHttpDiagnostics(
         this IServiceCollection services
     )
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddFoundationRequestCorrelation();
+        services.AddTasselliRequestCorrelation();
         services
             .AddOpenTelemetry()
             .WithTracing(tracing =>
@@ -245,7 +245,7 @@ public static class RequestDiagnostics
     /// <summary>
     /// Place after the middleware whose forward phase has completed.
     /// </summary>
-    public static IApplicationBuilder StampFoundationTimingPhase(
+    public static IApplicationBuilder StampTasselliTimingPhase(
         this IApplicationBuilder app,
         string name
     )

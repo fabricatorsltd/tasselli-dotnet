@@ -1,9 +1,9 @@
 using System.Runtime.CompilerServices;
-using Fabricators.Application.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 /// <summary>
 /// The Records stream over the 6.1 tables of TContext. Every write is a

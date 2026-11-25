@@ -1,9 +1,9 @@
 using System.Reflection;
-using Fabricators.Kernel.Common;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Validation;
+namespace Tasselli.Validation;
 
 public sealed class RequestValidation<T>(IEnumerable<IValidator<T>> validators)
 {
@@ -36,7 +36,7 @@ public sealed class RequestValidation<T>(IEnumerable<IValidator<T>> validators)
 
 public static class ValidationRegistration
 {
-    public static IServiceCollection AddFabricatorsValidation(
+    public static IServiceCollection AddTasselliValidation(
         this IServiceCollection services,
         params Assembly[] approvedAssemblies
     )

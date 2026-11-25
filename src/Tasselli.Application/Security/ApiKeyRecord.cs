@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>Persisted API-key metadata. The plaintext key is never stored.</summary>
 public sealed class ApiKeyRecord

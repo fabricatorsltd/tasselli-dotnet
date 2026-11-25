@@ -1,10 +1,3 @@
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -12,8 +5,15 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PasswordStoreTests
 {
@@ -698,7 +698,7 @@ public sealed class PasswordStoreTests
                 model.GetRelationalModel()
             );
 
-        // AddFoundationPasswordStore also registers the login continuation
+        // AddTasselliPasswordStore also registers the login continuation
         // store, whose table the password login flow uses.
         Assert.Equal(
             [

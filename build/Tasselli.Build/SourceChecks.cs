@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-namespace Fabricators.Build;
+namespace Tasselli.Build;
 
 internal static partial class SourceChecks
 {
@@ -44,7 +44,7 @@ internal static partial class SourceChecks
         "src/Tasselli.Infrastructure/Persistence/ModuleModelCacheKeyFactory.cs",
         "src/Tasselli.Infrastructure/Persistence/ModulePersistenceRegistration.cs",
         "src/Tasselli.Kernel.AspNetCore/PresentationPreferenceError.cs",
-        "src/Tasselli.Kernel/Common/FoundationRuntime.cs",
+        "src/Tasselli.Kernel/Common/TasselliRuntime.cs",
         "src/Tasselli.Kernel/Common/JsonTimeOptions.cs",
         "src/Tasselli.Kernel/Common/OffsetTimestampConverter.cs",
         "src/Tasselli.Kernel.AspNetCore/RequestZoneJsonRegistration.cs",
@@ -61,7 +61,7 @@ internal static partial class SourceChecks
         "src/Tasselli.Kernel.AspNetCore/EndpointCatalog.cs",
         "src/Tasselli.Kernel.AspNetCore/ModuleExtensions.cs",
         "src/Tasselli.Kernel.AspNetCore/ModuleOrder.cs",
-        "src/Tasselli.Kernel.AspNetCore/FoundationPermissionAuthorization.cs",
+        "src/Tasselli.Kernel.AspNetCore/TasselliPermissionAuthorization.cs",
         "src/Tasselli.Kernel.AspNetCore/PaginationQuery.cs",
         "tests/Tasselli.Tests/PaginationTests.cs",
         "tests/Tasselli.Tests/EndpointRegistrationTests.cs",
@@ -308,7 +308,7 @@ internal static partial class SourceChecks
                     RawSqlLines(File.ReadAllText(path))
                         .Select(line =>
                             $"{Path.GetRelativePath(Program.Root, path)}:{line}: "
-                            + "FAB0002: Foundation packages must not contain hand-written SQL."
+                            + "FAB0002: Tasselli packages must not contain hand-written SQL."
                         )
                 ),
         ];

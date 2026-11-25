@@ -1,13 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 /// <summary>Registers the tenant databases of the decoy sweep.</summary>
 public static class DetectionDatabasesRegistration
 {
     /// <summary>Database-per-tenant identity only: the sweep visits every database the catalog lists.</summary>
-    public static IServiceCollection AddFoundationDetectionDatabases(
+    public static IServiceCollection AddTasselliDetectionDatabases(
         this IServiceCollection services,
         IDetectionDatabaseCatalog catalog
     )

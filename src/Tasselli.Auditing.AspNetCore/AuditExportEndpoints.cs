@@ -1,14 +1,14 @@
 using System.Security.Claims;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Auditing.AspNetCore;
+namespace Tasselli.Auditing.AspNetCore;
 
 /// <summary>Permission names the host defines; none has a default.</summary>
 public sealed class AuditExportRouteOptions
@@ -26,7 +26,7 @@ public sealed class AuditExportRouteOptions
 
     /// <summary>
     /// Required: applies the fresh step-up the routes demand, for example
-    /// routes => routes.RequireFoundationAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
+    /// routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
     /// Each request also checks that its endpoint carries an assurance
     /// requirement (IAssuranceRequirementMetadata) and fails otherwise.
     /// </summary>
@@ -57,10 +57,10 @@ public static class AuditExportEndpoints
     /// (partition in the query) and decides per partition. The
     /// fresh step-up is mandatory: options.RequireStepUp is applied to the
     /// group and every request fails unless its endpoint carries an
-    /// assurance requirement. Requires AddFoundationAuditExport and an
+    /// assurance requirement. Requires AddTasselliAuditExport and an
     /// IAuditInspectionRecorder.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationAuditExport(
+    public static RouteGroupBuilder MapTasselliAuditExport(
         this IEndpointRouteBuilder endpoints,
         Action<AuditExportRouteOptions> configure
     )
@@ -81,20 +81,20 @@ public static class AuditExportEndpoints
             if (string.IsNullOrWhiteSpace(permission))
             {
                 throw new InvalidOperationException(
-                    "MapFoundationAuditExport needs export, verify and protected-values permissions."
+                    "MapTasselliAuditExport needs export, verify and protected-values permissions."
                 );
             }
         }
         if (options.RequireStepUp is null)
         {
             throw new InvalidOperationException(
-                "MapFoundationAuditExport needs RequireStepUp (for example RequireFoundationAssurance)."
+                "MapTasselliAuditExport needs RequireStepUp (for example RequireTasselliAssurance)."
             );
         }
         if (endpoints.ServiceProvider.GetService<IAuditExporter>() is null)
         {
             throw new InvalidOperationException(
-                "MapFoundationAuditExport requires AddFoundationAuditExport."
+                "MapTasselliAuditExport requires AddTasselliAuditExport."
             );
         }
         // Every export and verification is itself an access event (11.3).
@@ -105,7 +105,7 @@ public static class AuditExportEndpoints
         )
         {
             throw new InvalidOperationException(
-                "MapFoundationAuditExport requires an IAuditInspectionRecorder (AddFoundationAuditInspectionRecorder or AddFoundationAccessChain)."
+                "MapTasselliAuditExport requires an IAuditInspectionRecorder (AddTasselliAuditInspectionRecorder or AddTasselliAccessChain)."
             );
         }
         RouteGroupBuilder group = endpoints.MapGroup(options.Prefix);
@@ -156,7 +156,7 @@ public static class AuditExportEndpoints
                                 .AuthorizeAsync(
                                     http.User,
                                     http,
-                                    new FoundationPermissionRequirement(
+                                    new TasselliPermissionRequirement(
                                         options.ProtectedValuesPermission
                                     )
                                 )
@@ -194,7 +194,7 @@ public static class AuditExportEndpoints
                     return Results.Empty;
                 }
             )
-            .RequireFoundationPermission(options.ExportPermission);
+            .RequireTasselliPermission(options.ExportPermission);
         group
             .MapPost(
                 "/{stream}/verify",
@@ -281,7 +281,7 @@ public static class AuditExportEndpoints
                     return Results.Ok(report);
                 }
             )
-            .RequireFoundationPermission(options.VerifyPermission);
+            .RequireTasselliPermission(options.VerifyPermission);
         return group;
     }
 
@@ -306,7 +306,7 @@ public static class AuditExportEndpoints
             _ => null,
         };
 
-    // The human present: the registered IAuditActorSource (the Foundation
+    // The human present: the registered IAuditActorSource (the Tasselli
     // session actor names the staff member of an impersonation session and
     // the impersonated subject as on-behalf-of), else the signed-in subject.
     private static async Task<(

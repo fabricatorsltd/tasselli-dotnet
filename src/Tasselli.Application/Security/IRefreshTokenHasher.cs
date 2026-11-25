@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>
 /// Hashes refresh tokens for storage and lookup. Digests are lowercase SHA-256

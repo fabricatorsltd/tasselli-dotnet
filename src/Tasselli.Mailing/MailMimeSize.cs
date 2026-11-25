@@ -1,7 +1,7 @@
-using Fabricators.Application.Mailing;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 /// <summary>Counts the exact selected MIME representation without buffering it.</summary>
 public static class MailMimeSize

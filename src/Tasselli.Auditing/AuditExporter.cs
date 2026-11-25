@@ -2,11 +2,11 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.Secrets;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 public enum AuditExportFormat
 {
@@ -79,7 +79,7 @@ public sealed class AuditExporter(
     IZonedClock? zone = null
 ) : IAuditExporter
 {
-    private static readonly string FoundationVersion = typeof(AuditExporter)
+    private static readonly string TasselliVersion = typeof(AuditExporter)
         .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
         ?.InformationalVersion
         ?? "unknown";
@@ -265,7 +265,7 @@ public sealed class AuditExporter(
         writer.WriteStartObject();
         writer.WriteString("type", "manifest");
         writer.WriteNumber("formatVersion", AuditBundleFormat.FormatVersion);
-        writer.WriteString("foundationVersion", FoundationVersion);
+        writer.WriteString("foundationVersion", TasselliVersion);
         writer.WriteString("chainId", request.ChainId);
         writer.WriteString("stream", AuditChains.Name(stream));
         writer.WriteNumber("fromSequence", from);

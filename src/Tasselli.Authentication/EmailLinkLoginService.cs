@@ -1,12 +1,12 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Scoped. Email login links over one-time intents, a Primary login method:
@@ -52,7 +52,7 @@ public sealed class EmailLinkLoginService
     private readonly IEmailLinkLoginMailer _mailer;
     private readonly ISessionPrincipalSource _principals;
     private readonly LoginFlowService _flow;
-    private readonly FoundationIdentityOptions _identity;
+    private readonly TasselliIdentityOptions _identity;
     private readonly StrongAuthenticationOptions _strong;
     private readonly string _applicationId;
     private readonly TimeProvider _clock;
@@ -68,7 +68,7 @@ public sealed class EmailLinkLoginService
         IEmailLinkLoginMailer mailer,
         ISessionPrincipalSource principals,
         LoginFlowService flow,
-        IOptions<FoundationIdentityOptions> identity,
+        IOptions<TasselliIdentityOptions> identity,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock
@@ -97,7 +97,7 @@ public sealed class EmailLinkLoginService
         IEmailLinkLoginMailer mailer,
         ISessionPrincipalSource principals,
         LoginFlowService flow,
-        IOptions<FoundationIdentityOptions> identity,
+        IOptions<TasselliIdentityOptions> identity,
         IOptions<StrongAuthenticationOptions> strong,
         IOptions<InteractiveSessionOptions> sessions,
         TimeProvider clock,
@@ -116,9 +116,9 @@ public sealed class EmailLinkLoginService
         _identity = identity.Value.IsValid()
             ? identity.Value
             : throw new OptionsValidationException(
-                nameof(FoundationIdentityOptions),
-                typeof(FoundationIdentityOptions),
-                ["Invalid Foundation identity configuration."]
+                nameof(TasselliIdentityOptions),
+                typeof(TasselliIdentityOptions),
+                ["Invalid Tasselli identity configuration."]
             );
         _strong = strong.Value;
         _applicationId = sessions.Value.ApplicationId;
@@ -141,7 +141,7 @@ public sealed class EmailLinkLoginService
         ArgumentNullException.ThrowIfNull(client);
         AuthenticationRules.Text(client.Binding, 256);
         RequireEnabled();
-        FoundationEmailLinkOptions options = _identity.EmailLink;
+        TasselliEmailLinkOptions options = _identity.EmailLink;
         long started = _clock.GetTimestamp();
         string? normalized = PasswordCredentialService.Login(login);
         if (normalized is not null)

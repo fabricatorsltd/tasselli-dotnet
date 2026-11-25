@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class IdentityPolicyTests
 {
@@ -431,7 +431,7 @@ public sealed class IdentityPolicyTests
             facts: facts,
             store: store
         );
-        var policy = new FoundationAuthenticationPolicy(evaluator);
+        var policy = new TasselliAuthenticationPolicy(evaluator);
         AuthenticationActor actor = Actor(AuthenticationAssurance.Primary);
 
         AuthenticationPolicy anonymous = await policy.AuthorizeAsync(
@@ -541,14 +541,14 @@ public sealed class IdentityPolicyTests
             TenantMfaMode.RequiredForEveryone
         );
         var store = new AccountStore();
-        static void configure(FoundationIdentityOptions options)
+        static void configure(TasselliIdentityOptions options)
         {
             options.Mfa.RequiredRoles = ["admin"];
             options.Mfa.SetupSessionLifetime = TimeSpan.FromMinutes(20);
             options.ElevationLifetime = TimeSpan.FromMinutes(5);
             options.SessionMaximumAuthenticationAge = TimeSpan.FromDays(7);
         }
-        var source = new FoundationSessionPrincipalSource(
+        var source = new TasselliSessionPrincipalSource(
             Evaluator(configure, facts: facts, store: store),
             Strong(StrongAuthenticationMethods.Primary)
         );
@@ -660,9 +660,9 @@ public sealed class IdentityPolicyTests
     [Fact]
     public void IdentityOptionsAreBounded()
     {
-        Assert.True(new FoundationIdentityOptions().IsValid());
+        Assert.True(new TasselliIdentityOptions().IsValid());
         foreach (
-            Action<FoundationIdentityOptions> invalid in new Action<FoundationIdentityOptions>[]
+            Action<TasselliIdentityOptions> invalid in new Action<TasselliIdentityOptions>[]
             {
                 options => options.Mfa.RequiredRoles = default,
                 options =>
@@ -703,11 +703,11 @@ public sealed class IdentityPolicyTests
             }
         )
         {
-            var options = new FoundationIdentityOptions();
+            var options = new TasselliIdentityOptions();
             invalid(options);
             Assert.False(options.IsValid());
         }
-        var valid = new FoundationIdentityOptions
+        var valid = new TasselliIdentityOptions
         {
             ElevationLifetime = TimeSpan.FromMinutes(15),
             StepUpMaximumAge = TimeSpan.FromSeconds(30),
@@ -725,19 +725,19 @@ public sealed class IdentityPolicyTests
         services.AddSingleton<IAuthenticationFactsSource>(
             new IdentityFactsSource()
         );
-        services.AddFoundationIdentityPolicy(options =>
+        services.AddTasselliIdentityPolicy(options =>
             options.StepUpMaximumAge = TimeSpan.Zero
         );
         using ServiceProvider provider = services.BuildServiceProvider();
         Assert.Throws<OptionsValidationException>(() =>
             provider
-                .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                .GetRequiredService<IOptions<TasselliIdentityOptions>>()
                 .Value
         );
     }
 
     [Fact]
-    public async Task LabStyleAuthorityLogsInAndReauthenticatesAfterAddFoundationIdentity()
+    public async Task LabStyleAuthorityLogsInAndReauthenticatesAfterAddTasselliIdentity()
     {
         var facts = new IdentityFactsSource();
         facts.Principals[Subject] = Facts();
@@ -753,12 +753,12 @@ public sealed class IdentityPolicyTests
             services.AddScoped<IStrongAuthenticationAuthority>(provider =>
                 provider.GetRequiredService<LabAuthority>()
             );
-            services.AddFoundationIdentity(options =>
+            services.AddTasselliIdentity(options =>
                 options.Password.MinimumLength = 24
             );
         });
         await f.InitializeAsync();
-        // The bridge applies FoundationIdentityOptions.Password.
+        // The bridge applies TasselliIdentityOptions.Password.
         Assert.Equal(
             "Authentication.PasswordPolicy",
             (
@@ -774,13 +774,13 @@ public sealed class IdentityPolicyTests
             "test:seed",
             FactorChangeSessionEffect.Preserve
         );
-        Assert.IsType<FoundationSessionPrincipalSource>(
+        Assert.IsType<TasselliSessionPrincipalSource>(
             f.Services.GetRequiredService<ISessionPrincipalSource>()
         );
         LabAuthority lab = f.Services.GetRequiredService<LabAuthority>();
 
         // The example product authority answers its own pre-session actor; the login runs
-        // through the seam with FoundationAuthenticationPolicy.
+        // through the seam with TasselliAuthenticationPolicy.
         PasswordLoginResult login = await f.LoginAsync(password: password);
         Assert.Equal(PasswordLoginStatus.Succeeded, login.Status);
         Assert.Null(lab.Actor.Subject);
@@ -807,7 +807,7 @@ public sealed class IdentityPolicyTests
             await authentication.BeginTotpEnrollmentAsync("Authenticator");
         await authentication.CompleteTotpEnrollmentAsync(
             enrollment.ChallengeId,
-            Fabricators.Authentication.Totp.Compute(
+            Tasselli.Authentication.Totp.Compute(
                 enrollment.SharedSecret,
                 f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
             )
@@ -851,7 +851,7 @@ public sealed class IdentityPolicyTests
                 options.ApplicationId = "test-product";
             });
             services.AddSingleton<IAuthenticationFactsSource>(facts);
-            services.AddFoundationIdentity(options =>
+            services.AddTasselliIdentity(options =>
             {
                 options.LoginMethods = LoginMethods.Passkey;
                 options.ReauthenticationMethods =
@@ -897,7 +897,7 @@ public sealed class IdentityPolicyTests
                 options.ApplicationId = "test-product";
             });
             services.AddSingleton<IAuthenticationFactsSource>(facts);
-            services.AddFoundationIdentity(_ => { });
+            services.AddTasselliIdentity(_ => { });
         });
         await open.InitializeAsync();
         await open.SeedAsync();
@@ -1107,7 +1107,7 @@ public sealed class IdentityPolicyTests
             options.Mfa.EnforceFrom = Now.AddDays(-1);
         });
         AuthenticationPrincipalFacts facts = admin ? Facts("admin") : Facts();
-        var options = new FoundationIdentityOptions();
+        var options = new TasselliIdentityOptions();
         options.Mfa.Required = required;
         options.Mfa.RequiredRoles = ["admin"];
         options.Mfa.TenantRoles = ["owner"];
@@ -1176,7 +1176,7 @@ public sealed class IdentityPolicyTests
             },
         };
         var provider = new CountingProvider(new MfaPolicy());
-        static void configure(FoundationIdentityOptions options) =>
+        static void configure(TasselliIdentityOptions options) =>
             options.Mfa.RequiredRoles = ["admin"];
         AuthenticationPolicyEvaluator evaluator = Evaluator(
             configure,
@@ -1285,7 +1285,7 @@ public sealed class IdentityPolicyTests
             facts: facts,
             policies: provider
         );
-        var source = new FoundationSessionPrincipalSource(
+        var source = new TasselliSessionPrincipalSource(
             evaluator,
             Strong(StrongAuthenticationMethods.Primary)
         );
@@ -1302,7 +1302,7 @@ public sealed class IdentityPolicyTests
             principal.Restriction
         );
         Assert.False(principal.Policy.AllowRecoverySessions);
-        AuthenticationPolicy login = await new FoundationAuthenticationPolicy(
+        AuthenticationPolicy login = await new TasselliAuthenticationPolicy(
             evaluator
         ).AuthorizeAsync(
             Actor(AuthenticationAssurance.Primary),
@@ -1333,7 +1333,7 @@ public sealed class IdentityPolicyTests
             services.AddSingleton<IStrongAuthenticationStore>(
                 new AccountStore()
             );
-            services.AddFoundationIdentityPolicy(_ => { });
+            services.AddTasselliIdentityPolicy(_ => { });
             return services.BuildServiceProvider(
                 new ServiceProviderOptions
                 {
@@ -1369,7 +1369,7 @@ public sealed class IdentityPolicyTests
     }
 
     private static AuthenticationPolicyEvaluator Evaluator(
-        Action<FoundationIdentityOptions>? configure = null,
+        Action<TasselliIdentityOptions>? configure = null,
         StrongAuthenticationMethods methods =
             StrongAuthenticationMethods.Totp
             | StrongAuthenticationMethods.Passkey
@@ -1380,7 +1380,7 @@ public sealed class IdentityPolicyTests
         IIdentityPolicyProvider? policies = null
     )
     {
-        var options = new FoundationIdentityOptions();
+        var options = new TasselliIdentityOptions();
         configure?.Invoke(options);
         return new(
             facts ?? new IdentityFactsSource(),
@@ -1479,7 +1479,7 @@ public sealed class IdentityPolicyTests
 
     // An example product-style authority: the actor is whatever the host set on its
     // request scope, also for flows that have no session yet.
-    private sealed class LabAuthority(FoundationAuthenticationPolicy policy)
+    private sealed class LabAuthority(TasselliAuthenticationPolicy policy)
         : IStrongAuthenticationAuthority
     {
         public AuthenticationActor Actor { get; set; } =

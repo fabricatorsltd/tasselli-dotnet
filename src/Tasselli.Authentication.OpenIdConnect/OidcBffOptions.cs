@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 /// <summary>
 /// Fixed server configuration. The BFF strips PublicPathBase before proxying;
@@ -113,12 +113,12 @@ public static class OidcBffRegistration
     /// No request is passed downstream until that check succeeds. Product CSRF,
     /// callback correlation and local account/session admission remain mandatory.
     /// </summary>
-    public static IApplicationBuilder UseFoundationOidcBff(
+    public static IApplicationBuilder UseTasselliOidcBff(
         this IApplicationBuilder app,
         OidcBffOptions options,
         Func<HttpContext, CancellationToken, ValueTask<bool>> authenticateProxy
     ) =>
-        app.UseFoundationOidcBff(options, authenticateProxy, (_, _) =>
+        app.UseTasselliOidcBff(options, authenticateProxy, (_, _) =>
             ValueTask.FromResult(options.PublicOrigin)
         );
 
@@ -127,7 +127,7 @@ public static class OidcBffRegistration
     /// Map each verified BFF credential to its own origin; forwarded browser
     /// headers alone must never choose the public site.
     /// </summary>
-    public static IApplicationBuilder UseFoundationOidcBff(
+    public static IApplicationBuilder UseTasselliOidcBff(
         this IApplicationBuilder app,
         OidcBffOptions options,
         Func<HttpContext, CancellationToken, ValueTask<bool>> authenticateProxy,

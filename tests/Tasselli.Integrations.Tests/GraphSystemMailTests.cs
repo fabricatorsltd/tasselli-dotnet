@@ -1,11 +1,11 @@
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GraphSystemMailTests
 {
@@ -355,9 +355,9 @@ public sealed class GraphSystemMailTests
         await using TokenServer tokens = await TokenServer.StartAsync();
         await using GraphServer graph = await GraphServer.StartAsync();
         var smtpFirst = new ServiceCollection();
-        smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1");
+        smtpFirst.AddTasselliMail(options => options.Host = "127.0.0.1");
         Assert.Throws<InvalidOperationException>(() =>
-            smtpFirst.AddFoundationGraphSystemMail(options =>
+            smtpFirst.AddTasselliGraphSystemMail(options =>
                 Configure(options, graph, tokens.Options())
             )
         );
@@ -366,25 +366,25 @@ public sealed class GraphSystemMailTests
             == typeof(IConfigureOptions<GraphSystemMailOptions>)
         );
         Assert.Throws<InvalidOperationException>(() =>
-            smtpFirst.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+            smtpFirst.AddTasselliMail(options => options.Host = "127.0.0.1")
         );
         var keyed = new ServiceCollection();
         keyed.AddKeyedSingleton<IMailTransport>("archive", (_, _) =>
             throw new NotSupportedException()
         );
-        keyed.AddFoundationGraphSystemMail(options =>
+        keyed.AddTasselliGraphSystemMail(options =>
             Configure(options, graph, tokens.Options())
         );
 
         var services = new ServiceCollection();
-        services.AddFoundationGraphSystemMail(options =>
+        services.AddTasselliGraphSystemMail(options =>
             Configure(options, graph, tokens.Options())
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFabricatorsMail(options => options.Host = "127.0.0.1")
+            services.AddTasselliMail(options => options.Host = "127.0.0.1")
         );
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationGraphSystemMail(options =>
+            services.AddTasselliGraphSystemMail(options =>
                 Configure(options, graph, tokens.Options())
             )
         );
@@ -403,7 +403,7 @@ public sealed class GraphSystemMailTests
         Assert.Single(graph.Requests);
 
         var invalid = new ServiceCollection();
-        invalid.AddFoundationGraphSystemMail(options =>
+        invalid.AddTasselliGraphSystemMail(options =>
         {
             Configure(options, graph, tokens.Options());
             options.AllowedSenders.Clear();

@@ -1,13 +1,13 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Localization;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Tasselli.Application.Localization;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class PresentationTests
 {
@@ -198,8 +198,8 @@ public sealed class PresentationTests
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddFoundationRuntimeDefaults();
-        builder.Services.AddFoundationPresentation(options =>
+        builder.Services.AddTasselliRuntimeDefaults();
+        builder.Services.AddTasselliPresentation(options =>
         {
             options.SupportedLocales = ["en-US", "it-IT"];
             options.SupportedTimeZones = ["UTC", "Europe/Rome"];
@@ -212,7 +212,7 @@ public sealed class PresentationTests
                 await next(http);
             }
         );
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         app.MapGet("/view", (RequestPresentation presentation) => new
             {
                 amount = 1234.56m,

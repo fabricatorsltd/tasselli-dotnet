@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 /// <summary>Confirms configured connection checks, not message acceptance or delivery.</summary>
 public sealed record MailConnectionVerification(

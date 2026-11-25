@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Events;
+using Tasselli.Kernel.Events;
 
-namespace Fabricators.Kernel.Primitives;
+namespace Tasselli.Kernel.Primitives;
 
 public interface IHasDomainEvents
 {

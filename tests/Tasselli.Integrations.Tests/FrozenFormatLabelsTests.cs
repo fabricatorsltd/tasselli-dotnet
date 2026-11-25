@@ -1,4 +1,4 @@
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Labels and values that predate the Tasselli rename and stay byte for byte.
 // Bucket A feeds key derivation, hashes or purposes of stored data; bucket B1

@@ -1,9 +1,9 @@
-using Fabricators.Application.Auditing;
-using Fabricators.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 /// <summary>
 /// The chain position data of one authentication_audit row, written in the
@@ -271,7 +271,7 @@ public static class AccessChainModelExtensions
     /// AuthenticationAuditConfiguration; the access context table is
     /// independent and optional.
     /// </summary>
-    public static ModelBuilder ApplyFoundationAccessChainTables(
+    public static ModelBuilder ApplyTasselliAccessChainTables(
         this ModelBuilder modelBuilder,
         string? schema = null
     )

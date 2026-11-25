@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.Routing.Template;
 
-namespace Fabricators.Detection.AspNetCore.Honeypots;
+namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // The configured paths: exact (trailing slash ignored) or a prefix ending in
 // "*", compared case-insensitively.

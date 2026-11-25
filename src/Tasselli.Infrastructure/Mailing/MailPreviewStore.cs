@@ -1,14 +1,14 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>One encrypted redacted preview of an accepted outbox item.</summary>
 public sealed class MailPreviewRecord

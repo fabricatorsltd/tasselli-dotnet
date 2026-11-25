@@ -1,13 +1,13 @@
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
-/// The audit actor of the current request's Foundation session, read from
+/// The audit actor of the current request's Tasselli session, read from
 /// the session the FoundationSession handler authenticated
 /// (SessionHttpIdentityFeature). In an impersonation session the staff
 /// subject is the actor and the impersonated subject is OnBehalfOfKey, so
@@ -16,7 +16,7 @@ namespace Fabricators.Authentication.AspNetCore;
 /// Null outside an authenticated session request: background work uses
 /// IAuditScope.RunAs.
 /// </summary>
-public sealed class FoundationSessionAuditActorSource(IHttpContextAccessor http)
+public sealed class TasselliSessionAuditActorSource(IHttpContextAccessor http)
     : IAuditActorSource
 {
     public ValueTask<AuditActor?> GetCurrentAsync(
@@ -49,15 +49,15 @@ public sealed class FoundationSessionAuditActorSource(IHttpContextAccessor http)
     }
 }
 
-public static class FoundationSessionAuditActorRegistration
+public static class TasselliSessionAuditActorRegistration
 {
     /// <summary>
-    /// Makes the Foundation session the audit actor source. Replaces an
-    /// IAuditActorSource registered before; AddFoundationAuditTrail adds its
+    /// Makes the Tasselli session the audit actor source. Replaces an
+    /// IAuditActorSource registered before; AddTasselliAuditTrail adds its
     /// RunAs-only source only when none exists, so the two calls work in
     /// either order. IAuditScope.RunAs still wins over the session.
     /// </summary>
-    public static IServiceCollection AddFoundationAuditSessionActor(
+    public static IServiceCollection AddTasselliAuditSessionActor(
         this IServiceCollection services
     )
     {
@@ -66,7 +66,7 @@ public static class FoundationSessionAuditActorRegistration
         services.RemoveAll<IAuditActorSource>();
         services.AddSingleton<
             IAuditActorSource,
-            FoundationSessionAuditActorSource
+            TasselliSessionAuditActorSource
         >();
         return services;
     }

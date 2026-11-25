@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// Strict offset-qualified ISO input normalized to UTC; explicit output policy.
@@ -32,7 +32,7 @@ public sealed class OffsetTimestampConverter : JsonConverter<DateTimeOffset>
         ref Utf8JsonReader reader,
         Type typeToConvert,
         JsonSerializerOptions options
-    ) => FoundationRuntime.ReadInstant(ref reader);
+    ) => TasselliRuntime.ReadInstant(ref reader);
 
     public override void Write(
         Utf8JsonWriter writer,

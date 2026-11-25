@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 /// <summary>
 /// Maps the detection tables. No filter, check constraint, SQL default or
@@ -11,9 +11,9 @@ public static class DetectionModelBuilderExtensions
     /// <summary>
     /// Maps security_signals, security_alert_markers and
     /// security_alert_deliveries under one schema, for the context passed to
-    /// AddFoundationSecurityAlerts.
+    /// AddTasselliSecurityAlerts.
     /// </summary>
-    public static ModelBuilder AddFoundationSecurityAlertTables(
+    public static ModelBuilder AddTasselliSecurityAlertTables(
         this ModelBuilder modelBuilder,
         string? schema = null
     )
@@ -25,8 +25,8 @@ public static class DetectionModelBuilderExtensions
             .ApplyConfiguration(new SecurityAlertDeliveryConfiguration(schema));
     }
 
-    /// <summary>Maps security_decoy_registry, for the context passed to AddFoundationSecurityAlerts.</summary>
-    public static ModelBuilder AddFoundationDecoyRegistryTable(
+    /// <summary>Maps security_decoy_registry, for the context passed to AddTasselliSecurityAlerts.</summary>
+    public static ModelBuilder AddTasselliDecoyRegistryTable(
         this ModelBuilder modelBuilder,
         string? schema = null
     )

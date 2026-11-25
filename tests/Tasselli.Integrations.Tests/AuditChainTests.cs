@@ -1,8 +1,4 @@
 using System.Text;
-using Fabricators.Application.Auditing;
-using Fabricators.Auditing;
-using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -10,8 +6,12 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditChainTests
 {
@@ -285,7 +285,7 @@ public sealed class AuditChainTests
         services.AddLogging();
         services.AddSingleton<TimeProvider>(f.Clock);
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
-        services.AddFoundationAuditSealer<AuditTestContext>(options =>
+        services.AddTasselliAuditSealer<AuditTestContext>(options =>
             options.Signing = new AuditCheckpointSigningOptions
             {
                 Keys = [new("k1", AuditFixture.Pem())],
@@ -325,8 +325,8 @@ public sealed class AuditChainTests
         services.AddLogging();
         services.AddSingleton<TimeProvider>(f.Clock);
         services.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
-        services.AddFoundationAuditTrail<AuditTestContext>();
-        services.AddFoundationAuditSealer<AuditTestContext>(
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditSealer<AuditTestContext>(
             options =>
                 options.Signing = new AuditCheckpointSigningOptions
                 {
@@ -337,7 +337,7 @@ public sealed class AuditChainTests
                     IDbContextFactory<AuditTestContext>
                 >()
         );
-        services.AddFoundationAuditExport();
+        services.AddTasselliAuditExport();
         await using ServiceProvider provider = services.BuildServiceProvider(
             validateScopes: true
         );
@@ -381,8 +381,8 @@ public sealed class AuditChainTests
         var exportOnly = new ServiceCollection();
         exportOnly.AddSingleton<TimeProvider>(f.Clock);
         exportOnly.AddSingleton<IDbContextFactory<AuditTestContext>>(f);
-        exportOnly.AddFoundationAuditTrail<AuditTestContext>();
-        exportOnly.AddFoundationAuditExport(options =>
+        exportOnly.AddTasselliAuditTrail<AuditTestContext>();
+        exportOnly.AddTasselliAuditExport(options =>
             options.PublicKeys = [
                 new(
                     "k1",
@@ -1280,6 +1280,6 @@ public sealed class AuditChainTests
             );
 
         protected override void OnModelCreating(ModelBuilder modelBuilder) =>
-            modelBuilder.ApplyFoundationAuditTables("audit");
+            modelBuilder.ApplyTasselliAuditTables("audit");
     }
 }

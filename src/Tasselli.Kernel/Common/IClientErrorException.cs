@@ -1,7 +1,7 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
-/// An exception that may carry an error safe to return to the caller. UseFoundationExceptionHandler answers a non-null
+/// An exception that may carry an error safe to return to the caller. UseTasselliExceptionHandler answers a non-null
 /// ClientError with its status and code instead of a 500.
 /// </summary>
 public interface IClientErrorException

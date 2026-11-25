@@ -1,10 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection;
-using Fabricators.Detection.Crypto;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The operator escrow export: readable with any recipient private key,
 // never with the decoy key or a stranger's key, and tamper evident.

@@ -1,21 +1,20 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 /// <summary>
 /// Writes one audit entry and one pending row per changed audited record in
 /// the same SaveChanges, so the change and its entry commit or roll back
 /// together. Any refusal throws before anything is written.
 /// </summary>
-public sealed class FoundationAuditSaveChangesInterceptor
-    : SaveChangesInterceptor
+public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
 {
     private static readonly JsonSerializerOptions Json = new(
         JsonSerializerDefaults.General
@@ -24,7 +23,7 @@ public sealed class FoundationAuditSaveChangesInterceptor
     private readonly ConditionalWeakTable<DbContext, SaveState> _states = [];
     private readonly AuditEntryWriter _writer;
 
-    internal FoundationAuditSaveChangesInterceptor(AuditEntryWriter writer)
+    internal TasselliAuditSaveChangesInterceptor(AuditEntryWriter writer)
     {
         _writer = writer;
     }

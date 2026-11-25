@@ -1,12 +1,12 @@
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 /// <summary>
 /// ILoginContinuationStore on authentication_login_continuations. The
@@ -419,9 +419,9 @@ public static class LoginContinuationStoreRegistration
     /// The login continuation store on TContext, which must apply
     /// LoginContinuationConfiguration (and the account configuration it
     /// references). Requires an IAuthenticationStateProtector. Resolved only
-    /// by the Foundation login flow.
+    /// by the Tasselli login flow.
     /// </summary>
-    public static IServiceCollection AddFoundationLoginContinuationStore<TContext>(
+    public static IServiceCollection AddTasselliLoginContinuationStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext
@@ -442,7 +442,7 @@ public static class LoginContinuationStoreRegistration
     }
 
     /// <summary>The same store with PurgeBatchSize set to purgeBatchSize, 1 to 1000.</summary>
-    public static IServiceCollection AddFoundationLoginContinuationStore<TContext>(
+    public static IServiceCollection AddTasselliLoginContinuationStore<TContext>(
         this IServiceCollection services,
         int purgeBatchSize
     )

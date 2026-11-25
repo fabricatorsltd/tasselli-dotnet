@@ -1,7 +1,7 @@
-using Fabricators.Application.Security.Detection;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 // The webhook sink's services, added by AddWebhookSink after the name was
 // registered. The options are read and validated here, so a bad endpoint or

@@ -1,6 +1,6 @@
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
-// What UseFoundationHoneypots tells the drill: whether the source address is
+// What UseTasselliHoneypots tells the drill: whether the source address is
 // trusted (so hits count per source and a TEST-NET-2 partition has meaning),
 // the threshold, and one path the middleware matches. Never set when the
 // honeypots are not enabled.

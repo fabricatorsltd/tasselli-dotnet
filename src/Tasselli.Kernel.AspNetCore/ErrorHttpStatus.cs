@@ -1,7 +1,7 @@
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// Resolves the HTTP status code for an <see cref="Error"/>. A generic default

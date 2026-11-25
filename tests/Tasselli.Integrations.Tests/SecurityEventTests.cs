@@ -1,15 +1,15 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // 11.2: events after commit, failures never reach the operation. The counter
 // is process wide, so every test that throws from an observer lives here.
@@ -230,7 +230,7 @@ public sealed class SecurityEventTests
     }
 
     [Fact]
-    public async Task ASelfServiceCompletionIsReportedUnderTheFoundationActor()
+    public async Task ASelfServiceCompletionIsReportedUnderTheTasselliActor()
     {
         var sink = new SecurityEventSink();
         await using var r = new ResetFixture(more: Observe(sink));

@@ -3,11 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
-using Fabricators.Observability;
-using Fabricators.Observability.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -21,8 +16,13 @@ using OpenTelemetry.Logs;
 using OpenTelemetry.Trace;
 using Serilog.Core;
 using Serilog.Events;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
+using Tasselli.Observability;
+using Tasselli.Observability.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection("Process-wide Serilog")]
 public sealed class RequestCorrelationTests
@@ -34,8 +34,8 @@ public sealed class RequestCorrelationTests
     private const string Secret = "synthetic-trace-secret-not-for-production";
     private const string ExceptionMiddlewareCategory =
         "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware";
-    private const string FoundationExceptionCategory =
-        "Fabricators.Kernel.AspNetCore.FoundationExceptionHandler";
+    private const string TasselliExceptionCategory =
+        "Tasselli.Kernel.AspNetCore.TasselliExceptionHandler";
     private static readonly IPAddress Proxy = IPAddress.Parse("10.0.4.5");
     private static readonly IPAddress Outsider = IPAddress.Parse("203.0.113.9");
 
@@ -325,7 +325,7 @@ public sealed class RequestCorrelationTests
             context.Response.Body
         );
         string traceId = body
-            .RootElement.GetProperty(FoundationTraceId.FieldName)
+            .RootElement.GetProperty(TasselliTraceId.FieldName)
             .GetString()!;
         Assert.Matches("^[0-9a-f]{32}$", traceId);
         Assert.NotEqual(SpoofedTrace, traceId);
@@ -340,8 +340,8 @@ public sealed class RequestCorrelationTests
     [Theory]
     [InlineData("/restricted", 403, "Authentication.SessionRestricted")]
     [InlineData("/step-up", 401, "Authentication.StepUpRequired")]
-    [InlineData("/invalid-policy", 500, FoundationExceptionHandler.ErrorCode)]
-    [InlineData("/throw", 500, FoundationExceptionHandler.ErrorCode)]
+    [InlineData("/invalid-policy", 500, TasselliExceptionHandler.ErrorCode)]
+    [InlineData("/throw", 500, TasselliExceptionHandler.ErrorCode)]
     public async Task SessionGuardExceptionsMapToTheirClientStatus(
         string path,
         int status,
@@ -362,8 +362,7 @@ public sealed class RequestCorrelationTests
         );
         Assert.Equal(
             Header(context),
-            body.RootElement.GetProperty(FoundationTraceId.FieldName)
-                .GetString()
+            body.RootElement.GetProperty(TasselliTraceId.FieldName).GetString()
         );
     }
 
@@ -372,12 +371,12 @@ public sealed class RequestCorrelationTests
     {
         var bodies = new List<string>();
         foreach (
-            FoundationExceptionLogging? logging in new FoundationExceptionLogging?[]
+            TasselliExceptionLogging? logging in new TasselliExceptionLogging?[]
             {
                 null,
-                FoundationExceptionLogging.Full,
-                FoundationExceptionLogging.Redacted,
-                FoundationExceptionLogging.None,
+                TasselliExceptionLogging.Full,
+                TasselliExceptionLogging.Redacted,
+                TasselliExceptionLogging.None,
             }
         )
         {
@@ -423,7 +422,7 @@ public sealed class RequestCorrelationTests
         );
         Assert.Contains("secret-inner-detail", logged.Exception.ToString());
         Assert.DoesNotContain(sink.Events, item =>
-            Category(item) == FoundationExceptionCategory
+            Category(item) == TasselliExceptionCategory
         );
     }
 
@@ -434,7 +433,7 @@ public sealed class RequestCorrelationTests
         await using WebApplication app = await StartAsync(
             null,
             sink: sink,
-            exceptionLogging: FoundationExceptionLogging.Redacted
+            exceptionLogging: TasselliExceptionLogging.Redacted
         );
         HttpContext context = await SendAsync(app, "/throw-inner", Outsider);
         await BodyAsync(context);
@@ -443,7 +442,7 @@ public sealed class RequestCorrelationTests
         );
         Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
         LogEvent logged = Assert.Single(sink.Events, item =>
-            Category(item) == FoundationExceptionCategory
+            Category(item) == TasselliExceptionCategory
         );
         Assert.Equal(LogEventLevel.Error, logged.Level);
         string text = logged.RenderMessage(CultureInfo.InvariantCulture);
@@ -462,12 +461,12 @@ public sealed class RequestCorrelationTests
         await using WebApplication app = await StartAsync(
             null,
             sink: sink,
-            exceptionLogging: FoundationExceptionLogging.Redacted
+            exceptionLogging: TasselliExceptionLogging.Redacted
         );
         await BodyAsync(await SendAsync(app, "/throw-aggregate", Outsider));
         Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
         LogEvent logged = Assert.Single(sink.Events, item =>
-            Category(item) == FoundationExceptionCategory
+            Category(item) == TasselliExceptionCategory
         );
         Assert.Contains(
             "System.AggregateException, System.FormatException, System.TimeoutException",
@@ -492,8 +491,7 @@ public sealed class RequestCorrelationTests
         );
         Assert.Equal(
             Header(context),
-            body.RootElement.GetProperty(FoundationTraceId.FieldName)
-                .GetString()
+            body.RootElement.GetProperty(TasselliTraceId.FieldName).GetString()
         );
     }
 
@@ -516,7 +514,7 @@ public sealed class RequestCorrelationTests
         await using WebApplication app = await StartAsync(
             null,
             sink: sink,
-            exceptionLogging: FoundationExceptionLogging.Redacted,
+            exceptionLogging: TasselliExceptionLogging.Redacted,
             bufferBody: true
         );
         HttpContext context = await SendAsync(app, "/not-found", Outsider);
@@ -528,7 +526,7 @@ public sealed class RequestCorrelationTests
         );
         Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
         Assert.Single(sink.Events, item =>
-            Category(item) == FoundationExceptionCategory
+            Category(item) == TasselliExceptionCategory
         );
     }
 
@@ -539,13 +537,13 @@ public sealed class RequestCorrelationTests
         await using WebApplication app = await StartAsync(
             null,
             sink: sink,
-            exceptionLogging: FoundationExceptionLogging.None
+            exceptionLogging: TasselliExceptionLogging.None
         );
         await BodyAsync(await SendAsync(app, "/throw-inner", Outsider));
         Assert.DoesNotContain(sink.Events, item =>
             Category(item)
                 is ExceptionMiddlewareCategory
-                    or FoundationExceptionCategory
+                    or TasselliExceptionCategory
         );
         Assert.DoesNotContain(sink.Events, CarriesExceptionDetail);
     }
@@ -555,10 +553,10 @@ public sealed class RequestCorrelationTests
     {
         await using WebApplication app = WebApplication.CreateBuilder().Build();
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            app.UseFoundationExceptionHandler(
-                new FoundationExceptionHandlerOptions
+            app.UseTasselliExceptionHandler(
+                new TasselliExceptionHandlerOptions
                 {
-                    Logging = (FoundationExceptionLogging)3,
+                    Logging = (TasselliExceptionLogging)3,
                 }
             )
         );
@@ -574,7 +572,7 @@ public sealed class RequestCorrelationTests
         {
             using HttpResponseMessage response = await client.GetAsync(path);
             string header = response
-                .Headers.GetValues(FoundationTraceId.HeaderName)
+                .Headers.GetValues(TasselliTraceId.HeaderName)
                 .Single();
             Assert.Matches("^[0-9a-f]{32}$", header);
             Assert.False(response.Headers.Contains("Server-Timing"));
@@ -624,7 +622,7 @@ public sealed class RequestCorrelationTests
         );
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders().AddProvider(scopes);
-        builder.Services.AddFoundationRequestCorrelation();
+        builder.Services.AddTasselliRequestCorrelation();
         await using WebApplication app = builder.Build();
         app.MapGet("/log", (ILogger<RequestCorrelationTests> logger) =>
         {
@@ -647,7 +645,7 @@ public sealed class RequestCorrelationTests
             {
                 TraceIdentifier = "0HN7:00000001",
             };
-            Assert.Equal("0HN7:00000001", FoundationTraceId.Get(context));
+            Assert.Equal("0HN7:00000001", TasselliTraceId.Get(context));
         }
         finally
         {
@@ -701,10 +699,10 @@ public sealed class RequestCorrelationTests
         Activity.Current = null;
         try
         {
-            Assert.Equal("first", FoundationTraceId.Pin(context));
+            Assert.Equal("first", TasselliTraceId.Pin(context));
             context.TraceIdentifier = "second";
-            Assert.Equal("first", FoundationTraceId.Pin(context));
-            Assert.Equal("first", FoundationTraceId.Get(context));
+            Assert.Equal("first", TasselliTraceId.Pin(context));
+            Assert.Equal("first", TasselliTraceId.Get(context));
         }
         finally
         {
@@ -724,7 +722,7 @@ public sealed class RequestCorrelationTests
         CaptureSink? sink = null,
         CaptureSpans? spans = null,
         CaptureLogs? logs = null,
-        FoundationExceptionLogging? exceptionLogging = null,
+        TasselliExceptionLogging? exceptionLogging = null,
         bool bufferBody = false
     )
     {
@@ -735,7 +733,7 @@ public sealed class RequestCorrelationTests
             }
         );
         builder.WebHost.UseTestServer();
-        builder.AddFoundationObservability(
+        builder.AddTasselliObservability(
             options =>
             {
                 options.ServiceName = "correlation-fixture";
@@ -753,10 +751,10 @@ public sealed class RequestCorrelationTests
                 }
             }
         );
-        builder.Services.AddFabricatorsHttpDiagnostics();
+        builder.Services.AddTasselliHttpDiagnostics();
         if (configure is not null)
         {
-            builder.Services.AddFoundationRequestCorrelation(configure);
+            builder.Services.AddTasselliRequestCorrelation(configure);
         }
         if (spans is not null)
         {
@@ -785,13 +783,13 @@ public sealed class RequestCorrelationTests
         }
         if (exceptionLogging is { } logging)
         {
-            app.UseFoundationExceptionHandler(
-                new FoundationExceptionHandlerOptions { Logging = logging }
+            app.UseTasselliExceptionHandler(
+                new TasselliExceptionHandlerOptions { Logging = logging }
             );
         }
         else
         {
-            app.UseFoundationExceptionHandler();
+            app.UseTasselliExceptionHandler();
         }
         if (bffClientIp)
         {
@@ -806,7 +804,7 @@ public sealed class RequestCorrelationTests
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseFoundationRequestDiagnosticsWithPolicy();
+        app.UseTasselliRequestDiagnosticsWithPolicy();
         app.MapGet(
             "/trace",
             (HttpContext http, ILogger<RequestCorrelationTests> logger) =>
@@ -978,7 +976,7 @@ public sealed class RequestCorrelationTests
     }
 
     private static string Header(HttpContext context) =>
-        context.Response.Headers[FoundationTraceId.HeaderName].Single()!;
+        context.Response.Headers[TasselliTraceId.HeaderName].Single()!;
 
     private sealed record TraceProbe(
         string TraceId,

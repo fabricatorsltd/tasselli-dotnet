@@ -1,14 +1,14 @@
 using System.Collections.Concurrent;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class MailAuthority
     : IMailConnectionAuthority,

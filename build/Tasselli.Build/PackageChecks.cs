@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
 
-namespace Fabricators.Build;
+namespace Tasselli.Build;
 
 internal static class PackageChecks
 {

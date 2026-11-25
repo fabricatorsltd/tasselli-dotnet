@@ -2,7 +2,7 @@ using System.Text.Json;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class DeveloperMcpTests
 {
@@ -103,6 +103,6 @@ public sealed class DeveloperMcpTests
                 return directory.FullName;
             }
         }
-        throw new InvalidOperationException("Foundation checkout required.");
+        throw new InvalidOperationException("Tasselli checkout required.");
     }
 }

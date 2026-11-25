@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ExternalProviderDefinitionTests
 {
@@ -11,7 +11,7 @@ public sealed class ExternalProviderDefinitionTests
     {
         IServiceCollection services = new ServiceCollection();
 
-        services.AddFoundationExternalProviders(
+        services.AddTasselliExternalProviders(
             new(new Uri("https://login.example.test")),
             OidcDriver("generic-oidc"),
             OAuthDriver("github")
@@ -34,7 +34,7 @@ public sealed class ExternalProviderDefinitionTests
         };
 
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFoundationExternalProviders(
+            new ServiceCollection().AddTasselliExternalProviders(
                 new(new Uri("https://login.example.test")),
                 driver
             )
@@ -50,7 +50,7 @@ public sealed class ExternalProviderDefinitionTests
         };
 
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFoundationExternalProviders(
+            new ServiceCollection().AddTasselliExternalProviders(
                 new(new Uri("https://login.example.test")),
                 driver
             )

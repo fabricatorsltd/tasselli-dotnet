@@ -1,16 +1,16 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security.Authorization;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -341,7 +341,7 @@ public sealed partial class SessionHttpTests
             f.Base.Factory.CreateDbContext();
         Assert.All(
             context
-                .Set<Fabricators.Authentication.EntityFrameworkCore.InteractiveSessionRecord>()
+                .Set<Tasselli.Authentication.EntityFrameworkCore.InteractiveSessionRecord>()
                 .ToArray(),
             row => Assert.NotNull(row.RevokedUtcTicks)
         );
@@ -374,7 +374,7 @@ public sealed partial class SessionHttpTests
 
     private static void AddRestrictionFixtures(IServiceCollection services)
     {
-        services.AddFoundationAuthorization(
+        services.AddTasselliAuthorization(
             new PermissionDefinition(
                 "test.secret.read",
                 "test",
@@ -404,7 +404,7 @@ public sealed partial class SessionHttpTests
             .AllowRestrictedSession()
             .RequireUnrestrictedSession();
         app.MapGet("/restricted/permission", () => "secret")
-            .RequireFoundationPermission("test.secret.read");
+            .RequireTasselliPermission("test.secret.read");
         app.MapPost(
                 "/restricted/lift",
                 async (
@@ -448,11 +448,7 @@ public sealed partial class SessionHttpTests
                     new(
                         "cloud",
                         principal.FindFirstValue(
-                            Fabricators
-                                .Kernel
-                                .Security
-                                .FabricatorsClaimTypes
-                                .UserId
+                            Tasselli.Kernel.Security.TasselliClaimTypes.UserId
                         ) ?? "none",
                         PermissionActorKind.Human
                     )

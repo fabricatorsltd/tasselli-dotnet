@@ -1,4 +1,4 @@
-namespace Fabricators.Templating.Scriban;
+namespace Tasselli.Templating.Scriban;
 
 /// <summary>Trusted host budgets; never bind directly from a render request.</summary>
 public sealed class TemplateRenderOptions

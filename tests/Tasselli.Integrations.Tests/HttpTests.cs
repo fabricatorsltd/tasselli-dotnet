@@ -3,15 +3,6 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Threading.Channels;
-using Fabricators.Application.Notifications;
-using Fabricators.Mcp;
-using Fabricators.Mcp.AspNetCore;
-using Fabricators.Mcp.Contracts;
-using Fabricators.Observability;
-using Fabricators.Observability.AspNetCore;
-using Fabricators.Observability.EntityFrameworkCore;
-using Fabricators.OpenApi;
-using Fabricators.Realtime.SignalR;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -31,8 +22,17 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using OpenTelemetry.Trace;
 using Swashbuckle.AspNetCore.SwaggerGen;
+using Tasselli.Application.Notifications;
+using Tasselli.Mcp;
+using Tasselli.Mcp.AspNetCore;
+using Tasselli.Mcp.Contracts;
+using Tasselli.Observability;
+using Tasselli.Observability.AspNetCore;
+using Tasselli.Observability.EntityFrameworkCore;
+using Tasselli.OpenApi;
+using Tasselli.Realtime.SignalR;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection("Process-wide Serilog")]
 public sealed class HttpTests
@@ -43,10 +43,10 @@ public sealed class HttpTests
         using var spans = new CaptureSpans();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.AddFoundationObservability(options =>
+        builder.AddTasselliObservability(options =>
             options.ServiceName = "span-fixture"
         );
-        builder.Services.AddFabricatorsHttpDiagnostics();
+        builder.Services.AddTasselliHttpDiagnostics();
         builder
             .Services.AddOpenTelemetry()
             .WithTracing(tracing => tracing.AddProcessor(spans));
@@ -78,13 +78,13 @@ public sealed class HttpTests
         var sink = new CaptureSink();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.AddFoundationObservability(
+        builder.AddTasselliObservability(
             options => options.ServiceName = "logging-fixture",
             logger => logger.WriteTo.Sink(sink)
         );
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy();
+        app.UseTasselliRequestDiagnosticsWithPolicy();
         app.MapGet("/probe/{id}", (string id, ILoggerFactory factory) =>
         {
             ILogger database = factory.CreateLogger(
@@ -134,7 +134,7 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/probe/{id}", async (string id) =>
@@ -180,11 +180,11 @@ public sealed class HttpTests
     public async Task ProductionTimingAndOpenApiRequireExplicitDisclosure()
     {
         WebApplicationBuilder builder = Builder(Environments.Production);
-        builder.Services.AddFoundationOpenApi("fixture");
+        builder.Services.AddTasselliOpenApi("fixture");
         await using WebApplication app = builder.Build();
-        app.UseFoundationRequestDiagnosticsWithPolicy();
+        app.UseTasselliRequestDiagnosticsWithPolicy();
         app.MapGet("/probe", () => Results.Ok());
-        app.MapFoundationOpenApi();
+        app.MapTasselliOpenApi();
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         using HttpResponseMessage response = await client.GetAsync("/probe");
@@ -203,10 +203,10 @@ public sealed class HttpTests
     public async Task DevelopmentOpenApiUsesSwashbuckleAndScalar()
     {
         WebApplicationBuilder builder = Builder(Environments.Development);
-        builder.Services.AddFoundationOpenApi("foundation-test");
+        builder.Services.AddTasselliOpenApi("foundation-test");
         await using WebApplication app = builder.Build();
         app.MapGet("/probe", () => "ok").WithName("probe");
-        app.MapFoundationOpenApi();
+        app.MapTasselliOpenApi();
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         string json = await client.GetStringAsync("/openapi/v1.json");
@@ -223,11 +223,11 @@ public sealed class HttpTests
     {
         WebApplicationBuilder builder = Builder(Environments.Production);
         Authenticate(builder);
-        builder.Services.AddFabricatorsRealtime<ProbeHub>();
+        builder.Services.AddTasselliRealtime<ProbeHub>();
         await using WebApplication app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapFabricatorsRealtime<ProbeHub>("/events", "trusted");
+        app.MapTasselliRealtime<ProbeHub>("/events", "trusted");
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         Assert.Equal(
@@ -300,11 +300,11 @@ public sealed class HttpTests
             builder,
             defaultScheme: transport == HttpTransportType.LongPolling
         );
-        builder.Services.AddFabricatorsRealtime<ProbeHub>();
+        builder.Services.AddTasselliRealtime<ProbeHub>();
         await using WebApplication app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapFabricatorsRealtime<ProbeHub>("/events", "trusted");
+        app.MapTasselliRealtime<ProbeHub>("/events", "trusted");
         await app.StartAsync();
         await using HubConnection expiring = Hub(
             app,
@@ -348,11 +348,11 @@ public sealed class HttpTests
         Authenticate(builder);
         builder.Services.AddSingleton<IMcpCallerBinder>(authority);
         builder.Services.AddSingleton<IMcpToolAuthorization>(authority);
-        builder.Services.AddFabricatorsMcpHttp(new([tool]));
+        builder.Services.AddTasselliMcpHttp(new([tool]));
         await using WebApplication app = builder.Build();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapFabricatorsMcp("/mcp", "trusted");
+        app.MapTasselliMcp("/mcp", "trusted");
         await app.StartAsync();
         using HttpClient http = app.GetTestClient();
         using var anonymousBody = new StringContent(
@@ -424,7 +424,7 @@ public sealed class HttpTests
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
             options.DisclosurePolicy = "trusted"
         );
         app.MapGet("/probe", () => "ok");
@@ -442,7 +442,7 @@ public sealed class HttpTests
     {
         WebApplicationBuilder builder = Builder(Environments.Production);
         Authenticate(builder);
-        builder.Services.AddFoundationOpenApi(
+        builder.Services.AddTasselliOpenApi(
             "consumer-fixture",
             configure: options =>
                 options.OperationFilter<ConsumerOperationFilter>()
@@ -451,7 +451,7 @@ public sealed class HttpTests
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapGet("/probe", () => "ok");
-        app.MapFoundationOpenApi(options =>
+        app.MapTasselliOpenApi(options =>
         {
             options.DocumentRoutePattern =
                 "/swagger/{documentName}/swagger.json";
@@ -488,7 +488,7 @@ public sealed class HttpTests
         Authenticate(builder);
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
         {
             options.DisclosurePolicy = "trusted";
             options.JsonHeaderName = "x-qa-timing";
@@ -509,8 +509,8 @@ public sealed class HttpTests
         });
         app.UseAuthentication();
         app.UseAuthorization();
-        app.StampFoundationTimingPhase("auth");
-        app.StampFoundationTimingPhase("scope");
+        app.StampTasselliTimingPhase("auth");
+        app.StampTasselliTimingPhase("scope");
         app.MapGet("/timed/{id}", (string id) => "ok");
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
@@ -559,7 +559,7 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         Assert.Throws<ArgumentException>(() =>
-            app.MapFoundationOpenApi(options =>
+            app.MapTasselliOpenApi(options =>
             {
                 options.DocumentRoutePattern = document;
                 options.UiRoutePrefix = ui;
@@ -573,11 +573,11 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         Assert.Throws<ArgumentException>(() =>
-            app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+            app.UseTasselliRequestDiagnosticsWithPolicy(options =>
                 options.JsonHeaderName = "X-Timing\r\nInjected"
             )
         );
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
         {
             options.ExposeInDevelopment = true;
             options.JsonHeaderName = "X-Timing";
@@ -614,7 +614,7 @@ public sealed class HttpTests
                 ));
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+        app.UseTasselliRequestDiagnosticsWithPolicy(options =>
         {
             options.DisclosurePolicy = "slow-disclosure";
             options.JsonHeaderName = "X-Timing";
@@ -657,12 +657,12 @@ public sealed class HttpTests
             new WebApplicationOptions { EnvironmentName = environment }
         );
         builder.WebHost.UseTestServer();
-        builder.AddFoundationObservability(options =>
+        builder.AddTasselliObservability(options =>
         {
             options.ServiceName = "foundation-fixture";
             options.ServiceVersion = "1.0.0";
         });
-        builder.Services.AddFabricatorsHttpDiagnostics();
+        builder.Services.AddTasselliHttpDiagnostics();
         builder.Services.AddAuthorization();
         return builder;
     }

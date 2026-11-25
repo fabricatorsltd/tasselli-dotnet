@@ -1,13 +1,13 @@
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Infrastructure.Security;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Infrastructure.Security;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Section 3: the password and MFA policy come from IIdentityPolicyProvider,
 // resolved per check; the options are only the default provider's input.
@@ -215,7 +215,7 @@ public sealed class IdentityPolicyProviderTests
     public async Task AFactorOutsideAllowedFactorsKeepsTheLongerMinimum()
     {
         await using var f = new PasswordFixture(more: services =>
-            services.Configure<FoundationIdentityOptions>(options =>
+            services.Configure<TasselliIdentityOptions>(options =>
                 options.Mfa.AllowedFactors = StrongAuthenticationMethods.Passkey
             )
         );
@@ -307,7 +307,7 @@ public sealed class IdentityPolicyProviderTests
             )
         );
 
-        var identity = new FoundationIdentityOptions();
+        var identity = new TasselliIdentityOptions();
         Assert.True(identity.IsValid());
         identity.Mfa.AllowedFactors = StrongAuthenticationMethods.Passkey;
         Assert.True(identity.IsValid());
@@ -331,14 +331,14 @@ public sealed class IdentityPolicyProviderTests
         services.AddSingleton<IPasswordHasher>(new Argon2idPasswordHasher());
         if (identity)
         {
-            services.AddFoundationIdentity(_ => { });
+            services.AddTasselliIdentity(_ => { });
             services
-                .AddOptions<FoundationIdentityOptions>()
+                .AddOptions<TasselliIdentityOptions>()
                 .Bind(configuration.GetSection("Identity"));
         }
         else
         {
-            services.AddFoundationPasswords();
+            services.AddTasselliPasswords();
             services
                 .AddOptions<PasswordCredentialOptions>()
                 .Bind(configuration.GetSection("Passwords"));
@@ -390,7 +390,7 @@ public sealed class IdentityPolicyProviderTests
         var host = new FixedProvider(new(9, 30));
         services.AddScoped<IIdentityPolicyProvider>(_ => host);
         services.AddSingleton<IPasswordHasher>(new Argon2idPasswordHasher());
-        services.AddFoundationIdentity(options =>
+        services.AddTasselliIdentity(options =>
             options.Mfa.RequiredRoles = ["admin"]
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
@@ -416,7 +416,7 @@ public sealed class IdentityPolicyProviderTests
             await authentication.BeginTotpEnrollmentAsync("Authenticator");
         await authentication.CompleteTotpEnrollmentAsync(
             enrollment.ChallengeId,
-            Fabricators.Authentication.Totp.Compute(
+            Tasselli.Authentication.Totp.Compute(
                 enrollment.SharedSecret,
                 f.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
             )

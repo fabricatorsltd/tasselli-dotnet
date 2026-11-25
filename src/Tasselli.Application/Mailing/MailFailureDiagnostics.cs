@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Mailing;
+namespace Tasselli.Application.Mailing;
 
 public enum MailTransportCause
 {

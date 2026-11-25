@@ -1,8 +1,8 @@
 using System.Globalization;
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>
 /// The half of the contract a single-threaded fixture cannot reach.

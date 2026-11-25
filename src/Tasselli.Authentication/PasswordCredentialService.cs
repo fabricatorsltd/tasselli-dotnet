@@ -1,13 +1,13 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
 /// Password verification, reauthentication, set and import. Every admitted
@@ -575,7 +575,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     }
 
     /// <summary>
-    /// VerifyLoginAsync for the Foundation login flow. Without mint a
+    /// VerifyLoginAsync for the Tasselli login flow. Without mint a
     /// Succeeded result carries no proof (the flow mints one when it finishes
     /// the continuation). Every result past the password check carries the
     /// LoginEpoch read before the hash.

@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Messaging;
+namespace Tasselli.Application.Messaging;
 
 public interface ICommandHandler<in TCommand>
     where TCommand : ICommand

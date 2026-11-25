@@ -1,9 +1,9 @@
 using System.Net;
-using Fabricators.Application.Mailing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MicrosoftGraph;
+namespace Tasselli.Mailing.MicrosoftGraph;
 
 public sealed class GraphMailOptions
 {
@@ -159,12 +159,12 @@ public sealed class GraphMailTransport : IMailConnectionTransport, IDisposable
 
 public static class GraphMailRegistration
 {
-    public static IServiceCollection AddFabricatorsGraphMail(
+    public static IServiceCollection AddTasselliGraphMail(
         this IServiceCollection services,
         Action<GraphMailOptions>? configure = null
     )
     {
-        services.AddFabricatorsConnectedMail();
+        services.AddTasselliConnectedMail();
         services
             .AddOptions<GraphMailOptions>()
             .Configure(options => configure?.Invoke(options))

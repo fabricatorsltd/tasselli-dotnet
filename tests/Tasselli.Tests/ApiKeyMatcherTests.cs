@@ -1,7 +1,7 @@
-using Fabricators.Kernel.AspNetCore;
+using Tasselli.Kernel.AspNetCore;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiKeyMatcherTests
 {

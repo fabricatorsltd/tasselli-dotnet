@@ -1,14 +1,14 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
 using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 [Collection(DecoyRegistryCollection.Name)]
 public sealed class DecoyCatalogTests

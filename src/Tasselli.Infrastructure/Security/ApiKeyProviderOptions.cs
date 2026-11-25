@@ -1,4 +1,4 @@
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 public sealed class ApiKeyProviderOptions
 {

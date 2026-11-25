@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Templating.Scriban;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Templating.Scriban;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class MailTemplateTests
 {
@@ -361,7 +361,7 @@ public sealed class MailTemplateTests
     public async Task RegistrationValidatesTheLocaleAllowlist()
     {
         var services = new ServiceCollection();
-        services.AddFoundationMailTemplates(options =>
+        services.AddTasselliMailTemplates(options =>
         {
             options.Locales.Add("en");
             options.Locales.Add("it");
@@ -374,7 +374,7 @@ public sealed class MailTemplateTests
         );
 
         var invalid = new ServiceCollection();
-        invalid.AddFoundationMailTemplates(options =>
+        invalid.AddTasselliMailTemplates(options =>
             options.DefaultLocale = "en"
         );
         await using ServiceProvider broken = invalid.BuildServiceProvider();
@@ -388,7 +388,7 @@ public sealed class MailTemplateTests
     {
         var services = new ServiceCollection();
         int configured = 0;
-        services.AddFoundationMailTemplates(options =>
+        services.AddTasselliMailTemplates(options =>
         {
             configured++;
             options.Locales.Add("en");
@@ -397,7 +397,7 @@ public sealed class MailTemplateTests
         int registrations = services.Count;
 
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationMailTemplates(options =>
+            services.AddTasselliMailTemplates(options =>
             {
                 configured++;
                 options.Locales.Add("it");

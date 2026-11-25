@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // The operator escrow export of the plaintext registry, encrypted to the
 // P-256 public keys of DecoyOptions.EscrowRecipients and never to the decoy

@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// Enforces token validation for unsafe authorized endpoints and explicitly protected anonymous endpoints.
@@ -82,7 +82,7 @@ public sealed partial class AntiforgeryEnforcementMiddleware(
         var envelope = new ResultEnvelope<object>(false, null,
             Error.Validation(ErrorCode, "The antiforgery token is missing or invalid."))
         {
-            TraceId = FoundationTraceId.Get(context),
+            TraceId = TasselliTraceId.Get(context),
         };
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         context.Response.Headers.CacheControl = "no-store";

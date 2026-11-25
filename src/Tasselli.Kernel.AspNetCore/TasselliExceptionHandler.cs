@@ -2,57 +2,57 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
-/// <summary>What is logged for an exception that UseFoundationExceptionHandler answers.</summary>
-public enum FoundationExceptionLogging
+/// <summary>What is logged for an exception that UseTasselliExceptionHandler answers.</summary>
+public enum TasselliExceptionLogging
 {
     /// <summary>ASP.NET Core logs the full exception, message included. This is the default.</summary>
     Full = 0,
 
     /// <summary>
-    /// Foundation logs a message that carries only the exception and inner exception types, the trace id and their
+    /// Tasselli logs a message that carries only the exception and inner exception types, the trace id and their
     /// stack traces, never an exception message; ambient logging scopes such as the request path still apply. This
     /// also covers an exception thrown after the response started and a failure of the handler itself. See
-    /// FoundationExceptionHandlerOptions.Logging for what stays outside.
+    /// TasselliExceptionHandlerOptions.Logging for what stays outside.
     /// </summary>
     Redacted = 1,
 
     /// <summary>
-    /// Neither the ASP.NET Core exception handler nor Foundation logs the exception, including one thrown after the
-    /// response started. See FoundationExceptionHandlerOptions.Logging for what stays outside.
+    /// Neither the ASP.NET Core exception handler nor Tasselli logs the exception, including one thrown after the
+    /// response started. See TasselliExceptionHandlerOptions.Logging for what stays outside.
     /// </summary>
     None = 2,
 }
 
-/// <summary>Logging policy of UseFoundationExceptionHandler.</summary>
-public sealed class FoundationExceptionHandlerOptions
+/// <summary>Logging policy of UseTasselliExceptionHandler.</summary>
+public sealed class TasselliExceptionHandlerOptions
 {
     /// <summary>
     /// Defaults to Full. Redacted and None suppress the diagnostics of the ASP.NET Core exception handler middleware:
     /// its exception log, its HandledException diagnostic event and the error.type tag on request metrics. They also
     /// keep two exceptions away from ASP.NET Core and the server, which would log them in full: one thrown after the
-    /// response started aborts the request, and a failure of the Foundation handler answers an empty 500. Both paths
+    /// response started aborts the request, and a failure of the Tasselli handler answers an empty 500. Both paths
     /// set the exception type as error.type on the request metric and the server span, and Error status on the span,
     /// never the message. Not contained: a host-registered IExceptionHandler, middleware placed before
-    /// UseFoundationExceptionHandler, Response.OnStarting and OnCompleted callbacks, and OpenTelemetry
+    /// UseTasselliExceptionHandler, Response.OnStarting and OnCompleted callbacks, and OpenTelemetry
     /// RecordException.
     /// </summary>
-    public FoundationExceptionLogging Logging { get; set; }
+    public TasselliExceptionLogging Logging { get; set; }
 }
 
 /// <summary>
 /// Answers unhandled exceptions with a failure envelope that carries the request trace id and no exception detail.
 /// </summary>
-public static partial class FoundationExceptionHandler
+public static partial class TasselliExceptionHandler
 {
     /// <summary>Error code of the 500 envelope written for an unhandled exception.</summary>
     public const string ErrorCode = "General.Unexpected";
@@ -68,10 +68,10 @@ public static partial class FoundationExceptionHandler
         ).AddErrorPolymorphism();
 
     /// <summary>
-    /// Registers ASP.NET Core exception handling with the Foundation envelope. Place it first, before routing,
+    /// Registers ASP.NET Core exception handling with the Tasselli envelope. Place it first, before routing,
     /// authentication and endpoints. ASP.NET Core still logs the exception; the response never contains it.
     /// </summary>
-    public static IApplicationBuilder UseFoundationExceptionHandler(
+    public static IApplicationBuilder UseTasselliExceptionHandler(
         this IApplicationBuilder app
     )
     {
@@ -86,14 +86,14 @@ public static partial class FoundationExceptionHandler
     }
 
     /// <summary>
-    /// Registers ASP.NET Core exception handling with the Foundation envelope and the given logging policy. Place it
+    /// Registers ASP.NET Core exception handling with the Tasselli envelope and the given logging policy. Place it
     /// first, before routing, authentication and endpoints. The response is the same in every mode, except that the
     /// empty 500 of a handler failure also carries the no-store and no-cache headers in Redacted and None. Containment
-    /// covers only this pipeline; see FoundationExceptionHandlerOptions.Logging.
+    /// covers only this pipeline; see TasselliExceptionHandlerOptions.Logging.
     /// </summary>
-    public static IApplicationBuilder UseFoundationExceptionHandler(
+    public static IApplicationBuilder UseTasselliExceptionHandler(
         this IApplicationBuilder app,
-        FoundationExceptionHandlerOptions options
+        TasselliExceptionHandlerOptions options
     )
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -106,13 +106,13 @@ public static partial class FoundationExceptionHandler
         ILogger? logger = null;
         switch (options.Logging)
         {
-            case FoundationExceptionLogging.Full:
+            case TasselliExceptionLogging.Full:
                 return app.UseExceptionHandler(handler);
-            case FoundationExceptionLogging.Redacted:
+            case TasselliExceptionLogging.Redacted:
             {
                 ILogger redacted = app
                     .ApplicationServices.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger(typeof(FoundationExceptionHandler).FullName!);
+                    .CreateLogger(typeof(TasselliExceptionHandler).FullName!);
                 logger = redacted;
                 handler.SuppressDiagnosticsCallback = context =>
                 {
@@ -126,7 +126,7 @@ public static partial class FoundationExceptionHandler
                 };
                 break;
             }
-            case FoundationExceptionLogging.None:
+            case TasselliExceptionLogging.None:
                 handler.SuppressDiagnosticsCallback = static _ => true;
                 break;
             default:
@@ -186,7 +186,7 @@ public static partial class FoundationExceptionHandler
         }
         var envelope = new ResultEnvelope<object>(false, null, error)
         {
-            TraceId = FoundationTraceId.Get(context),
+            TraceId = TasselliTraceId.Get(context),
         };
         return context.Response.WriteAsJsonAsync(
             envelope,
@@ -326,7 +326,7 @@ public static partial class FoundationExceptionHandler
                 ", ",
                 chain.Select(current => current.GetType().FullName)
             ),
-            FoundationTraceId.Get(context),
+            TasselliTraceId.Get(context),
             stackTraces.ToString()
         );
     }

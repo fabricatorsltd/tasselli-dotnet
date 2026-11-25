@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Security.Authorization;
+namespace Tasselli.Kernel.Security.Authorization;
 
 /// <summary>
 /// A stable capability owned by a package or product, never a role.
@@ -53,7 +53,7 @@ public sealed record PermissionDefinition
 /// <summary>
 /// Foundation-owned operations. Assignment belongs to the consumer.
 /// </summary>
-public static class FoundationPermissions
+public static class TasselliPermissions
 {
     public const string DiagnosticsRead = "foundation.diagnostics.read";
 

@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>
 /// Consumer-owned EF configuration for the session counter. It shares a database

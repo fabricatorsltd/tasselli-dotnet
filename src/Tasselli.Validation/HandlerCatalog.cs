@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-namespace Fabricators.Validation;
+namespace Tasselli.Validation;
 
 internal static class HandlerCatalog
 {

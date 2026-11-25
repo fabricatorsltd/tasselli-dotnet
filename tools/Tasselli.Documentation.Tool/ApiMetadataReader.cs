@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-namespace Fabricators.Documentation.Tool;
+namespace Tasselli.Documentation.Tool;
 
 internal static class ApiMetadataReader
 {

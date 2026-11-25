@@ -1,12 +1,12 @@
 using System.Linq.Expressions;
-using Fabricators.Application.Persistence;
-using Fabricators.Infrastructure.DomainEvents;
-using Fabricators.Kernel.Events;
-using Fabricators.Kernel.Primitives;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Persistence;
+using Tasselli.Infrastructure.DomainEvents;
+using Tasselli.Kernel.Events;
+using Tasselli.Kernel.Primitives;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 public abstract class EfRepositoryBase<TEntity, TContext>(
     IDbContextFactory<TContext> factory,

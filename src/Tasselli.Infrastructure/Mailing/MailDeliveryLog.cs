@@ -1,10 +1,10 @@
-using Fabricators.Application.Mailing;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Application.Mailing;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>
 /// One delivery log row. Recipient, TemplateKey, Locale, Subject, Status, Error

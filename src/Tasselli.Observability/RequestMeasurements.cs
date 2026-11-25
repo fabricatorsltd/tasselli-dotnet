@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 
-namespace Fabricators.Observability;
+namespace Tasselli.Observability;
 
 public enum TimingComponent
 {

@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>A signed access token and the instant it stops being accepted.</summary>
 public sealed class IssuedAccessToken(string token, DateTimeOffset expiresUtc)

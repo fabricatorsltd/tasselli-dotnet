@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Fabricators.Kernel.Validation;
+namespace Tasselli.Kernel.Validation;
 
 /// <summary>
 /// The Italian tax identifiers: the shape and check character of a personal codice fiscale and the check digit of a

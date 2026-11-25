@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Localization;
+namespace Tasselli.Application.Localization;
 
 /// <summary>
 /// Bounds applied by <see cref="TranslationCatalogComposer"/>. Defaults keep

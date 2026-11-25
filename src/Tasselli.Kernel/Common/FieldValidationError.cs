@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// One field's refusal, usually inside a <see cref="ValidationError"/>. It names the request field it belongs to

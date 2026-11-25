@@ -1,15 +1,15 @@
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.Registry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // The identity databases the sweep reads: one shared database, or the
 // tenant databases of IDetectionDatabaseCatalog.
@@ -50,7 +50,7 @@ internal sealed class SharedIdentityDatabases<TIdentity>(
             throw new InvalidOperationException(
                 "The decoy sweep needs an IDbContextFactory<"
                     + typeof(TIdentity).Name
-                    + ">; register it with AddDbContextFactory, or call AddFoundationDetectionDatabases for database-per-tenant identity."
+                    + ">; register it with AddDbContextFactory, or call AddTasselliDetectionDatabases for database-per-tenant identity."
             );
         }
     }

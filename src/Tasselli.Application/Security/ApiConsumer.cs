@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 /// <summary>A machine consumer and the scopes it may receive through its keys.</summary>
 public sealed class ApiConsumer

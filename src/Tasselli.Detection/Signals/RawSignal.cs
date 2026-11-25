@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // The fields of a decoy signal as the request path has them. The observer
 // queues this instead of a SecuritySignal, so the signal id, the subject key

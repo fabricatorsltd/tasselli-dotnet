@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Security;
+namespace Tasselli.Kernel.Security;
 
 /// <summary>The authenticated machine consumer represented by an API key.</summary>
 public sealed record ApiKeyIdentity(

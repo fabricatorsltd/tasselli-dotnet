@@ -1,11 +1,11 @@
 using System.Text;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing;
-using Fabricators.Mailing.MailKit;
 using Microsoft.Extensions.DependencyInjection;
 using MimeKit;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing;
+using Tasselli.Mailing.MailKit;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ConnectedSmtpTests
 {
@@ -50,7 +50,7 @@ public sealed class ConnectedSmtpTests
         services.AddSingleton<IMailConnectionAuthority>(authority);
         services.AddSingleton<IMailAccessTokenSource>(authority);
         services.AddSingleton<ISmtpConnectionSettingsSource>(authority);
-        services.AddFabricatorsConnectedSmtp();
+        services.AddTasselliConnectedSmtp();
         await using ServiceProvider provider = services.BuildServiceProvider();
         var message = new OutgoingMail(
             "connected@example.test",

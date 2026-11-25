@@ -1,9 +1,6 @@
 using System.Data;
 using System.Data.Common;
 using System.Text.RegularExpressions;
-using Fabricators.Application.Mailing;
-using Fabricators.Infrastructure.Mailing;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -11,8 +8,11 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Application.Mailing;
+using Tasselli.Infrastructure.Mailing;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // SQL Server runs in process with connection opening and execution
 // suppressed; SQLite and PostgreSQL run the statements and record them.
@@ -111,7 +111,7 @@ public sealed partial class MailStoreShapeTests
             Microsoft.Extensions.Options.Options.Create(
                 new MailOutboxOptions { MessageIdDomain = "mail.test" }
             ),
-            new Fabricators.Security.DataProtection.DataProtectionSecretProtector(
+            new Tasselli.Security.DataProtection.DataProtectionSecretProtector(
                 MailOutboxFixture.Keys
             ),
             TimeProvider.System

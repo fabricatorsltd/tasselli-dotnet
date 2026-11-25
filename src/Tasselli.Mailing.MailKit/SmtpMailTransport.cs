@@ -1,13 +1,13 @@
 using System.Net;
-using Fabricators.Application.Mailing;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MailKit;
+namespace Tasselli.Mailing.MailKit;
 
 public enum SmtpSecurity
 {
@@ -283,7 +283,7 @@ public sealed class SmtpMailTransport(
 
 public static class MailRegistration
 {
-    public static IServiceCollection AddFabricatorsMail(
+    public static IServiceCollection AddTasselliMail(
         this IServiceCollection services,
         Action<SmtpOptions> configure
     )
@@ -298,7 +298,7 @@ public static class MailRegistration
         )
         {
             throw new InvalidOperationException(
-                "An IMailTransport is already registered. Register one of AddFabricatorsMail, AddFoundationGraphSystemMail or AddFoundationGoogleSystemMail."
+                "An IMailTransport is already registered. Register one of AddTasselliMail, AddTasselliGraphSystemMail or AddTasselliGoogleSystemMail."
             );
         }
         services

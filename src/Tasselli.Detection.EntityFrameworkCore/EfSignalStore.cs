@@ -1,12 +1,12 @@
 using System.Data.Common;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // Seals and stores signals, and runs admission over the marker table, in one
 // transaction per flush (design 7.2 step 2). Row ids are fresh random

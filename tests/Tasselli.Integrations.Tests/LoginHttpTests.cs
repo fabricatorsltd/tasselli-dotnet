@@ -2,23 +2,23 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// Section 6.1 to 6.3a: MapFoundationLogin over the real stores (SQLite), the
-// Foundation default authority and principal source, on both profiles.
+// Section 6.1 to 6.3a: MapTasselliLogin over the real stores (SQLite), the
+// Tasselli default authority and principal source, on both profiles.
 public sealed class LoginHttpTests
 {
     private const string Login = "alice@example.com";
@@ -772,34 +772,34 @@ public sealed class LoginHttpTests
     public async Task EveryMapCallNamesItsMissingDependencyAtMapTime()
     {
         Assert.Contains(
-            "AddFoundationIdentity before MapFoundationLogin",
-            await MapErrorAsync(null, app => app.MapFoundationLogin())
+            "AddTasselliIdentity before MapTasselliLogin",
+            await MapErrorAsync(null, app => app.MapTasselliLogin())
         );
         Assert.Contains(
-            "AddFoundationIdentity before MapFoundationPasswordRoutes",
-            await MapErrorAsync(null, app => app.MapFoundationPasswordRoutes())
+            "AddTasselliIdentity before MapTasselliPasswordRoutes",
+            await MapErrorAsync(null, app => app.MapTasselliPasswordRoutes())
         );
         static void bare(IServiceCollection services) =>
-            services.AddFoundationIdentity(_ => { }, passwords: false);
+            services.AddTasselliIdentity(_ => { }, passwords: false);
         Assert.Contains(
             "ILoginContinuationStore",
-            await MapErrorAsync(bare, app => app.MapFoundationLogin())
+            await MapErrorAsync(bare, app => app.MapTasselliLogin())
         );
         Assert.Contains(
-            "AddFoundationIdentity with passwords",
-            await MapErrorAsync(bare, app => app.MapFoundationPasswordRoutes())
+            "AddTasselliIdentity with passwords",
+            await MapErrorAsync(bare, app => app.MapTasselliPasswordRoutes())
         );
         Assert.Contains(
             "IAuthenticationAttemptLimiter",
             await MapErrorAsync(
                 services =>
                 {
-                    services.AddFoundationIdentity(_ => { }, passwords: false);
+                    services.AddTasselliIdentity(_ => { }, passwords: false);
                     services.AddSingleton<ILoginContinuationStore>(
                         new GatedStore(null!, new ConsumeGate())
                     );
                 },
-                app => app.MapFoundationLogin()
+                app => app.MapTasselliLogin()
             )
         );
         Assert.Contains(
@@ -816,12 +816,12 @@ public sealed class LoginHttpTests
                         IAuthenticationAttemptLimiter,
                         NoLimiter
                     >();
-                    services.AddFoundationIdentity(_ => { });
+                    services.AddTasselliIdentity(_ => { });
                     services.AddSingleton<ILoginContinuationStore>(
                         new GatedStore(null!, new ConsumeGate())
                     );
                 },
-                app => app.MapFoundationLogin()
+                app => app.MapTasselliLogin()
             )
         );
     }
@@ -1013,9 +1013,8 @@ public sealed class LoginHttpTests
             );
     }
 
-    private sealed class ShortAgeAuthority(
-        FoundationAuthenticationPolicy policy
-    ) : IStrongAuthenticationAuthority
+    private sealed class ShortAgeAuthority(TasselliAuthenticationPolicy policy)
+        : IStrongAuthenticationAuthority
     {
         public Task<AuthenticationActor> GetActorAsync(
             CancellationToken cancellationToken
@@ -1093,11 +1092,11 @@ public sealed class LoginHttpTests
 
     private sealed class NoLimiter : IAuthenticationAttemptLimiter
     {
-        public Task<Fabricators.Kernel.Common.Result> TryAcquireAsync(
+        public Task<Tasselli.Kernel.Common.Result> TryAcquireAsync(
             IReadOnlyList<ActionLimitKey> keys,
             DateTimeOffset now,
             CancellationToken cancellationToken
-        ) => Task.FromResult(Fabricators.Kernel.Common.Result.Success());
+        ) => Task.FromResult(Tasselli.Kernel.Common.Result.Success());
 
         public Task ReleaseAsync(
             IReadOnlyList<ActionLimitKey> keys,
@@ -1107,13 +1106,13 @@ public sealed class LoginHttpTests
     }
 }
 
-// The real stores and the Foundation defaults behind a TestServer. Account,
+// The real stores and the Tasselli defaults behind a TestServer. Account,
 // session, password, limiter and continuation tables share one database.
 internal sealed class LoginHost : IAsyncDisposable
 {
     public const string Origin = "https://example.test";
 
-    private readonly Action<FoundationIdentityOptions>? _identity;
+    private readonly Action<TasselliIdentityOptions>? _identity;
     private readonly Action<IServiceCollection>? _services;
     private readonly bool _reset;
 
@@ -1125,7 +1124,7 @@ internal sealed class LoginHost : IAsyncDisposable
     public HttpClient Client { get; private set; } = null!;
 
     private LoginHost(
-        Action<FoundationIdentityOptions>? identity,
+        Action<TasselliIdentityOptions>? identity,
         Action<IServiceCollection>? services,
         bool reset
     )
@@ -1136,7 +1135,7 @@ internal sealed class LoginHost : IAsyncDisposable
     }
 
     public static Task<LoginHost> StartAsync(
-        Action<FoundationIdentityOptions>? identity = null,
+        Action<TasselliIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null,
         bool reset = false
     ) => StartCoreAsync(new(identity, services, reset));
@@ -1144,7 +1143,7 @@ internal sealed class LoginHost : IAsyncDisposable
     // The stores and services without an app, for a host built elsewhere
     // (the OIDC fixture's product app); AddServices registers them.
     public static async Task<LoginHost> PrepareAsync(
-        Action<FoundationIdentityOptions>? identity = null,
+        Action<TasselliIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null
     )
     {
@@ -1184,16 +1183,16 @@ internal sealed class LoginHost : IAsyncDisposable
                 | StrongAuthenticationMethods.Recovery;
         });
         services.AddStrongAuthenticationStore<PasswordContext>();
-        services.AddFoundationActionLimiter<PasswordContext>(options =>
+        services.AddTasselliActionLimiter<PasswordContext>(options =>
             options.PartitionKey = [
                 .. Enumerable.Range(1, 32).Select(i => (byte)i),
             ]
         );
-        services.AddFoundationPasswordStore<PasswordContext>();
+        services.AddTasselliPasswordStore<PasswordContext>();
         ResetFixture.AddResetServices(services, R.Intents, R.Mailer);
         services.AddAuthentication(InteractiveSessionDefaults.Scheme);
         services.AddAuthorization();
-        services.AddFoundationSessionHttp(options =>
+        services.AddTasselliSessionHttp(options =>
         {
             options.BrowserOrigins = [Origin];
             options.NativeClients =
@@ -1208,7 +1207,7 @@ internal sealed class LoginHost : IAsyncDisposable
             ];
         });
         _services?.Invoke(services);
-        services.AddFoundationIdentity(options =>
+        services.AddTasselliIdentity(options =>
         {
             options.Password.ResetEnabled = _reset;
             options.Password.ResetMinimumDuration = TimeSpan.Zero;
@@ -1388,10 +1387,10 @@ internal sealed class LoginHost : IAsyncDisposable
         App.UseCors();
         App.UseAuthentication();
         App.UseAuthorization();
-        App.MapFoundationSessions();
-        App.MapFoundationIdentity();
-        App.MapFoundationLogin();
-        App.MapFoundationPasswordRoutes();
+        App.MapTasselliSessions();
+        App.MapTasselliIdentity();
+        App.MapTasselliLogin();
+        App.MapTasselliPasswordRoutes();
         await App.StartAsync();
         Client = App.GetTestClient();
         Client.BaseAddress = new Uri(Origin);

@@ -3,16 +3,16 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Auditing;
-using Fabricators.Kernel.Common.Pagination;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Auditing;
+using Tasselli.Kernel.Common.Pagination;
 
-namespace Fabricators.Authentication.EntityFrameworkCore;
+namespace Tasselli.Authentication.EntityFrameworkCore;
 
 public sealed partial class EfStrongAuthenticationStore<TContext>
     : IAccessContextStore
@@ -48,7 +48,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     /// <summary>
     /// Also writes an authentication_access_context row next to each
-    /// authentication_audit row when AddFoundationAccessContext captured
+    /// authentication_audit row when AddTasselliAccessContext captured
     /// client data and TContext maps AuthenticationAccessContextConfiguration,
     /// and reports each committed event to the access context observers.
     /// Kept with no optional parameters so calls with three to six arguments
@@ -75,7 +75,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     /// <summary>
     /// Also writes an authentication_access_context row next to each
-    /// authentication_audit row when AddFoundationAccessContext captured
+    /// authentication_audit row when AddTasselliAccessContext captured
     /// client data and TContext maps AuthenticationAccessContextConfiguration,
     /// and reports each committed event to the access context observers.
     /// When TContext maps the access chain tables (with or without the access
@@ -502,10 +502,10 @@ public static class AccessContextStoreRegistration
 {
     /// <summary>
     /// IAccessContextStore and IAccessHistory on the strong authentication
-    /// tables. Requires AddFoundationAccessContext and
+    /// tables. Requires AddTasselliAccessContext and
     /// AuthenticationAccessContextConfiguration applied to TContext.
     /// </summary>
-    public static IServiceCollection AddFoundationAccessContextStore<TContext>(
+    public static IServiceCollection AddTasselliAccessContextStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext
@@ -523,7 +523,7 @@ public static class AccessContextStoreRegistration
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(IAccessContextAccessor)),
-                "Call AddFoundationAccessContext with AddFoundationAccessContextStore."
+                "Call AddTasselliAccessContext with AddTasselliAccessContextStore."
             )
             .ValidateOnStart();
         return services;

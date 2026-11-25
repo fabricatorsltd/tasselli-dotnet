@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Detection.Signals;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.Decoys;
+namespace Tasselli.Detection.Decoys;
 
 // Turns a decoy attempt into a signal (design 5.3 and plan item 5). It runs
 // on the request path, so it only maps and enqueues: no sealing, no I/O, no

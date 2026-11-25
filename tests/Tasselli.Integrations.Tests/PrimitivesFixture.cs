@@ -1,9 +1,9 @@
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Infrastructure.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Infrastructure.Mailing;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class PrimitivesContext(
     DbContextOptions<PrimitivesContext> options

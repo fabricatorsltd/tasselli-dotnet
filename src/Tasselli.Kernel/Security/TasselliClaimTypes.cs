@@ -1,11 +1,11 @@
-namespace Fabricators.Kernel.Security;
+namespace Tasselli.Kernel.Security;
 
 /// <summary>
 /// Stable claim names. The side that issues a token and the side that validates
 /// it sit in different packages, so a name left to convention drifts between
 /// products and between the two ends of one product. These are the agreement.
 /// </summary>
-public static class FabricatorsClaimTypes
+public static class TasselliClaimTypes
 {
     public const string ConsumerId = "fabricators:consumer_id";
     public const string ConsumerName = "fabricators:consumer_name";

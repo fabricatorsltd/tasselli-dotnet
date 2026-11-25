@@ -1,8 +1,8 @@
 using System.Globalization;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class ResultExtensions
 {
@@ -53,7 +53,7 @@ public static class ResultExtensions
 
             ResultEnvelope<T> body = envelope with
             {
-                TraceId = FoundationTraceId.Get(httpContext),
+                TraceId = TasselliTraceId.Get(httpContext),
             };
             return Results
                 .Json(body, statusCode: status)

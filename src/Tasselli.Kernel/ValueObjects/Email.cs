@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.ValueObjects;
+namespace Tasselli.Kernel.ValueObjects;
 
 public sealed partial class Email : IEquatable<Email>
 {

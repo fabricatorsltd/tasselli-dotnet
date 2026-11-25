@@ -3,11 +3,11 @@ using System.Collections.Immutable;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Fabricators.Application.Auditing;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 public enum AuditReasonRequirement
 {

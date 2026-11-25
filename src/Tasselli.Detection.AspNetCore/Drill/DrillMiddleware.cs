@@ -1,10 +1,10 @@
-using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.AspNetCore.Drill;
+namespace Tasselli.Detection.AspNetCore.Drill;
 
 // What a verified drill token left on the request: the run it belongs to.
 internal sealed record DrillRequestFeature(Guid RunId)

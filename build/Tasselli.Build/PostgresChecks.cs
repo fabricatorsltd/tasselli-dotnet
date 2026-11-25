@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 
-namespace Fabricators.Build;
+namespace Tasselli.Build;
 
 internal static class PostgresChecks
 {

@@ -1,4 +1,4 @@
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>
 /// The per-user session counter, stamped into an access token and moved by

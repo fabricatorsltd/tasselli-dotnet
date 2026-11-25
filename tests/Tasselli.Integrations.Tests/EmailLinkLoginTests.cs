@@ -2,20 +2,20 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// Section 6.5: email link login through MapFoundationLogin over the real
+// Section 6.5: email link login through MapTasselliLogin over the real
 // stores (SQLite), on both profiles.
 public sealed class EmailLinkLoginTests
 {
@@ -728,7 +728,7 @@ public sealed class EmailLinkLoginTests
                 "IEmailLinkLoginMailer",
                 Assert
                     .Throws<InvalidOperationException>(() =>
-                        app.MapFoundationLogin()
+                        app.MapTasselliLogin()
                     )
                     .Message
             );
@@ -770,7 +770,7 @@ public sealed class EmailLinkLoginTests
 
     private static Task<LoginHost> StartAsync(
         LinkMailer mailer,
-        Action<FoundationIdentityOptions>? identity = null,
+        Action<TasselliIdentityOptions>? identity = null,
         RecordingHook? hook = null,
         Action<IServiceCollection>? services = null
     ) =>

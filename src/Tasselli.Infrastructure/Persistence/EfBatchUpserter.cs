@@ -1,12 +1,12 @@
 using System.Linq.Expressions;
 using System.Reflection;
-using Fabricators.Application.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Persistence;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 public sealed class EfBatchUpserter<TDbContext, TEntity, TKey> : IBatchUpserter<TEntity, TKey>
     where TDbContext : DbContext

@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.Common;
+namespace Tasselli.Kernel.Common;
 
 /// <summary>
 /// A refusal the caller may retry after <see cref="RetryAfterSeconds"/>, for example an external provider's rate

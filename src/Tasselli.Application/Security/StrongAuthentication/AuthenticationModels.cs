@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 [Flags]
 public enum StrongAuthenticationMethods
@@ -332,10 +332,10 @@ public class StrongAuthenticationException(string code)
 {
     public string Code { get; } = code;
 
-    /// <summary>Set with Authentication.AttemptsExceeded; UseFoundationExceptionHandler sends it as Retry-After.</summary>
+    /// <summary>Set with Authentication.AttemptsExceeded; UseTasselliExceptionHandler sends it as Retry-After.</summary>
     public int? RetryAfterSeconds { get; init; }
 
-    // Set by a Foundation check that answers an existing code with a status
+    // Set by a Tasselli check that answers an existing code with a status
     // (the tenant check's AccessDenied), so that code keeps its 0.24
     // mapping wherever else it is thrown.
     internal Error? MappedError { get; init; }
@@ -412,7 +412,7 @@ public class StrongAuthenticationException(string code)
             _ => null,
         };
 
-    // A Foundation operation refused in an impersonation session (409).
+    // A Tasselli operation refused in an impersonation session (409).
     internal static StrongAuthenticationException ImpersonationRefused(
         string action
     ) =>

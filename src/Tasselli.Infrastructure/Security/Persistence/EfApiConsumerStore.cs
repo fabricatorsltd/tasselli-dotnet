@@ -1,9 +1,9 @@
 using System.Transactions;
-using Fabricators.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 public sealed class EfApiConsumerStore<TContext>(
     IDbContextFactory<TContext> factory,

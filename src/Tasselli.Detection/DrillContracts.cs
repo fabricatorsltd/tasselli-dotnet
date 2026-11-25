@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>Trusted host configuration of the security drill. ToString is redacted.</summary>
 public sealed class DrillOptions

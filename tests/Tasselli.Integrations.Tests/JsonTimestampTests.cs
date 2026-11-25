@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class JsonTimestampTests
 {
@@ -24,7 +24,7 @@ public sealed class JsonTimestampTests
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(locale);
             var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-            FoundationRuntime.ConfigureJson(options);
+            TasselliRuntime.ConfigureJson(options);
             DateTimeOffset instant = new(
                 2026,
                 11,
@@ -64,10 +64,10 @@ public sealed class JsonTimestampTests
         var unrelated =
             new System.Text.Json.Serialization.JsonStringEnumConverter();
         options.Converters.Add(unrelated);
-        FoundationRuntime.ConfigureJson(options);
+        TasselliRuntime.ConfigureJson(options);
         var policy = new JsonTimeOptions { NormalizeOutputToUtc = true };
-        FoundationRuntime.ConfigureJson(options, policy);
-        FoundationRuntime.ConfigureJson(options, policy);
+        TasselliRuntime.ConfigureJson(options, policy);
+        TasselliRuntime.ConfigureJson(options, policy);
         policy.NormalizeOutputToUtc = false;
         Assert.Equal(3, options.Converters.Count);
         Assert.Contains(unrelated, options.Converters);
@@ -116,13 +116,13 @@ public sealed class JsonTimestampTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         JsonTimeOptions? captured = null;
-        builder.Services.AddFoundationRuntimeDefaults(options =>
+        builder.Services.AddTasselliRuntimeDefaults(options =>
         {
             options.NormalizeOutputToUtc = utcOnly;
             captured = options;
         });
         captured!.NormalizeOutputToUtc = !utcOnly;
-        builder.Services.AddFoundationPresentation(options =>
+        builder.Services.AddTasselliPresentation(options =>
             options.SupportedTimeZones = [
                 "UTC",
                 "Europe/Rome",
@@ -130,7 +130,7 @@ public sealed class JsonTimestampTests
             ]
         );
         await using WebApplication app = builder.Build();
-        app.UseFoundationPresentation();
+        app.UseTasselliPresentation();
         app.MapGet("/kickoff", (RequestPresentation presentation) =>
             new
             {

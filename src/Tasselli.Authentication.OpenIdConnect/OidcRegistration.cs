@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Text.Encodings.Web;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,14 +8,15 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Authentication.OpenIdConnect;
+namespace Tasselli.Authentication.OpenIdConnect;
 
 public static class OidcRegistration
 {
     private const string BlockedScheme = "foundation.oidc.no-session";
 
-    public static AuthenticationBuilder AddFoundationOidc(
+    public static AuthenticationBuilder AddTasselliOidc(
         this IServiceCollection services,
         params OidcProvider[] providers
     )
@@ -54,7 +54,7 @@ public static class OidcRegistration
                     (options, channel) => options.Backchannel = channel.Client
                 );
         }
-        // Read only by the Foundation authentication state.
+        // Read only by the Tasselli authentication state.
         services.TryAddSingleton<IReauthenticationProviderCatalog>(
             new ReauthenticationProviderCatalog([
                 .. providers

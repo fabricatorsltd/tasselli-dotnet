@@ -1,10 +1,10 @@
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 // Purges expired detection rows (design 7.2 step 5), each table in bounded
 // batches: ids first, oldest expiry first, then one delete per batch, so a

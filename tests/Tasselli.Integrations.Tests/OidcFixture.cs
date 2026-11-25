@@ -5,8 +5,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -16,8 +14,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed partial class OidcFixture : IAsyncDisposable
 {
@@ -183,8 +183,8 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         productBuilder.Services.AddSingleton<IOidcClientSecretSource>(
             new OidcSecrets()
         );
-        productBuilder.Services.AddFoundationOidc(Provider);
-        // A product app with more services, for example the Foundation
+        productBuilder.Services.AddTasselliOidc(Provider);
+        // A product app with more services, for example the Tasselli
         // session and identity stack; it registers its own completion.
         services?.Invoke(this, productBuilder.Services);
         productBuilder.Services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
@@ -216,7 +216,7 @@ internal sealed partial class OidcFixture : IAsyncDisposable
         _product = productBuilder.Build();
         if (bff)
         {
-            _product.UseFoundationOidcBff(
+            _product.UseTasselliOidcBff(
                 new(Provider.PublicOrigin, Provider.PublicPathBase)
                 {
                     AdditionalPublicOrigins = Provider.AdditionalPublicOrigins,

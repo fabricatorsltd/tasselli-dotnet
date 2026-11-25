@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
-namespace Fabricators.Detection.AspNetCore.Honeypots;
+namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // Runs the endpoint conflict check once, after every endpoint is mapped
 // (ApplicationStarted), and keeps the failure. Thread-safe; a request that

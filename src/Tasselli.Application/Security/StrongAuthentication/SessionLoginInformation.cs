@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 /// <summary>Optional descriptive login data. Never use it as identity or assurance proof.</summary>
 public sealed record SessionLoginInformation(
@@ -21,7 +21,7 @@ public sealed record ClientReportedLocation(
     bool ConsentReported
 )
 {
-    /// <summary>The product's consent record id or version, at most 128 characters; Foundation stores no consent records.</summary>
+    /// <summary>The product's consent record id or version, at most 128 characters; Tasselli stores no consent records.</summary>
     public string? ConsentReference { get; init; }
 
     public override string ToString() => "[client-reported location]";

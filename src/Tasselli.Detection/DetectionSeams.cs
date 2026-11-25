@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 // Sealing and tags under the detection key.
 internal interface IDetectionCrypto

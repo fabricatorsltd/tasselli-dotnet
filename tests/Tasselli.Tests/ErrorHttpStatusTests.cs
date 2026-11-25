@@ -1,8 +1,8 @@
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 [Collection(nameof(ErrorHttpStatus))]
 public sealed class ErrorHttpStatusTests : IDisposable

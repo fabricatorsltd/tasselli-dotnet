@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Fabricators.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>
 /// Consumer-owned EF configuration. Apply it from the product DbContext so the

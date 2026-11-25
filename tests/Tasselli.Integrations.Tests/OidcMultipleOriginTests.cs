@@ -1,8 +1,8 @@
 using System.Net;
-using Fabricators.Application.Security.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
+using Tasselli.Application.Security.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class OidcMultipleOriginTests
 {

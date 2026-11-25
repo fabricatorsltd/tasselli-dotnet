@@ -1,4 +1,4 @@
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// Orders modules so every module follows the modules it depends on. Names

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Signals;
+namespace Tasselli.Detection.Signals;
 
 // Routes every alert to every registered sink. Sink names are matched
 // ordinally, the way the dispatcher resolves a delivery row's sink.

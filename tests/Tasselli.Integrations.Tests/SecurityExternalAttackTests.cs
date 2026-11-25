@@ -1,15 +1,15 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
 // Skipped FINDING tests reproduce open vulnerabilities until they are fixed.
 #pragma warning disable xUnit1004
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 /// <summary>
 /// Attack tests for the runtime OIDC/OAuth drivers: forged tokens, tenant and

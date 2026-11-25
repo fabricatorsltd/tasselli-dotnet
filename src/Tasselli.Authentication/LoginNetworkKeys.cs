@@ -1,23 +1,23 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.ActionLimits;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 /// <summary>
-/// The network attempt keys Foundation's login paths use (password login,
-/// email link request, passkey login), for Foundation's own honeypot worker.
-/// Registered by AddFoundationIdentity.
+/// The network attempt keys Tasselli's login paths use (password login,
+/// email link request, passkey login), for Tasselli's own honeypot worker.
+/// Registered by AddTasselliIdentity.
 /// </summary>
 public sealed class LoginNetworkKeys
 {
     private readonly IOptions<PasswordCredentialOptions> _passwords;
-    private readonly IOptions<FoundationIdentityOptions> _identity;
+    private readonly IOptions<TasselliIdentityOptions> _identity;
 
     /// <summary>Reads the limits from the password and identity options.</summary>
     public LoginNetworkKeys(
         IOptions<PasswordCredentialOptions> passwords,
-        IOptions<FoundationIdentityOptions> identity
+        IOptions<TasselliIdentityOptions> identity
     )
     {
         ArgumentNullException.ThrowIfNull(passwords);
@@ -39,7 +39,7 @@ public sealed class LoginNetworkKeys
             return [];
         }
         string partition = AuthenticationRules.Hash(network);
-        FoundationIdentityOptions identity = _identity.Value;
+        TasselliIdentityOptions identity = _identity.Value;
         return
         [
             PasswordCredentialService.Key(

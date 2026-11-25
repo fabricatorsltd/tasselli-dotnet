@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Security.OpenIdConnect;
+namespace Tasselli.Application.Security.OpenIdConnect;
 
 public enum ExternalLoginProtocol
 {

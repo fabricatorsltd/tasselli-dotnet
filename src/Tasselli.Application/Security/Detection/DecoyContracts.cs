@@ -2,10 +2,10 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Application.Security.Detection;
+namespace Tasselli.Application.Security.Detection;
 
 /// <summary>What a decoy registry entry stands for.</summary>
 public enum DecoyKind

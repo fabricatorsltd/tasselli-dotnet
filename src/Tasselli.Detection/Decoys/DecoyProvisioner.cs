@@ -3,17 +3,17 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.Registry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Detection.Decoys;
+namespace Tasselli.Detection.Decoys;
 
 // Provisions, retires, rekeys and exports decoys (design 5.1, 5.2, 5.5).
 //

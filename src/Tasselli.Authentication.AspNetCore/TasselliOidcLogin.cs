@@ -1,25 +1,25 @@
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
-/// OIDC login through Foundation for browsers (6.6): the product's begin
+/// OIDC login through Tasselli for browsers (6.6): the product's begin
 /// route makes the context, the callback stores a login continuation bound
 /// to the session client, and POST /login/browser/oidc/complete issues the
 /// session or the second-factor prompt. Provider amr and acr never count as
 /// local MFA.
 /// </summary>
-public static class FoundationOidcLogin
+public static class TasselliOidcLogin
 {
     internal const string Continuation = "continuation";
     internal const string NotLinked = "notLinked";
@@ -91,7 +91,7 @@ public static class FoundationOidcLogin
         }
         ILoginProviderLinks links = services.GetService<ILoginProviderLinks>()
             ?? throw new InvalidOperationException(
-                "Foundation OIDC login needs an ILoginProviderLinks."
+                "Tasselli OIDC login needs an ILoginProviderLinks."
             );
         OidcExternalIdentity identity = login.Identity;
         AccountResolution? resolution = await links.ResolveAsync(identity, ct);
@@ -227,7 +227,7 @@ public static class FoundationOidcLogin
         if (
             (
                 services
-                    .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
                     .Value.LoginMethods & LoginMethods.ExternalProvider
             ) == 0
             || (
@@ -244,7 +244,7 @@ public static class FoundationOidcLogin
     }
 
     // One Authentication.ExternalLoginRejected row for a provider identity
-    // the bridge validated and Foundation refused; no account is known.
+    // the bridge validated and Tasselli refused; no account is known.
     internal static async Task RecordRejectedAsync(
         IServiceProvider services,
         CancellationToken ct
@@ -293,17 +293,17 @@ public static class FoundationOidcLogin
 }
 
 /// <summary>
-/// Registration after a Foundation OIDC login whose identity no account is
+/// Registration after a Tasselli OIDC login whose identity no account is
 /// linked to. The finish route answers 403 Authentication.AccountNotLinked
 /// with a registration handle (an AccountNotLinkedError). The product's own
 /// CSRF-protected route, called by the same browser, redeems the handle once
 /// with RedeemAsync, creates the account, links the identity so that
 /// ILoginProviderLinks.ResolveAsync finds it, and calls ContinueLoginAsync;
-/// the browser then posts /login/browser/oidc/complete and Foundation starts
-/// the session or asks for the second factor. Foundation never links by
+/// the browser then posts /login/browser/oidc/complete and Tasselli starts
+/// the session or asks for the second factor. Tasselli never links by
 /// email.
 /// </summary>
-public static class FoundationOidcRegistration
+public static class TasselliOidcRegistration
 {
     /// <summary>
     /// Consumes the handle and returns the identity the provider asserted. A
@@ -324,7 +324,7 @@ public static class FoundationOidcRegistration
             services.GetRequiredService<SessionHttpTransport>(),
             SessionProfile.Browser
         );
-        FoundationOidcLogin.RequireEnabled(services);
+        TasselliOidcLogin.RequireEnabled(services);
         OidcExternalIdentity identity = await services
             .GetRequiredService<LoginFlowService>()
             .RedeemRegistrationAsync(handle, client, ct);
@@ -352,7 +352,7 @@ public static class FoundationOidcRegistration
             services.GetRequiredService<SessionHttpTransport>(),
             SessionProfile.Browser
         );
-        FoundationOidcLogin.RequireEnabled(services);
+        TasselliOidcLogin.RequireEnabled(services);
         string binding = AuthenticationRules.Hash(client.Binding);
         if (
             !CryptographicOperations.FixedTimeEquals(
@@ -367,7 +367,7 @@ public static class FoundationOidcRegistration
         }
         ILoginProviderLinks links = services.GetService<ILoginProviderLinks>()
             ?? throw new InvalidOperationException(
-                "Foundation OIDC login needs an ILoginProviderLinks."
+                "Tasselli OIDC login needs an ILoginProviderLinks."
             );
         AccountResolution? resolution = await links.ResolveAsync(
             registration.Identity,
@@ -375,12 +375,12 @@ public static class FoundationOidcRegistration
         );
         if (resolution is null)
         {
-            await FoundationOidcLogin.RecordRejectedAsync(services, ct);
+            await TasselliOidcLogin.RecordRejectedAsync(services, ct);
             throw new StrongAuthenticationException(
                 AccountNotLinkedError.DefaultCode
             );
         }
-        await FoundationOidcLogin.ContinueAsync(
+        await TasselliOidcLogin.ContinueAsync(
             http,
             binding,
             registration.Identity,
@@ -414,21 +414,21 @@ public sealed class RedeemedOidcRegistration
 }
 
 /// <summary>
-/// Registered with TryAdd by AddFoundationIdentityOidcLogin: handles the
-/// Login contexts made by FoundationOidcLogin.CreateContext and rejects every
+/// Registered with TryAdd by AddTasselliIdentityOidcLogin: handles the
+/// Login contexts made by TasselliOidcLogin.CreateContext and rejects every
 /// other context (Link and Reauthenticate stay product-owned).
 /// </summary>
-public sealed class FoundationOidcLoginCompletion(IHttpContextAccessor http)
+public sealed class TasselliOidcLoginCompletion(IHttpContextAccessor http)
     : IOidcLoginCompletion
 {
     public Task CompleteAsync(
         ValidatedOidcLogin login,
         CancellationToken cancellationToken
     ) =>
-        FoundationOidcLogin.CompleteLoginAsync(
+        TasselliOidcLogin.CompleteLoginAsync(
             http.HttpContext
                 ?? throw new InvalidOperationException(
-                    "Foundation OIDC login completes only inside the callback request."
+                    "Tasselli OIDC login completes only inside the callback request."
                 ),
             login,
             cancellationToken
@@ -438,15 +438,15 @@ public sealed class FoundationOidcLoginCompletion(IHttpContextAccessor http)
 public static partial class IdentityEndpoints
 {
     /// <summary>
-    /// Registers FoundationOidcLoginCompletion as IOidcLoginCompletion unless
-    /// the host registered its own, and lets MapFoundationLogin map POST
-    /// /login/browser/oidc/complete. Requires AddFoundationIdentity, an
+    /// Registers TasselliOidcLoginCompletion as IOidcLoginCompletion unless
+    /// the host registered its own, and lets MapTasselliLogin map POST
+    /// /login/browser/oidc/complete. Requires AddTasselliIdentity, an
     /// ILoginProviderLinks with ResolveAsync and an ILoginContinuationStore,
     /// checked at start, and LoginMethods.ExternalProvider for logins. The
-    /// product maps its begin route with FoundationOidcLogin.CreateContext
-    /// and AddFoundationOidc.
+    /// product maps its begin route with TasselliOidcLogin.CreateContext
+    /// and AddTasselliOidc.
     /// </summary>
-    public static IServiceCollection AddFoundationIdentityOidcLogin(
+    public static IServiceCollection AddTasselliIdentityOidcLogin(
         this IServiceCollection services
     )
     {
@@ -455,25 +455,25 @@ public static partial class IdentityEndpoints
         services.AddHttpContextAccessor();
         services.TryAddScoped<
             IOidcLoginCompletion,
-            FoundationOidcLoginCompletion
+            TasselliOidcLoginCompletion
         >();
         services.TryAddSingleton<OidcLoginRegistration>();
         services
-            .AddOptions<FoundationIdentityOptions>()
+            .AddOptions<TasselliIdentityOptions>()
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(IdentityRegistration)),
-                "Call AddFoundationIdentity with AddFoundationIdentityOidcLogin."
+                "Call AddTasselliIdentity with AddTasselliIdentityOidcLogin."
             )
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(ILoginProviderLinks)),
-                "Foundation OIDC login needs an ILoginProviderLinks."
+                "Tasselli OIDC login needs an ILoginProviderLinks."
             )
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(ILoginContinuationStore)),
-                "Foundation OIDC login needs an ILoginContinuationStore, for example AddFoundationLoginContinuationStore or AddFoundationPasswordStore."
+                "Tasselli OIDC login needs an ILoginContinuationStore, for example AddTasselliLoginContinuationStore or AddTasselliPasswordStore."
             )
             .ValidateOnStart();
         return services;

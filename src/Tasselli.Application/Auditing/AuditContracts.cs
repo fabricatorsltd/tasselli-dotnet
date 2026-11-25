@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Auditing;
+namespace Tasselli.Application.Auditing;
 
 /// <summary>Value 4 is reserved for a later signature action.</summary>
 public enum AuditAction

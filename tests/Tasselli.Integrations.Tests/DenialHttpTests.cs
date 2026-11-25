@@ -3,15 +3,6 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Common;
-using Fabricators.Mcp;
-using Fabricators.Mcp.AspNetCore;
-using Fabricators.Mcp.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
@@ -19,8 +10,17 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Common;
+using Tasselli.Mcp;
+using Tasselli.Mcp.AspNetCore;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
@@ -131,7 +131,7 @@ public sealed partial class SessionHttpTests
         await using (var host = new HttpFixture())
         {
             await StartDenialsAsync(host, results: true);
-            Assert.IsType<FoundationAuthorizationResultHandler>(
+            Assert.IsType<TasselliAuthorizationResultHandler>(
                 host.App.Services.GetRequiredService<IAuthorizationMiddlewareResultHandler>()
             );
             after = await UnmarkedScriptAsync(host);
@@ -185,7 +185,7 @@ public sealed partial class SessionHttpTests
                 }
             },
             // A second call keeps the single wrap and passes the start check.
-            after: services => services.AddFoundationAuthorizationResults()
+            after: services => services.AddTasselliAuthorizationResults()
         );
         using (
             HttpResponseMessage unmarked = await host.SendAsync(
@@ -221,7 +221,7 @@ public sealed partial class SessionHttpTests
                     >()
                 )
             );
-        Assert.Contains("Foundation wraps it", error.Message);
+        Assert.Contains("Tasselli wraps it", error.Message);
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed partial class SessionHttpTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFoundationExceptionHandler();
+        app.UseTasselliExceptionHandler();
         app.MapGet("/throw/{kind}", IResult (string kind) => throw (
                 kind switch
                 {
@@ -405,7 +405,7 @@ public sealed partial class SessionHttpTests
                 before?.Invoke(services);
                 if (results)
                 {
-                    services.AddFoundationAuthorizationResults();
+                    services.AddTasselliAuthorizationResults();
                 }
                 after?.Invoke(services);
                 services
@@ -433,7 +433,7 @@ public sealed partial class SessionHttpTests
                     );
                 services.AddSingleton<IMcpCallerBinder>(mcp);
                 services.AddSingleton<IMcpToolAuthorization>(mcp);
-                services.AddFabricatorsMcpHttp(
+                services.AddTasselliMcpHttp(
                     new([
                         new TypedMcpTool<McpProbe, string>(
                             "denials.probe.read",
@@ -452,26 +452,26 @@ public sealed partial class SessionHttpTests
             {
                 app.MapPost("/denials/open", () => Results.Ok())
                     .RequireAuthorization()
-                    .WithFoundationDenials();
+                    .WithTasselliDenials();
                 app.MapPost("/denials/permission", () => Results.Ok())
-                    .RequireFoundationPermission("test.secret.denied")
-                    .WithFoundationDenials();
+                    .RequireTasselliPermission("test.secret.denied")
+                    .WithTasselliDenials();
                 app.MapPost("/denials/unmarked", () => Results.Ok())
-                    .RequireFoundationPermission("test.secret.denied");
+                    .RequireTasselliPermission("test.secret.denied");
                 app.MapPost("/denials/strict", () => Results.Ok())
                     .AllowRestrictedSession()
                     .RequireUnrestrictedSession()
-                    .WithFoundationDenials();
+                    .WithTasselliDenials();
                 app.MapGroup("/denials/group")
-                    .WithFoundationDenials()
+                    .WithTasselliDenials()
                     .MapPost("/open", () => Results.Ok())
                     .RequireAuthorization();
                 app.MapGet("/denials/api-key", () => Results.Ok())
                     .RequireApiScope("denials.read");
                 app.MapGet("/denials/marked-key", () => Results.Ok())
                     .RequireApiScope("denials.read")
-                    .WithFoundationDenials();
-                app.MapFabricatorsMcp("/denials/mcp", "denials-mcp");
+                    .WithTasselliDenials();
+                app.MapTasselliMcp("/denials/mcp", "denials-mcp");
             }
         );
     }

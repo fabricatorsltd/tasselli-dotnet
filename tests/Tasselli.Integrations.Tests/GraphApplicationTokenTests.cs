@@ -4,14 +4,14 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
-using Fabricators.Mailing.MicrosoftGraph;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Mailing;
+using Tasselli.Mailing.MicrosoftGraph;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class GraphApplicationTokenTests
 {
@@ -550,7 +550,7 @@ public sealed class GraphApplicationTokenTests
     {
         using var key = RSA.Create(bits);
         var request = new CertificateRequest(
-            "CN=Foundation mail fixture",
+            "CN=Tasselli mail fixture",
             key,
             HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1

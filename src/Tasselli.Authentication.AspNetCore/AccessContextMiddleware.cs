@@ -1,10 +1,10 @@
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 public static class AccessContextMiddleware
 {
@@ -15,9 +15,9 @@ public static class AccessContextMiddleware
     /// the forwarded-headers middleware) and the User-Agent header. Never
     /// reads the request body: client labels and location come from the
     /// login service that validated them. Independent of SessionHttpOptions
-    /// capture. Requires AddFoundationAccessContext.
+    /// capture. Requires AddTasselliAccessContext.
     /// </summary>
-    public static IApplicationBuilder UseFoundationAccessContext(
+    public static IApplicationBuilder UseTasselliAccessContext(
         this IApplicationBuilder app
     )
     {
@@ -29,7 +29,7 @@ public static class AccessContextMiddleware
         )
         {
             throw new InvalidOperationException(
-                "Call AddFoundationAccessContext before UseFoundationAccessContext."
+                "Call AddTasselliAccessContext before UseTasselliAccessContext."
             );
         }
         AccessContextOptions options = services

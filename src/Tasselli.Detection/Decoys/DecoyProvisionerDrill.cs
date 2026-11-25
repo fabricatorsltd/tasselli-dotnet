@@ -1,13 +1,13 @@
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.Registry;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Detection.Decoys;
+namespace Tasselli.Detection.Decoys;
 
 // The drill's own decoys (design 9): one account and two planted
 // credentials in the placement "drill", flagged Drill, reused on every run

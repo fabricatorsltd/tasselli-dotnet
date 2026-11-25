@@ -1,10 +1,10 @@
 using System.Diagnostics.Metrics;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 // The optional decoy hooks of the login paths. Without a catalog every call
 // is a constant false and allocates nothing; with one, the lookups are the
@@ -46,7 +46,7 @@ internal sealed class DecoyGate
     ) => catalog is null ? Disabled : new(catalog, [.. observers ?? []]);
 
     // Every registration that builds a gated service calls it; static
-    // callers (FoundationOidcLogin) resolve the gate from request services.
+    // callers (TasselliOidcLogin) resolve the gate from request services.
     public static void AddTo(IServiceCollection services) =>
         services.TryAddSingleton(provider =>
             Create(

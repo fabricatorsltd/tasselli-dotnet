@@ -3,14 +3,14 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Session assertions for a stateless BFF (9.9).
 public sealed partial class SessionHttpTests
@@ -191,7 +191,7 @@ public sealed partial class SessionHttpTests
     {
         // Produced once with crypto.subtle.sign({name: "ECDSA", hash:
         // "SHA-256"}) in Node 26 over this header and payload; the public
-        // key is the JWK WebCrypto exported. A BFF verifies Foundation
+        // key is the JWK WebCrypto exported. A BFF verifies Tasselli
         // assertions with the same call, so both sides use the JWS r||s form.
         const string jws =
             "eyJhbGciOiJFUzI1NiIsInR5cCI6ImZvdW5kYXRpb24tc2Vzc2lvbitqd3QiLCJraWQiOiJ3ZWJjcnlwdG8tMSJ9"
@@ -424,7 +424,7 @@ public sealed partial class SessionHttpTests
         await StartImpersonationAsync(host, new Authorizer(), more: services =>
         {
             services.AddSingleton<ISessionClaimsSource>(new AssertionClaims());
-            services.AddFoundationSessionAssertions(options =>
+            services.AddTasselliSessionAssertions(options =>
                 options.Keys = [Key("k1", signing)]
             );
         });
@@ -664,11 +664,11 @@ public sealed partial class SessionHttpTests
             more: services =>
             {
                 services.AddSingleton<ISessionClaimsSource>(claims);
-                services.AddFoundationSessionAssertions(options =>
+                services.AddTasselliSessionAssertions(options =>
                     options.Keys = keys
                 );
             },
-            map: app => app.MapFoundationSessionContext()
+            map: app => app.MapTasselliSessionContext()
         );
         return claims;
     }

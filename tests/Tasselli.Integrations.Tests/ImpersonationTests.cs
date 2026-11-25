@@ -1,18 +1,18 @@
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.Common;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Staff impersonation (10.6) over HTTP: user-1 is the staff member, signed
 // in with a passkey so each login is a fresh MultiFactor session; user-2 is
@@ -247,7 +247,7 @@ public sealed partial class SessionHttpTests
     [Theory]
     [InlineData(SessionProfile.Browser)]
     [InlineData(SessionProfile.Native)]
-    public async Task FoundationOperationsAreRefusedInsideImpersonation(
+    public async Task TasselliOperationsAreRefusedInsideImpersonation(
         SessionProfile profile
     )
     {
@@ -259,8 +259,8 @@ public sealed partial class SessionHttpTests
             more: services => services.AddSingleton<ILoginProviderLinks>(links),
             map: app =>
             {
-                app.MapFoundationLoginProviders();
-                app.MapFoundationPasswordRoutes();
+                app.MapTasselliLoginProviders();
+                app.MapTasselliPasswordRoutes();
             }
         );
         using PasskeyTests.SoftwareAuthenticator device =
@@ -565,7 +565,7 @@ public sealed partial class SessionHttpTests
             "/"
         );
 
-        await Fabricators.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
+        await Tasselli.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
             http,
             link
         );
@@ -573,7 +573,7 @@ public sealed partial class SessionHttpTests
         {
             Impersonator = new(new("cloud", "staff-1"), Guid.NewGuid()),
         };
-        await Fabricators.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
+        await Tasselli.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
             http,
             link with
             {
@@ -582,7 +582,7 @@ public sealed partial class SessionHttpTests
         );
         StrongAuthenticationException refused =
             await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                Fabricators.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
+                Tasselli.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
                     http,
                     link
                 )
@@ -630,7 +630,7 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task TargetProductRestrictionsStayAndFoundationSetupDoesNot()
+    public async Task TargetProductRestrictionsStayAndTasselliSetupDoesNot()
     {
         await using var host = new HttpFixture();
         IdentityFactsSource facts = await StartImpersonationAsync(
@@ -646,7 +646,7 @@ public sealed partial class SessionHttpTests
         using PasskeyTests.SoftwareAuthenticator device =
             await StaffDeviceAsync(host);
 
-        // The target needs MFA and has no factor: Foundation would restrict
+        // The target needs MFA and has no factor: Tasselli would restrict
         // its own sessions, never this one, and tenant MFA is judged on the
         // staff's factors.
         Caller caller = await ImpersonatingAsync(
@@ -731,7 +731,7 @@ public sealed partial class SessionHttpTests
                         services.AddSingleton<IImpersonationAuthorizer>(
                             new Authorizer()
                         ),
-                    map: app => app.MapFoundationImpersonation()
+                    map: app => app.MapTasselliImpersonation()
                 )
             );
         Assert.Contains("Impersonation.Enabled", disabled.Message);
@@ -743,7 +743,7 @@ public sealed partial class SessionHttpTests
                     other,
                     Admitted(other),
                     configure: options => options.Impersonation.Enabled = true,
-                    map: app => app.MapFoundationImpersonation()
+                    map: app => app.MapTasselliImpersonation()
                 )
             );
         Assert.Contains("IImpersonationAuthorizer", authorizer.Message);
@@ -752,12 +752,12 @@ public sealed partial class SessionHttpTests
     private static void MapGates(WebApplication app)
     {
         app.MapPost("/fixture/gate/wrapper", () => Results.Ok())
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.MultiFactor,
                 TimeSpan.FromMinutes(10)
             );
         app.MapPost("/fixture/gate/wrapper-allowed", () => Results.Ok())
-            .RequireFoundationAssurance(
+            .RequireTasselliAssurance(
                 AuthenticationAssurance.MultiFactor,
                 TimeSpan.FromMinutes(10)
             )
@@ -824,7 +824,7 @@ public sealed partial class SessionHttpTests
                 "/fixture/tenant/{tenantId}",
                 async (HttpContext http, string tenantId) =>
                 {
-                    await http.RequireFoundationTenantMfaAsync(tenantId);
+                    await http.RequireTasselliTenantMfaAsync(tenantId);
                     return Results.Ok();
                 }
             )
@@ -842,7 +842,7 @@ public sealed partial class SessionHttpTests
     private static async Task<IdentityFactsSource> StartImpersonationAsync(
         HttpFixture host,
         Authorizer authorizer,
-        Action<FoundationIdentityOptions>? configure = null,
+        Action<TasselliIdentityOptions>? configure = null,
         Action<IServiceCollection>? more = null,
         Action<WebApplication>? map = null
     )
@@ -872,7 +872,7 @@ public sealed partial class SessionHttpTests
             },
             map: app =>
             {
-                app.MapFoundationImpersonation();
+                app.MapTasselliImpersonation();
                 map?.Invoke(app);
             }
         );

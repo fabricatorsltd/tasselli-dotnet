@@ -1,6 +1,6 @@
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Application.Security.OpenIdConnect;
+namespace Tasselli.Application.Security.OpenIdConnect;
 
 /// <summary>Server-only binding resolved from an admitted session and an existing provider link.</summary>
 public sealed record OidcReauthenticationContext(

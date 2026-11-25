@@ -1,6 +1,6 @@
 using System.Collections.Frozen;
 
-namespace Fabricators.Kernel.Security.Authorization;
+namespace Tasselli.Kernel.Security.Authorization;
 
 /// <summary>
 /// An immutable, exact-match registry. Duplicate identifiers are errors.

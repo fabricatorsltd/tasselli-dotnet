@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 internal sealed class SessionFixture : IAsyncDisposable
 {

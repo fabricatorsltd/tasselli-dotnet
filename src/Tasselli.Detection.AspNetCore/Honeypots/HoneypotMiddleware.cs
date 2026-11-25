@@ -1,7 +1,7 @@
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Http;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Detection.AspNetCore.Honeypots;
+namespace Tasselli.Detection.AspNetCore.Honeypots;
 
 // Records a hit on a honeypot path and always calls next, so the host's own
 // not-found handling answers exactly as without the middleware. A conflict

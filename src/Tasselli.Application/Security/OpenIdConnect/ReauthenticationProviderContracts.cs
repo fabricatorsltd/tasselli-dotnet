@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
 
-namespace Fabricators.Application.Security.OpenIdConnect;
+namespace Tasselli.Application.Security.OpenIdConnect;
 
-/// <summary>External providers configured for reauthentication; AddFoundationOidc registers the providers with SupportsReauthentication.</summary>
+/// <summary>External providers configured for reauthentication; AddTasselliOidc registers the providers with SupportsReauthentication.</summary>
 public interface IReauthenticationProviderCatalog
 {
     ImmutableArray<string> ProviderIds { get; }
@@ -22,7 +22,7 @@ public interface IExternalAccountLinks
 
 /// <summary>
 /// Product port: the external login providers a subject has linked. Replaces IExternalAccountLinks; when both are
-/// registered Foundation uses this one.
+/// registered Tasselli uses this one.
 /// </summary>
 public interface ILoginProviderLinks
 {
@@ -40,7 +40,7 @@ public interface ILoginProviderLinks
         CancellationToken cancellationToken
     ) =>
         throw new NotSupportedException(
-            "The links port must implement ResolveAsync for Foundation OIDC login."
+            "The links port must implement ResolveAsync for Tasselli OIDC login."
         );
 
     /// <summary>

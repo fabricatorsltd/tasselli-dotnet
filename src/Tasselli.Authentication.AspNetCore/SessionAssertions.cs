@@ -3,8 +3,6 @@ using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -12,8 +10,10 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.AspNetCore;
 
-namespace Fabricators.Authentication.AspNetCore;
+namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>A P-256 signing key for session assertions, loaded from the host's secret store.</summary>
 public sealed record SessionAssertionKey(string KeyId, string PrivateKeyPem)
@@ -43,11 +43,11 @@ public static class SessionAssertions
     /// routing, rendering and early rejection only. Opt-in: issues an ES256
     /// session assertion wherever a session grant is written (browser cookie
     /// {CookiePrefix}context, native "context" member) and lets
-    /// MapFoundationSessionContext map context selection, the JWKS and the
-    /// introspection route. Requires AddFoundationSessionHttp; uses an
+    /// MapTasselliSessionContext map context selection, the JWKS and the
+    /// introspection route. Requires AddTasselliSessionHttp; uses an
     /// ISessionClaimsSource when registered. Invalid keys fail start.
     /// </summary>
-    public static IServiceCollection AddFoundationSessionAssertions(
+    public static IServiceCollection AddTasselliSessionAssertions(
         this IServiceCollection services,
         Action<SessionAssertionOptions> configure
     )
@@ -65,7 +65,7 @@ public static class SessionAssertions
             .Validate<IServiceProviderIsService>(
                 (_, registered) =>
                     registered.IsService(typeof(SessionHttpTransport)),
-                "Call AddFoundationSessionHttp with AddFoundationSessionAssertions."
+                "Call AddTasselliSessionHttp with AddTasselliSessionAssertions."
             )
             .ValidateOnStart();
         services.TryAddSingleton<SessionAssertionSigner>();
@@ -82,10 +82,10 @@ public static partial class IdentityEndpoints
     /// clears; ISessionClaimsSource.CanSelectContextAsync false or no source:
     /// 403 AccessDenied), GET /jwks (anonymous, only with PublishKeys) and GET
     /// /session (introspection, any restriction). Same group conventions as
-    /// MapFoundationIdentity. Requires AddFoundationIdentity and
-    /// AddFoundationSessionAssertions.
+    /// MapTasselliIdentity. Requires AddTasselliIdentity and
+    /// AddTasselliSessionAssertions.
     /// </summary>
-    public static RouteGroupBuilder MapFoundationSessionContext(
+    public static RouteGroupBuilder MapTasselliSessionContext(
         this IEndpointRouteBuilder endpoints,
         string prefix = "/auth/identity"
     )
@@ -96,18 +96,18 @@ public static partial class IdentityEndpoints
         )
         {
             throw new InvalidOperationException(
-                "Call AddFoundationIdentity before MapFoundationSessionContext."
+                "Call AddTasselliIdentity before MapTasselliSessionContext."
             );
         }
         SessionAssertionSigner signer =
             endpoints.ServiceProvider.GetService<SessionAssertionSigner>()
             ?? throw new InvalidOperationException(
-                "Call AddFoundationSessionAssertions before MapFoundationSessionContext."
+                "Call AddTasselliSessionAssertions before MapTasselliSessionContext."
             );
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
             .RequireCors(InteractiveSessionDefaults.IdentityCors)
-            .WithFoundationDenials();
+            .WithTasselliDenials();
         group
             .MapPost(
                 "/session-context",

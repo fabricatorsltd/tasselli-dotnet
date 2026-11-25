@@ -1,17 +1,17 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Fabricators.Kernel.AspNetCore;
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Kernel.AspNetCore;
+using Tasselli.Kernel.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiKeyAuthenticationHandlerTests
 {
@@ -127,19 +127,19 @@ public sealed class ApiKeyAuthenticationHandlerTests
         Assert.True(result.Succeeded);
         Assert.Equal(
             "consumer-1",
-            result.Principal?.FindFirstValue(FabricatorsClaimTypes.ConsumerId)
+            result.Principal?.FindFirstValue(TasselliClaimTypes.ConsumerId)
         );
         Assert.Equal(
             "Mirror",
-            result.Principal?.FindFirstValue(FabricatorsClaimTypes.ConsumerName)
+            result.Principal?.FindFirstValue(TasselliClaimTypes.ConsumerName)
         );
         Assert.Equal(
             "key-1",
-            result.Principal?.FindFirstValue(FabricatorsClaimTypes.KeyId)
+            result.Principal?.FindFirstValue(TasselliClaimTypes.KeyId)
         );
         Assert.Equal(
             "sport:football:read",
-            result.Principal?.FindFirstValue(FabricatorsClaimTypes.Scope)
+            result.Principal?.FindFirstValue(TasselliClaimTypes.Scope)
         );
     }
 

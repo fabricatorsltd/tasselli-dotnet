@@ -1,17 +1,17 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.Registry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
 /// <summary>Registers decoys.</summary>
 public static class DecoyRegistration
@@ -21,23 +21,23 @@ public static class DecoyRegistration
     /// observer, the decoy sweep over TIdentityContext (the context that maps
     /// authentication_audit) and the provisioning job. Requires the decoy
     /// key, escrow recipients, an IDecoyAccountWriter, an IDecoyPersonaSource,
-    /// AddFoundationSecurityAlerts and AddFoundationDecoyRegistryTable.
+    /// AddTasselliSecurityAlerts and AddTasselliDecoyRegistryTable.
     /// </summary>
     /// <remarks>
-    /// Call AddFoundationSecurityAlerts first: the registry lives in its
+    /// Call AddTasselliSecurityAlerts first: the registry lives in its
     /// context, read through its IDbContextFactory. The decoy sweep reads
     /// authentication_audit through an IDbContextFactory of
     /// TIdentityContext, which the host registers. The options are checked
     /// here and on start (key, escrow recipients, actor key,
     /// AllNodesConfirmed for Crackable and TenantDomain). On start the host
-    /// also needs both product ports, AddFoundationPasswords, a strong
+    /// also needs both product ports, AddTasselliPasswords, a strong
     /// authentication authority, non-zero padding for email link and reset
     /// requests, the registry mapping and, with Crackable and
     /// ValidateCrackableAtStartup, at least 10 of 100 crackable candidates
     /// accepted by the policy. A Warning is logged once when the detection
     /// and identity contexts use the same database.
     /// </remarks>
-    public static IServiceCollection AddFoundationDecoys<TIdentityContext>(
+    public static IServiceCollection AddTasselliDecoys<TIdentityContext>(
         this IServiceCollection services,
         Action<DecoyOptions> configure
     )
@@ -48,7 +48,7 @@ public static class DecoyRegistration
         var state = DetectionRegistrationState.For(services);
         Type detection = state.DetectionContext
             ?? throw new InvalidOperationException(
-                "AddFoundationDecoys needs AddFoundationSecurityAlerts registered first."
+                "AddTasselliDecoys needs AddTasselliSecurityAlerts registered first."
             );
         var probe = new DecoyOptions();
         configure(probe);
@@ -72,7 +72,7 @@ public static class DecoyRegistration
         )
         {
             throw new InvalidOperationException(
-                "AddFoundationDecoys is already registered."
+                "AddTasselliDecoys is already registered."
             );
         }
         state.IdentityContext = typeof(TIdentityContext);
@@ -166,7 +166,7 @@ internal sealed class DecoyStartup<TDetection, TIdentity>(
         )
         {
             throw new InvalidOperationException(
-                "Decoys need AddFoundationDecoyRegistryTable in the detection context's model."
+                "Decoys need AddTasselliDecoyRegistryTable in the detection context's model."
             );
         }
         await DecoyOptionsValidation.StartAsync(services, cancellationToken);

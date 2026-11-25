@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 /// <summary>Webhook alert sink settings (Standard Webhooks signing). ToString is redacted.</summary>
 public sealed class WebhookSinkOptions

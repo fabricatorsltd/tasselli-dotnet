@@ -1,8 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Fabricators.Kernel.Common;
-using Fabricators.Kernel.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Json;
@@ -10,8 +8,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Tasselli.Kernel.Common;
+using Tasselli.Kernel.Security;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>
 /// Authenticates a request by a shared secret carried in a header (default
@@ -128,16 +128,16 @@ public sealed class ApiKeyAuthenticationHandler
     {
         List<Claim> claims =
         [
-            new(FabricatorsClaimTypes.ConsumerId, apiKeyIdentity.ConsumerId),
+            new(TasselliClaimTypes.ConsumerId, apiKeyIdentity.ConsumerId),
             new(
-                FabricatorsClaimTypes.ConsumerName,
+                TasselliClaimTypes.ConsumerName,
                 apiKeyIdentity.ConsumerName
             ),
-            new(FabricatorsClaimTypes.KeyId, apiKeyIdentity.KeyId),
+            new(TasselliClaimTypes.KeyId, apiKeyIdentity.KeyId),
         ];
         claims.AddRange(
             apiKeyIdentity.Scopes.Select(static scope => new Claim(
-                FabricatorsClaimTypes.Scope,
+                TasselliClaimTypes.Scope,
                 scope
             ))
         );
@@ -156,7 +156,7 @@ public sealed class ApiKeyAuthenticationHandler
             ?? DefaultSerializerOptions;
         ResultEnvelope<object> envelope = new(false, null, error)
         {
-            TraceId = FoundationTraceId.Get(Context),
+            TraceId = TasselliTraceId.Get(Context),
         };
         await JsonSerializer.SerializeAsync(
             Response.Body,

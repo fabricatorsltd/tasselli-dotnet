@@ -1,8 +1,8 @@
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 public static class ZonedClockRegistration
 {
@@ -10,7 +10,7 @@ public static class ZonedClockRegistration
     /// Registers a singleton IZonedClock in one business IANA zone, resolved
     /// now. Request preferences never move it. Register it once.
     /// </summary>
-    public static IServiceCollection AddFoundationZonedClock(
+    public static IServiceCollection AddTasselliZonedClock(
         this IServiceCollection services,
         string ianaZoneId
     )
@@ -25,7 +25,7 @@ public static class ZonedClockRegistration
         )
         {
             throw new InvalidOperationException(
-                "An IZonedClock is already registered. Call AddFoundationZonedClock once."
+                "An IZonedClock is already registered. Call AddTasselliZonedClock once."
             );
         }
         var zone = TimeZoneInfo.FindSystemTimeZoneById(ianaZoneId);

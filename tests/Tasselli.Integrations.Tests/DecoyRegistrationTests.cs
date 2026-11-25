@@ -1,25 +1,25 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
-// AddFoundationDecoys: what it registers, the registration gates and the
+// AddTasselliDecoys: what it registers, the registration gates and the
 // start gates.
 [Collection(DecoyRegistryCollection.Name)]
 public sealed class DecoyRegistrationTests
@@ -183,10 +183,10 @@ public sealed class DecoyRegistrationTests
 
         InvalidOperationException error =
             Assert.Throws<InvalidOperationException>(() =>
-                services.AddFoundationDecoys<DecoyHostContext>(Valid)
+                services.AddTasselliDecoys<DecoyHostContext>(Valid)
             );
 
-        Assert.Contains("AddFoundationSecurityAlerts", error.Message);
+        Assert.Contains("AddTasselliSecurityAlerts", error.Message);
     }
 
     [Theory]
@@ -197,7 +197,7 @@ public sealed class DecoyRegistrationTests
 
         InvalidOperationException error =
             Assert.Throws<InvalidOperationException>(() =>
-                services.AddFoundationDecoys<DecoyHostContext>(options =>
+                services.AddTasselliDecoys<DecoyHostContext>(options =>
                 {
                     Valid(options);
                     Breaks[name](options);
@@ -212,7 +212,7 @@ public sealed class DecoyRegistrationTests
     {
         ServiceCollection services = Marked();
 
-        services.AddFoundationDecoys<DecoyHostContext>(options =>
+        services.AddTasselliDecoys<DecoyHostContext>(options =>
         {
             Valid(options);
             options.Crackable = true;
@@ -227,10 +227,10 @@ public sealed class DecoyRegistrationTests
     public void RefusesASecondRegistration()
     {
         ServiceCollection services = Marked();
-        services.AddFoundationDecoys<DecoyHostContext>(Valid);
+        services.AddTasselliDecoys<DecoyHostContext>(Valid);
 
         Assert.Throws<InvalidOperationException>(() =>
-            services.AddFoundationDecoys<DecoyHostContext>(Valid)
+            services.AddTasselliDecoys<DecoyHostContext>(Valid)
         );
     }
 
@@ -256,7 +256,7 @@ public sealed class DecoyRegistrationTests
         InvalidOperationException error =
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 DecoyHost.StartAsync(more: services =>
-                    services.Configure<FoundationIdentityOptions>(options =>
+                    services.Configure<TasselliIdentityOptions>(options =>
                     {
                         options.LoginMethods |= LoginMethods.EmailLink;
                         options.EmailLink.MinimumDuration = TimeSpan.Zero;
@@ -267,7 +267,7 @@ public sealed class DecoyRegistrationTests
         Assert.StartsWith(DetectionErrors.PaddingRequired, error.Message);
         await using DecoyHost padded = await DecoyHost.StartAsync(
             more: services =>
-                services.Configure<FoundationIdentityOptions>(options =>
+                services.Configure<TasselliIdentityOptions>(options =>
                     options.LoginMethods |= LoginMethods.EmailLink
                 )
         );
@@ -321,7 +321,7 @@ public sealed class DecoyRegistrationTests
                 startup.StartAsync(default)
             );
 
-        Assert.Contains("AddFoundationDecoyRegistryTable", error.Message);
+        Assert.Contains("AddTasselliDecoyRegistryTable", error.Message);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-namespace Fabricators.Templating.Scriban;
+namespace Tasselli.Templating.Scriban;
 
 /// <summary>Bounds the private, process-local cache of parsed template syntax.</summary>
 public sealed class TemplateCacheOptions

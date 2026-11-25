@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Kernel.Common;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 // A product-defined error subtype registered at runtime through
 // ErrorPolymorphism.Register (NOT declared with a JsonDerivedType attribute on

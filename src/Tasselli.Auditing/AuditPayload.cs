@@ -1,10 +1,10 @@
 using System.Buffers;
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.Secrets;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Auditing;
+namespace Tasselli.Auditing;
 
 /// <summary>One changed field as stored. Old and New are null when absent (Created has no old value, Deleted no new one).</summary>
 public sealed record AuditPayloadField(

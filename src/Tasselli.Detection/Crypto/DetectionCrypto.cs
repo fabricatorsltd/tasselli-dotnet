@@ -3,9 +3,9 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.Detection;
+using Tasselli.Application.Security.Detection;
 
-namespace Fabricators.Detection.Crypto;
+namespace Tasselli.Detection.Crypto;
 
 // Seals signal and delivery bodies and keys every clear tag under the
 // detection key. Subkeys are HKDF-SHA256 of the key with an empty salt and

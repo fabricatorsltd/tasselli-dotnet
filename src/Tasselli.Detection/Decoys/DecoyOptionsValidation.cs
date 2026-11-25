@@ -1,14 +1,14 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection.Crypto;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection.Decoys;
+namespace Tasselli.Detection.Decoys;
 
 // The decoy gates. Check runs at registration and again on start (options
 // only); StartAsync runs the gates that need the host's other
@@ -177,9 +177,9 @@ internal static class DecoyOptionsValidation
             {
                 (typeof(IDecoyAccountWriter), "an IDecoyAccountWriter"),
                 (typeof(IDecoyPersonaSource), "an IDecoyPersonaSource"),
-                (typeof(ISecuritySignalWriter), "AddFoundationSecurityAlerts"),
-                (typeof(PasswordCredentialService), "AddFoundationPasswords"),
-                (typeof(PasswordPolicyChecker), "AddFoundationPasswords"),
+                (typeof(ISecuritySignalWriter), "AddTasselliSecurityAlerts"),
+                (typeof(PasswordCredentialService), "AddTasselliPasswords"),
+                (typeof(PasswordPolicyChecker), "AddTasselliPasswords"),
             }
         )
         {
@@ -202,8 +202,8 @@ internal static class DecoyOptionsValidation
                 "Decoys need StrongAuthenticationOptions.Authority: decoy subjects carry it."
             );
         }
-        FoundationIdentityOptions identity = services
-            .GetRequiredService<IOptions<FoundationIdentityOptions>>()
+        TasselliIdentityOptions identity = services
+            .GetRequiredService<IOptions<TasselliIdentityOptions>>()
             .Value;
         if (
             (identity.LoginMethods & LoginMethods.EmailLink) != 0

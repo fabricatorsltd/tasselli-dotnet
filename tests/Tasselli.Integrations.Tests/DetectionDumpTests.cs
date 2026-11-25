@@ -1,26 +1,26 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Decoys;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
-using Fabricators.Detection.Signals;
-using Fabricators.Infrastructure.Security;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Security;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Decoys;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
+using Tasselli.Detection.Signals;
+using Tasselli.Infrastructure.Security;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Design 10.1, D-9, T-7 and the sealing bullets of section 19: decoy and
 // real failed logins in the same hour, then a dump of every detection table
@@ -491,21 +491,21 @@ public sealed class DetectionDumpTests
                     )
                 )
             );
-            services.AddFoundationAccessContext(value =>
+            services.AddTasselliAccessContext(value =>
             {
                 value.CaptureIpAddress = true;
                 value.CaptureUserAgent = true;
             });
             services.AddStrongAuthenticationStore<DumpContext>();
-            services.AddFoundationAccessContextStore<DumpContext>();
-            services.AddFoundationActionLimiter<DumpContext>(value =>
+            services.AddTasselliAccessContextStore<DumpContext>();
+            services.AddTasselliActionLimiter<DumpContext>(value =>
                 value.PartitionKey = [
                     .. Enumerable.Range(1, 32).Select(i => (byte)i),
                 ]
             );
-            services.AddFoundationPasswordStore<DumpContext>();
-            services.AddFoundationPasswords(null);
-            services.AddFoundationOneTimeIntents();
+            services.AddTasselliPasswordStore<DumpContext>();
+            services.AddTasselliPasswords(null);
+            services.AddTasselliOneTimeIntents();
             services.AddSingleton<IOneTimeIntentStore>(
                 new RecordingIntentStore([], true)
             );
@@ -513,14 +513,14 @@ public sealed class DetectionDumpTests
                 new RecordingDecoyWriter([], Clock)
             );
             services.AddSingleton<IDecoyPersonaSource>(new TestPersonaSource());
-            services.AddFoundationSecurityAlerts<DumpContext>(
+            services.AddTasselliSecurityAlerts<DumpContext>(
                 value => value.Key = DetectionTestTime.Key(20),
                 sinks =>
                     sinks.Services.AddSingleton<ISecurityAlertSink>(
                         new NamedSink("sink-a")
                     )
             );
-            services.AddFoundationDecoys<DumpContext>(value =>
+            services.AddTasselliDecoys<DumpContext>(value =>
             {
                 value.Key = DetectionTestTime.Key(60);
                 value.EscrowRecipients =
@@ -838,9 +838,9 @@ internal sealed class DumpContext(DbContextOptions<DumpContext> options)
         modelBuilder.ApplyConfiguration(
             new AuthenticationAccessContextConfiguration()
         );
-        modelBuilder.ApplyFoundationAccessChainTables();
-        modelBuilder.AddFoundationDecoyRegistryTable();
-        modelBuilder.AddFoundationSecurityAlertTables();
+        modelBuilder.ApplyTasselliAccessChainTables();
+        modelBuilder.AddTasselliDecoyRegistryTable();
+        modelBuilder.AddTasselliSecurityAlertTables();
     }
 }
 

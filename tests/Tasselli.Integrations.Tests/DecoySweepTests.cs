@@ -1,19 +1,19 @@
 using System.Collections.Immutable;
 using System.Data.Common;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Authentication;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Detection;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Registry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Detection;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class DecoySweepTests
 {
@@ -416,8 +416,8 @@ public sealed class DecoySweepTests
         var first = new FakeCatalog([]);
         var second = new FakeCatalog([]);
 
-        services.AddFoundationDetectionDatabases(first);
-        services.AddFoundationDetectionDatabases(second);
+        services.AddTasselliDetectionDatabases(first);
+        services.AddTasselliDetectionDatabases(second);
 
         using ServiceProvider provider = services.BuildServiceProvider();
         Assert.Same(
@@ -425,7 +425,7 @@ public sealed class DecoySweepTests
             provider.GetRequiredService<IDetectionDatabaseCatalog>()
         );
         Assert.Throws<ArgumentNullException>(() =>
-            services.AddFoundationDetectionDatabases(null!)
+            services.AddTasselliDetectionDatabases(null!)
         );
         await Task.CompletedTask;
     }

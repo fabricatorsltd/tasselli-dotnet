@@ -1,11 +1,11 @@
 using System.Diagnostics;
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 public enum AuditDisconnectedUpdates
 {

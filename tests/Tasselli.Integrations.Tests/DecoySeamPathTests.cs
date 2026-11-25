@@ -2,19 +2,19 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Authentication.AspNetCore;
-using Fabricators.Authentication.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // Section 5.3 of the detection design: the attempt seam of the paths other
 // than the password step and the session backstop. Each row runs through the
@@ -663,7 +663,7 @@ public sealed partial class DecoySeamPathTests
     [Fact]
     public async Task ADecoyOidcSubjectIsRejectedWithTheRowOfAnyRejectedLogin()
     {
-        // The baseline: a provider identity Foundation refuses.
+        // The baseline: a provider identity Tasselli refuses.
         var plain = new Detection();
         await using LoginHost off = await LoginHost.StartAsync(
             identity: options => options.LoginMethods = LoginMethods.Password,
@@ -926,7 +926,7 @@ public sealed partial class DecoySeamPathTests
                 now
             )
         );
-        await FoundationOidcLogin.CompleteLoginAsync(http, login);
+        await TasselliOidcLogin.CompleteLoginAsync(http, login);
         return http;
     }
 

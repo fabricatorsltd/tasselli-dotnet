@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 
-namespace Fabricators.Application.Security.StrongAuthentication;
+namespace Tasselli.Application.Security.StrongAuthentication;
 
 public enum SessionProfile
 {
@@ -81,7 +81,7 @@ public sealed record SessionPrincipal(
     /// <summary>Restricts new sessions; on existing sessions it can add a restriction but never removes a persisted one.</summary>
     public SessionRestrictionPolicy? Restriction { get; init; }
 
-    /// <summary>True only when FoundationSessionPrincipalSource derived Restriction itself (SetupRequired or PasswordChangeRequired); an impersonation session ignores such a restriction, never a product one.</summary>
+    /// <summary>True only when TasselliSessionPrincipalSource derived Restriction itself (SetupRequired or PasswordChangeRequired); an impersonation session ignores such a restriction, never a product one.</summary>
     public bool RestrictionIsCredentialSetup { get; init; }
 }
 

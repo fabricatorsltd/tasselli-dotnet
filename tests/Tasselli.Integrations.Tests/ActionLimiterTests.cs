@@ -2,16 +2,16 @@ using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Authentication.EntityFrameworkCore;
-using Fabricators.Kernel.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class ActionLimiterTests
 {
@@ -80,7 +80,7 @@ public sealed class ActionLimiterTests
             hashes
         );
         Assert.DoesNotContain(
-            Fabricators.Authentication.AuthenticationRules.Hash(canonical),
+            Tasselli.Authentication.AuthenticationRules.Hash(canonical),
             hashes
         );
         string[] stored = await read.Set<ActionLimitRecord>()
@@ -116,7 +116,7 @@ public sealed class ActionLimiterTests
         services.AddDbContext<PrimitivesContext>(options =>
             options.UseSqlite("Data Source=" + f.Path + ";Pooling=False")
         );
-        services.AddFoundationActionLimiter<PrimitivesContext>(options =>
+        services.AddTasselliActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = [.. new byte[16]]
         );
         await using ServiceProvider provider = services.BuildServiceProvider();
@@ -128,7 +128,7 @@ public sealed class ActionLimiterTests
         valid.AddDbContext<PrimitivesContext>(options =>
             options.UseSqlite("Data Source=" + f.Path + ";Pooling=False")
         );
-        valid.AddFoundationActionLimiter<PrimitivesContext>(options =>
+        valid.AddTasselliActionLimiter<PrimitivesContext>(options =>
             options.PartitionKey = Options.PartitionKey
         );
         await using ServiceProvider ready = valid.BuildServiceProvider();

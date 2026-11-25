@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
-namespace Fabricators.Infrastructure.Persistence;
+namespace Tasselli.Infrastructure.Persistence;
 
 /// <summary>Trusted model identity; revision changes whenever its mapping changes.</summary>
 public sealed record ModuleModelContribution(

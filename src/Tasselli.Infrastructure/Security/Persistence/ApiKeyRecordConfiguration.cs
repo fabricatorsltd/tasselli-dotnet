@@ -1,8 +1,8 @@
-using Fabricators.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>Consumer-owned EF configuration for hashed API-key metadata.</summary>
 public sealed class ApiKeyRecordConfiguration(string schema = "security")

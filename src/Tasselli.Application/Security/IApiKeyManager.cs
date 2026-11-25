@@ -1,6 +1,6 @@
-using Fabricators.Kernel.Common;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Security;
+namespace Tasselli.Application.Security;
 
 public interface IApiKeyManager
 {

@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.Crypto;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.Crypto;
 
-namespace Fabricators.Detection;
+namespace Tasselli.Detection;
 
 /// <summary>
 /// Operator recovery of the decoy registry escrow export, for when the decoy

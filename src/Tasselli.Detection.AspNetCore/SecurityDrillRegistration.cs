@@ -1,14 +1,14 @@
-using Fabricators.Application.Security.Detection;
-using Fabricators.Detection.AspNetCore.Drill;
-using Fabricators.Detection.Drill;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Detection.AspNetCore.Drill;
+using Tasselli.Detection.Drill;
 
-namespace Fabricators.Detection.AspNetCore;
+namespace Tasselli.Detection.AspNetCore;
 
 /// <summary>Registers and maps the security drill for test environments.</summary>
 public static class SecurityDrillRegistration
@@ -21,7 +21,7 @@ public static class SecurityDrillRegistration
     /// only: DrillOptions.Enabled and Development or an allowed environment.
     /// Outside the gate nothing is registered and nothing throws, except that
     /// Production in AllowedEnvironments is always an error. Call it after
-    /// AddFoundationSecurityAlerts (the drill wraps its signal writer) and
+    /// AddTasselliSecurityAlerts (the drill wraps its signal writer) and
     /// before building the host. The host may also register an
     /// IDrillStaffSessionSource for the impersonation step.
     /// </summary>
@@ -29,7 +29,7 @@ public static class SecurityDrillRegistration
     /// A run raises about DetectionOptions.MaxDrillAlertsPerRun alerts, each
     /// to every sink, so a mail sink sends that many [DRILL] mails per run.
     /// </remarks>
-    public static IServiceCollection AddFoundationSecurityDrill(
+    public static IServiceCollection AddTasselliSecurityDrill(
         this IServiceCollection services,
         Action<DrillOptions> configure
     )
@@ -56,14 +56,14 @@ public static class SecurityDrillRegistration
         if (services.Any(item => item.ServiceType == typeof(ISecurityDrill)))
         {
             throw new InvalidOperationException(
-                "AddFoundationSecurityDrill is already registered."
+                "AddTasselliSecurityDrill is already registered."
             );
         }
         ServiceDescriptor writer = services.LastOrDefault(item =>
             item.ServiceType == typeof(ISecuritySignalWriter)
         )
             ?? throw new InvalidOperationException(
-                "AddFoundationSecurityDrill requires AddFoundationSecurityAlerts to be registered first."
+                "AddTasselliSecurityDrill requires AddTasselliSecurityAlerts to be registered first."
             );
         services
             .AddOptions<DrillOptions>()
@@ -96,7 +96,7 @@ public static class SecurityDrillRegistration
     }
 
     /// <summary>Maps the drill route; throws outside the drill's environment gate.</summary>
-    public static IEndpointRouteBuilder MapFoundationSecurityDrill(
+    public static IEndpointRouteBuilder MapTasselliSecurityDrill(
         this IEndpointRouteBuilder endpoints
     )
     {

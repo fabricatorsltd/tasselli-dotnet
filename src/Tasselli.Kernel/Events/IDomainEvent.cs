@@ -1,3 +1,3 @@
-namespace Fabricators.Kernel.Events;
+namespace Tasselli.Kernel.Events;
 
 public interface IDomainEvent;

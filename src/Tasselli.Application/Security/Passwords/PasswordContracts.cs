@@ -1,8 +1,8 @@
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Application.Security.Passwords;
+namespace Tasselli.Application.Security.Passwords;
 
 /// <summary>A stored password hash and the version of its row.</summary>
 public sealed record PasswordCredential(
@@ -17,7 +17,7 @@ public sealed record PasswordCredential(
 
 /// <summary>
 /// A known account that may not sign in. A 403 whose <see cref="Reason"/> is a product code the client turns into a
-/// message. Register it with <c>ErrorPolymorphism.Register</c> (AddFoundationPasswords and AddFoundationIdentity do).
+/// message. Register it with <c>ErrorPolymorphism.Register</c> (AddTasselliPasswords and AddTasselliIdentity do).
 /// </summary>
 public sealed record AccountBlockedError : Error
 {
@@ -254,7 +254,7 @@ public interface IAuthenticationAccountResolver
     /// indexed read each), or the timing tells them apart. A password reset
     /// request keeps using FindByLoginAsync, so return null there for
     /// blocked accounts; its completion asks ResolveSubjectAsync. Override ResolveSubjectAsync with it: a resolver that
-    /// overrides only one of the two fails when Foundation first resolves it.
+    /// overrides only one of the two fails when Tasselli first resolves it.
     /// </summary>
     async Task<AccountResolution?> ResolveLoginAsync(
         string login,
@@ -270,7 +270,7 @@ public interface IAuthenticationAccountResolver
     /// login, or the account of a password reset link at completion, which
     /// a Blocked answer refuses. The default answers Active; override it with ResolveLoginAsync
     /// to report the same blocked accounts (a resolver that overrides only
-    /// one of the two fails when Foundation first resolves it). The answer
+    /// one of the two fails when Tasselli first resolves it). The answer
     /// must name the subject asked about. Null leaves the sign-in to the
     /// session principal source.
     /// </summary>

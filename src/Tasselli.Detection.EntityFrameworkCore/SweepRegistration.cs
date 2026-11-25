@@ -1,12 +1,12 @@
-using Fabricators.Detection.Registry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Detection.Registry;
 
-namespace Fabricators.Detection.EntityFrameworkCore;
+namespace Tasselli.Detection.EntityFrameworkCore;
 
-// The decoy sweep's services, added by AddFoundationDecoys. The sweep reads
-// the identity database (or, when AddFoundationDetectionDatabases was
+// The decoy sweep's services, added by AddTasselliDecoys. The sweep reads
+// the identity database (or, when AddTasselliDetectionDatabases was
 // called, every database of the catalog) through an IDbContextFactory of
 // the identity context, and the decoy catalog singleton's current snapshot.
 internal static class SweepRegistration

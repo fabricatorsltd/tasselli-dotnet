@@ -1,4 +1,4 @@
-namespace Fabricators.Application.Services;
+namespace Tasselli.Application.Services;
 
 /// <summary>
 /// Request-scoped timezone resolved from the caller's <c>x-timezone</c> header.

@@ -1,8 +1,8 @@
-using Fabricators.Application.Mailing;
 using MailKit.Net.Smtp;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MailKit;
+namespace Tasselli.Mailing.MailKit;
 
 internal sealed class SizeCheckedSmtpClient(
     MailSizeLimit? limit,

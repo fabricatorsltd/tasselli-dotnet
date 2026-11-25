@@ -1,8 +1,4 @@
 using System.Text.Json;
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security;
-using Fabricators.Infrastructure.Security.Persistence;
-using Fabricators.Kernel.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -10,9 +6,13 @@ using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security;
+using Tasselli.Infrastructure.Security.Persistence;
+using Tasselli.Kernel.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 public sealed class ApiKeyInfrastructureTests
 {
@@ -112,7 +112,7 @@ public sealed class ApiKeyInfrastructureTests
         services.AddSingleton<IDbContextFactory<RegistrationContext>>(
             new UnsupportedFactory()
         );
-        services.AddFabricatorsApiKeys<RegistrationContext>(
+        services.AddTasselliApiKeys<RegistrationContext>(
             static context => context.ApiConsumers,
             static context => context.ApiKeys
         );

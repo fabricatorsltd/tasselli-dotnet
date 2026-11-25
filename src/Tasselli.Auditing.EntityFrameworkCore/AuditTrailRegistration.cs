@@ -1,13 +1,13 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Auditing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
 
-namespace Fabricators.Auditing.EntityFrameworkCore;
+namespace Tasselli.Auditing.EntityFrameworkCore;
 
 public static class AuditTrailRegistration
 {
@@ -19,7 +19,7 @@ public static class AuditTrailRegistration
     /// IAuditActorSource for interactive users, and an ISecretProtector when
     /// fields are protected. Actor sources and resolvers are singletons.
     /// </summary>
-    public static IServiceCollection AddFoundationAuditTrail<TContext>(
+    public static IServiceCollection AddTasselliAuditTrail<TContext>(
         this IServiceCollection services,
         Action<AuditTrailOptions>? configure = null
     )
@@ -43,7 +43,7 @@ public static class AuditTrailRegistration
         services.TryAddSingleton<IAuditActorSource, ScopedAuditActorSource>();
         services.TryAddSingleton<AuditEntryWriter>();
         services.TryAddSingleton(
-            provider => new FoundationAuditSaveChangesInterceptor(
+            provider => new TasselliAuditSaveChangesInterceptor(
                 provider.GetRequiredService<AuditEntryWriter>()
             )
         );
@@ -57,7 +57,7 @@ public static class AuditTrailRegistration
         services.ConfigureDbContext<TContext>(
             (provider, options) =>
                 options.AddInterceptors(
-                    provider.GetRequiredService<FoundationAuditSaveChangesInterceptor>(),
+                    provider.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
                     AuditLoadTracker.Instance
                 )
         );
@@ -65,7 +65,7 @@ public static class AuditTrailRegistration
     }
 
     /// <summary>Adds the interceptor to options built by hand (tests, custom factories).</summary>
-    public static DbContextOptionsBuilder UseFoundationAuditTrail(
+    public static DbContextOptionsBuilder UseTasselliAuditTrail(
         this DbContextOptionsBuilder builder,
         IServiceProvider services
     )
@@ -73,13 +73,13 @@ public static class AuditTrailRegistration
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(services);
         return builder.AddInterceptors(
-            services.GetRequiredService<FoundationAuditSaveChangesInterceptor>(),
+            services.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
             AuditLoadTracker.Instance
         );
     }
 
     /// <inheritdoc cref="UseFoundationAuditTrail(DbContextOptionsBuilder, IServiceProvider)"/>
-    public static DbContextOptionsBuilder<TContext> UseFoundationAuditTrail<TContext>(
+    public static DbContextOptionsBuilder<TContext> UseTasselliAuditTrail<TContext>(
         this DbContextOptionsBuilder<TContext> builder,
         IServiceProvider services
     )
@@ -88,7 +88,7 @@ public static class AuditTrailRegistration
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(services);
         return builder.AddInterceptors(
-            services.GetRequiredService<FoundationAuditSaveChangesInterceptor>(),
+            services.GetRequiredService<TasselliAuditSaveChangesInterceptor>(),
             AuditLoadTracker.Instance
         );
     }
@@ -101,7 +101,7 @@ public static class AuditTrailRegistration
     /// sealer database principal; without it the application factory is used
     /// and a warning is logged at start.
     /// </summary>
-    public static IServiceCollection AddFoundationAuditSealer<TContext>(
+    public static IServiceCollection AddTasselliAuditSealer<TContext>(
         this IServiceCollection services,
         Action<AuditSealerOptions> configure,
         Func<
@@ -187,7 +187,7 @@ public static class AuditTrailRegistration
     /// IAuditChainSource. Export records Audit.Exported through every
     /// IAuditInspectionRecorder before it streams.
     /// </summary>
-    public static IServiceCollection AddFoundationAuditExport(
+    public static IServiceCollection AddTasselliAuditExport(
         this IServiceCollection services,
         Action<AuditExportOptions>? configure = null
     )

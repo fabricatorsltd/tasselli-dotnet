@@ -1,8 +1,8 @@
-using Fabricators.Application.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Tasselli.Application.Security;
 
-namespace Fabricators.Infrastructure.Security.Persistence;
+namespace Tasselli.Infrastructure.Security.Persistence;
 
 /// <summary>
 /// Consumer-owned EF configuration for rotating refresh-token families. Apply it

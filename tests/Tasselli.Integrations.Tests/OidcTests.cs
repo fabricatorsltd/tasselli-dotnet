@@ -1,8 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Fabricators.Application.Security.OpenIdConnect;
-using Fabricators.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,8 +8,10 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Authentication.OpenIdConnect;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class OidcTests
 {
@@ -233,7 +233,7 @@ public sealed class OidcTests
     public void ProfilesRejectArbitraryAuthoritiesAndMalformedMicrosoftTenants()
     {
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFoundationOidc(
+            new ServiceCollection().AddTasselliOidc(
                 new OidcProvider(
                     "google",
                     OidcProviderProfile.Google,
@@ -243,7 +243,7 @@ public sealed class OidcTests
             )
         );
         Assert.Throws<ArgumentException>(() =>
-            new ServiceCollection().AddFoundationOidc(
+            new ServiceCollection().AddTasselliOidc(
                 new OidcProvider(
                     "microsoft",
                     OidcProviderProfile.Microsoft,
@@ -261,7 +261,7 @@ public sealed class OidcTests
         );
         var registrations = new ServiceCollection();
         registrations.AddLogging();
-        registrations.AddFoundationOidc(provider);
+        registrations.AddTasselliOidc(provider);
         using ServiceProvider container = registrations.BuildServiceProvider();
         OpenIdConnectOptions options = container
             .GetRequiredService<

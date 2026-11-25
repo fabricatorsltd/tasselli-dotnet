@@ -3,23 +3,23 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Security.Credentials;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Authentication;
-using Fabricators.Detection;
-using Fabricators.Detection.AspNetCore;
-using Fabricators.Detection.Drill;
-using Fabricators.Detection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Tasselli.Application.Security.Credentials;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Detection;
+using Tasselli.Detection.AspNetCore;
+using Tasselli.Detection.Drill;
+using Tasselli.Detection.EntityFrameworkCore;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 // The frozen detection contracts: redaction, rule names, the drill token and
 // report format, the table mappings and the optional decoy hooks of the
@@ -160,7 +160,7 @@ public sealed class DetectionContractTests
     }
 
     [Fact]
-    public void FoundationRuleNamesAreValidAndReserved()
+    public void TasselliRuleNamesAreValidAndReserved()
     {
         string[] rules =
         [
@@ -622,7 +622,7 @@ public sealed class DetectionContractTests
                 );
                 services.AddSingleton(Inert<ICredentialStore>());
                 services.AddSingleton(Inert<ICredentialAuthority>());
-                services.AddFoundationCredentials();
+                services.AddTasselliCredentials();
                 if (detection)
                 {
                     services.AddSingleton<IDecoyCatalog>(catalog);
@@ -796,8 +796,8 @@ public sealed class DetectionContractTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.AddFoundationSecurityAlertTables(schema);
-            modelBuilder.AddFoundationDecoyRegistryTable(schema);
+            modelBuilder.AddTasselliSecurityAlertTables(schema);
+            modelBuilder.AddTasselliDecoyRegistryTable(schema);
         }
     }
 }

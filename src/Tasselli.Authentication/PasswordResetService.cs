@@ -2,15 +2,15 @@ using System.Buffers;
 using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
-using Fabricators.Application.Security.ActionLimits;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Application.Security.OneTimeIntents;
-using Fabricators.Application.Security.Passwords;
-using Fabricators.Application.Security.StrongAuthentication;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 public enum PasswordResetStatus
 {
@@ -309,7 +309,7 @@ public sealed class PasswordResetService
 
     /// <summary>
     /// Trusted: the caller has authorized actorKey to reset this subject's
-    /// password; Foundation checks nothing about either. The product decides
+    /// password; Tasselli checks nothing about either. The product decides
     /// whether an impersonating actor, a staff target or a target more
     /// privileged than the actor is allowed, and rate-limits its staff tool;
     /// no request limit applies here. With revokeSessions (the default) every
@@ -339,7 +339,7 @@ public sealed class PasswordResetService
         ArgumentNullException.ThrowIfNull(subject);
         IReadOnlyDictionary<string, string>? mailContext = Context(context);
         AuthenticationRules.ActorKey(actorKey);
-        // Reserved for Foundation's own reset rows, so staff stay distinct.
+        // Reserved for Tasselli's own reset rows, so staff stay distinct.
         if (actorKey is ActorKey or StaffActorKey)
         {
             throw new StrongAuthenticationException(

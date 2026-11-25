@@ -3,16 +3,16 @@ using System.Data.Common;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Security.Cryptography;
-using Fabricators.Application.Mailing;
-using Fabricators.Application.Security.Secrets;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Secrets;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 /// <summary>
 /// Sends outbox items. Each claim, transition and mark is a conditional

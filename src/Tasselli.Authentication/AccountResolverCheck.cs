@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Reflection;
-using Fabricators.Application.Security.Passwords;
+using Tasselli.Application.Security.Passwords;
 
-namespace Fabricators.Authentication;
+namespace Tasselli.Authentication;
 
 // ResolveLoginAsync and ResolveSubjectAsync report the same blocked accounts.
 // With only one overridden, the other default answers Active and a blocked

@@ -1,11 +1,11 @@
 using System.Linq.Expressions;
-using Fabricators.Application.Mailing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Infrastructure.Mailing;
+namespace Tasselli.Infrastructure.Mailing;
 
 public sealed class MailTemplateRecord
 {
@@ -501,7 +501,7 @@ internal sealed class LocaleValue(string value)
 
 public static class MailTemplateStoreRegistration
 {
-    public static IServiceCollection AddFoundationMailTemplateStore<TContext>(
+    public static IServiceCollection AddTasselliMailTemplateStore<TContext>(
         this IServiceCollection services
     )
         where TContext : DbContext

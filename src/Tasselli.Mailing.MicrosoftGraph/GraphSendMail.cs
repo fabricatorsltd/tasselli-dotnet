@@ -2,10 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Fabricators.Application.Mailing;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing.MicrosoftGraph;
+namespace Tasselli.Mailing.MicrosoftGraph;
 
 /// <summary>Shared MIME sendMail submission; callers own sender and authority admission.</summary>
 internal static class GraphSendMail

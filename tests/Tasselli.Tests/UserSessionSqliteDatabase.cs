@@ -1,10 +1,10 @@
-using Fabricators.Application.Security;
-using Fabricators.Infrastructure.Security.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Tasselli.Application.Security;
+using Tasselli.Infrastructure.Security.Persistence;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>
 /// A real SQLite database behind the session store, one per test.

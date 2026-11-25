@@ -1,9 +1,9 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Detection.Drill;
+namespace Tasselli.Detection.Drill;
 
 // The database side of the drill, implemented over the detection context by
-// Fabricators.Detection.EntityFrameworkCore.
+// Tasselli.Detection.EntityFrameworkCore.
 internal interface IDrillStore
 {
     // Every delivery row of the run, with the rule of its alert.

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Fabricators.Application.Security.Secrets;
+namespace Tasselli.Application.Security.Secrets;
 
 /// <summary>Trusted, stable, case-sensitive purpose segments; not an authorization grant.</summary>
 public sealed record SecretProtectionScope(
@@ -44,7 +44,7 @@ public interface IBinarySecretProtector
 }
 
 /// <summary>
-/// Reads text protected by a host before it used Foundation, under a raw purpose
+/// Reads text protected by a host before it used Tasselli, under a raw purpose
 /// on the host's allowlist. It never protects and refuses purposes that start
 /// with "foundation.".
 /// </summary>

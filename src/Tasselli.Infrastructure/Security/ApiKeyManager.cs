@@ -1,8 +1,8 @@
-using Fabricators.Application.Security;
-using Fabricators.Kernel.Common;
 using Microsoft.Extensions.Logging;
+using Tasselli.Application.Security;
+using Tasselli.Kernel.Common;
 
-namespace Fabricators.Infrastructure.Security;
+namespace Tasselli.Infrastructure.Security;
 
 public sealed class ApiKeyManager(
     IApiConsumerStore store,

@@ -1,7 +1,7 @@
-using Fabricators.Application.Security;
+using Tasselli.Application.Security;
 using Xunit;
 
-namespace Fabricators.Foundation.Tests;
+namespace Tasselli.Tests;
 
 /// <summary>
 /// The refresh-family contract, written against <see cref="IUserSessionStore"/>

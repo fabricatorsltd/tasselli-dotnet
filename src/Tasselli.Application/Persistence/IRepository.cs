@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 
-namespace Fabricators.Application.Persistence;
+namespace Tasselli.Application.Persistence;
 
 public interface IRepository<TEntity>
 {

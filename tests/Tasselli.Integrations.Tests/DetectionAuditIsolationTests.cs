@@ -1,12 +1,12 @@
-using Fabricators.Application.Auditing;
-using Fabricators.Application.Security.Detection;
-using Fabricators.Auditing.EntityFrameworkCore;
-using Fabricators.Detection.EntityFrameworkCore;
-using Fabricators.Detection.Signals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Detection.EntityFrameworkCore;
+using Tasselli.Detection.Signals;
 
-namespace Fabricators.Integrations.Tests;
+namespace Tasselli.Integrations.Tests;
 
 public sealed class DetectionAuditIsolationTests
 {
@@ -24,12 +24,12 @@ public sealed class DetectionAuditIsolationTests
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<TimeProvider>(clock);
-            services.AddFoundationAuditTrail<IsolationContext>();
+            services.AddTasselliAuditTrail<IsolationContext>();
             services.AddDbContextFactory<IsolationContext>(options =>
                 options.UseSqlite("Data Source=" + path + ";Pooling=False")
             );
             services.AddSingleton<ISecurityAlertSink>(sink);
-            services.AddFoundationSecurityAlerts<IsolationContext>(options =>
+            services.AddTasselliSecurityAlerts<IsolationContext>(options =>
                 options.Key = DetectionTestTime.Key(3)
             );
             await using ServiceProvider provider =
@@ -153,8 +153,8 @@ public sealed class DetectionAuditIsolationTests
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            modelBuilder.ApplyFoundationAuditTables();
-            modelBuilder.AddFoundationSecurityAlertTables();
+            modelBuilder.ApplyTasselliAuditTables();
+            modelBuilder.AddTasselliSecurityAlertTables();
             modelBuilder.Entity<IsolationCounter>(counter =>
             {
                 counter.ToTable("isolation_counters");

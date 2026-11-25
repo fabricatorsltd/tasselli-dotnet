@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Fabricators.Kernel.Validation;
+namespace Tasselli.Kernel.Validation;
 
 /// <summary>
 /// A lower-case kebab-case slug: groups of ASCII letters and digits joined by single hyphens, with no leading,

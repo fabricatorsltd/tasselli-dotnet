@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
-using Fabricators.Application.Mailing;
 using MimeKit;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 public static class MailMessageComposer
 {

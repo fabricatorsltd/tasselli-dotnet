@@ -1,9 +1,9 @@
 using System.Reflection;
 using System.Security.Claims;
-using Fabricators.Mcp;
-using Fabricators.Mcp.Contracts;
+using Tasselli.Mcp;
+using Tasselli.Mcp.Contracts;
 
-namespace Fabricators.DeveloperMcp;
+namespace Tasselli.DeveloperMcp;
 
 internal sealed class DeveloperAuthority
     : IMcpCallerBinder,
@@ -47,7 +47,7 @@ internal static class DocumentationCatalog
                 Owner + ".docs.search",
                 Owner,
                 "1.0.0",
-                "Find Foundation documentation, contracts and integration "
+                "Find Tasselli documentation, contracts and integration "
                     + "examples. Query is optional; snippets and result count are bounded.",
                 true,
                 false,
@@ -87,7 +87,7 @@ internal static class DocumentationCatalog
                 Owner + ".docs.read",
                 Owner,
                 "1.0.0",
-                "Read a bounded slice of an embedded Foundation document "
+                "Read a bounded slice of an embedded Tasselli document "
                     + "by its discovered ID. No arbitrary filesystem or network access.",
                 true,
                 false,

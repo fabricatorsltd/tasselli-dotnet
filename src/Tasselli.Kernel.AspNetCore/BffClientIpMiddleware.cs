@@ -8,7 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
-namespace Fabricators.Kernel.AspNetCore;
+namespace Tasselli.Kernel.AspNetCore;
 
 /// <summary>Set only by the authenticated forwarding middleware, never by a request header.</summary>
 public sealed record BffClientIpFeature(bool ForwardingEnabled, IPAddress? AuthenticatedAddress);

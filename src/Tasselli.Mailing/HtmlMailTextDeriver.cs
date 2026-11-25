@@ -1,8 +1,8 @@
 using System.Text;
-using Fabricators.Application.Mailing;
 using MimeKit.Text;
+using Tasselli.Application.Mailing;
 
-namespace Fabricators.Mailing;
+namespace Tasselli.Mailing;
 
 /// <summary>
 /// Derives mail text from rendered HTML. It skips head, style, script, title,
