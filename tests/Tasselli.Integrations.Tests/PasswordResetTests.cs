@@ -59,11 +59,14 @@ public sealed class PasswordResetTests
         );
         Assert.Equal(r.F.Subject, Assert.Single(provider.Calls));
 
+        // One provider call per completion, for the link's subject only.
         provider.SubjectMinimum = 12;
+        provider.Calls.Clear();
         Assert.Equal(
             PasswordResetStatus.Completed,
             await CompleteAsync(token, NewPassword)
         );
+        Assert.Equal(r.F.Subject, Assert.Single(provider.Calls));
     }
 
     [Fact]
@@ -670,6 +673,84 @@ public sealed class PasswordResetTests
     }
 
     [Fact]
+    public async Task AnIdentityCompletionAsksThePolicyProviderOnlyForTheLinksSubject()
+    {
+        var facts = new IdentityFactsSource();
+        var intents = new PrimitivesFixture();
+        var mailer = new RecordingMailer();
+        var provider = new CountingPolicyProvider();
+        AuthenticationSubject subject = new("cloud", "user-1");
+        facts.Principals[subject] = new(subject, ["member"]);
+        await using var f = new PasswordFixture(more: services =>
+        {
+            ResetFixture.AddResetServices(services, intents, mailer);
+            services.AddSingleton<IAuthenticationFactsSource>(facts);
+            services.AddSingleton<IIdentityPolicyProvider>(provider);
+            services.AddTasselliIdentity(options =>
+            {
+                options.Password.ResetEnabled = true;
+                options.Password.ResetMinimumDuration = TimeSpan.Zero;
+            });
+        });
+        await using (intents)
+        {
+            await f.InitializeAsync();
+            await intents.InitializeAsync();
+            await f.Passwords.SetPasswordAsync(
+                subject,
+                PasswordFixture.Password,
+                "test:seed",
+                FactorChangeSessionEffect.Preserve
+            );
+            // A self-service link, then a staff link; each completion bumps
+            // the credential version, so each link is issued after the last.
+            for (int i = 0; i < 2; i++)
+            {
+                using (IServiceScope issue = f.NewScope())
+                {
+                    PasswordResetService service =
+                        issue.ServiceProvider.GetRequiredService<PasswordResetService>();
+                    if (i == 0)
+                    {
+                        await service.RequestAsync(
+                            "alice@example.com",
+                            PasswordFixture.Network
+                        );
+                    }
+                    else
+                    {
+                        await service.IssueForSubjectAsync(
+                            subject,
+                            "staff:42",
+                            revokeSessions: false
+                        );
+                    }
+                }
+                string token = mailer.Links.Last().Token;
+                provider.Calls.Clear();
+                using IServiceScope request = f.NewScope();
+                Assert.Equal(
+                    PasswordResetStatus.Completed,
+                    await request
+                        .ServiceProvider.GetRequiredService<PasswordResetService>()
+                        .CompleteAsync(token, NewPassword + i)
+                );
+                Assert.Equal(
+                    ("password", (AuthenticationSubject?)subject),
+                    Assert.Single(
+                        provider.Calls,
+                        call => call.Kind == "password"
+                    )
+                );
+                Assert.DoesNotContain(
+                    provider.Calls,
+                    call => call.Subject is null
+                );
+            }
+        }
+    }
+
+    [Fact]
     public async Task SelfServiceLinksNameTheirIssuerAndCarryOnlyTheGivenContext()
     {
         await using var r = new ResetFixture();
@@ -883,6 +964,30 @@ internal sealed class SubjectPolicyProvider : IIdentityPolicyProvider
         IdentityPolicyContext context,
         CancellationToken cancellationToken
     ) => ValueTask.FromResult(new MfaPolicy());
+}
+
+internal sealed class CountingPolicyProvider : IIdentityPolicyProvider
+{
+    public ConcurrentQueue<(string Kind, AuthenticationSubject? Subject)> Calls { get; } =
+        new();
+
+    public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        Calls.Enqueue(("password", context.Subject));
+        return ValueTask.FromResult(new PasswordPolicy(12, 128));
+    }
+
+    public ValueTask<MfaPolicy> GetMfaPolicyAsync(
+        IdentityPolicyContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        Calls.Enqueue(("mfa", context.Subject));
+        return ValueTask.FromResult(new MfaPolicy());
+    }
 }
 
 internal sealed class ResetFixture : IAsyncDisposable
