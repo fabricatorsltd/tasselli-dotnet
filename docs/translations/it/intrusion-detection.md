@@ -890,7 +890,7 @@ che contiene l'orario esatto, la regola, la gravità, l'origine, la chiave del
 soggetto, la chiave dell'attore e il dettaglio. Ogni riga di segnale ha la
 stessa dimensione, qualunque sia la regola. Ogni segnale prende a caso uno degli
 otto tag del soggetto del suo bucket, quindi i segnali di un soggetto in un'ora
-si distribuiscono su più tag. Un dump dice a chi ha rubato i dati quanti
+si distribuiscono su più tag, e il tag di placement è casuale. Un dump dice a chi ha rubato i dati quanti
 segnali esistono in una certa ora, e l'anonymity set è il numero di autenticazioni
 fallite in quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme
 è piccolo, e i conteggi che restano in chiaro possono ridurlo ancora (vedi le
@@ -1117,16 +1117,15 @@ un nuovo decoy è riconosciuto da ogni nodo entro un intervallo. Il conteggio
 degli honeypot, il limite del digest delle email e i limiti sono per nodo, come
 questa guida segnala dove compaiono.
 
-Dalla 0.29 il tag del soggetto di un segnale contiene uno slot, e i nodi 0.29
-leggono sia i tag di slot sia il tag unico della 0.28. Un nodo 0.28 legge solo
-il tag unico: la sua cancellazione non trova i segnali che i nodi 0.29
-salvano, e il suo sweep non li vede, quindi rimette in coda quei tentativi come
-recuperati. Un segnale recuperato non ha origine, quindi la sua chiave di
-deduplicazione è diversa da quella del segnale originale e genera un secondo
-alert High per decoy e ora, e `tasselli.detection.sweep_recovered` aumenta. Una
-flotta dietro un load balancer non può scegliere il nodo che esegue una
-cancellazione, quindi, finito l'aggiornamento, esegui di nuovo sulla 0.29 ogni
-cancellazione eseguita mentre un nodo 0.28 era in servizio.
+Aggiorna tutti i nodi alla 0.29 insieme. Una flotta mista 0.28 e 0.29 e un
+ritorno alla 0.28 non sono supportati: dalla 0.29 il tag del soggetto di un
+segnale contiene uno slot, che un nodo 0.28 non legge. La sua cancellazione non
+troverebbe i segnali che i nodi 0.29 salvano, e il suo sweep rimetterebbe in
+coda quei tentativi come recuperati. Un segnale recuperato non ha origine,
+quindi la sua chiave di deduplicazione è diversa da quella del segnale originale
+e genera un secondo alert High per decoy e ora. La 0.29 legge ancora il tag
+unico delle righe salvate prima dell'aggiornamento, quindi la cancellazione, lo
+sweep e l'eliminazione per conservazione le coprono finché non scadono.
 
 ## Privacy e aspetti legali
 
@@ -1187,28 +1186,27 @@ Sono note e accettate. Pianifica tenendone conto:
   far avanzare l'ultimo step accettato. Richiede una continuation per un decoy,
   che una flotta 0.28 non crea mai, quindi è raggiungibile solo in una flotta
   mista.
-- **Conteggi che restano in un dump.** I segnali di un soggetto in un bucket si
-  distribuiscono su otto tag del soggetto, quindi il numero di righe di un tag
-  non ripete più i login falliti del soggetto. Alcuni conteggi restano in
-  chiaro. Il bucket orario è in chiaro e le regole di Tasselli sono regole
-  decoy, honeypot e di riepilogo, quindi, a meno che il tuo prodotto non scriva
-  segnali propri, il numero di righe di segnale in un bucket è il numero di
-  tentativi sui decoy in quell'ora più le eventuali righe honeypot e di
-  riepilogo. In un'ora senza quelle righe, gli account i cui login falliti
-  sommano a quel numero includono il decoy, e quando esiste un solo insieme del
-  genere lo indica. Anche il numero di tag distinti in un bucket è in chiaro. Un
-  soggetto con un solo segnale in un bucket ha un tag con una riga.
-  Le righe scritte dalla 0.28 e dalle versioni precedenti, o da un nodo 0.28 di
-  una flotta mista, tengono un tag per soggetto e bucket finché
-  `SignalRetention` non le elimina. Il marker di deduplicazione di un alert
-  conserva il numero di occorrenze di un decoy e di un'origine in quell'ora, che
-  ripete i login falliti di quel decoy da una sola origine. Chi ha un dump delle
-  tabelle del rilevamento e un dump del database di identità può abbinare questi
-  conteggi ai login falliti per chiave dell'account nella stessa ora, e un
-  conteggio unico in quell'ora indica l'account decoy. Se le tabelle del
-  rilevamento stanno nel database di identità (il caso del warning all'avvio),
-  basta un solo dump. Tieni le tabelle del rilevamento in un database separato
-  con credenziali proprie.
+- **Conteggi che restano in un dump.** I tag di slot distribuiscono i segnali
+  di un soggetto solo dentro un bucket: il numero di righe di un tag non ripete
+  più i login falliti del soggetto, ma il bucket orario resta in chiaro. Le
+  regole di Tasselli sono regole decoy, honeypot e di riepilogo, quindi, a meno
+  che il tuo prodotto non scriva segnali propri, il numero di righe di segnale
+  in un bucket è il numero di tentativi sui decoy in quell'ora più le eventuali
+  righe honeypot e di riepilogo. In un'ora senza quelle righe, gli account i cui
+  login falliti sommano a quel numero includono il decoy, e quando esiste un
+  solo insieme del genere lo indica. Anche il numero di tag distinti in un
+  bucket è in chiaro, un soggetto con un solo segnale in un bucket ha un tag con
+  una riga, e le righe salvate prima della 0.29 tengono un tag per soggetto e
+  bucket finché `SignalRetention` non le elimina. Il marker di deduplicazione di
+  un alert conserva il numero di occorrenze di un decoy e di un'origine in
+  quell'ora, che ripete i login falliti di quel decoy da una sola origine: è un
+  limite noto, previsto per la 0.30. Chi ha un dump delle tabelle del
+  rilevamento e un dump del database di identità può abbinare questi conteggi ai
+  login falliti per chiave dell'account nella stessa ora, e un conteggio unico in
+  quell'ora indica l'account decoy. Se le tabelle del rilevamento stanno nel
+  database di identità (il caso del warning all'avvio), basta un solo dump.
+  Tieni le tabelle del rilevamento in un database separato con credenziali
+  proprie.
 - **Tempi dei decoy sul percorso delle credenziali API.** Una credenziale
   piantata viene rifiutata dopo lo stesso hashing e gli stessi confronti di una
   sconosciuta o sbagliata, ma la sua richiesta segnala anche il tentativo e

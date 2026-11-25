@@ -836,7 +836,8 @@ hour bucket in clear, HMAC tags that change with every bucket, a random id and
 an AES-GCM sealed body that holds the exact time, rule, severity, source, subject
 key, actor key and detail. Every signal row has the same size, whatever the rule.
 Each signal takes one of eight subject tags of its bucket at random, so the
-signals of one subject in an hour spread over several tags. A dump tells a thief
+signals of one subject in an hour spread over several tags, and the placement
+tag is random. A dump tells a thief
 how many signals exist in a given hour, and the anonymity set is the number of
 failed authentications in that hour. On a product with few failures per hour
 that set is small, and the counts that remain in clear can make it smaller (see
@@ -1046,15 +1047,14 @@ registry is sharded in 64 rows and each node reloads changed shards every
 interval. Honeypot counting, the mail digest limit and the caps are per node, as
 this guide notes where they appear.
 
-From 0.29 a signal's subject tag carries a slot, and 0.29 nodes read both the
-slot tags and the single tag of 0.28. A 0.28 node reads only the single tag: its
-eraser does not find the signals that 0.29 nodes store, and its sweep does not
-see them, so it queues those attempts again as recovered. A recovered signal
-has no source, so its deduplication key differs from the live signal's and it
-raises a second High alert per decoy and hour, and
-`tasselli.detection.sweep_recovered` rises. A fleet behind a load balancer
-cannot choose the node that serves an erasure, so once the upgrade is complete,
-run again on 0.29 every erasure executed while any 0.28 node served.
+Upgrade every node to 0.29 together. A mixed 0.28 and 0.29 fleet and a
+rollback to 0.28 are not supported: from 0.29 a signal's subject tag carries a
+slot, which a 0.28 node does not read. Its eraser would miss the signals that
+0.29 nodes store, and its sweep would queue those attempts again as recovered.
+A recovered signal has no source, so its deduplication key differs from the live
+signal's and it raises a second High alert per decoy and hour. 0.29 still reads
+the single tag of rows stored before the upgrade, so erasure, the sweep and the
+retention purge cover them until they expire.
 
 ## Privacy and legal
 
@@ -1113,25 +1113,25 @@ These are known and accepted. Plan around them:
   writes `Authentication.Verified` instead of a rejection and may advance the
   last accepted step. It needs a continuation for a decoy, which a 0.28 fleet
   never creates, so it is reachable only in a mixed fleet.
-- **Counts left in a dump.** The signals of one subject in one bucket spread
-  over eight subject tags, so the row count of a tag no longer repeats the
-  subject's failed logins. Some counts remain in clear. The hour bucket is
-  clear and Tasselli's rules are decoy, honeypot and summary rules, so unless
-  your product writes signals of its own, the number of signal rows in a bucket
-  is the number of decoy attempts in that hour plus any honeypot and summary
-  rows. In an hour without those rows, the accounts whose failed logins add up
-  to that number include the decoy, and when only one such set exists it names
-  the decoy. The number of distinct tags in a bucket is clear as well. A
-  subject with one signal in a bucket has a tag with one row. Rows written by 0.28 and earlier,
-  or by a 0.28 node of a mixed fleet, keep one tag per subject and bucket until
+- **Counts left in a dump.** Slot tags spread the signals of one subject only
+  within one bucket: the row count of a tag no longer repeats the subject's
+  failed logins, but the hour bucket stays in clear. Tasselli's rules are decoy,
+  honeypot and summary rules, so unless your product writes signals of its own,
+  the number of signal rows in a bucket is the number of decoy attempts in that
+  hour plus any honeypot and summary rows. In an hour without those rows, the
+  accounts whose failed logins add up to that number include the decoy, and when
+  only one such set exists it names the decoy. The number of distinct tags in a
+  bucket is clear as well, a subject with one signal in a bucket has a tag with
+  one row, and rows stored before 0.29 keep one tag per subject and bucket until
   `SignalRetention` purges them. The deduplication marker of an alert keeps the
   hit count of one decoy and source in that hour, which repeats the failed
-  logins of that decoy from one source. Someone holding a dump of the detection
-  tables and a dump of the identity database can match these counts to the
-  failed logins per account key in the same hour, and a count that is unique in
-  that hour names the decoy account. When the detection tables share the
-  identity database (the case of the startup warning), one dump is enough. Keep
-  the detection tables in a separate database with its own credentials.
+  logins of that decoy from one source: a known limitation, tracked for 0.30.
+  Someone holding a dump of the detection tables and a dump of the identity
+  database can match these counts to the failed logins per account key in the
+  same hour, and a count that is unique in that hour names the decoy account.
+  When the detection tables share the identity database (the case of the
+  startup warning), one dump is enough. Keep the detection tables in a separate
+  database with its own credentials.
 - **Decoy timing on the API credential path.** A planted credential is refused
   after the same hashing and comparisons as an unknown or wrong one, but its
   request also reports the attempt and queues a signal. Measured on loopback
