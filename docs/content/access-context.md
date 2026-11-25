@@ -7,13 +7,13 @@ or feed your own alerting. It is an authentication security feature. It needs
 no [audit trail](doc:audit-trail), and the audit trail needs no access context.
 Available since **0.27.0**.
 
-The data is descriptive. Foundation never uses it to allow, deny or step up a
+The data is descriptive. Tasselli never uses it to allow, deny or step up a
 request, and it is never identity or assurance proof.
 
 ## Register the access context
 
-Reference `Fabricators.Authentication.EntityFrameworkCore`, apply the mapping
-and generate the migration with your own EF tooling. Foundation ships none, and
+Reference `Tasselli.Authentication.EntityFrameworkCore`, apply the mapping
+and generate the migration with your own EF tooling. Tasselli ships none, and
 the migration adds one table, `authentication_access_context`:
 
 ```csharp
@@ -24,24 +24,24 @@ Register the options and the store next to your other authentication
 registrations, and add the middleware to the request pipeline:
 
 ```csharp
-builder.Services.AddFoundationAccessContext(options =>
+builder.Services.AddTasselliAccessContext(options =>
 {
     options.CaptureIpAddress = true;
     options.CaptureUserAgent = true;
     options.Retention = TimeSpan.FromDays(90);
 });
-builder.Services.AddFoundationAccessContextStore<AppDbContext>();
+builder.Services.AddTasselliAccessContextStore<AppDbContext>();
 
-app.UseFoundationAccessContext();
+app.UseTasselliAccessContext();
 ```
 
-- `AddFoundationAccessContext` registers the request accessor
+- `AddTasselliAccessContext` registers the request accessor
   (`IAccessContextAccessor`) and validates `AccessContextOptions` at start.
-- `AddFoundationAccessContextStore<TContext>` registers `IAccessContextStore`
+- `AddTasselliAccessContextStore<TContext>` registers `IAccessContextStore`
   and `IAccessHistory` on the strong authentication tables. It fails at start
-  when `AddFoundationAccessContext` is missing.
-- `UseFoundationAccessContext` throws at startup when
-  `AddFoundationAccessContext` is missing. Place it after the middleware that
+  when `AddTasselliAccessContext` is missing.
+- `UseTasselliAccessContext` throws at startup when
+  `AddTasselliAccessContext` is missing. Place it after the middleware that
   resolves the client address (`UseBffClientIp` or the forwarded-headers
   middleware): it reads the same trusted resolution, `GetClientIp`, and never
   the raw forwarded headers.
@@ -49,7 +49,7 @@ app.UseFoundationAccessContext();
   row next to each `authentication_audit` row, in the same transaction, when
   the context maps the table and at least one field was captured. Without the
   mapping the events are still written and no client data is stored.
-- Outside a request that `UseFoundationAccessContext` started, such as
+- Outside a request that `UseTasselliAccessContext` started, such as
   background work, the accessor is empty and no row is written. The middleware
   clears the accessor when the request ends, so work you start from a request
   and do not await never sees that request's address.
@@ -89,7 +89,7 @@ separate: enabling one set does not enable the other.
 
 The HTTP transport rejects login information that carries labels or a location
 unless its own flag is on, so both flags are needed. Client labels and location
-reach the access context only when a session starts: Foundation reads them from
+reach the access context only when a session starts: Tasselli reads them from
 the validated login information of that call. A failed password attempt, a
 step-up or a refresh records the IP address and user agent, not labels or
 location.
@@ -97,26 +97,26 @@ location.
 ## Location and consent
 
 A location is a pair of coordinates, an accuracy in meters and a capture time
-that the client reports with `ConsentReported = true`. Foundation stores it and
+that the client reports with `ConsentReported = true`. Tasselli stores it and
 nothing else:
 
 - It is client-reported and unverified. Treat it as a hint, never as proof of
   where someone is.
-- It is never derived from an IP address. Foundation has no IP-to-location
+- It is never derived from an IP address. Tasselli has no IP-to-location
   lookup.
-- Foundation never uses it for an authorization or risk decision.
+- Tasselli never uses it for an authorization or risk decision.
 - A location without `ConsentReported` is refused with
   `Authentication.InvalidLoginInformation`, as are coordinates out of range, an
   accuracy above 100 km and a capture time more than 5 minutes ahead or more
   than a day old.
 - `ClientReportedLocation.ConsentReference` (at most 128 characters) holds your
-  consent record id or version, so you can trace the consent later. Foundation
+  consent record id or version, so you can trace the consent later. Tasselli
   stores no consent records: the consent text, its versions and its withdrawal
   are the product's.
 
 ## Reduce the precision
 
-With `LocationPrecision.Rounded`, Foundation rounds latitude and longitude to
+With `LocationPrecision.Rounded`, Tasselli rounds latitude and longitude to
 `LocationDecimalPlaces` before storage (2 places is about 1.1 km at the
 equator) and raises `AccuracyMeters` to at least the rounding error, so the
 stored accuracy never claims more than the coordinates keep. Set
@@ -201,7 +201,7 @@ foreach (AccessHistoryItem item in page.Items)
   fit the column, and then no client data is kept.
 - The history lists events whose account is the subject. A failed login for an
   unknown account has no subject and appears in nobody's history.
-- Who may read a history is your decision. Foundation does not check the
+- Who may read a history is your decision. Tasselli does not check the
   caller: an account page reads the signed-in subject's own history, and a
   staff page needs a [permission](doc:authorization) you define.
 
@@ -230,11 +230,11 @@ builder.Services.AddSingleton<IAccessContextObserver, NewDeviceAlert>();
 
 The store calls each observer once per event, after the transaction committed
 and in registration order. It is best effort: an exception is swallowed and
-counted on `fabricators.access_context.observer_failures` (meter
-`Fabricators.Authentication`), and a crash between commit and the observer
+counted on `tasselli.access_context.observer_failures` (meter
+`Tasselli.Authentication`), and a crash between commit and the observer
 loses the call. The `authentication_audit` row is the durable record. The
 observer sees every event the store writes, with `Client` set to `null` when
-nothing was captured. Foundation ships no risk rules.
+nothing was captured. Tasselli ships no risk rules.
 
 The observer is a feed, not an alert path. A lost call is lost for good, so do not
 build durable alerting on it. To alert on decoy accounts, planted credentials and
@@ -249,7 +249,7 @@ sees the `PasswordRejected` rows of decoys keyed by account key only.
 ## Legal basis for keeping the data
 
 The legal basis is the product's to choose and state in its privacy notice.
-Foundation supplies the mechanisms: capture options that are off by default,
+Tasselli supplies the mechanisms: capture options that are off by default,
 precision reduction, a retention limit and an erasure call.
 
 If a deployment must keep the data past an erasure request, the basis depends on

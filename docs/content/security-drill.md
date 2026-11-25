@@ -30,7 +30,7 @@ A run has an id (a GUID you choose) and fires, in this order:
 It waits, up to `DrillOptions.DeliveryTimeout`, until each of these alerts is
 `Delivered` for every sink the router chose. Then it runs the cap step, which
 exceeds the drill's own small per-run cap with a drill-only rule and waits for
-the cap summary. The report names that step `fab.drill.cap`. Last, it waits for
+the cap summary. The report names that step `tasselli.drill.cap`. Last, it waits for
 the cap step's own deliveries to finish, so no sink is left mid-send when the
 rows are deleted.
 
@@ -39,7 +39,7 @@ cleanup. A run raises about `DetectionOptions.MaxDrillAlertsPerRun` alerts, each
 to every sink, so a mail sink sends about that many `[DRILL]` mails per run. Runs
 do not overlap: a host runs one drill at a time.
 
-Some rules cannot be drilled and are covered by Foundation's tests only:
+Some rules cannot be drilled and are covered by Tasselli's tests only:
 `decoy.second-factor.attempt` (no continuation exists for a decoy),
 `decoy.email-link.redeemed` and `decoy.reset.redeemed` (no link is ever issued to
 a decoy), `decoy.oidc.*` (it needs a provider) and `decoy.passkey.resolved` (it
@@ -53,9 +53,9 @@ environment name is `Development` or is listed in
 
 - `Production` in `AllowedEnvironments` is always an error, even where the gate
   would be closed.
-- `AddFoundationSecurityDrill` outside the gate registers nothing and does not
+- `AddTasselliSecurityDrill` outside the gate registers nothing and does not
   throw, so the same startup code can run in every environment.
-- `MapFoundationSecurityDrill` outside the gate throws `Detection.DrillRefused`.
+- `MapTasselliSecurityDrill` outside the gate throws `Detection.DrillRefused`.
   Call it only behind your own condition (the same environment check), so a host
   outside the gate does not fail at start.
 - A drill call on a host whose gate is closed refuses with
@@ -74,14 +74,14 @@ Create a drill key: at least 32 random bytes, kept in your secret store, separat
 from the detection and decoy keys.
 
 ```csharp
-builder.Services.AddFoundationSecurityDrill(options =>
+builder.Services.AddTasselliSecurityDrill(options =>
 {
     options.Enabled = true;
     options.Key = [.. Convert.FromBase64String(builder.Configuration["Drill:Key"]!)];
     options.AllowedEnvironments = ["Staging"];
 });
 
-app.MapFoundationSecurityDrill();
+app.MapTasselliSecurityDrill();
 ```
 
 | Option | Default | Meaning |
@@ -91,13 +91,13 @@ app.MapFoundationSecurityDrill();
 | `AllowedEnvironments` | none | Environment names besides `Development`; never `Production` |
 | `DeliveryTimeout` | 60 seconds | How long a run waits for every expected alert |
 
-`AddFoundationSecurityDrill` registers `ISecurityDrill` and a startup filter, both
-inside the gate only. `MapFoundationSecurityDrill` maps the route that the
-`fab-drill` tool calls.
+`AddTasselliSecurityDrill` registers `ISecurityDrill` and a startup filter, both
+inside the gate only. `MapTasselliSecurityDrill` maps the route that the
+`tasselli-drill` tool calls.
 
 ### The route
 
-`MapFoundationSecurityDrill` maps `POST /security/drill`
+`MapTasselliSecurityDrill` maps `POST /security/drill`
 (`SecurityDrillRegistration.RoutePath`). The route has no authentication of its
 own: it needs the drill token that the drill middleware verified for that very
 request. The body is JSON:
@@ -181,20 +181,20 @@ into an earlier run's alerts.
 
 ## Run the drill from the command line
 
-`fab-drill` calls the drill route of a deployed test environment. It depends on
+`tasselli-drill` calls the drill route of a deployed test environment. It depends on
 `HttpClient` only:
 
 ```bash
-dotnet tool install --global Fabricators.Detection.Drill.Tool --version 0.28.0
-fab-drill run --url https://staging.example.com --key-file ./drill.key
+dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.29.0
+tasselli-drill run --url https://staging.example.com --key-file ./drill.key
 ```
 
 The full usage text:
 
 ```text
-Usage: fab-drill run --url <base-url> [--key-file <path>] [options]
+Usage: tasselli-drill run --url <base-url> [--key-file <path>] [options]
 
-Runs the Foundation security drill against a test environment and
+Runs the Tasselli security drill against a test environment and
 prints the report as JSON on stdout. Exit codes:
   0 every step passed or was skipped    3 no answer (network, TLS, timeout)
   1 at least one step failed            4 host refused the token (401)
@@ -204,7 +204,7 @@ prints the report as JSON on stdout. Exit codes:
 Options:
   --url <base-url>      Base address of the host, https by default.
   --key-file <path>     File with the drill key (see below). When
-                        absent the key is read from FAB_DRILL_KEY.
+                        absent the key is read from TASSELLI_DRILL_KEY.
   --run-id <guid>       Run id; a new one by default.
   --timeout <seconds>   Total time to wait, 1 to 3600, default 600. A run
                         lasts about three times the host's
@@ -220,7 +220,7 @@ accepted as an argument. The drill runs only in a test
 environment; never give this tool a production host.
 ```
 
-- The key comes from `--key-file` or from the `FAB_DRILL_KEY` environment
+- The key comes from `--key-file` or from the `TASSELLI_DRILL_KEY` environment
   variable, and the file wins when both are present. It is the bytes you
   configured as `DrillOptions.Key`, written as hex or base64 text. It is never an
   argument, because arguments appear in process listings and shell history.
@@ -272,7 +272,7 @@ read the skipped ones. Typical reasons:
 - A step that needs a feature you did not register (password login, email-link
   login, password reset, credentials, interactive sessions) is skipped and the
   reason names it. If decoys are not registered, every decoy step is skipped.
-- The honeypot step needs `UseFoundationHoneypots`, and
+- The honeypot step needs `UseTasselliHoneypots`, and
   `HoneypotOptions.TrustedClientAddress`. Behind a proxy where it is `false`,
   hits reach only the global aggregate, and the step is skipped.
 - The impersonation step needs an `IDrillStaffSessionSource`.
@@ -316,11 +316,11 @@ Every drill signal and alert carries `Drill = true` and the run id. Webhook
 payloads say `"drill": true`, and mail subjects start with `[DRILL]`, so nobody
 mistakes a drill alert for an incident.
 
-After a run, Foundation deletes the drill's signals, deduplication markers and
+After a run, Tasselli deletes the drill's signals, deduplication markers and
 deliveries by run id. A janitor deletes those left by a crashed run once they are
 more than an hour old.
 
-Foundation creates one drill decoy account and two planted credentials (a bearer
+Tasselli creates one drill decoy account and two planted credentials (a bearer
 token and an exchange secret) on the first run, in the placement `drill`, and
 reuses them, so the residue does not grow with every run. Know what that means:
 
@@ -355,7 +355,7 @@ open, then disable the drill.
 
 | Code | Cause |
 | --- | --- |
-| `Detection.DrillRefused` | The drill is disabled or the environment is not allowed; `MapFoundationSecurityDrill` and a drill call outside the gate |
+| `Detection.DrillRefused` | The drill is disabled or the environment is not allowed; `MapTasselliSecurityDrill` and a drill call outside the gate |
 | `Detection.DrillFailed` | Reserved; this release reports a failed run in the report |
 
 Next: [return to intrusion detection](doc:intrusion-detection) for the keys, the

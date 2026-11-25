@@ -1,20 +1,20 @@
 # Protect secrets and verify runtime SMTP settings
 
-Status: **released in Foundation 0.13.0**.
+Status: **released in Tasselli 0.13.0**.
 No mailbox store, tenant permissions or application frontend is supplied here.
 
 ## Responsibilities
 
-| Foundation | Consuming product |
+| Tasselli | Consuming product |
 | --- | --- |
 | `ISecretProtector`, stable purpose hierarchy and size bounds | Authorized scope identifiers and the secret records |
-| `AddFoundationDataProtection` and certificate configuration | Certificate acquisition, lifetime, permissions and retention |
-| `AddFoundationDataProtectionEf<TContext>` | Stable key-ring context, provider, mapping, migrations and backup |
+| `AddTasselliDataProtection` and certificate configuration | Certificate acquisition, lifetime, permissions and retention |
+| `AddTasselliDataProtectionEf<TContext>` | Stable key-ring context, provider, mapping, migrations and backup |
 | Connection verification and SMTP protocol/TLS/authentication | Current mailbox ownership, grants and settings resolution |
 | Stable redacted transport failures | Authorized UI actions, audit and user-facing messages |
 
-`Fabricators.Application` contains the provider-neutral secret/verification ports.
-`Fabricators.Security.DataProtection` implements protection without EF or an HTTP
+`Tasselli.Application` contains the provider-neutral secret/verification ports.
+`Tasselli.Security.DataProtection` implements protection without EF or an HTTP
 host. Its optional `.EntityFrameworkCore` adapter uses Microsoft's key-ring
 repository against a host-owned `DbContext` implementing `IDataProtectionKeyContext`.
 The two Microsoft packages are pinned to the selected .NET/EF 10 patch line.
@@ -22,11 +22,11 @@ The two Microsoft packages are pinned to the selected .NET/EF 10 patch line.
 ## Register a persistent key ring
 
 ```csharp
-using Fabricators.Security.DataProtection.EntityFrameworkCore;
+using Tasselli.Security.DataProtection.EntityFrameworkCore;
 
 services.AddDbContext<ProductKeyRingContext>(options =>
     options.UseNpgsql(connectionStringFromSecureConfiguration));
-services.AddFoundationDataProtectionEf<ProductKeyRingContext>(
+services.AddTasselliDataProtectionEf<ProductKeyRingContext>(
     environment,
     options =>
     {
@@ -43,7 +43,7 @@ Use a stable platform key-ring database, not a context whose database selection
 depends on the current request's tenant. API and worker replicas that need to
 decrypt the same secrets use the same application name, storage and certificates.
 
-`AddFoundationDataProtection` returns `IDataProtectionBuilder` for other explicit
+`AddTasselliDataProtection` returns `IDataProtectionBuilder` for other explicit
 repositories such as `PersistKeysToFileSystem`. Missing explicit persistence or
 a conflicting application-name override fails options validation. A certificate
 with a private RSA key of at least 2048 bits is required by default. The host owns
@@ -62,7 +62,7 @@ and its [certificate/key-retention configuration](https://learn.microsoft.com/en
 ## Protect records with explicit scope
 
 ```csharp
-using Fabricators.Application.Security.Secrets;
+using Tasselli.Application.Security.Secrets;
 
 var scope = new SecretProtectionScope("product-cloud",
     ["tenant", tenantId, "mailbox", connectionId, "smtp-password.v1"]);
@@ -77,7 +77,7 @@ Use 1–16 purpose segments, each 1–200 characters, without control characters
 malformed Unicode. Authority follows the same segment bounds. Choose scopes from
 trusted server context: knowing a scope or ciphertext is not an authorization grant.
 
-Existing record-format and purpose-chain migrations are product-owned. Foundation
+Existing record-format and purpose-chain migrations are product-owned. Tasselli
 does not supply autodetection or a second decryption fallback. See
 [host compatibility](doc:host-compatibility) before replacing an existing reader.
 
@@ -88,11 +88,11 @@ chain. The caller passes the plaintext bound, which can never exceed
 `IBinarySecretProtector.MaximumPlaintextBytes` (16 MiB); `Unprotect` rejects
 ciphertext or plaintext above it. The mail outbox uses it for its payloads.
 
-### Read data protected before Foundation
+### Read data protected before Tasselli
 
 Since 0.24.0 `SecretProtectionOptions.LegacyReadPurposes` lists raw Data
 Protection purposes that `ILegacySecretReader` may unprotect, such as previews a
-host stored before it adopted Foundation:
+host stored before it adopted Tasselli:
 
 ```csharp
 options.LegacyReadPurposes = ["Contoso.Mail.Rendered.v1"];
@@ -100,8 +100,8 @@ options.LegacyReadPurposes = ["Contoso.Mail.Rendered.v1"];
 
 The reader is registered only when the list is not empty. It never protects,
 refuses any purpose outside the list, and the list cannot hold a purpose that
-starts with `foundation.`, so it cannot read Foundation's own secrets. It needs
-the same key ring and application name that protected the data.
+starts with `foundation.` or `tasselli.`, so it cannot read Tasselli's own
+secrets. It needs the same key ring and application name that protected the data.
 
 Valid plaintext is preserved, including empty strings, Unicode and whitespace.
 Bounds are 262144 UTF-16 code units for plaintext and 2097152 characters for
@@ -123,7 +123,7 @@ product deployment before changing an already deployed storage backend.
 ```csharp
 services.AddScoped<IMailConnectionAuthority, ProductMailAuthority>();
 services.AddScoped<ISmtpConnectionSettingsSource, ProductSmtpSettings>();
-services.AddFabricatorsConnectedSmtp();
+services.AddTasselliConnectedSmtp();
 
 MailConnectionVerification result = await verifier.VerifyAsync(connectionId, token);
 await sender.SubmitAsync(connectionId, message, token);
@@ -182,7 +182,7 @@ revocation during OAuth-token acquisition and encrypted database settings change
 between calls to the same verifier/sender. No external recipient or customer
 mailbox is contacted; physical deployment/certificate provisioning stays product-owned.
 
-Foundation CI/Publish caches restored NuGet dependencies by OS and lockfiles.
+Tasselli CI/Publish caches restored NuGet dependencies by OS and lockfiles.
 Independent package consumers retain isolated caches and restore our freshly
-packed archives from a local feed; these checks do not pull Foundation archives
+packed archives from a local feed; these checks do not pull Tasselli archives
 from GitHub Packages. Remote cache hits require a subsequent workflow run.

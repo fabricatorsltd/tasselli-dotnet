@@ -3,7 +3,7 @@
 Disponibile dalla **0.21.0**. I pacchetti 0.20.0 non contengono queste API. L'integrazione
 esistente con Google, Apple e Microsoft resta invariata.
 
-Foundation offre due driver aggiuntivi basati sugli handler ASP.NET Core: OIDC
+Tasselli offre due driver aggiuntivi basati sugli handler ASP.NET Core: OIDC
 valida gli ID token firmati; OAuth ricava l'identità dalle API autenticate del
 provider. Entrambi consegnano il risultato al prodotto, che applica il proprio
 flusso di sessione locale e MFA. Non creano automaticamente un account né una
@@ -44,7 +44,7 @@ Un driver GitHub registra `github.com` per autorizzazione e token e
 `api.github.com` per le API del profilo. La configurazione del tenant specifica
 `https://github.com/login/oauth/authorize`,
 `https://github.com/login/oauth/access_token` e `https://api.github.com/user`.
-Non occorre aggiornare Foundation per aggiungere un'altra piattaforma: il
+Non occorre aggiornare Tasselli per aggiungere un'altra piattaforma: il
 consumer registra un driver e, quando serve, un adapter tipizzato.
 
 `JsonOAuthIdentityReader` legge ID stringa o numerici interi, nome, email e foto.
@@ -57,7 +57,7 @@ avatar Discord resta analogamente nell'adapter.
 Gli adapter si registrano come `IExternalOAuthIdentityReader` con chiave pari
 all'ID del driver. `ExternalOAuthIdentityContext.GetAsync` consente ulteriori
 letture delle API approvate con limiti di rete e risposta, senza esporre il token.
-Le richieste hanno uno User-Agent Foundation; le immagini non vengono scaricate.
+Le richieste hanno uno User-Agent Tasselli; le immagini non vengono scaricate.
 Un driver OIDC generico usa invece issuer esatto, discovery e claim firmate.
 Dalla **0.21.2** espone anche i claim firmati `xms_edov` e `is_private_email` in
 `ExternalLoginIdentity.EmailDomainOwnerVerified` e `IsPrivateEmail`, con le
@@ -71,7 +71,7 @@ solo da Apple.
 
 Dopo il middleware BFF con provenienza server verificata e l'autenticazione del
 prodotto (`UseAuthentication`, quando configurata), installare
-`UseFoundationExternalLoginCallbacks` prima di autorizzazione ed endpoint.
+`UseTasselliExternalLoginCallbacks` prima di autorizzazione ed endpoint.
 Questo permette di leggere la sessione corrente quando serve, mantenendo
 accessibile anche la callback di login anonimo. La callback
 fissa è `/auth/external/callback`, sotto l'eventuale prefisso pubblico del BFF:

@@ -1,21 +1,21 @@
 # Choose an authentication path
 
-Start with the client and the identity source. Foundation supplies security
+Start with the client and the identity source. Tasselli supplies security
 primitives and transport adapters; your application supplies users, linking,
 current admission and the business effects of a successful login.
 
 ## Pick the first proof
 
-| Requirement | Foundation path | Product work |
+| Requirement | Tasselli path | Product work |
 | --- | --- | --- |
-| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow; since 0.25.0 [password verification](doc:passwords) can be Foundation's | User records and login lookup, mail proof, uniqueness and the login route |
+| Username/password or magic link | Host verifies primary identity, then enters the strong-authentication/session flow; since 0.25.0 [password verification](doc:passwords) can be Tasselli's | User records and login lookup, mail proof, uniqueness and the login route |
 | Google, Apple or Microsoft in a browser | Correlated OIDC code flow | Provider application, durable intent store, account resolution and consent |
 | Provider SDK token on Capacitor | Native OIDC challenge and token exchange | Native SDK, approved audiences/nonce convention and original client binding |
 | Touch ID, Face ID or a security key | WebAuthn/passkey verification | Native/browser bridge, relying-party associations and credential ownership |
 | Authenticator second factor | TOTP enrollment and verification | User policy, management admission and recovery workflow |
 | Machine integration | Personal API token or confidential machine client | Ownership, permitted scopes, networks and current admission |
 
-A biometric gesture unlocks a device-held credential. Foundation verifies the
+A biometric gesture unlocks a device-held credential. Tasselli verifies the
 cryptographic response; it never receives a face or fingerprint. Provider login
 and a mailbox's OAuth consent are different grants. Neither an email match nor
 a provider `amr` claim silently links accounts or satisfies local MFA.

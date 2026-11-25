@@ -1,22 +1,22 @@
 # Authorize capabilities without imposing a product identity model
 
-Status: supplied in Foundation **0.14.0**. Version 0.13.0 does not contain these
+Status: supplied in Tasselli **0.14.0**. Version 0.13.0 does not contain these
 APIs. Consumers upgrade and bind current product authorization explicitly;
 publication does not grant permissions or change a deployed product.
 
 ## Ownership
 
-`Fabricators.Kernel.Security.Authorization` supplies immutable capability
+`Tasselli.Kernel.Security.Authorization` supplies immutable capability
 definitions, an exact-match catalog, actor/resource contracts, a current
 authorization port and a checker. This layer has no ASP.NET, DI, EF or identity
 provider reference. Use it from HTTP hosts, workers or application services.
 
-`Fabricators.Kernel.AspNetCore` adds policies and endpoint requirements.
-`Fabricators.Observability.AspNetCore` contributes the first protected feature:
+`Tasselli.Kernel.AspNetCore` adds policies and endpoint requirements.
+`Tasselli.Observability.AspNetCore` contributes the first protected feature:
 response diagnostic timing. No additional production dependency is needed;
 Observability's HTTP adapter now references Kernel.AspNetCore.
 
-Foundation owns `foundation.diagnostics.read`. The catalog describes the
+Tasselli owns `tasselli.diagnostics.read`. The catalog describes the
 operation; it grants nobody access. Products own roles, persisted assignments,
 tenant/company membership, licensing, delegation, audit and any operator UI/CLI.
 There is no universal Admin/Owner role, wildcard grant or assignment writer.
@@ -34,7 +34,7 @@ definitions; an owner label is not publisher verification or a security proof.
 Register one approved catalog per host:
 
 ```csharp
-services.AddFoundationAuthorization(
+services.AddTasselliAuthorization(
     new PermissionDefinition(
         "acme.helpdesk.ticket.read",
         "acme.helpdesk",
@@ -70,7 +70,7 @@ requirements normally:
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/tickets/{id}", ReadTicket)
-    .RequireFoundationPermission("acme.helpdesk.ticket.read")
+    .RequireTasselliPermission("acme.helpdesk.ticket.read")
     .RequireAuthorization("RecentMfa");
 ```
 
@@ -78,7 +78,7 @@ A permission does not establish MFA assurance, recent authentication or resource
 ownership. The additional policy and product checks still have to succeed.
 Consumers may enforce assurance in their adapters, in independent ASP.NET
 requirements or, since 0.25.0, with
-[`RequireFoundationAssurance`](doc:authorization#combine-permission-and-assurance).
+[`RequireTasselliAssurance`](doc:authorization#combine-permission-and-assurance).
 Machine scope ceilings are additional restrictions, not aliases for user
 grants. Explicit scheme selection remains the host's responsibility.
 
@@ -104,12 +104,12 @@ tenancy stay in one place, and modules add only definitions.
 authorizer per owner:
 
 ```csharp
-services.AddFoundationAuthorization(SalesPermissions.All);
+services.AddTasselliAuthorization(SalesPermissions.All);
 services.AddScoped<IPermissionRequestBinder, ProductPermissionBinder>();
-services.AddFoundationPermissionOwner<SalesAuthorizer>("acme.sales");
-services.AddFoundationPermissionOwner<PayrollAuthorizer>("acme.payroll");
+services.AddTasselliPermissionOwner<SalesAuthorizer>("acme.sales");
+services.AddTasselliPermissionOwner<PayrollAuthorizer>("acme.payroll");
 // Optional and explicit: owners without a dedicated authorizer.
-services.AddFoundationPermissionFallback<ProductGrantAuthorizer>();
+services.AddTasselliPermissionFallback<ProductGrantAuthorizer>();
 ```
 
 PermissionOwnerRouter matches PermissionDefinition.Owner exactly and ordinally;
@@ -117,15 +117,15 @@ PermissionOwnerRouter matches PermissionDefinition.Owner exactly and ordinally;
 authorizer only ever receives requests for its own owner, and its answer is
 final: the fallback is not consulted when the dedicated authorizer denies.
 Without a dedicated authorizer or a fallback the request is denied. The
-`foundation` owner (foundation.diagnostics.read) also needs its own authorizer
+`tasselli` owner (tasselli.diagnostics.read) also needs its own authorizer
 or the fallback. Registering an owner twice, a second fallback, or a plain
 IPermissionAuthorizer next to the router fails at startup. There is no chain
 in which any authorizer's yes is enough, because a permissive module could
 then grant another module's permissions. The router is a plain
-IPermissionAuthorizer in Fabricators.Kernel, so workers can construct it
+IPermissionAuthorizer in Tasselli.Kernel, so workers can construct it
 directly.
 
-**Grades are separate IDs.** Foundation has no levels concept. Model read and
+**Grades are separate IDs.** Tasselli has no levels concept. Model read and
 edit as distinct IDs, such as `acme.sales.order.read` and
 `acme.sales.order.edit`, and let the authorizer decide that an edit grant also
 satisfies read. A hidden section is simply the absence of any grant.
@@ -137,28 +137,28 @@ authentication. Declare both on the endpoint, in one chain:
 
 ```csharp
 app.MapPost("/payouts/{id}/approve", ApprovePayout)
-    .RequireFoundationPermission("acme.billing.payout.approve")
-    .RequireFoundationAssurance(
+    .RequireTasselliPermission("acme.billing.payout.approve")
+    .RequireTasselliAssurance(
         AuthenticationAssurance.MultiFactor,
         TimeSpan.FromMinutes(10),
         allowElevation: true)
-    .WithFoundationDenials();
+    .WithTasselliDenials();
 
 app.MapPost("/account/factors/setup", BeginSetup)
     .AllowRestrictedSession(SessionRestrictionKind.SetupRequired)
-    .AcceptFoundationStepUp();
+    .AcceptTasselliStepUp();
 ```
 
-- `RequireFoundationAssurance(level, maximumAge, allowElevation)` requires a
-  FoundationSession whose own authentication, or a step-up proof sent in the
-  `X-Fabricators-Step-Up` header, meets `level` within `maximumAge` and the
+- `RequireTasselliAssurance(level, maximumAge, allowElevation)` requires a
+  TasselliSession whose own authentication, or a step-up proof sent in the
+  `X-Tasselli-Step-Up` header, meets `level` within `maximumAge` and the
   host's step-up policy. The endpoint can only tighten the policy: both levels
   must be met and the shorter age wins. `allowElevation: true` also accepts the
   session's [elevation window](doc:strong-authentication#session-elevation).
   Level is Primary, MultiFactor or PhishingResistant and the age 10 seconds to
   1 day; another value throws `ArgumentOutOfRangeException` when the route is
   mapped.
-- `AcceptFoundationStepUp()` redeems a proof sent in the header without
+- `AcceptTasselliStepUp()` redeems a proof sent in the header without
   requiring one, so downstream `StrongAuthenticationService` calls, such as
   factor enrollment, see its assurance.
 - `AllowRestrictedSession(kinds)` admits restricted sessions as before. Since
@@ -169,7 +169,7 @@ app.MapPost("/account/factors/setup", BeginSetup)
 - `AllowImpersonation()` lets the endpoint's assurance gate run inside a
   [staff impersonation session](doc:strong-authentication#impersonate-a-user-as-staff).
   Without it, every assurance gate on the endpoint answers 409
-  `Impersonation.ActorRefused` (action `foundation.step-up`) in that session,
+  `Impersonation.ActorRefused` (action `tasselli.step-up`) in that session,
   because the staff member's fresh MultiFactor authentication would otherwise
   satisfy a step-up gate such as a payout change as the target. This covers the
   wrapper and a handler that calls `RequireCurrentAssuranceAsync` itself. The
@@ -182,56 +182,56 @@ app.MapPost("/account/factors/setup", BeginSetup)
   and elevation only when every entry allows it. The proof is still redeemed
   once.
 
-The step-up header is `FoundationAssuranceOptions.StepUpHeader`. Since 0.26.0
+The step-up header is `TasselliAssuranceOptions.StepUpHeader`. Since 0.26.0
 it is the only name: the 0.25.0 `LegacyStepUpHeader` option is removed, and a
 request that carries only `X-Identity-Step-Up` counts as carrying no proof, so an
 endpoint with a requirement answers 401 `Authentication.StepUpRequired` and an
 accept-only endpoint runs without the overlay. A host that set the old option
-stops compiling; move its clients to `X-Fabricators-Step-Up` first.
+stops compiling; move its clients to `X-Tasselli-Step-Up` first.
 
 The proof is redeemed after the authorization middleware admitted the request,
 so a permission denial or a restricted session never spends it. Both
-conventions need `AddFoundationAssurance`, which `AddFoundationIdentity`
+conventions need `AddTasselliAssurance`, which `AddTasselliIdentity`
 calls; without it the request throws `InvalidOperationException`. The client
 side, the header and the response codes are in
 [the identity routes guide](doc:identity-http#send-a-step-up-proof-with-a-request).
 
 Denials keep their current shape unless the endpoint opts in.
-`WithFoundationDenials()` together with `AddFoundationAuthorizationResults()`
+`WithTasselliDenials()` together with `AddTasselliAuthorizationResults()`
 answers that endpoint's challenges and forbids with a `ResultEnvelope`:
 `Authentication.InvalidSession` (401) or `Authentication.SessionRestricted`
 (403) when the session scheme rejected the request, `Authentication.Unauthorized`
-(401) otherwise, the error of a `FoundationAuthorizationFailureReason`, or
+(401) otherwise, the error of a `TasselliAuthorizationFailureReason`, or
 `Authorization.Forbidden` (403). No `WWW-Authenticate` header is sent on those
 endpoints. Every other endpoint, the `/auth/session/*` routes included, keeps
 its body: the session routes still answer the flat `{ "code": ..., "traceId": ... }`
 shape, and API-key and MCP endpoints keep their challenges. The assurance
 wrapper writes its own denials as a `ResultEnvelope` on every endpoint, or with
-`FoundationAssuranceOptions.WriteDenial` when the host sets it.
+`TasselliAssuranceOptions.WriteDenial` when the host sets it.
 
 In an impersonation session the wrapper also answers 409 `Impersonation.ActorRefused`
 as a `ResultEnvelope`, and the service-level check throws the same error, which
-`UseFoundationExceptionHandler` answers as a 409 envelope.
+`UseTasselliExceptionHandler` answers as a 409 envelope.
 
-Tenant MFA is not an endpoint requirement: Foundation enforces it only where
-the product calls `RequireFoundationTenantMfaAsync`, usually in tenant
+Tenant MFA is not an endpoint requirement: Tasselli enforces it only where
+the product calls `RequireTasselliTenantMfaAsync`, usually in tenant
 admission. See [tenant MFA](doc:identity-http#enforce-tenant-mfa).
 
 ## Gate diagnostic timing
 
 ```csharp
-services.AddFoundationAuthorization();
+services.AddTasselliAuthorization();
 services.AddScoped<IPermissionRequestBinder, ProductPermissionBinder>();
 services.AddScoped<IPermissionAuthorizer, ProductPermissionAuthorizer>();
-services.AddFabricatorsHttpDiagnostics();
-services.AddFoundationDiagnosticDisclosure(options =>
+services.AddTasselliHttpDiagnostics();
+services.AddTasselliDiagnosticDisclosure(options =>
 {
     options.Enabled = true;
     options.AllowedEnvironments = [Environments.Development];
 });
 
 // Place before authentication/authorization to measure their work.
-app.UseFoundationRequestDiagnostics(options =>
+app.UseTasselliRequestDiagnostics(options =>
     options.JsonHeaderName = "X-Product-Timing");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -240,7 +240,7 @@ app.UseAuthorization();
 Import Kernel.AspNetCore, Kernel.Security.Authorization and
 Observability.AspNetCore. Enable disclosure deliberately: defaults are disabled
 with an empty environment allowlist. Environment names match exactly. Both an
-allowed environment and current `foundation.diagnostics.read` are required;
+allowed environment and current `tasselli.diagnostics.read` are required;
 Development, a BFF connector, Owner or token scope alone is insufficient.
 Configuration is snapshotted at host composition; live user grants remain
 product-owned. Authentication must actually run on the measured route.
@@ -268,7 +268,7 @@ endpoint denials retain normal authorization logging. Explicit caching and
 validators suppress diagnostic disclosure without changing the cache policy;
 see [observability](doc:observability).
 
-The older `UseFoundationRequestDiagnosticsWithPolicy` remains a low-level compatibility
+The older `UseTasselliRequestDiagnosticsWithPolicy` remains a low-level compatibility
 API for existing product-owned policies. Its default Development exposure is
 **off starting in 0.14.0**. Explicit `ExposeInDevelopment = true` retains the old local bypass;
 it must not be used as the public permission gate. A custom `DisclosurePolicy`
@@ -283,10 +283,10 @@ controls and rate limits remain independent authentication requirements.
 
 A host that already persists a diagnostics grant, such as
 `example.diagnostics.read`, does not rename it in place or invalidate
-sessions. Its adapter can explicitly map Foundation's operation
-`foundation.diagnostics.read` to that existing product grant while preserving
+sessions. Its adapter can explicitly map Tasselli's operation
+`tasselli.diagnostics.read` to that existing product grant while preserving
 the current environment, session assurance and identity checks. This is a
-consumer binding, not a Foundation legacy fallback. The host's deployment CLI,
+consumer binding, not a Tasselli legacy fallback. The host's deployment CLI,
 catalog and audit remain product-owned; adoption is a separate increment.
 
 ## Acceptance

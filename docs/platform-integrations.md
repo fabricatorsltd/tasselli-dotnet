@@ -16,7 +16,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | Public authorization and diagnostic capability gate | Supplied in 0.14.0 | [Authorization](content/authorization.md); products supply current identity/resource/grant adapters; 0.13.0 does not contain this increment |
 | Runtime secret protection and EF key-ring registration | Implemented in 0.13.0 | See [secret protection](secret-protection.md); products own records, key-ring migrations and old-format migration |
 | Hostname relay opt-in, template-owned escaping, named timing, configurable docs and worker logging | Implemented in 0.13.0 | See [host compatibility](host-compatibility.md); no consumer migration or rollout is implied |
-| `AddFoundationHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
+| `AddTasselliHandlers`, endpoint discovery, module ordering/model contributions | Implemented in 0.12.0 | Covers all handler shapes, explicit host overrides, invalid graphs and shared EF composition |
 | Default bounded Scriban syntax and approved-assembly metadata caches | Implemented in 0.12.0 | Concurrent render isolation, expiry/capacity, source changes and discovery reuse tests |
 | Central `net10.0`, SDK selection, transitive pinning, locked restore | Implemented | Shared verification gate; no consumer upgrade implied |
 | EF-free FusionCache adapter and compatibility facade | Implemented | Cache behavior and independently restored cache-only package consumer |
@@ -26,7 +26,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | SignalR notification port/transport | Implemented | Real protocol clients and company-scoped groups; real product subscription policy remains required |
 | Cronos next occurrence | Implemented | UTC, explicit timezone and DST checks; durable scheduling is not implemented |
 | MailKit SMTP and Scriban rendering | Implemented | Loopback SMTP acceptance/rejection, strict inputs, HTML escaping, cancellation and output limits |
-| FluentValidation and Scrutor | Implemented | Explicit approved assembly registration, handler decorators and Foundation error mapping |
+| FluentValidation and Scrutor | Implemented | Explicit approved assembly registration, handler decorators and Tasselli error mapping |
 | Progressive typed MCP and HTTP transport | Implemented | Official SDK client, two-tool surface, revocation, strict JSON and bounded discovery tests |
 | Separate developer documentation MCP | Implemented | Real stdio client and installed NuGet tool; only embedded docs are accessible |
 | Authoring analyzer/formatter/layout kit | Implemented | Positive/negative package consumers and installed layout tool |
@@ -34,7 +34,7 @@ and [cache behavior](content/caching.md). Consumers select the release explicitl
 | App MCP contributions and real workload authorization | Planned in the consuming product | SDK composition, identity, licensing, approvals, quotas and audit gates still required |
 | Publication and downstream adoption | Versioned release workflow | The `v0.6.0` tag publishes verified packages; products upgrade their pinned references explicitly |
 
-Run `dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify` from the repository root. The gate checks the new
+Run `dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- verify` from the repository root. The gate checks the new
 and modified source, runs all existing and new tests, packs every package, and
 restores consumers in a temporary directory without ProjectReferences. It installs
 the developer MCP and source checker from those archives. No real recipient or
@@ -54,37 +54,37 @@ need the HTTP, OpenAPI, realtime or EF adapters. The original Infrastructure cac
 type and four methods remain a facade delegating to the EF-free implementation.
 
 ```csharp
-using Fabricators.Caching.FusionCache;
-using Fabricators.Mailing.MailKit;
-using Fabricators.Observability;
-using Fabricators.Observability.AspNetCore;
-using Fabricators.OpenApi;
-using Fabricators.Scheduling.Cronos;
-using Fabricators.Templating.Scriban;
+using Tasselli.Caching.FusionCache;
+using Tasselli.Mailing.MailKit;
+using Tasselli.Observability;
+using Tasselli.Observability.AspNetCore;
+using Tasselli.OpenApi;
+using Tasselli.Scheduling.Cronos;
+using Tasselli.Templating.Scriban;
 
-builder.AddFoundationObservability(options =>
+builder.AddTasselliObservability(options =>
 {
     options.ServiceName = "product-api";
     options.ServiceVersion = "1.0.0";
     // Set OtlpEndpoint explicitly to enable remote exporters.
 });
-builder.Services.AddFabricatorsHttpDiagnostics();
-builder.Services.AddFabricatorsCache();
-builder.Services.AddFabricatorsScheduling();
-builder.Services.AddFabricatorsTemplates();
-builder.Services.AddFabricatorsMail(options =>
+builder.Services.AddTasselliHttpDiagnostics();
+builder.Services.AddTasselliCache();
+builder.Services.AddTasselliScheduling();
+builder.Services.AddTasselliTemplates();
+builder.Services.AddTasselliMail(options =>
 {
     options.Host = "smtp.example.test";
     // Bind username/password from the product's runtime secret provider.
 });
-builder.Services.AddFoundationOpenApi("Product API");
+builder.Services.AddTasselliOpenApi("Product API");
 
 var app = builder.Build();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseFoundationRequestDiagnosticsWithPolicy();
-app.MapFoundationOpenApi(); // Development only unless a policy is supplied.
+app.UseTasselliRequestDiagnosticsWithPolicy();
+app.MapTasselliOpenApi(); // Development only unless a policy is supplied.
 ```
 
 Register authentication/authorization and their policies in the product before
@@ -125,7 +125,7 @@ Unknown variables fail; filesystem includes and arbitrary CLR/service objects ar
 not exposed. HTML mode encodes string data; templates still contain trusted HTML.
 Input/depth/loop/recursion/output bounds and cancellation apply per render. This is
 not a hostile-code sandbox or hard CPU isolation. Product templates, recipients,
-consent, localization and secret configuration stay outside Foundation.
+consent, localization and secret configuration stay outside Tasselli.
 
 Version 0.16.0 separates `TemplateRenderOptions` from parsed-template cache
 options. Defaults are 64 Ki characters of reviewed template source, 1 Mi
@@ -135,7 +135,7 @@ allows trusted hosts to raise or lower any positive budget independently of
 the [MIME/provider byte policy](connected-mail.md#rendering-and-message-size-policy).
 Only syntax trees are cached: model data and rendered content remain private to
 the operation. Pass the rendering configuration as the second callback to
-`AddFabricatorsTemplates(configureCache, configureRendering)`.
+`AddTasselliTemplates(configureCache, configureRendering)`.
 
 `TemplateBatchComposer.ComposeAsync` accepts an explicit collection, a model
 factory and one trusted template. It prepares numbered complete parts in input
@@ -151,17 +151,17 @@ HTML/text/subject parts, assigns durable operation/part identities and enqueues
 through its outbox. Do not split arbitrary transactional documents or resend
 already accepted parts after an ambiguous SMTP outcome. The helper provides
 composition, not delivery scheduling, provider quotas or exactly-once mail.
-It is never called automatically by a renderer or sender. Foundation supplies
+It is never called automatically by a renderer or sender. Tasselli supplies
 the sending tool; consumers own mailing lists, consents, unsubscribe content,
 durable queues and pacing. No automatic splitting or queue/pacing engine is added.
 
 ## Shared module persistence
 
 Status: **supplied in 0.18.0**, not included in 0.17.0.
-`Fabricators.Infrastructure.Persistence.IModuleDbContextFactory` returns a fresh
+`Tasselli.Infrastructure.Persistence.IModuleDbContextFactory` returns a fresh
 shared `DbContext` without exposing the host's concrete context type to modules.
 The host registers its existing `IDbContextFactory<TContext>` and calls
-`AddFoundationModuleDbContext<TContext>()` to add the scoped adapter. Repeating
+`AddTasselliModuleDbContext<TContext>()` to add the scoped adapter. Repeating
 the same registration is idempotent; selecting a different context or conflicting
 factory registration fails instead of silently selecting one. A missing host EF
 factory fails DI resolution. Registration does not open or configure a database.
@@ -173,7 +173,7 @@ permissions, elevated credentials or a sandbox for untrusted module code.
 
 For models that differ by approved module composition, implement
 `IModuleModelContext.ModuleModels` and configure
-`options.UseFoundationModuleModelCache()`. Supply one immutable `ModuleModelSet`
+`options.UseTasselliModuleModelCache()`. Supply one immutable `ModuleModelSet`
 to both that property and `OnModelCreating` via `ModuleModels.ApplyTo(builder)`.
 The set snapshots ordered `ModuleModelContribution(Id, Revision, Model)` entries.
 It preserves dependency order rather than sorting or discovering modules itself.
@@ -187,9 +187,9 @@ services.AddSingleton(models);
 services.AddDbContextFactory<ProductContext>(options =>
 {
     options.UseNpgsql(connectionString);
-    options.UseFoundationModuleModelCache();
+    options.UseTasselliModuleModelCache();
 });
-services.AddFoundationModuleDbContext<ProductContext>();
+services.AddTasselliModuleDbContext<ProductContext>();
 ```
 
 The host owns `CatalogModel`, `ProductContext`, provider selection and authorized
@@ -211,18 +211,18 @@ type/design-time key semantics. No schema is migrated merely by using these APIs
 
 ## Validation and handlers
 
-`AddFabricatorsValidation(typeof(MyValidator).Assembly)` scans only selected
+`AddTasselliValidation(typeof(MyValidator).Assembly)` scans only selected
 approved assemblies for `IValidator<T>`. Resolve `RequestValidation<T>` at an
 application entry point and await its result. This is explicit validation, not an
 automatically installed mediator pipeline. Domain constraints and transactional
 invariants must still be enforced at their owning boundary.
 
-`AddFoundationHandlers(decorators, typeof(MyHandler).Assembly)` registers every
+`AddTasselliHandlers(decorators, typeof(MyHandler).Assembly)` registers every
 concrete `ICommandHandler<>`, `ICommandHandler<,>` and `IQueryHandler<,>` of the
 selected assemblies, public or internal, as scoped services. The opt-in
 `HandlerDecorators.Validation` runs `RequestValidation<T>` before the handler and
 returns its `ValidationError` without calling it; register validators with
-`AddFabricatorsValidation`. `HandlerDecorators.Logging` wraps validation and logs
+`AddTasselliValidation`. `HandlerDecorators.Logging` wraps validation and logs
 start/completion at Information, NotFound at Debug, Failure/Problem at Error and
 other errors at Warning, with error code and type only; a thrown exception is
 logged by type at Error and rethrown, without its message or exception object.
@@ -236,10 +236,10 @@ assembly-keyed immutable metadata; see [default caches](content/caching.md).
 
 ## Observability and the future load-time widget
 
-`UseFoundationRequestDiagnosticsWithPolicy` records backend time up to response start.
+`UseTasselliRequestDiagnosticsWithPolicy` records backend time up to response start.
 Starting in 0.14.0, default response disclosure is off, including in
 Development. Prefer the [public authorization gate](content/authorization.md):
-`UseFoundationRequestDiagnostics` requires both explicit environment enablement
+`UseTasselliRequestDiagnostics` requires both explicit environment enablement
 and current permission. The low-level API retains explicit
 `ExposeInDevelopment = true` or a product-owned `DisclosurePolicy` for
 compatibility; 0.13.0 originally enabled Development exposure by default.
@@ -274,8 +274,8 @@ identifiers as trace attributes or metric labels.
 
 ## Realtime and OpenAPI
 
-`AddFabricatorsRealtime<THub>` configures bounded SignalR messages and disables
-detailed errors. `MapFabricatorsRealtime<THub>(route, policy)` requires a named
+`AddTasselliRealtime<THub>` configures bounded SignalR messages and disables
+detailed errors. `MapTasselliRealtime<THub>(route, policy)` requires a named
 policy. The product authorizes subscriptions and derives `NotificationAudience`
 from trusted tenant/company/app/channel context. `IRealtimePublisher` sends a
 small change notice to its hashed scoped group; it is not a business event store.
@@ -286,13 +286,13 @@ Scale-out and revocation of established subscriptions need product acceptance.
 From 0.21.3 the mapping sets `CloseOnAuthenticationExpiration`, so a connection
 closes once its authentication ticket's `ExpiresUtc` passes. Schemes that leave
 it unset, such as a custom `IInteractiveSessionStore` that does not set
-`SessionState.TokenExpiresAt`, keep the previous behavior. With Foundation
+`SessionState.TokenExpiresAt`, keep the previous behavior. With Tasselli
 sessions every connection reconnects at least once per access lifetime (default
 5 minutes). Each reconnect has a new connection id, so rejoin groups in
 `OnConnectedAsync`; pushes sent during the gap are lost, so clients refresh state
 after reconnecting. Use SignalR automatic reconnect and refresh credentials
 inside `accessTokenFactory`, which is awaited before negotiate. See
-[strong authentication](content/strong-authentication.md) for Foundation sessions.
+[strong authentication](content/strong-authentication.md) for Tasselli sessions.
 
 OpenAPI composes Swashbuckle with Scalar at `/openapi/v1.json` and `/scalar/v1`.
 In production the mappings require an explicit named authorization policy;
@@ -317,7 +317,7 @@ internal failures return stable error codes without raw exception messages.
 `TypedMcpTool<TInput,TOutput>` builds versioned contracts with strict JSON names,
 missing/null/unknown/duplicate member checks and bounded input/output. Catalog
 registration snapshots metadata and rejects duplicate IDs. IDs are owner-qualified,
-for example `fabricators.accounting.journal.read`. Contract hashes detect drift,
+for example `tasselli.accounting.journal.read`. Contract hashes detect drift,
 not publisher authenticity. Authorization controls every contribution and is
 rechecked at call time, including after license/app/membership changes.
 
@@ -330,9 +330,9 @@ classification, required scopes and schemas.
 // Register product implementations, not values supplied by tool arguments.
 services.AddScoped<IMcpCallerBinder, ProductCallerBinder>();
 services.AddScoped<IMcpToolAuthorization, ProductToolPolicy>();
-services.AddFabricatorsMcpHttp(approvedCatalog);
+services.AddTasselliMcpHttp(approvedCatalog);
 // After the product's authentication and authorization middleware:
-app.MapFabricatorsMcp("/mcp", "McpAccess");
+app.MapTasselliMcp("/mcp", "McpAccess");
 ```
 
 HTTP uses stateless Streamable HTTP and a named transport policy; descriptor policy
@@ -352,8 +352,8 @@ token-saving percentage claimed.
 
 ## Separate developer MCP
 
-`Fabricators.DeveloperMcp` is a readonly stdio .NET tool with embedded versioned
-Foundation documentation, contracts and examples. It exposes the same two-tool
+`Tasselli.DeveloperMcp` is a readonly stdio .NET tool with embedded versioned
+Tasselli documentation, contracts and examples. It exposes the same two-tool
 protocol, with readonly annotations and a catalog that rejects writes. Its actual
 capabilities are documentation search and bounded reads by discovered document ID.
 It has no customer database, runtime administration, arbitrary path reader or
@@ -363,8 +363,8 @@ using product identities and its own policy; do not mix these two authorities.
 Install the released developer tool from the configured package feed:
 
 ```bash
-dotnet tool install Fabricators.DeveloperMcp --version 0.6.0
-fabricators-foundation-mcp
+dotnet tool install Tasselli.DeveloperMcp --version 0.6.0
+tasselli-mcp
 ```
 
 Configure the package feed and local tool manifest for the consuming environment.
@@ -372,7 +372,7 @@ The verification gate tests installation from locally packed archives without
 publication. During source development use:
 
 ```bash
-dotnet run --project samples/Fabricators.DeveloperMcp -c Release
+dotnet run --project samples/Tasselli.DeveloperMcp -c Release
 ```
 
 Stdout is reserved for MCP; diagnostic logs go to stderr. Like any local process,
@@ -386,7 +386,7 @@ fallback to the legacy handshake.
 
 ## Authoring contract
 
-`Fabricators.Authoring` is development-only: analyzer DLLs, a versioned global
+`Tasselli.Authoring` is development-only: analyzer DLLs, a versioned global
 configuration and formatter templates, with no runtime library. Reference it with
 `PrivateAssets="all"`. Copy and merge its editor/formatter templates into a consumer;
 do not import another repository's live files or discard generated-code exceptions.
@@ -398,14 +398,14 @@ The selected StyleCop profile enforces accessibility ordering, explicit modifier
 and private fields, plus valid settings loading. Other StyleCop rules are deliberately
 unselected; .NET diagnostics remain untouched. Standard SA1201 is not enabled:
 its constructor-before-property convention conflicts with this product's requested
-layout. `Fabricators.Authoring.Tool` supplies the Roslyn check `FAB0001` instead:
+layout. `Tasselli.Authoring.Tool` supplies the Roslyn check `TAS0001` instead:
 state/properties, constructors, public behavior, private helpers, then nested types.
 It skips build/generated sources and migrations. The same profile and tool check
-new Foundation adapters themselves; existing 0.5 source is not reformatted wholesale.
+new Tasselli adapters themselves; existing 0.5 source is not reformatted wholesale.
 
 ```bash
-dotnet tool install Fabricators.Authoring.Tool --version 0.6.0
-fabricators-source-check src tests
+dotnet tool install Tasselli.Authoring.Tool --version 0.6.0
+tasselli-source-check src tests
 dotnet csharpier check src tests
 ```
 

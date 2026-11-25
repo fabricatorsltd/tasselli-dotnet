@@ -34,7 +34,7 @@ Attende, fino a `DrillOptions.DeliveryTimeout`, che ognuno di questi avvisi sia
 `Delivered` per ogni sink scelto dal router. Poi esegue il passo dei limiti, che
 supera il piccolo limite per esecuzione dell'esercitazione con una regola solo
 dell'esercitazione e attende il riepilogo del limite. Il report chiama questo
-passo `fab.drill.cap`. Infine attende che finiscano le consegne del passo dei
+passo `tasselli.drill.cap`. Infine attende che finiscano le consegne del passo dei
 limiti, così nessun sink resta a metà invio quando le righe vengono cancellate.
 
 Un'esecuzione dura quindi fino a circa tre volte `DeliveryTimeout` più la
@@ -44,7 +44,7 @@ mail `[DRILL]` per esecuzione. Le esecuzioni non si sovrappongono: un host esegu
 una sola esercitazione alla volta.
 
 Alcune regole non si possono provare con l'esercitazione e sono coperte solo dai
-test di Foundation: `decoy.second-factor.attempt` (per un decoy non esiste una
+test di Tasselli: `decoy.second-factor.attempt` (per un decoy non esiste una
 continuazione), `decoy.email-link.redeemed` e `decoy.reset.redeemed` (a un decoy
 non viene mai emesso un link), `decoy.oidc.*` (serve un provider) e
 `decoy.passkey.resolved` (serve una chiave privata).
@@ -57,10 +57,10 @@ dell'ambiente dell'host è `Development` oppure è elencato in
 
 - `Production` in `AllowedEnvironments` è sempre un errore, anche dove il
   controllo di accesso sarebbe chiuso.
-- `AddFoundationSecurityDrill` fuori dal controllo di accesso non registra nulla
+- `AddTasselliSecurityDrill` fuori dal controllo di accesso non registra nulla
   e non lancia eccezioni, così lo stesso codice di avvio può girare in ogni
   ambiente.
-- `MapFoundationSecurityDrill` fuori dal controllo di accesso lancia
+- `MapTasselliSecurityDrill` fuori dal controllo di accesso lancia
   `Detection.DrillRefused`. Chiamalo solo dietro una tua condizione (lo stesso
   controllo sull'ambiente), così un host fuori dal controllo non fallisce
   all'avvio.
@@ -82,14 +82,14 @@ Crea una chiave per l'esercitazione: almeno 32 byte casuali, conservati nel tuo
 secret store, separati dalle chiavi di rilevamento e dei decoy.
 
 ```csharp
-builder.Services.AddFoundationSecurityDrill(options =>
+builder.Services.AddTasselliSecurityDrill(options =>
 {
     options.Enabled = true;
     options.Key = [.. Convert.FromBase64String(builder.Configuration["Drill:Key"]!)];
     options.AllowedEnvironments = ["Staging"];
 });
 
-app.MapFoundationSecurityDrill();
+app.MapTasselliSecurityDrill();
 ```
 
 | Opzione | Predefinito | Significato |
@@ -99,13 +99,13 @@ app.MapFoundationSecurityDrill();
 | `AllowedEnvironments` | nessuno | Nomi di ambiente oltre a `Development`; mai `Production` |
 | `DeliveryTimeout` | 60 secondi | Quanto attende un'esecuzione ogni avviso previsto |
 
-`AddFoundationSecurityDrill` registra `ISecurityDrill` e uno startup filter,
-entrambi solo dentro il controllo di accesso. `MapFoundationSecurityDrill`
-mappa la route che chiama il tool `fab-drill`.
+`AddTasselliSecurityDrill` registra `ISecurityDrill` e uno startup filter,
+entrambi solo dentro il controllo di accesso. `MapTasselliSecurityDrill`
+mappa la route che chiama il tool `tasselli-drill`.
 
 ### La route
 
-`MapFoundationSecurityDrill` mappa `POST /security/drill`
+`MapTasselliSecurityDrill` mappa `POST /security/drill`
 (`SecurityDrillRegistration.RoutePath`). La route non ha un'autenticazione
 propria: richiede il token dell'esercitazione che il middleware dell'esercitazione
 ha verificato per quella stessa richiesta. Il corpo è JSON:
@@ -193,20 +193,20 @@ di una precedente.
 
 ## Eseguire l'esercitazione dalla riga di comando
 
-`fab-drill` chiama la route dell'esercitazione di un ambiente di test già
+`tasselli-drill` chiama la route dell'esercitazione di un ambiente di test già
 distribuito. Dipende solo da `HttpClient`:
 
 ```bash
-dotnet tool install --global Fabricators.Detection.Drill.Tool --version 0.28.0
-fab-drill run --url https://staging.example.com --key-file ./drill.key
+dotnet tool install --global Tasselli.Detection.Drill.Tool --version 0.29.0
+tasselli-drill run --url https://staging.example.com --key-file ./drill.key
 ```
 
 Il testo d'uso completo:
 
 ```text
-Usage: fab-drill run --url <base-url> [--key-file <path>] [options]
+Usage: tasselli-drill run --url <base-url> [--key-file <path>] [options]
 
-Runs the Foundation security drill against a test environment and
+Runs the Tasselli security drill against a test environment and
 prints the report as JSON on stdout. Exit codes:
   0 every step passed or was skipped    3 no answer (network, TLS, timeout)
   1 at least one step failed            4 host refused the token (401)
@@ -216,7 +216,7 @@ prints the report as JSON on stdout. Exit codes:
 Options:
   --url <base-url>      Base address of the host, https by default.
   --key-file <path>     File with the drill key (see below). When
-                        absent the key is read from FAB_DRILL_KEY.
+                        absent the key is read from TASSELLI_DRILL_KEY.
   --run-id <guid>       Run id; a new one by default.
   --timeout <seconds>   Total time to wait, 1 to 3600, default 600. A run
                         lasts about three times the host's
@@ -232,7 +232,7 @@ accepted as an argument. The drill runs only in a test
 environment; never give this tool a production host.
 ```
 
-- La chiave arriva da `--key-file` o dalla variabile d'ambiente `FAB_DRILL_KEY`,
+- La chiave arriva da `--key-file` o dalla variabile d'ambiente `TASSELLI_DRILL_KEY`,
   e il file vince quando sono presenti entrambi. Sono i byte che hai configurato
   come `DrillOptions.Key`, scritti come testo esadecimale o base64. Non è mai un
   argomento, perché gli argomenti compaiono negli elenchi dei processi e nella
@@ -286,7 +286,7 @@ l'esecuzione, quindi leggi quelli saltati. Motivi tipici:
   login con link per email, reset della password, credenziali, sessioni
   interattive) viene saltato e il motivo la nomina. Se i decoy non sono
   registrati, ogni passo sui decoy viene saltato.
-- Il passo honeypot richiede `UseFoundationHoneypots` e
+- Il passo honeypot richiede `UseTasselliHoneypots` e
   `HoneypotOptions.TrustedClientAddress`. Dietro un proxy dove è `false`, le
   visite raggiungono solo l'aggregato globale e il passo viene saltato.
 - Il passo di impersonificazione richiede un `IDrillStaffSessionSource`.
@@ -333,11 +333,11 @@ dell'esecuzione. I payload dei webhook riportano `"drill": true` e gli oggetti
 delle mail iniziano con `[DRILL]`, così nessuno scambia un avviso
 dell'esercitazione per un incidente.
 
-Dopo un'esecuzione, Foundation cancella segnali, marcatori di deduplicazione e
+Dopo un'esecuzione, Tasselli cancella segnali, marcatori di deduplicazione e
 consegne dell'esercitazione per id di esecuzione. Un job di pulizia cancella
 quelli lasciati da un'esecuzione interrotta quando hanno più di un'ora.
 
-Foundation crea un account decoy dell'esercitazione e due credenziali piantate
+Tasselli crea un account decoy dell'esercitazione e due credenziali piantate
 (un token bearer e un segreto di scambio) alla prima esecuzione, nel placement
 `drill`, e li riusa, così i residui non crescono a ogni esecuzione. Ecco cosa
 significa:
@@ -376,7 +376,7 @@ poi disattiva l'esercitazione.
 
 | Codice | Causa |
 | --- | --- |
-| `Detection.DrillRefused` | L'esercitazione è disattivata o l'ambiente non è consentito; `MapFoundationSecurityDrill` e una chiamata all'esercitazione fuori dal controllo di accesso |
+| `Detection.DrillRefused` | L'esercitazione è disattivata o l'ambiente non è consentito; `MapTasselliSecurityDrill` e una chiamata all'esercitazione fuori dal controllo di accesso |
 | `Detection.DrillFailed` | Riservato; questa versione segnala un'esecuzione fallita nel report |
 
 Prossimo passo: [torna al rilevamento delle intrusioni](doc:intrusion-detection)

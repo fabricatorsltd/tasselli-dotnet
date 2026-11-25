@@ -2,32 +2,32 @@
 
 Keep transactional mail templates in the database, one row per app, key and
 locale, and render them into `OutgoingMail` through the existing
-`ITemplateRenderer`. Foundation owns the locale allowlist, the fallback chain
+`ITemplateRenderer`. Tasselli owns the locale allowlist, the fallback chain
 and the revision; the product owns the template text, who may edit it and when
 mail is sent. Available since **0.22.0**.
 
 ## Register templates and the store
 
-Reference `Fabricators.Templating.Scriban` and `Fabricators.Infrastructure`:
+Reference `Tasselli.Templating.Scriban` and `Tasselli.Infrastructure`:
 
 ```csharp
-services.AddFoundationMailTemplates(options =>
+services.AddTasselliMailTemplates(options =>
 {
     options.Locales.Add("en");
     options.Locales.Add("it");
     options.Locales.Add("it-CH");
     options.DefaultLocale = "en";
 });
-services.AddFoundationMailTemplateStore<AppDbContext>();
+services.AddTasselliMailTemplateStore<AppDbContext>();
 ```
 
-`AddFoundationMailTemplates` also registers the Scriban renderer with its
+`AddTasselliMailTemplates` also registers the Scriban renderer with its
 default bounds. Startup fails when the allowlist is empty, has invalid or
 case-insensitive duplicate tags, or does not contain the default. Call it once:
 since **0.23.0** a second call throws `InvalidOperationException` before it
 registers anything, instead of running both configure callbacks. The store uses
 the host's `IDbContextFactory<AppDbContext>`. Apply the mapping and generate the
-migration with your own EF tooling; Foundation ships no migrations:
+migration with your own EF tooling; Tasselli ships no migrations:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new MailTemplateConfiguration("mail"));
@@ -110,18 +110,18 @@ PackagedMailTemplates packaged = PackagedMailTemplates.Combine(
 ### Serve them read-only
 
 ```csharp
-services.AddFoundationMailTemplates(options => { /* allowlist */ });
-services.AddFoundationPackagedMailTemplateStore(packaged);
+services.AddTasselliMailTemplates(options => { /* allowlist */ });
+services.AddTasselliPackagedMailTemplateStore(packaged);
 ```
 
 `PackagedMailTemplateStore` is an `IMailTemplateStore` with no database: reads
 take 1 to 16 locales, as with the EF store, and match app, key and locale by
 their exact spelling. `SaveAsync` and `DeleteAsync` throw
 `NotSupportedException`. Rows carry their computed revision and `UpdatedAt` set
-to the Unix epoch. Register one store: `AddFoundationPackagedMailTemplateStore`
+to the Unix epoch. Register one store: `AddTasselliPackagedMailTemplateStore`
 throws when an `IMailTemplateStore` is already registered, so calling it after
-`AddFoundationMailTemplateStore` fails at startup. The reverse order does not
-fail: `AddFoundationMailTemplateStore` uses `TryAdd` and silently keeps the
+`AddTasselliMailTemplateStore` fails at startup. The reverse order does not
+fail: `AddTasselliMailTemplateStore` uses `TryAdd` and silently keeps the
 packaged store. A packaged locale
 that is not in the allowlist is never served.
 
@@ -281,8 +281,8 @@ await templates.SaveAsync(
 Available since **0.24.0**. A template or layout with HTML may leave
 `TextSource` null. The text is then derived from the rendered HTML by
 `IMailTextDeriver`; `HtmlMailTextDeriver` is registered by
-`AddFabricatorsMail`, `AddFabricatorsConnectedMail`,
-`AddFoundationGraphSystemMail` and `AddFoundationGoogleSystemMail`.
+`AddTasselliMail`, `AddTasselliConnectedMail`,
+`AddTasselliGraphSystemMail` and `AddTasselliGoogleSystemMail`.
 `LocalizedMailTemplates` without a deriver throws when it meets a null
 `TextSource`.
 
@@ -370,7 +370,7 @@ onto this API:
 The store uses only provider-neutral EF operations: the locale filter is a
 disjunction of plain parameters, not a collection or JSON parameter, and an
 insert conflict is detected by re-reading the row after a `DbUpdateException`,
-not by a provider error code. Foundation runs the store against SQLite and
+not by a provider error code. Tasselli runs the store against SQLite and
 PostgreSQL; `SyncAsync` runs against SQLite. For SQL Server it checks the
 generated DDL, the SQL that each store operation sends and the read and insert
 that `SyncAsync` sends,

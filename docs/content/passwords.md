@@ -1,15 +1,15 @@
 # Verify and store passwords
 
-Available since **0.25.0**. Foundation can store a password hash per account,
+Available since **0.25.0**. Tasselli can store a password hash per account,
 verify a login without telling an anonymous caller whether the login exists,
 reauthenticate a signed-in user with a password, import hashes from an existing
 user table and send reset links through a product mailer. Every part is opt-in:
 a host that registers none of it keeps its own password code unchanged.
 
-Foundation 0.25.0 shipped services and one route, password reauthentication.
+Tasselli 0.25.0 shipped services and one route, password reauthentication.
 Since **0.26.0** the host can also map password login, the second factor,
-password change and reset with `MapFoundationLogin` and
-`MapFoundationPasswordRoutes` (see [the identity routes](doc:identity-http)),
+password change and reset with `MapTasselliLogin` and
+`MapTasselliPasswordRoutes` (see [the identity routes](doc:identity-http)),
 or keep its own endpoints: it calls the services as before and hands the proof
 to the existing session login.
 
@@ -19,9 +19,9 @@ login, accounts that are known but blocked, and a staff-issued reset by mail.
 
 ## Register the password services
 
-Reference `Fabricators.Authentication` and
-`Fabricators.Authentication.EntityFrameworkCore`. Apply the configurations to
-your context and generate the migration with your own EF tooling; Foundation
+Reference `Tasselli.Authentication` and
+`Tasselli.Authentication.EntityFrameworkCore`. Apply the configurations to
+your context and generate the migration with your own EF tooling; Tasselli
 ships no migrations:
 
 ```csharp
@@ -35,34 +35,34 @@ modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration("security"));
 
 ```csharp
 services.AddDbContextFactory<AppDbContext>(...);
-services.AddFoundationActionLimiter<AppDbContext>(options =>
+services.AddTasselliActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
 );
-services.AddFoundationPasswordStore<AppDbContext>();
+services.AddTasselliPasswordStore<AppDbContext>();
 services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
 services.AddScoped<IAuthenticationAccountResolver, ProductAccountResolver>();
-services.AddFoundationPasswords();
+services.AddTasselliPasswords();
 ```
 
-`AddFoundationIdentity` calls `AddFoundationPasswords` for you and copies
-`FoundationIdentityOptions.Password` into `PasswordCredentialOptions`; pass
+`AddTasselliIdentity` calls `AddTasselliPasswords` for you and copies
+`TasselliIdentityOptions.Password` into `PasswordCredentialOptions`; pass
 `passwords: false` to leave passwords out. With passwords, start fails when no
 `IPasswordCredentialStore` or `IAuthenticationAttemptLimiter` is registered.
-Called alone, `AddFoundationPasswords`
-takes an optional `Action<PasswordCredentialOptions>`. `AddFoundationPasswordStore`
+Called alone, `AddTasselliPasswords`
+takes an optional `Action<PasswordCredentialOptions>`. `AddTasselliPasswordStore`
 also registers the login continuation store that the 0.26.0 login routes need.
 
 The services need:
 
 - `AddStrongAuthentication` with `StrongAuthenticationMethods.Primary` in its
   methods, because a password proof is a Primary completion;
-- an `IPasswordHasher` that implements `IsSupportedHash`. At start Foundation
+- an `IPasswordHasher` that implements `IsSupportedHash`. At start Tasselli
   hashes a random value and checks that the hasher accepts its own output; a
   hasher without the method fails start. `Argon2idPasswordHasher` implements it;
-- `AddFoundationPasswordStore<TContext>`, which registers the
+- `AddTasselliPasswordStore<TContext>`, which registers the
   `IPasswordCredentialStore` on the strong authentication tables and an
   `IAuthenticationAttemptLimiter` that commits in its own transaction. It needs
-  `IDbContextFactory<TContext>` and the options from `AddFoundationActionLimiter`;
+  `IDbContextFactory<TContext>` and the options from `AddTasselliActionLimiter`;
 - for login and reset, an `IAuthenticationAccountResolver`: the product maps a
   login name or email to an admitted subject, or null when it is unknown,
   disabled or not eligible. Make a miss cost about the same as a hit, for
@@ -129,12 +129,12 @@ lane parameters cost. By default the dummy is made at start with the hasher's
 current parameters, so a wrong password on an account whose hash still has
 other parameters, such as an imported hash not yet rehashed, takes a different
 time than an unknown login. Set `PasswordCredentialOptions.DummyHash` (or
-`FoundationIdentityOptions.Password.DummyHash`) to a hash of a random value at
+`TasselliIdentityOptions.Password.DummyHash`) to a hash of a random value at
 the parameters most stored hashes have:
 
 ```csharp
 // A PHC string of a random value, hashed at the parameters of the imported hashes.
-services.AddFoundationPasswords(options => options.DummyHash = legacyDummyHash);
+services.AddTasselliPasswords(options => options.DummyHash = legacyDummyHash);
 ```
 
 The value must pass the hasher's `IsSupportedHash`, otherwise start fails.
@@ -178,7 +178,7 @@ app.MapPost("/auth/password/browser", async (
 ```
 
 `Throttled` is the host's helper that sets `Retry-After` from
-`RetryAfterSeconds` and answers 429. The resolver receives the trimmed login in its original case; Foundation compares
+`RetryAfterSeconds` and answers 429. The resolver receives the trimmed login in its original case; Tasselli compares
 logins in upper invariant case for the limit keys. An empty login, one over 256
 characters or one with control characters takes the failure path without
 calling the resolver. A password longer than 1024 characters
@@ -200,7 +200,7 @@ runs the second factor as the actor
 `CompleteVerificationAsync`; such state cannot count attempts across
 challenges, so it allows more code guesses per password than the continuation.
 
-With `AddFoundationIdentity`, `VerifyLoginAsync` throws
+With `AddTasselliIdentity`, `VerifyLoginAsync` throws
 `Authentication.MethodUnavailable` when `LoginMethods` does not include
 `Password`. Without an `IAuthenticationAccountResolver` it throws
 `InvalidOperationException`.
@@ -234,7 +234,7 @@ private static AccountResolution? Resolve(ProductUser? user) =>
 ```
 
 Override both or neither. A resolver that overrides only one throws
-`InvalidOperationException` when Foundation first resolves it, not at app boot:
+`InvalidOperationException` when Tasselli first resolves it, not at app boot:
 `<Type> overrides only one of IAuthenticationAccountResolver.ResolveLoginAsync
 and IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a
 blocked account is blocked for every sign-in method, or neither.` With one
@@ -242,7 +242,7 @@ override, a blocked account would be blocked for some sign-in methods and
 active for the others.
 
 `ResolveSubjectAsync` must answer for the subject it was asked about. An
-answer that names another subject is a host fault: Foundation throws
+answer that names another subject is a host fault: Tasselli throws
 `InvalidOperationException` (500) and never treats the sign-in as active. A
 null answer still leaves the sign-in to the session principal source. An email
 link whose mailed login now resolves to a different account answers
@@ -295,9 +295,9 @@ the row of a password login only when it implements its own default member
 `RecordLoginBlockedAsync`.
 
 One limit applies under a custom `IStrongAuthenticationAuthority` whose Login
-policy differs from Foundation's: someone who holds only the primary factor can
+policy differs from Tasselli's: someone who holds only the primary factor can
 tell a blocked account from an active one before the second factor. With
-Foundation's default authority both get the same offer.
+Tasselli's default authority both get the same offer.
 
 ## Limits and the client IP
 
@@ -326,8 +326,8 @@ password included, for up to a day. Correct logins never spend it, so the
 owner's own sign-ins do not bring that day closer. A verified password gives
 the name attempt back whatever the outcome, `SecondFactorRequired` included.
 The give-back is best effort: when it fails, the attempt stays counted, the
-login keeps its outcome and `fabricators.password_login.release_failures` on
-the `Fabricators.Authentication` meter counts it. Reauthentication also takes
+login keeps its outcome and `tasselli.password_login.release_failures` on
+the `Tasselli.Authentication` meter counts it. Reauthentication also takes
 `password.network`. Partitions are stored only inside the limiter's HMAC
 digest; see [action limits](doc:action-limits).
 
@@ -356,14 +356,14 @@ sends with a sensitive request or posts to `/elevate`. `POST
 | `Authentication.StepUpRequired` | 401 | The credential or session version changed during the request |
 
 Called outside the identity routes, the service throws
-`StrongAuthenticationException`. Behind `UseFoundationExceptionHandler` only
+`StrongAuthenticationException`. Behind `UseTasselliExceptionHandler` only
 `InvalidCredentials`, `AttemptsExceeded` (with `Retry-After`) and
 `StepUpRequired` map to their status; the other codes answer 500 unless the
 host maps them.
 
 Password reauthentication raises a session only to Primary, so it is offered
 only while the step-up policy asks for no more: once a subject has TOTP or a
-passkey, step up with that factor. Without `AddFoundationIdentity`, the gate is
+passkey, step up with that factor. Without `AddTasselliIdentity`, the gate is
 the host authority's `StepUp` policy: it must require Primary and list
 `Primary` in its methods.
 
@@ -375,8 +375,8 @@ provider, `IIdentityPolicyProvider`, for the policy of the subject involved,
 once per subject per request scope. The default provider,
 `OptionsIdentityPolicyProvider`, reads `IOptionsMonitor`, so options bound to
 configuration apply after a reload with no restart; options set in code with
-`Configure` stay fixed. A provider you register before `AddFoundationPasswords`
-or `AddFoundationIdentityPolicy` replaces the options entirely: the `Mfa`
+`Configure` stay fixed. A provider you register before `AddTasselliPasswords`
+or `AddTasselliIdentityPolicy` replaces the options entirely: the `Mfa`
 options and the password length options are read only by the default provider,
 and nothing is merged.
 
@@ -423,7 +423,7 @@ public sealed class NistIdentityPolicy : IIdentityPolicyProvider
 }
 
 services.AddScoped<IIdentityPolicyProvider, NistIdentityPolicy>();
-services.AddFoundationPasswords();
+services.AddTasselliPasswords();
 ```
 
 Keep the provider cheap: it runs on every check and nothing is cached between
@@ -454,7 +454,7 @@ services.AddScoped<IPasswordCandidateCheck, ProductPasswordCheck>();
 ```
 
 The order is: count, `TooShort`, `TooLong`, `TooFewCharacterClasses`, then the
-checks (`Rejected`). A check must not log or store the candidate. Foundation
+checks (`Rejected`). A check must not log or store the candidate. Tasselli
 ships no blocklist, because a corpus would need a dependency or a data file to
 keep current. NIST asks verifiers to compare a new password against common,
 expected and compromised values, including the service name and the login, so
@@ -463,7 +463,7 @@ NIST also says verifiers shall not impose composition rules.
 `MinimumCharacterClasses` exists because products ask for it; raising it above
 its default of 0 contradicts that guidance.
 
-`GET /auth/identity/password-policy` (anonymous, from `MapFoundationPasswordRoutes`)
+`GET /auth/identity/password-policy` (anonymous, from `MapTasselliPasswordRoutes`)
 returns `minimumLength`, `maximumLength` and `minimumCharacterClasses` for no
 subject, so with the defaults it reports 12. Since 0.27.0 it also returns
 `minimumLengthWithSecondFactor`: the minimum the policy gives a subject with
@@ -474,11 +474,11 @@ TOTP and passkey. A sign-up form shows `minimumLength`; a form that knows the
 user has a factor can show the lower one. A signed-in form reads the
 subject's own policy from `/state` (`password.policy`). A rejected password
 answers 422 `Authentication.PasswordPolicy` as a `FieldValidationError` on the
-Foundation routes: `field` is `newPassword`, `description` gives the reason
+Tasselli routes: `field` is `newPassword`, `description` gives the reason
 (too short, too long, too few character classes, or "not allowed" for a
 candidate-check rejection without saying which list matched) and `max` is set
 for too long. `StrongAuthenticationException.ClientError` and
-`UseFoundationExceptionHandler` keep the 0.25.0 `Error.Validation` body.
+`UseTasselliExceptionHandler` keep the 0.25.0 `Error.Validation` body.
 
 ## Tighten the policy without locking anyone out
 
@@ -508,9 +508,9 @@ account:
   `passwordChangeRequired`.
 - The re-check fails open: an exception from the provider or a candidate check
   leaves the marker as it was and the login completes, counted on
-  `fabricators.password_login.recheck_failures`. A store without
+  `tasselli.password_login.recheck_failures`. A store without
   `MarkComplianceAsync` is counted on
-  `fabricators.password_login.compliance_unsupported` and signs in unrestricted.
+  `tasselli.password_login.compliance_unsupported` and signs in unrestricted.
 - No policy fingerprint is stored. A marker written under a stricter policy
   stays until the next login recomputes it or a password write clears it. Back
   to `OnChange`, the dynamic restriction stops on the next request, but a
@@ -520,10 +520,10 @@ account:
   so a compliant subject costs nothing extra, and a provider that throws there
   fails closed: that subject's requests answer 500. Cache a last good value.
 - A host with its own `ISessionPrincipalSource` gets the restriction only by
-  delegating to `FoundationSessionPrincipalSource` or by reading
+  delegating to `TasselliSessionPrincipalSource` or by reading
   `AuthenticationFactorSummary.PasswordChangeRequired` itself.
 
-`POST /auth/identity/password` (mapped by `MapFoundationPasswordRoutes`) changes
+`POST /auth/identity/password` (mapped by `MapTasselliPasswordRoutes`) changes
 the password of the session subject. It admits `SetupRequired`, `EnrollmentOnly`
 and `PasswordChangeRequired` sessions and takes
 `{ "currentPassword": "...", "newPassword": "..." }`. The current password is
@@ -607,12 +607,12 @@ have signed in again.
 `PasswordResetService` issues and redeems reset links over
 [single-use emailed links](doc:one-time-intents) with the purpose
 `foundation.password-reset`. Version 0.25.0 shipped the service only; since
-0.26.0 `MapFoundationPasswordRoutes` maps `POST
+0.26.0 `MapTasselliPasswordRoutes` maps `POST
 /auth/identity/password-reset/{browser|native}/request` and `/complete` when
 reset is enabled (see [the identity routes](doc:identity-http#map-the-password-routes)),
 and a host can still map its own. Enable it with
-`PasswordCredentialOptions.ResetEnabled` (or `FoundationIdentityOptions.Password.ResetEnabled`)
-and register `AddFoundationOneTimeIntents`, `AddFoundationOneTimeIntentStore<TContext>`,
+`PasswordCredentialOptions.ResetEnabled` (or `TasselliIdentityOptions.Password.ResetEnabled`)
+and register `AddTasselliOneTimeIntents`, `AddTasselliOneTimeIntentStore<TContext>`,
 `AddInteractiveSessions` and an `IPasswordResetMailer`. Start fails when one is
 missing; resolving the service while reset is disabled throws.
 
@@ -695,7 +695,7 @@ failure, so the client logic is "request a new link".
 
 Available since **0.26.0**. `PasswordResetService.IssueForSubjectAsync(subject,
 actorKey, revokeSessions = true)` is a trusted server-side call for a support
-tool. There is no route: Foundation checks nothing about the actor. Your product
+tool. There is no route: Tasselli checks nothing about the actor. Your product
 decides who may reset whom, including an impersonating staff member, a staff
 target or a target more privileged than the actor, and rate-limits its own tool,
 because no request limit applies. It needs `ResetEnabled`, the `PasswordResetService`
@@ -761,22 +761,22 @@ without a strong authentication account also writes
 redacted, and no hash or token reaches a log, an audit row or an exception.
 
 The reset service writes no logs. It reports through the
-`Fabricators.Authentication` meter, which `AddFoundationObservability` now
-subscribes to: `fabricators.password_reset.delivery_failures` counts requests
+`Tasselli.Authentication` meter, which `AddTasselliObservability` now
+subscribes to: `tasselli.password_reset.delivery_failures` counts requests
 whose link could not be issued or handed to the mailer, and
-`fabricators.password_reset.overruns` records, in milliseconds, requests that
+`tasselli.password_reset.overruns` records, in milliseconds, requests that
 took longer than `ResetMinimumDuration`. A growing overrun count means the
 padding no longer hides the known-login path; move work out of the mailer.
 
 Version 0.26.0 adds, on the same meter,
-`fabricators.password_login.recheck_failures` and
-`fabricators.password_login.compliance_unsupported` (see
+`tasselli.password_login.recheck_failures` and
+`tasselli.password_login.compliance_unsupported` (see
 [tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)),
-`fabricators.login_flow.release_failures`, `fabricators.post_login.failures`
-and `fabricators.security_events.failures` (see
+`tasselli.login_flow.release_failures`, `tasselli.post_login.failures`
+and `tasselli.security_events.failures` (see
 [strong authentication](doc:strong-authentication#react-to-logins-and-security-events))
-and `fabricators.email_link.delivery_failures` and
-`fabricators.email_link.overruns`.
+and `tasselli.email_link.delivery_failures` and
+`tasselli.email_link.overruns`.
 
 A product that wants to notify users observes these writes through
 `ISecurityEventObserver`, which reports `PasswordSet`, `PasswordReset`,

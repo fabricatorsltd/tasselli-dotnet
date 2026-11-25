@@ -1,24 +1,24 @@
 # Send single-use emailed links
 
 Use `OneTimeIntentService` for password recovery, magic login and security
-reset links. Foundation generates the token, stores only its digest and consumes
+reset links. Tasselli generates the token, stores only its digest and consumes
 it atomically. The product still decides who may request a link, what the link
 does once redeemed and how the mail is sent. Available since
 **0.22.0**.
 
 ## Register the service and store
 
-Reference `Fabricators.Authentication` and
-`Fabricators.Authentication.EntityFrameworkCore`, then register both parts:
+Reference `Tasselli.Authentication` and
+`Tasselli.Authentication.EntityFrameworkCore`, then register both parts:
 
 ```csharp
-services.AddFoundationOneTimeIntents();
-services.AddFoundationOneTimeIntentStore<AppDbContext>();
+services.AddTasselliOneTimeIntents();
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
 ```
 
 The store uses the host's `IDbContextFactory<AppDbContext>`. Apply
 `OneTimeIntentConfiguration` in `OnModelCreating` and generate the migration
-with your own EF tooling; Foundation ships no migrations.
+with your own EF tooling; Tasselli ships no migrations.
 
 ```csharp
 modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
@@ -160,15 +160,15 @@ links with `EmailLinkLoginService.Purpose`.
 - Request throttling per address, actor and target; use an
   [action limit](doc:action-limits).
 - Account lookup, enumeration-safe responses and mail delivery.
-- Deciding when to revoke outstanding links: Foundation never revokes them on
+- Deciding when to revoke outstanding links: Tasselli never revokes them on
   its own, not when a newer link is issued nor when an account is blocked. Call
   `RevokeForSubjectAsync`, or bump the credential version, which invalidates all
   of them.
 - Session creation or restriction after redemption.
 
-The store uses only provider-neutral EF operations. Foundation runs it against
+The store uses only provider-neutral EF operations. Tasselli runs it against
 SQLite and PostgreSQL and checks its SQL Server DDL without a live server. There
-is no in-memory store: Foundation ships no in-memory adapters for its security
+is no in-memory store: Tasselli ships no in-memory adapters for its security
 stores.
 
 Next: [strong authentication](doc:strong-authentication) and

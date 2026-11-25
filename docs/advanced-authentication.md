@@ -10,7 +10,7 @@ See [session policy, metadata and migration](mobile-authentication.md).
 
 ## Methods and consuming applications
 
-Foundation must offer optional integrations that consuming product hosts can
+Tasselli must offer optional integrations that consuming product hosts can
 enable without implementing their own credential verification:
 
 - Passkey login using WebAuthn/FIDO2, including platform authenticators unlocked
@@ -34,7 +34,7 @@ phishing-resistant assurance. Authenticator push approvals and proprietary YubiO
 protocols are separate integrations, not implied by TOTP or FIDO2 support.
 
 The consumer owns its user directory, identity authority, tenant/role policy,
-supported client UI and deployment domains. Foundation owns reusable contracts,
+supported client UI and deployment domains. Tasselli owns reusable contracts,
 ceremony verification adapters, secure defaults and conformance tests. The shared
 session lifecycle and transport integration are supplied in 0.7.0.
 Hosts select/configure the adapter and bind

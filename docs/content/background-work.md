@@ -1,6 +1,6 @@
 # Schedule work and submit mail reliably
 
-Foundation supplies calculation, rendering, transport adapters and, since
+Tasselli supplies calculation, rendering, transport adapters and, since
 0.24.0, a mail outbox with a dispatcher, a delivery log and redacted previews.
 Products own business recurrence, campaigns and recipient consent.
 
@@ -17,7 +17,7 @@ does not by itself preserve an invoice recurrence or prevent duplicate drafts.
 ## Persist before delivery
 
 Write the domain change and the mail in one database transaction, then let a
-worker submit it outside that transaction. Since 0.24.0 Foundation supplies that
+worker submit it outside that transaction. Since 0.24.0 Tasselli supplies that
 outbox; a product that keeps its own outbox follows the same rules: lease the
 item, recheck current rights, render, submit, persist the outcome and never hold
 the business transaction across SMTP or HTTP.
@@ -25,7 +25,7 @@ the business transaction across SMTP or HTTP.
 ### Map the outbox and register it
 
 The outbox lives in your `DbContext` and works on SQLite, PostgreSQL and SQL
-Server. Apply the configurations, then generate a migration; Foundation ships
+Server. Apply the configurations, then generate a migration; Tasselli ships
 none.
 
 ```csharp
@@ -40,35 +40,35 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
 ```
 
 ```csharp
-builder.Services.AddFoundationDataProtectionEf<AppDbContext>(environment, options =>
+builder.Services.AddTasselliDataProtectionEf<AppDbContext>(environment, options =>
 {
     options.ApplicationName = "app";
     options.KeyEncryptionCertificate = certificate;
 });
-builder.Services.AddFoundationMailTemplates(options =>
+builder.Services.AddTasselliMailTemplates(options =>
 {
     options.Locales.Add("en");
     options.Locales.Add("it");
     options.DefaultLocale = "en";
 });
-builder.Services.AddFoundationMailTemplateStore<AppDbContext>();
-builder.Services.AddFoundationGraphSystemMail(configureGraph);
-builder.Services.AddFoundationMailOutbox<AppDbContext>(options =>
+builder.Services.AddTasselliMailTemplateStore<AppDbContext>();
+builder.Services.AddTasselliGraphSystemMail(configureGraph);
+builder.Services.AddTasselliMailOutbox<AppDbContext>(options =>
 {
     options.MessageIdDomain = "mail.example.com";
     options.DefaultFrom = "Example <noreply@example.com>";
 });
-builder.Services.AddFoundationMailOutboxDispatcher<AppDbContext>();
+builder.Services.AddTasselliMailOutboxDispatcher<AppDbContext>();
 builder.Services.Configure<HostOptions>(options =>
     options.ShutdownTimeout = TimeSpan.FromSeconds(120)
 );
 ```
 
-- `AddFoundationMailOutbox` registers `IMailOutboxWriter`, `IMailOutbox`,
+- `AddTasselliMailOutbox` registers `IMailOutboxWriter`, `IMailOutbox`,
   `IMailDeliveryLog`, `IMailPreviewReader`, the default renderer and the
   default classifier. Payloads are encrypted with `IBinarySecretProtector`,
-  which `AddFoundationDataProtection` registers.
-- `AddFoundationMailOutboxDispatcher` adds the hosted dispatcher and requires
+  which `AddTasselliDataProtection` registers.
+- `AddTasselliMailOutboxDispatcher` adds the hosted dispatcher and requires
   `DefaultFrom`. API-only hosts that only enqueue leave it out.
 - An item without `Sender` uses the system `IMailTransport`; an item with a
   `Sender` uses `IConnectedMailTransport` with that connection id.

@@ -6,8 +6,8 @@ are released; the product still owns the action policy and atomic business effec
 
 ## Current source boundaries
 
-Foundation contains `ConfirmationMode.Simple`, `ConfirmationMode.Password` and
-`RequireAuthConfirmationError` in `Fabricators.Kernel.Common`, plus its error
+Tasselli contains `ConfirmationMode.Simple`, `ConfirmationMode.Password` and
+`RequireAuthConfirmationError` in `Tasselli.Kernel.Common`, plus its error
 serialization/status mapping. These are wire contracts, not enforcement.
 There is no generic action challenge issuer/store, endpoint requirement or
 confirmation interceptor shipped with them. StrongAuthentication supplies
@@ -47,7 +47,7 @@ binding and provider authentication time. This mints an audited one-use StepUp
 proof, not a login proof, and cannot satisfy a stronger MFA policy. Redemption
 rechecks current freshness, assurance, methods and epochs. The host's atomic
 completion must still bind the operation hash and fence concurrent revocation;
-generic Foundation proofs alone do not authorize arbitrary business operations.
+generic Tasselli proofs alone do not authorize arbitrary business operations.
 
 An enrolled passkey/TOTP can also renew proof freshness from an older admitted
 session when `AuthenticationPolicy.AllowStepUpFromExistingSession` is explicitly
@@ -68,7 +68,7 @@ must leave the current session intact and offer a supported method or a bounded
 unavailable result.
 
 A typed resource name confirms intent; it is not an authentication factor. A product
-may require it in addition to recent authentication. Foundation does not currently
+may require it in addition to recent authentication. Tasselli does not currently
 ship a generic typed-name challenge store, action ticket, verification endpoint or
 frontend interceptor. The legacy Simple/Password DTOs alone do not enforce one.
 Keep business confirmation in the product until an explicit reusable contract ships.
@@ -83,8 +83,8 @@ RequireCurrentAssuranceAsync(false), for actions such as an ownership transfer
 that must not ride an open window.
 
 From **0.25.0** an endpoint can declare the freshness and assurance it needs
-with RequireFoundationAssurance, and the client sends a step-up proof in the
-`X-Fabricators-Step-Up` header; Foundation redeems it after authorization, once
+with RequireTasselliAssurance, and the client sends a step-up proof in the
+`X-Tasselli-Step-Up` header; Tasselli redeems it after authorization, once
 per request. See [combine permission and assurance](doc:authorization#combine-permission-and-assurance).
 Binding the proof to the canonical operation stays with the product.
 

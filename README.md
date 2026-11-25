@@ -1,17 +1,24 @@
-# fabricators .NET foundation
+# Tasselli
 
-Shared, domain-agnostic .NET kernel for fabricators products, published as versioned NuGet
-packages. Extracted from a product backend and owned as an internal product so consumers upgrade
+Tasselli, a product by fabricators, is a shared, domain-agnostic .NET kernel published as
+versioned NuGet packages. Extracted from a product backend and owned as an internal product so consumers upgrade
 deliberately instead of chasing another product's source (ADR-003, in the `fabchat` repo).
 
+Version **0.29.0** renames the product to Tasselli. Every package, namespace, type,
+extension method, tool, wire name and telemetry name that carried `Fabricators` or
+`Foundation` now carries `Tasselli`, with no period that accepts both. Stored format
+labels and values keep their old bytes, so existing data, hash chains and links keep
+working. Versions 0.28.0 and earlier shipped as `Fabricators.*` packages; see
+[the changelog](CHANGELOG.md) for the full list of renamed names.
+
 Version **0.28.0** adds, each opt-in, intrusion detection in three new packages
-(`Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`,
-`Fabricators.Detection.AspNetCore`) and the `fab-drill` tool: decoy accounts and
+(`Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`,
+`Tasselli.Detection.AspNetCore`) and the `tasselli-drill` tool: decoy accounts and
 decoy API credentials that never get a session, honeypot routes, security
 alerts with webhook and mail sinks, and a security drill for test environments.
 A schema migration is needed only for the detection tables a host maps; see
 [the intrusion detection guide](docs/content/intrusion-detection.md) and
-[the security drill guide](docs/content/security-drill.md). Foundation is now
+[the security drill guide](docs/content/security-drill.md). Tasselli is now
 licensed under the Mozilla Public License 2.0.
 
 Version **0.27.0** adds, each opt-in, an operation audit trail with a hash
@@ -30,7 +37,7 @@ and needs a schema migration before deployment; see "Upgrade from 0.25.0" in
 
 Version **0.25.0** adds opt-in password credentials (protected Argon2id
 storage, enumeration-safe login verification, attempt limits, reauthentication,
-import and a reset service), a Foundation MFA policy with identity routes for
+import and a reset service), a Tasselli MFA policy with identity routes for
 factors, step-up, passkey login and the authentication state, and endpoint
 assurance with opt-in `ResultEnvelope` denials. A host that opts into nothing
 keeps its schema and wire output; see "Upgrade to 0.25.0" in
@@ -49,8 +56,8 @@ configurable translation catalog bounds, a zoned calendar-day clock and a key
 ring probe before clearing factor summaries. It needs no schema change but
 changes three behaviors; see "Upgrade to 0.23.0" in [the changelog](CHANGELOG.md).
 
-Version **0.22.1** adds a `FoundationExceptionLogging` policy (`Full`,
-`Redacted` or `None`) to `UseFoundationExceptionHandler`, answers a client-error
+Version **0.22.1** adds a `TasselliExceptionLogging` policy (`Full`,
+`Redacted` or `None`) to `UseTasselliExceptionHandler`, answers a client-error
 404 instead of rethrowing it when the response body is buffered, and adds
 `CountPendingFactorSummariesAsync` and `ClearFactorSummariesAsync` to finish and
 check the factor summary backfill.
@@ -66,7 +73,7 @@ Version **0.21.4** requires signed, well-formed ID tokens in web and runtime
 OIDC flows, with `azp` equal to the client ID for several audiences. IdPs that
 send unsigned or malformed tokens are now rejected.
 
-Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
+Version **0.21.3** closes `MapTasselliRealtime` connections when the
 authentication ticket expires and requires `azp` on native OIDC tokens when
 `ValidAuthorizedParties` is configured. Both are behavior changes.
 
@@ -135,7 +142,7 @@ Version **0.13.0** adds shared secret protection, an EF-backed Data Protection k
 SMTP verification/runtime credential updates, and host compatibility controls for
 templates, timing, OpenAPI and worker logging. See [secret protection](docs/secret-protection.md)
 and [host compatibility](docs/host-compatibility.md). Existing encrypted-record
-migrations remain product-owned; Foundation has no legacy decryption fallback.
+migrations remain product-owned; Tasselli has no legacy decryption fallback.
 
 Version **0.12.0** integrates reviewed handler/endpoint/module composition,
 stable dependency updates on the .NET/EF 10 line, default parsed-template and
@@ -152,16 +159,16 @@ short-lived access tokens, live admission and trusted per-request IPv4/IPv6 allo
 Products own authorized transactional persistence; see [API credentials](docs/api-credentials.md).
 
 Version **0.9.0** adds
-`Fabricators.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
+`Tasselli.Authentication.OpenIdConnect`, using the official ASP.NET Core OIDC
 handler, mandatory durable intent/product-completion ports and Google, Apple and
 explicit Microsoft directory profiles. See [external login](docs/oidc-login.md).
 Consumers upgrade through explicit versions and product-owned admission adapters.
 
-Version **0.8.0** adds `Fabricators.Mailing` and
-`Fabricators.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
+Version **0.8.0** adds `Tasselli.Mailing` and
+`Tasselli.Mailing.MicrosoftGraph`, connection-bound SMTP/Graph sending and future
 reader contracts. See [connected mail](docs/connected-mail.md) for required authority/
 token sources, error semantics and compatibility. Consumers upgrade through explicit versions.
-Since 0.22.0, `Fabricators.Mailing.Google` adds app-only Gmail API sending from one
+Since 0.22.0, `Tasselli.Mailing.Google` adds app-only Gmail API sending from one
 Google Workspace mailbox; the [transactional mail guide](docs/content/transactional-mail.md)
 covers it with the app-only Graph sender.
 
@@ -182,42 +189,42 @@ the trusted product host. Installing one does not configure a host deployment.
 
 | Package | Contains | Depends on |
 |---------|----------|------------|
-| `Fabricators.Kernel` | `Result`/`Error`, error polymorphism, domain events, permission catalog, pagination, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
-| `Fabricators.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping, dependency-ordered `IModule` composition, exception handler, presentation | `Fabricators.Kernel`, ASP.NET Core |
-| `Fabricators.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts, provider-neutral ports for cache, sessions, strong authentication, OIDC, mail, templates, scheduling, secrets, realtime and localization | `Fabricators.Kernel` |
-| `Fabricators.Infrastructure` | EF repositories/upserts, module model hook (`IModuleModel`), domain-event dispatch, API-key storage/cache/rotation, refresh sessions with SHA-256 token hashing, Argon2id password hashing, EF mail-template store, FusionCache | `Fabricators.Application`, `Fabricators.Caching.FusionCache`, EF Core, FusionCache, Argon2 |
+| `Tasselli.Kernel` | `Result`/`Error`, error polymorphism, domain events, permission catalog, pagination, machine-consumer identity/claims | nothing (no ASP.NET, DI, or EF) |
+| `Tasselli.Kernel.AspNetCore` | Result-to-HTTP mapping, enforced antiforgery, authenticated BFF client IP, API-key authentication, scope authorization, rate-limit partitioning, approved-assembly `IEndpoint` mapping, dependency-ordered `IModule` composition, exception handler, presentation | `Tasselli.Kernel`, ASP.NET Core |
+| `Tasselli.Application` | CQRS markers, repositories, batch-upsert and API-consumer contracts, provider-neutral ports for cache, sessions, strong authentication, OIDC, mail, templates, scheduling, secrets, realtime and localization | `Tasselli.Kernel` |
+| `Tasselli.Infrastructure` | EF repositories/upserts, module model hook (`IModuleModel`), domain-event dispatch, API-key storage/cache/rotation, refresh sessions with SHA-256 token hashing, Argon2id password hashing, EF mail-template store, FusionCache | `Tasselli.Application`, `Tasselli.Caching.FusionCache`, EF Core, FusionCache, Argon2 |
 
 Packages version together while `MAJOR` is `0`. Version lives in `Directory.Build.props`.
 
 | Optional package | Responsibility |
 | --- | --- |
-| `Fabricators.Authentication` | Provider-neutral strong authentication, interactive sessions, API and machine credentials, one-time intents |
-| `Fabricators.Authentication.AspNetCore` | Native passkeys, protected authentication state, session HTTP endpoints and credential bearer authentication |
-| `Fabricators.Authentication.EntityFrameworkCore` | Transactional EF storage for authentication, sessions, one-time intents, audit and action limits |
-| `Fabricators.Authentication.OpenIdConnect` | OIDC/OAuth code-flow bridges on the official handler, runtime provider configuration, Google/Apple/Microsoft profiles |
-| `Fabricators.Security.DataProtection` | Purpose-bound secret protection and certificate-protected Data Protection registration |
-| `Fabricators.Security.DataProtection.EntityFrameworkCore` | EF-backed Data Protection key ring in host-owned contexts and migrations |
-| `Fabricators.Caching.FusionCache` | Existing cache port without an EF dependency; trusted scoped keys |
-| `Fabricators.Observability` | Serilog JSON logs, trace correlation and optional OTLP; works in workers |
-| `Fabricators.Observability.AspNetCore` | HTTP instrumentation and policy-controlled response timing |
-| `Fabricators.Observability.EntityFrameworkCore` | Request-local command timing without collecting SQL/parameters |
-| `Fabricators.OpenApi` | Swashbuckle generation and Scalar UI with production policy gates |
-| `Fabricators.Realtime.SignalR` | Optional authenticated transport for product-owned notifications |
-| `Fabricators.Scheduling.Cronos` | Explicit timezone/UTC next-occurrence calculation |
-| `Fabricators.Mailing` | Connection-bound mail dispatch, connection verification and bounded MIME composition |
-| `Fabricators.Mailing.MailKit` | Validated SMTP submission with required TLS by default |
-| `Fabricators.Mailing.MicrosoftGraph` | Connection-authorized and app-only Microsoft Graph MIME sending |
-| `Fabricators.Mailing.Google` | App-only Gmail API sending from one Google Workspace mailbox |
-| `Fabricators.Templating.Scriban` | Bounded JSON-only template rendering and HTML input escaping |
-| `Fabricators.Validation` | FluentValidation and explicit approved-assembly Scrutor registration |
-| `Fabricators.Mcp.Contracts` | Provider-free capability, contribution and mandatory authority contracts |
-| `Fabricators.Mcp` | Typed progressive discovery/dispatch over the official MCP SDK |
-| `Fabricators.Mcp.AspNetCore` | Authenticated stateless Streamable HTTP transport |
-| `Fabricators.DeveloperMcp` | Separate readonly documentation server, packaged as a stdio .NET tool |
-| `Fabricators.Authoring` | Selected StyleCop rules and copied formatter templates |
-| `Fabricators.Authoring.Tool` | Roslyn source-layout checker, packaged as a .NET tool |
-| `Fabricators.Documentation` | Headless versioned documentation contracts and deterministic bundle compilation |
-| `Fabricators.Documentation.Tool` | Documentation bundle and API metadata exporter, packaged as a .NET tool |
+| `Tasselli.Authentication` | Provider-neutral strong authentication, interactive sessions, API and machine credentials, one-time intents |
+| `Tasselli.Authentication.AspNetCore` | Native passkeys, protected authentication state, session HTTP endpoints and credential bearer authentication |
+| `Tasselli.Authentication.EntityFrameworkCore` | Transactional EF storage for authentication, sessions, one-time intents, audit and action limits |
+| `Tasselli.Authentication.OpenIdConnect` | OIDC/OAuth code-flow bridges on the official handler, runtime provider configuration, Google/Apple/Microsoft profiles |
+| `Tasselli.Security.DataProtection` | Purpose-bound secret protection and certificate-protected Data Protection registration |
+| `Tasselli.Security.DataProtection.EntityFrameworkCore` | EF-backed Data Protection key ring in host-owned contexts and migrations |
+| `Tasselli.Caching.FusionCache` | Existing cache port without an EF dependency; trusted scoped keys |
+| `Tasselli.Observability` | Serilog JSON logs, trace correlation and optional OTLP; works in workers |
+| `Tasselli.Observability.AspNetCore` | HTTP instrumentation and policy-controlled response timing |
+| `Tasselli.Observability.EntityFrameworkCore` | Request-local command timing without collecting SQL/parameters |
+| `Tasselli.OpenApi` | Swashbuckle generation and Scalar UI with production policy gates |
+| `Tasselli.Realtime.SignalR` | Optional authenticated transport for product-owned notifications |
+| `Tasselli.Scheduling.Cronos` | Explicit timezone/UTC next-occurrence calculation |
+| `Tasselli.Mailing` | Connection-bound mail dispatch, connection verification and bounded MIME composition |
+| `Tasselli.Mailing.MailKit` | Validated SMTP submission with required TLS by default |
+| `Tasselli.Mailing.MicrosoftGraph` | Connection-authorized and app-only Microsoft Graph MIME sending |
+| `Tasselli.Mailing.Google` | App-only Gmail API sending from one Google Workspace mailbox |
+| `Tasselli.Templating.Scriban` | Bounded JSON-only template rendering and HTML input escaping |
+| `Tasselli.Validation` | FluentValidation and explicit approved-assembly Scrutor registration |
+| `Tasselli.Mcp.Contracts` | Provider-free capability, contribution and mandatory authority contracts |
+| `Tasselli.Mcp` | Typed progressive discovery/dispatch over the official MCP SDK |
+| `Tasselli.Mcp.AspNetCore` | Authenticated stateless Streamable HTTP transport |
+| `Tasselli.DeveloperMcp` | Separate readonly documentation server, packaged as a stdio .NET tool |
+| `Tasselli.Authoring` | Selected StyleCop rules and copied formatter templates |
+| `Tasselli.Authoring.Tool` | Roslyn source-layout checker, packaged as a .NET tool |
+| `Tasselli.Documentation` | Headless versioned documentation contracts and deterministic bundle compilation |
+| `Tasselli.Documentation.Tool` | Documentation bundle and API metadata exporter, packaged as a .NET tool |
 
 See [integration usage, boundaries and status](docs/platform-integrations.md).
 Application ports remain free of provider types. Existing Infrastructure cache
@@ -226,22 +233,22 @@ callers retain their public facade; new cache-only consumers avoid EF entirely.
 ## Developer documentation
 
 Read the published documentation at [fabricators docs](https://docs.fabricators.dev/).
-Start with [your first API](https://docs.fabricators.dev/foundation/guides/first-api/),
+Start with [your first API](https://docs.fabricators.dev/tasselli/guides/first-api/),
 then choose the authentication, mail or persistence integration you need.
 Canonical Markdown remains in this repository; the [overview](docs/content/overview.md)
 and [content manifest](docs/documentation.json) define the published learning paths.
 Their `doc:` links resolve in the generated bundle. The bundle contains authored
 guides and metadata-derived API reference pages, with explicit missing-summary coverage.
 
-`Fabricators.Documentation` defines the portable Markdown/JSON contract and
-validation. `Fabricators.Documentation.Tool` exports versioned navigation, page
+`Tasselli.Documentation` defines the portable Markdown/JSON contract and
+validation. `Tasselli.Documentation.Tool` exports versioned navigation, page
 headings, search data, API signatures, source examples/hashes, authoring schema
 and an agent index. No documentation UI or product frontend is included.
 
 After a Release build, generate into a **new** destination:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.28.0
+dotnet run --project tools/Tasselli.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.29.0
 ```
 
 See the [content/renderer contract](docs/content/documentation.md). The shared
@@ -328,7 +335,7 @@ Register the provider against that context's sets, then use the scheme as a name
 scheme on machine endpoints:
 
 ```csharp
-builder.Services.AddFabricatorsApiKeys<MirrorDbContext>(
+builder.Services.AddTasselliApiKeys<MirrorDbContext>(
     static db => db.ApiConsumers,
     static db => db.ApiKeys);
 builder.Services.AddAuthentication()
@@ -339,7 +346,7 @@ app.MapGet("/v1/football/fixtures", GetFixtures)
     .RequireApiScope("sport:football:read");
 ```
 
-`AddFabricatorsApiKeys` registers a hosted lifecycle that hydrates the snapshot
+`AddTasselliApiKeys` registers a hosted lifecycle that hydrates the snapshot
 before host startup completes, refreshes it on `RefreshInterval`, and persists
 coalesced `LastUsedUtc` observations off the request path. A failed initial
 hydration stops startup. Later store failures may use the last good snapshot only
@@ -359,7 +366,7 @@ validation and revocation. See [browser and Capacitor sessions](docs/mobile-auth
 for composition, routes and product acceptance. The storage API below is the
 separate legacy stack; its sessions/counter are not automatically migrated.
 
-Beside the machine-consumer path, the foundation ships the storage side of a
+Beside the machine-consumer path, the Tasselli ships the storage side of a
 human login: Argon2id password hashing, opaque rotating refresh-token families,
 and the session counter that makes revocation bite inside an access token's TTL.
 
@@ -371,7 +378,7 @@ modelBuilder.ApplyConfiguration(new UserSessionCounterConfiguration("security"))
 ```
 
 ```csharp
-builder.Services.AddFabricatorsUserSessions<MirrorDbContext>(
+builder.Services.AddTasselliUserSessions<MirrorDbContext>(
     static db => db.RefreshSessions,
     static db => db.UserSessionCounters);
 ```
@@ -387,7 +394,7 @@ not run inside that window.
 
 In that legacy stack, `IAccessTokenIssuer` is deliberately not implemented. Signing a JWT needs a
 token-handler dependency this package does not take, so the product supplies the
-issuer and stamps `FabricatorsClaimTypes.SessionVersion` from
+issuer and stamps `TasselliClaimTypes.SessionVersion` from
 `GetSessionVersionAsync`. Comparing that claim on the request path is not shipped
 either: it needs a kernel resolver and snapshot machinery like `IApiKeyResolver`'s.
 
@@ -404,7 +411,7 @@ Both launch the same C# verification runner; no Python, Node or PowerShell insta
 is required. The direct cross-platform command is:
 
 ```sh
-dotnet run --project build/Fabricators.Build -p:RestoreLockedMode=true -- verify
+dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- verify
 ```
 
 Verification includes locked restore, source formatting/analyzers, member layout,
@@ -413,7 +420,7 @@ installs the packed tools and checks positive/negative authoring examples and
 documentation exports.
 CI runs the complete documentation export and determinism checks only on macOS
 and retains the versioned Markdown/JSON bundle as
-`foundation-documentation-<commit SHA>` for 14 days. Download it from that CI
+`tasselli-documentation-<commit SHA>` for 14 days. Download it from that CI
 run's artifacts. Windows/Linux use `verify --skip-documentation`: documentation
 unit tests and installed-tool startup checks remain enabled on every platform.
 Local `verify` still includes the complete export by default.
@@ -429,5 +436,5 @@ or waits for CI.
 
 ## License
 
-Foundation is licensed under the Mozilla Public License 2.0. See [LICENSE](LICENSE).
+Tasselli is licensed under the Mozilla Public License 2.0. See [LICENSE](LICENSE).
 Every package declares the `MPL-2.0` license expression.

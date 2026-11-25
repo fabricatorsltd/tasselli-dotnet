@@ -2,34 +2,34 @@
 
 Conserva i template della posta transazionale nel database, una riga per app,
 chiave e locale, e trasformali in `OutgoingMail` tramite l'`ITemplateRenderer`
-esistente. Foundation gestisce l'allowlist dei locale, la catena di fallback e la
+esistente. Tasselli gestisce l'allowlist dei locale, la catena di fallback e la
 revisione; il prodotto gestisce il testo dei template, chi può modificarli e
 quando viene inviata la posta. Disponibile dalla
 **0.22.0**.
 
 ## Registrare i template e lo store
 
-Referenzia `Fabricators.Templating.Scriban` e `Fabricators.Infrastructure`:
+Referenzia `Tasselli.Templating.Scriban` e `Tasselli.Infrastructure`:
 
 ```csharp
-services.AddFoundationMailTemplates(options =>
+services.AddTasselliMailTemplates(options =>
 {
     options.Locales.Add("en");
     options.Locales.Add("it");
     options.Locales.Add("it-CH");
     options.DefaultLocale = "en";
 });
-services.AddFoundationMailTemplateStore<AppDbContext>();
+services.AddTasselliMailTemplateStore<AppDbContext>();
 ```
 
-`AddFoundationMailTemplates` registra anche il renderer Scriban con i limiti
+`AddTasselliMailTemplates` registra anche il renderer Scriban con i limiti
 predefiniti. L'avvio fallisce se l'allowlist è vuota, contiene tag non validi o
 duplicati senza distinzione tra maiuscole e minuscole, oppure non contiene il
 locale predefinito. Va chiamato una sola volta: dalla **0.23.0** una seconda
 chiamata lancia `InvalidOperationException` prima di registrare qualsiasi cosa,
 invece di eseguire entrambe le callback di configurazione. Lo store usa
 l'`IDbContextFactory<AppDbContext>` dell'host.
-Applica il mapping e genera la migrazione con il tuo tooling EF; Foundation non
+Applica il mapping e genera la migrazione con il tuo tooling EF; Tasselli non
 distribuisce migrazioni:
 
 ```csharp
@@ -117,8 +117,8 @@ PackagedMailTemplates packaged = PackagedMailTemplates.Combine(
 ### Servirli in sola lettura
 
 ```csharp
-services.AddFoundationMailTemplates(options => { /* allowlist */ });
-services.AddFoundationPackagedMailTemplateStore(packaged);
+services.AddTasselliMailTemplates(options => { /* allowlist */ });
+services.AddTasselliPackagedMailTemplateStore(packaged);
 ```
 
 `PackagedMailTemplateStore` è un `IMailTemplateStore` senza database: le letture
@@ -126,10 +126,10 @@ accettano da 1 a 16 locale, come nello store EF, e confrontano app, chiave e
 locale nella loro forma esatta. `SaveAsync` e `DeleteAsync` lanciano
 `NotSupportedException`. Le righe riportano la revisione calcolata e `UpdatedAt`
 impostato all'epoca Unix. Registra un solo store:
-`AddFoundationPackagedMailTemplateStore` lancia un'eccezione se è già registrato
-un `IMailTemplateStore`, quindi chiamarlo dopo `AddFoundationMailTemplateStore`
+`AddTasselliPackagedMailTemplateStore` lancia un'eccezione se è già registrato
+un `IMailTemplateStore`, quindi chiamarlo dopo `AddTasselliMailTemplateStore`
 fallisce all'avvio. L'ordine inverso non fallisce:
-`AddFoundationMailTemplateStore` usa `TryAdd` e mantiene in silenzio lo store
+`AddTasselliMailTemplateStore` usa `TryAdd` e mantiene in silenzio lo store
 distribuito. Un locale distribuito che non è in allowlist non viene
 mai servito.
 
@@ -293,8 +293,8 @@ await templates.SaveAsync(
 Disponibile dalla **0.24.0**. Un template o un layout con HTML può lasciare
 `TextSource` a null. Il testo viene allora ricavato dall'HTML generato tramite
 `IMailTextDeriver`; `HtmlMailTextDeriver` è registrato da
-`AddFabricatorsMail`, `AddFabricatorsConnectedMail`,
-`AddFoundationGraphSystemMail` e `AddFoundationGoogleSystemMail`.
+`AddTasselliMail`, `AddTasselliConnectedMail`,
+`AddTasselliGraphSystemMail` e `AddTasselliGoogleSystemMail`.
 `LocalizedMailTemplates` senza un deriver genera un'eccezione quando incontra
 un `TextSource` null.
 
@@ -387,7 +387,7 @@ passare a questa API:
 Lo store usa solo operazioni EF indipendenti dal provider: il filtro sui locale è
 una disgiunzione di parametri semplici, non un parametro di collezione o JSON, e
 un conflitto in inserimento viene rilevato rileggendo la riga dopo una
-`DbUpdateException`, non tramite un codice di errore del provider. Foundation
+`DbUpdateException`, non tramite un codice di errore del provider. Tasselli
 esegue lo store su SQLite e PostgreSQL; `SyncAsync` viene eseguito su SQLite.
 Per SQL Server verifica la DDL generata, l'SQL inviato da ogni operazione dello
 store e la lettura e l'inserimento inviati da `SyncAsync`, senza un server

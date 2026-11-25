@@ -10,8 +10,8 @@ private helpers afterwards and nested types last. Separate members with blank
 lines. Target 80 columns and split long conditions, argument lists and object
 initializers rather than compressing them into unreadable lines.
 
-Fabricators.Authoring provides the selected StyleCop profile and copied formatter
-templates. Fabricators.Authoring.Tool provides the Roslyn-based source-layout
+Tasselli.Authoring provides the selected StyleCop profile and copied formatter
+templates. Tasselli.Authoring.Tool provides the Roslyn-based source-layout
 checker. Tools use the .NET SDK; verification has Windows cmd and Linux/macOS shell
 entrypoints without requiring Python or Node.
 

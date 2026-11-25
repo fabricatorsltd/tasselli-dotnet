@@ -8,14 +8,14 @@ funzione di sicurezza del modulo di autenticazione. Non richiede l'[audit
 trail](doc:audit-trail), e l'audit trail non richiede l'access context.
 Disponibile dalla **0.27.0**.
 
-I dati sono descrittivi. Foundation non li usa mai per consentire, negare o
+I dati sono descrittivi. Tasselli non li usa mai per consentire, negare o
 alzare il livello di garanzia di una richiesta, e non sono una prova di identità
 né di garanzia.
 
 ## Registrare l'access context
 
-Referenzia `Fabricators.Authentication.EntityFrameworkCore`, applica il mapping
-e genera la migrazione con il tuo tooling EF. Foundation non ne fornisce
+Referenzia `Tasselli.Authentication.EntityFrameworkCore`, applica il mapping
+e genera la migrazione con il tuo tooling EF. Tasselli non ne fornisce
 nessuna, e la migrazione aggiunge una sola tabella,
 `authentication_access_context`:
 
@@ -27,24 +27,24 @@ Registra le opzioni e lo store accanto alle altre registrazioni di
 autenticazione, e aggiungi il middleware alla pipeline delle richieste:
 
 ```csharp
-builder.Services.AddFoundationAccessContext(options =>
+builder.Services.AddTasselliAccessContext(options =>
 {
     options.CaptureIpAddress = true;
     options.CaptureUserAgent = true;
     options.Retention = TimeSpan.FromDays(90);
 });
-builder.Services.AddFoundationAccessContextStore<AppDbContext>();
+builder.Services.AddTasselliAccessContextStore<AppDbContext>();
 
-app.UseFoundationAccessContext();
+app.UseTasselliAccessContext();
 ```
 
-- `AddFoundationAccessContext` registra l'accessor della richiesta
+- `AddTasselliAccessContext` registra l'accessor della richiesta
   (`IAccessContextAccessor`) e valida `AccessContextOptions` all'avvio.
-- `AddFoundationAccessContextStore<TContext>` registra `IAccessContextStore` e
+- `AddTasselliAccessContextStore<TContext>` registra `IAccessContextStore` e
   `IAccessHistory` sulle tabelle di autenticazione forte. Fallisce all'avvio
-  se manca `AddFoundationAccessContext`.
-- `UseFoundationAccessContext` lancia un'eccezione all'avvio se manca
-  `AddFoundationAccessContext`. Mettilo dopo il middleware che risolve
+  se manca `AddTasselliAccessContext`.
+- `UseTasselliAccessContext` lancia un'eccezione all'avvio se manca
+  `AddTasselliAccessContext`. Mettilo dopo il middleware che risolve
   l'indirizzo del client (`UseBffClientIp` o il middleware degli header
   inoltrati): legge la stessa risoluzione attendibile, `GetClientIp`, e mai gli
   header inoltrati grezzi.
@@ -53,7 +53,7 @@ app.UseFoundationAccessContext();
   nella stessa transazione, quando il contesto mappa la tabella e almeno un
   campo è stato catturato. Senza il mapping gli eventi vengono comunque scritti
   e nessun dato del client viene salvato.
-- Fuori da una richiesta avviata da `UseFoundationAccessContext`, per esempio
+- Fuori da una richiesta avviata da `UseTasselliAccessContext`, per esempio
   nel lavoro in background, l'accessor è vuoto e non viene scritta nessuna
   riga. Il middleware svuota l'accessor a fine richiesta, quindi il lavoro che
   avvii da una richiesta e non attendi non vede mai l'indirizzo di quella
@@ -96,33 +96,33 @@ context sono separate: attivare un gruppo non attiva l'altro.
 Il transport HTTP rifiuta le informazioni di login che portano etichette o una
 posizione se il suo flag non è attivo, quindi servono entrambi i flag. Etichette
 e posizione arrivano all'access context solo all'avvio di una sessione:
-Foundation le legge dalle informazioni di login validate di quella chiamata.
+Tasselli le legge dalle informazioni di login validate di quella chiamata.
 Un tentativo di password fallito, uno step-up o un refresh registrano
 l'indirizzo IP e lo user agent, non etichette né posizione.
 
 ## Posizione e consenso
 
 Una posizione è una coppia di coordinate, una precisione in metri e un istante
-di rilevazione che il client dichiara con `ConsentReported = true`. Foundation
+di rilevazione che il client dichiara con `ConsentReported = true`. Tasselli
 la salva e basta:
 
 - È dichiarata dal client e non verificata. Trattala come un indizio, mai come
   prova di dove si trovi qualcuno.
-- Non viene mai ricavata da un indirizzo IP. Foundation non ha nessuna
+- Non viene mai ricavata da un indirizzo IP. Tasselli non ha nessuna
   geolocalizzazione da IP.
-- Foundation non la usa mai per una decisione di autorizzazione o di rischio.
+- Tasselli non la usa mai per una decisione di autorizzazione o di rischio.
 - Una posizione senza `ConsentReported` viene rifiutata con
   `Authentication.InvalidLoginInformation`, così come coordinate fuori
   intervallo, una precisione sopra i 100 km e un istante di rilevazione più di
   5 minuti nel futuro o più vecchio di un giorno.
 - `ClientReportedLocation.ConsentReference` (al massimo 128 caratteri) contiene
   l'id o la versione del tuo record di consenso, così puoi risalire al consenso
-  in seguito. Foundation non salva record di consenso: il testo, le versioni e
+  in seguito. Tasselli non salva record di consenso: il testo, le versioni e
   la revoca del consenso sono del prodotto.
 
 ## Ridurre la precisione
 
-Con `LocationPrecision.Rounded`, Foundation arrotonda latitudine e longitudine
+Con `LocationPrecision.Rounded`, Tasselli arrotonda latitudine e longitudine
 a `LocationDecimalPlaces` cifre prima di salvarle (2 cifre sono circa 1,1 km
 all'equatore) e porta `AccuracyMeters` almeno all'errore di arrotondamento,
 così la precisione salvata non dichiara mai più di quanto le coordinate
@@ -214,7 +214,7 @@ foreach (AccessHistoryItem item in page.Items)
 - Lo storico elenca gli eventi il cui account è il soggetto. Un login fallito
   per un account sconosciuto non ha soggetto e non compare nello storico di
   nessuno.
-- Chi può leggere uno storico lo decidi tu. Foundation non controlla chi
+- Chi può leggere uno storico lo decidi tu. Tasselli non controlla chi
   chiama: la pagina dell'account legge lo storico del soggetto connesso, e una
   pagina per lo staff richiede un [permesso](doc:authorization) che definisci tu.
 
@@ -244,11 +244,11 @@ builder.Services.AddSingleton<IAccessContextObserver, NewDeviceAlert>();
 Lo store chiama ogni observer una volta per evento, dopo il commit della
 transazione e nell'ordine di registrazione. Il meccanismo è best effort:
 un'eccezione viene ignorata e contata su
-`fabricators.access_context.observer_failures` (meter
-`Fabricators.Authentication`), e un crash tra il commit e l'observer perde la
+`tasselli.access_context.observer_failures` (meter
+`Tasselli.Authentication`), e un crash tra il commit e l'observer perde la
 chiamata. La riga `authentication_audit` è la registrazione durevole.
 L'observer vede ogni evento che lo store scrive, con `Client` a `null` quando
-non è stato catturato nulla. Foundation non fornisce regole di rischio.
+non è stato catturato nulla. Tasselli non fornisce regole di rischio.
 
 L'observer è un feed, non un percorso di avviso. Una chiamata persa è persa
 per sempre, quindi non costruirci sopra avvisi durevoli. Per avvisare su
@@ -265,7 +265,7 @@ dalla chiave dell'account.
 ## Base giuridica per conservare i dati
 
 La base giuridica la scegli tu, come prodotto, e la dichiari
-nell'informativa privacy. Foundation fornisce i meccanismi: opzioni di cattura
+nell'informativa privacy. Tasselli fornisce i meccanismi: opzioni di cattura
 disattivate per impostazione predefinita, riduzione della precisione, un limite
 di conservazione e una chiamata di cancellazione.
 

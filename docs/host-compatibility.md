@@ -1,18 +1,18 @@
 # Adapt existing hosts without hiding migration decisions
 
-Status: **released in Foundation 0.13.0**. No consumer application code or database is
+Status: **released in Tasselli 0.13.0**. No consumer application code or database is
 changed by installing these packages.
 
 ## Existing encrypted records belong to the consumer
 
-Foundation does not add legacy cryptographic profiles or try a second purpose
+Tasselli does not add legacy cryptographic profiles or try a second purpose
 chain after decryption fails. A product migrating existing records owns the
 old reader, record-format discriminator, migration transaction, progress,
 retries and rollback plan. It must keep old key-ring entries and wrapping
 certificates until all dependent records have migrated.
 
 The application keeps its existing OAuth protector during that transition,
-explicitly decrypts the old payload and protects it with the new Foundation scope. Do not replace the reader before the records can be read in
+explicitly decrypts the old payload and protects it with the new Tasselli scope. Do not replace the reader before the records can be read in
 the new format. Do not use a catch-all decryption fallback to classify records.
 
 The key-ring storage adapter itself uses Microsoft's standard format. Preserve
@@ -86,7 +86,7 @@ Do not neutralize `html.escape` globally. The parse cache is shared syntax only;
 rendering data, functions and encoding mode remain isolated per rendering call.
 
 The product chooses this mode per migrated template or migrates its templates to
-automatic encoding. Foundation does not edit stored templates or choose by
+automatic encoding. Tasselli does not edit stored templates or choose by
 looking for `html.escape` in the source.
 
 ## Named timing phases and existing developer panels
@@ -97,16 +97,16 @@ entry. The endpoint measurement is the time since the last checkpoint until
 response start:
 
 ```csharp
-app.UseFoundationRequestDiagnosticsWithPolicy(options =>
+app.UseTasselliRequestDiagnosticsWithPolicy(options =>
 {
     options.DisclosurePolicy = "diagnostics.read";
     options.ExposeInDevelopment = false;
 });
 app.UseAuthentication();
 app.UseAuthorization();
-app.StampFoundationTimingPhase("auth");
+app.StampTasselliTimingPhase("auth");
 // Resolve the authorized product scope here.
-app.StampFoundationTimingPhase("scope");
+app.StampTasselliTimingPhase("scope");
 ```
 
 `RequestMeasurements.Current` also offers `MeasurePhase(name)` and
@@ -129,7 +129,7 @@ start, not at the end of a streaming response or at browser page completion.
 An optional `RequestDiagnosticsOptions.JsonHeaderName` emits a JSON report behind
 the same disclosure check. A consumer may set `JsonPayloadFactory` to adapt the
 report to an existing frontend's field names, such as an existing timing header
-contract. Foundation has no product-specific header or payload. Header names must be
+contract. Tasselli has no product-specific header or payload. Header names must be
 X-prefixed ASCII tokens; a JSON payload larger than 8192 characters is omitted.
 The callback runs only after disclosure is authorized. Do not include secrets,
 identifiers or raw request paths in that callback.
@@ -143,9 +143,9 @@ BFF forwarding and any cross-origin header exposure remain consumer decisions.
 ## OpenAPI paths and consumer filters
 
 ```csharp
-services.AddFoundationOpenApi("Product API", configure: swagger =>
+services.AddTasselliOpenApi("Product API", configure: swagger =>
     swagger.OperationFilter<ProductGatingFilter>());
-app.MapFoundationOpenApi(options =>
+app.MapTasselliOpenApi(options =>
 {
     options.DocumentRoutePattern = "/swagger/{documentName}/swagger.json";
     options.UiRoutePrefix = "/reference";
@@ -159,16 +159,16 @@ Without a policy, production mapping remains disabled. Defaults remain
 `/openapi/{documentName}.json` and `/scalar` for existing consumers.
 Pass filter registration through the SwaggerGen callback; the product owns its
 endpoint security metadata and filter implementations. A host must adapt its filters
-to the selected Swashbuckle 11 API. Foundation does not import them.
+to the selected Swashbuckle 11 API. Tasselli does not import them.
 
 ## Logging in APIs and classic workers
 
-`AddFoundationObservability` supports both `IHostApplicationBuilder` and classic
+`AddTasselliObservability` supports both `IHostApplicationBuilder` and classic
 `IHostBuilder`. The selected baseline already includes Serilog.Extensions.Hosting
 10 and OpenTelemetry 1.21; no additional dependency downgrade is needed.
 
 ```csharp
-new HostBuilder().AddFoundationObservability(
+new HostBuilder().AddTasselliObservability(
     (context, options) =>
     {
         options.ServiceName = "product-worker";
@@ -179,7 +179,7 @@ new HostBuilder().AddFoundationObservability(
 
 The default compact JSON console sink is enabled unless explicitly disabled.
 Disable it when the product config already declares its console sink. Configure
-that logger through Foundation's callback instead of separately registering a
+that logger through Tasselli's callback instead of separately registering a
 second Serilog provider. Trace correlation and sensitive framework-log filtering
 remain applied to both host styles; optional OTLP configuration uses the same
 service metadata and provider registration.

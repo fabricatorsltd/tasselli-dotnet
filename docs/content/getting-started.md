@@ -1,4 +1,4 @@
-# Install your first foundation packages
+# Install your first Tasselli packages
 
 Goal: restore an explicitly versioned package and use the cache port in a console
 application. The same port can later be injected into a worker or API.
@@ -12,7 +12,7 @@ value in repository files, shell history or this documentation.
 
 ## Configure package sources
 
-Use NuGet source mapping: Fabricators.* belongs to the fabricators feed and public
+Use NuGet source mapping: Tasselli.* belongs to the fabricators feed and public
 dependencies belong to nuget.org. Supply credentials at runtime through NuGet's
 credential provider or NuGetPackageSourceCredentials_fabricators. The source name
 must match your configuration. Never interpolate a token into a command argument.
@@ -26,7 +26,7 @@ must match your configuration. Never interpolate a token into a command argument
     <add key="public" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
   <packageSourceMapping>
-    <packageSource key="fabricators"><package pattern="Fabricators.*" /></packageSource>
+    <packageSource key="fabricators"><package pattern="Tasselli.*" /></packageSource>
     <packageSource key="public"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>
@@ -36,7 +36,7 @@ must match your configuration. Never interpolate a token into a command argument
 
 ```sh
 dotnet new console --framework net10.0
-dotnet add package Fabricators.Caching.FusionCache --version 0.28.0
+dotnet add package Tasselli.Caching.FusionCache --version 0.29.0
 ```
 
 Replace Program.cs with this complete example. The verification runner compiles
@@ -50,7 +50,7 @@ the process loses the value. No database, ASP.NET host or external cache is requ
 
 ## Move into a real host
 
-Register AddFabricatorsCache in the trusted host and inject ICacheService. Derive
+Register AddTasselliCache in the trusted host and inject ICacheService. Derive
 tenant, company and app identifiers from authorized server context. Do not accept
 cache scope from an arbitrary JSON body. The default is local cache; shared cache
 and invalidation across replicas require explicit deployment configuration.

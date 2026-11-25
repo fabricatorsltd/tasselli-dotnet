@@ -2,24 +2,24 @@
 
 Give approved modules a shared EF model without hiding context ownership,
 transactions or tenant admission. The optional composition APIs arrived in 0.18.0
-and are available in the 0.28.0 package family.
+and are available in the 0.29.0 package family.
 
 ## Choose the ownership boundary
 
 The host owns the DbContext, provider connection, authorized tenant selection,
 factory lifetime and migration history. A module contributes mappings through
 `IModuleModel`; it does not discover arbitrary assemblies or select a connection
-from a request body. Foundation's factory/model hooks are not a tenant sandbox,
+from a request body. Tasselli's factory/model hooks are not a tenant sandbox,
 a permission check or a schema-provisioning service.
 
-Reference `Fabricators.Infrastructure` in the integration layer and select your
+Reference `Tasselli.Infrastructure` in the integration layer and select your
 EF provider explicitly. Keep product entities and business invariants in their
 own layers; see [package responsibilities](doc:packages).
 
 ## Register the context factory
 
 Configure the host's `IDbContextFactory<TContext>`, then register its module-facing
-adapter with `AddFoundationModuleDbContext<TContext>()`. A module asks the resulting
+adapter with `AddTasselliModuleDbContext<TContext>()`. A module asks the resulting
 `IModuleDbContextFactory` for a new context. The caller owns async disposal and
 any transaction it starts.
 
@@ -37,7 +37,7 @@ also includes the host's explicit model variant. Reject duplicate IDs and update
 the revision/variant whenever the resulting mapping changes.
 
 A context implementing `IModuleModelContext` exposes that snapshot. Opt into
-`UseFoundationModuleModelCache` on its EF options so model keys include context
+`UseTasselliModuleModelCache` on its EF options so model keys include context
 type, composition fingerprint and the design-time flag. Without this opt-in, EF's
 normal context-type cache can reuse a different composition's model in the same
 process.
@@ -57,7 +57,7 @@ customer database.
 
 When upgrading an application, a changed assembly at an unchanged immutable app
 release is not silently adopted by these hooks. Application installers own app
-release/version and receipt validation; Foundation supplies no bypass.
+release/version and receipt validation; Tasselli supplies no bypass.
 
 ## Prove the composition you will ship
 

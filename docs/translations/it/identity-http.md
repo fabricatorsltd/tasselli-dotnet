@@ -1,6 +1,6 @@
-# Mappa le route di identità di Foundation
+# Mappa le route di identità di Tasselli
 
-Disponibile dalla **0.25.0**. `AddFoundationIdentity` e `MapFoundationIdentity`
+Disponibile dalla **0.25.0**. `AddTasselliIdentity` e `MapTasselliIdentity`
 forniscono a un host un'unica policy MFA valutata sui propri dati, route HTTP
 per la gestione dei fattori, la verifica rafforzata, la riautenticazione con
 password e il login con passkey individuabili, e uno stato di autenticazione che
@@ -8,7 +8,7 @@ il client legge per decidere cosa mostrare. Per un host che non le chiama non
 cambia nulla.
 
 Il prodotto continua a gestire utenti, ruoli, tenant, collegamento degli account
-e schermate di login. Foundation valuta le regole MFA ed esegue i flussi.
+e schermate di login. Tasselli valuta le regole MFA ed esegue i flussi.
 
 La versione **0.26.0** aggiunge, ciascuna dietro una propria chiamata, un
 provider di policy a runtime per le regole di password e MFA, route per il
@@ -16,7 +16,7 @@ login con password, il secondo fattore, il login con link via email, il login
 OIDC, il cambio e il reset della password, lo scollegamento di un provider di
 login, le asserzioni di sessione per un BFF senza stato, l'impersonificazione
 dello staff, un hook post-login e un osservatore degli eventi di sicurezza.
-`MapFoundationIdentity` continua a mappare esattamente le route della 0.25.0,
+`MapTasselliIdentity` continua a mappare esattamente le route della 0.25.0,
 quindi un host che aggiorna e non cambia alcuna registrazione non ottiene alcuna
 nuova route. Leggi prima [aggiornamento dalla 0.25.0](doc:identity-http#upgrade-from-0250):
 la migrazione della 0.26.0 deve essere applicata prima di distribuire i
@@ -26,7 +26,7 @@ pacchetti.
 
 ```csharp
 services.AddScoped<IAuthenticationFactsSource, ProductAuthenticationFacts>();
-services.AddFoundationIdentity(options =>
+services.AddTasselliIdentity(options =>
 {
     options.Mfa.RequiredRoles = ["administrator"];
     options.Mfa.TenantRoles = ["owner", "administrator"];
@@ -37,38 +37,38 @@ app.UseRouting();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapFoundationSessions();
-app.MapFoundationIdentity();
+app.MapTasselliSessions();
+app.MapTasselliIdentity();
 ```
 
-`AddFoundationIdentity` richiede un `IAuthenticationFactsSource`,
+`AddTasselliIdentity` richiede un `IAuthenticationFactsSource`,
 `AddStrongAuthentication`, `AddInteractiveSessions` e
-`AddFoundationSessionHttp`. Con `passwords: true`, il valore predefinito, chiama
-anche [`AddFoundationPasswords`](doc:passwords), che richiede lo store e
+`AddTasselliSessionHttp`. Con `passwords: true`, il valore predefinito, chiama
+anche [`AddTasselliPasswords`](doc:passwords), che richiede lo store e
 l'hasher delle password; l'avvio fallisce quando non è registrato un
 `IPasswordCredentialStore` o un `IAuthenticationAttemptLimiter`, invece di far
-rispondere 500 a `/state` più tardi. Il login con passkey di Foundation richiede un
-`IAuthenticationAttemptLimiter`, che `AddFoundationPasswordStore` registra;
-`MapFoundationIdentity` genera un'eccezione quando il login con passkey è
-abilitato senza di esso, e quando `AddFoundationIdentity` non è stato chiamato.
+rispondere 500 a `/state` più tardi. Il login con passkey di Tasselli richiede un
+`IAuthenticationAttemptLimiter`, che `AddTasselliPasswordStore` registra;
+`MapTasselliIdentity` genera un'eccezione quando il login con passkey è
+abilitato senza di esso, e quando `AddTasselliIdentity` non è stato chiamato.
 
 Registra:
 
-- `AddFoundationAssurance`, `AddFoundationIdentityPolicy` e
-  `AddFoundationAuthorizationResults`;
-- `FoundationHttpAuthenticationAuthority` come `IStrongAuthenticationAuthority`
-  e `FoundationSessionPrincipalSource` come `ISessionPrincipalSource`, ciascuno
+- `AddTasselliAssurance`, `AddTasselliIdentityPolicy` e
+  `AddTasselliAuthorizationResults`;
+- `TasselliHttpAuthenticationAuthority` come `IStrongAuthenticationAuthority`
+  e `TasselliSessionPrincipalSource` come `ISessionPrincipalSource`, ciascuno
   solo quando l'host non ne ha registrato uno. Un host può mantenere la propria
   authority e la propria fonte del principal e delegare a
-  `FoundationAuthenticationPolicy`;
+  `TasselliAuthenticationPolicy`;
 - `AuthenticationStateService`;
-- un provider di policy CORS che serve la policy `FoundationSession.Identity`
+- un provider di policy CORS che serve la policy `TasselliSession.Identity`
   (`InteractiveSessionDefaults.IdentityCors`) e passa ogni altro nome di policy
   al provider che incapsula.
 
-Foundation incapsula l'`ICorsPolicyProvider` e
+Tasselli incapsula l'`ICorsPolicyProvider` e
 l'`IAuthorizationMiddlewareResultHandler` registrati al momento della chiamata.
-Registra i tuoi prima di `AddFoundationIdentity`; uno registrato dopo fallisce
+Registra i tuoi prima di `AddTasselliIdentity`; uno registrato dopo fallisce
 all'avvio.
 
 ## Fornisci i dati
@@ -89,7 +89,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 
 ## Imposta la policy di MFA e di riautenticazione
 
-`FoundationIdentityOptions` contiene la policy:
+`TasselliIdentityOptions` contiene la policy:
 
 | Opzione | Predefinito | Regola |
 | --- | --- | --- |
@@ -137,19 +137,19 @@ Quando la configurazione è richiesta e `RestrictSetupRequiredSessions` è attiv
 la sessione è una
 [sessione con restrizioni](doc:strong-authentication#restricted-sessions)
 SetupRequired che dura al massimo `SetupSessionLifetime`. Dopo la registrazione
-di un fattore sulle route di identità, Foundation rimuove quella restrizione
+di un fattore sulle route di identità, Tasselli rimuove quella restrizione
 quando il tipo salvato è SetupRequired, il prodotto non ha restituito una
 restrizione propria e la configurazione non è più richiesta. La rimozione è
 best effort dopo il commit della registrazione; un errore viene registrato nei
 log e la route riesce comunque. Una restrizione EnrollmentOnly del prodotto non
-viene mai rimossa da Foundation. La sessione mantiene il suo livello di
+viene mai rimossa da Tasselli. La sessione mantiene il suo livello di
 garanzia, Primary, finché l'utente non accede di nuovo: la risposta della
 registrazione contiene `signInAgainForMfa: true` quando l'MFA è richiesta, così
 il client può proporre un nuovo login. Il flag è solo indicativo; se il client
 lo ignora, nulla termina o declassa la sessione, e la sessione senza
 restrizione raggiunge ogni endpoint che chiede al massimo Primary e non esegue
 il controllo MFA del tenant. Un endpoint che richiede l'MFA deve dichiarare
-`RequireFoundationAssurance(AuthenticationAssurance.MultiFactor)` (vedi
+`RequireTasselliAssurance(AuthenticationAssurance.MultiFactor)` (vedi
 [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance)),
 che una prova di verifica rafforzata o il nuovo login soddisfano.
 
@@ -195,7 +195,7 @@ e per ruolo, perché al login nessun tenant è noto. Chiamalo nel tuo codice di
 ammissione al tenant:
 
 ```csharp
-await http.RequireFoundationTenantMfaAsync(tenantId);
+await http.RequireTasselliTenantMfaAsync(tenantId);
 ```
 
 Legge il tenant tramite `GetTenantAsync` e il livello di garanzia proprio della
@@ -206,10 +206,10 @@ sessione, mai una prova di verifica rafforzata o un'elevazione:
 | `Authentication.AccessDenied` | 403 | Tenant sconosciuto o negato |
 | `Authentication.MfaSetupRequired` | 403 | L'MFA è richiesta e il soggetto non ha alcun fattore |
 | `Authentication.MfaLoginRequired` | 401 | L'MFA è richiesta, il soggetto ha un fattore e la sessione è sotto MultiFactor |
-| `Authentication.Unauthorized` | 401 | La richiesta non ha una FoundationSession |
+| `Authentication.Unauthorized` | 401 | La richiesta non ha una TasselliSession |
 
 Il controllo genera `StrongAuthenticationException`; gli stati qui sopra sono
-quelli con cui risponde `UseFoundationExceptionHandler`.
+quelli con cui risponde `UseTasselliExceptionHandler`.
 `MfaLoginRequired` significa "accedi di nuovo con un secondo fattore": una
 verifica rafforzata non può alzare il livello di garanzia proprio della
 sessione, quindi chiederne una manderebbe il client in loop.
@@ -218,19 +218,19 @@ stesso controllo per il codice che dispone di una `SessionIdentity`.
 
 ## Route
 
-`MapFoundationIdentity(prefix = "/auth/identity")` mappa:
+`MapTasselliIdentity(prefix = "/auth/identity")` mappa:
 
 | Metodo e percorso | Chi | Requisiti | Valore della risposta |
 | --- | --- | --- | --- |
 | GET `/state` | sessione | `AllowRestrictedSession()` | stato di autenticazione v1 |
 | POST `/reauthentication/password` | sessione, solo con le password | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `{proof, assurance, expiresAt}` |
 | GET `/factors` | sessione | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `[{id, name, method, createdAt}]` |
-| POST `/factors/totp/enrollment` | sessione | come sopra, `AcceptFoundationStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
+| POST `/factors/totp/enrollment` | sessione | come sopra, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}` |
 | POST `/factors/passkeys/enrollment` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}` |
-| DELETE `/factors/{factorId}` | sessione | `AcceptFoundationStepUp()` | 204 |
-| POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)`, `AcceptFoundationStepUp()` | `{codes}` |
+| DELETE `/factors/{factorId}` | sessione | `AcceptTasselliStepUp()` | 204 |
+| POST `/factors/recovery-codes` | sessione | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | sessione | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | sessione | come sopra | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | sessione | come sopra | `{challengeId, publicKey, expiresAt}` |
@@ -253,23 +253,23 @@ Ogni risposta è un `ResultEnvelope` (`isSuccess`, `value`, `error` e, in caso d
 errore, `traceId`) con `Cache-Control: no-store` e `Vary: Origin`. I valori
 enum sono stringhe in camelCase; `error.type` resta numerico. Un 429 contiene
 `Retry-After`. Le route per gli utenti autenticati usano lo schema
-FoundationSession, quindi le scritture del browser richiedono il token CSRF e
+TasselliSession, quindi le scritture del browser richiedono il token CSRF e
 le richieste native l'header di binding, come sulle route di sessione.
 
-Il gruppo usa la policy CORS `FoundationSession.Identity`: una corrispondenza
+Il gruppo usa la policy CORS `TasselliSession.Identity`: una corrispondenza
 esatta con `BrowserOrigins` riceve le credenziali, una corrispondenza nativa
 con `WebViewOrigins` non le riceve, e qualsiasi altra origine non riceve header
 CORS. La policy ammette l'header di verifica rafforzata ed espone
 `Retry-After`. Le route di login con passkey usano le policy CORS di sessione
 per browser e native.
 
-`MapFoundationIdentity` non mappa route di login con password, secondo fattore,
+`MapTasselliIdentity` non mappa route di login con password, secondo fattore,
 link via email, reset o OIDC. Dalla 0.26.0 ciascuna è una chiamata separata,
 elencata in [mappa le route di login](doc:identity-http#map-the-login-routes);
 un host che mantiene le proprie route chiama come prima i
 [servizi per le password](doc:passwords). Ogni chiamata restituisce un
 `RouteGroupBuilder` con le stesse convenzioni di gruppo, richiede
-`AddFoundationIdentity`, verifica le proprie dipendenze quando mappa e genera
+`AddTasselliIdentity`, verifica le proprie dipendenze quando mappa e genera
 `InvalidOperationException` indicando la chiamata o l'interfaccia mancante.
 
 ### Esegui la verifica rafforzata e registra un fattore
@@ -295,7 +295,7 @@ una passkey:
 1. Esegui la verifica rafforzata con `/step-up/totp` o `/step-up/passkey` e la
    route di completamento corrispondente.
 2. Invia la prova nell'header di verifica rafforzata a
-   `/factors/totp/enrollment` o `/factors/passkeys/enrollment`. Foundation la
+   `/factors/totp/enrollment` o `/factors/passkeys/enrollment`. Tasselli la
    riscatta e la registra sulla challenge di registrazione, lato server, con il
    soggetto, il binding della sessione, la versione di sicurezza e la versione
    di sessione. Una richiesta registra la propria prova al massimo su una
@@ -303,7 +303,7 @@ una passkey:
 3. Chiama la route di completamento senza la prova dell'avvio: è stata
    consumata all'avvio, quindi inviarla di nuovo risponde 400
    `Authentication.InvalidProof` prima che la route venga eseguita (la
-   challenge resta utilizzabile). Foundation accetta la prova registrata solo
+   challenge resta utilizzabile). Tasselli accetta la prova registrata solo
    per quella challenge, finché la challenge non è scaduta né consumata, sulla
    stessa sessione (un refresh la mantiene), finché le versioni di sicurezza e
    di sessione dell'account non cambiano e finché la prova ha meno di
@@ -316,15 +316,15 @@ ancora, e uno con una nuova prova più debole ripiega sulla prova registrata.
 Senza la prova registrata, un completamento risponde come prima. I codici di
 recupero e la rimozione di un fattore richiedono una prova per ogni richiesta.
 Una route dell'host che chiama i servizi di registrazione dietro
-`AcceptFoundationStepUp()` si comporta allo stesso modo.
+`AcceptTasselliStepUp()` si comporta allo stesso modo.
 
 ### Convenzioni sul gruppo restituito
 
-`MapFoundationIdentity` restituisce il gruppo di route, e una convenzione
+`MapTasselliIdentity` restituisce il gruppo di route, e una convenzione
 aggiunta al gruppo si applica a ogni route di identità, comprese le route
 anonime di login con passkey; i gruppi della 0.26.0 si comportano allo stesso
-modo, e le loro route di login e di reset sono anonime. `RequireFoundationAssurance` o
-`AcceptFoundationStepUp` sul gruppo fanno rispondere il login con passkey 401
+modo, e le loro route di login e di reset sono anonime. `RequireTasselliAssurance` o
+`AcceptTasselliStepUp` sul gruppo fanno rispondere il login con passkey 401
 `Authentication.Unauthorized`, perché quelle richieste non hanno una sessione.
 Un rate limiter o un endpoint filter sul gruppo viene eseguito anche sulle
 richieste anonime. Aggiungi queste convenzioni alle singole route interessate,
@@ -353,22 +353,22 @@ nuovo `requestId` di 43 caratteri.
 
 ## Mappa le route di login
 
-Disponibile dalla **0.26.0**. `MapFoundationLogin()` è un'adesione esplicita che
+Disponibile dalla **0.26.0**. `MapTasselliLogin()` è un'adesione esplicita che
 mappa il login con password, il secondo fattore e, quando le registrazioni
 esistono, le route per il link via email e per OIDC:
 
 ```csharp
-services.AddFoundationPasswordStore<AppDbContext>();   // also the continuation store
+services.AddTasselliPasswordStore<AppDbContext>();   // also the continuation store
 services.AddScoped<IAuthenticationAccountResolver, ProductAccountResolver>();
-services.AddFoundationIdentity(options => options.LoginMethods = LoginMethods.Password);
+services.AddTasselliIdentity(options => options.LoginMethods = LoginMethods.Password);
 
-app.MapFoundationIdentity();
-app.MapFoundationLogin();
-app.MapFoundationPasswordRoutes();
+app.MapTasselliIdentity();
+app.MapTasselliLogin();
+app.MapTasselliPasswordRoutes();
 ```
 
-Richiede `AddFoundationIdentity`, un `ILoginContinuationStore` (per esempio da
-`AddFoundationLoginContinuationStore<TContext>`, che `AddFoundationPasswordStore`
+Richiede `AddTasselliIdentity`, un `ILoginContinuationStore` (per esempio da
+`AddTasselliLoginContinuationStore<TContext>`, che `AddTasselliPasswordStore`
 chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 `IAuthenticationAccountResolver`. Ogni route anonima esiste per profilo,
 `browser` e `native`:
@@ -385,7 +385,7 @@ chiama), un `IAuthenticationAttemptLimiter` e, per il login con password, un
 | POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?}` | accesso effettuato, oppure secondo fattore richiesto |
 
 Le route del link via email esistono quando è registrato un
-`IEmailLinkLoginMailer`, e quella OIDC dopo `AddFoundationIdentityOidcLogin`.
+`IEmailLinkLoginMailer`, e quella OIDC dopo `AddTasselliIdentityOidcLogin`.
 `LoginMethods.EmailLink` senza un mailer fa fallire la mappatura delle route, e
 una route il cui metodo non è in `LoginMethods` (o senza `Primary` in
 `StrongAuthenticationOptions.Methods`) risponde 403
@@ -431,13 +431,13 @@ fattore:
 
 ### Come funziona la continuazione
 
-Dopo un primario corretto (password, link via email o OIDC), Foundation salva
+Dopo un primario corretto (password, link via email o OIDC), Tasselli salva
 una continuazione lato server legata al binding del client e restituisce il suo
 token. Un blob in mano al client non andrebbe bene: non può contare i tentativi
 tra una sfida e l'altra, quindi consentirebbe tentativi illimitati di codice per
 password.
 
-- **Epoch.** Foundation legge `SecurityVersion`, `SessionVersion` e
+- **Epoch.** Tasselli legge `SecurityVersion`, `SessionVersion` e
   `CredentialVersion` dell'account prima di verificare il primario e le
   confronta a ogni passaggio successivo. Un reset con `RevokeAll`, l'impostazione
   di una password, la rimozione di un fattore o un incremento della versione di
@@ -471,7 +471,7 @@ password.
   [intenti monouso](doc:one-time-intents).
   Lo store EF elimina un arretrato a blocchi di 500 righe, ognuno con una
   propria istruzione; passa una dimensione del blocco da 1 a 1000 a
-  `AddFoundationLoginContinuationStore<TContext>(purgeBatchSize)` per cambiarla.
+  `AddTasselliLoginContinuationStore<TContext>(purgeBatchSize)` per cambiarla.
 
 ### Leggi le risposte del login
 
@@ -499,9 +499,9 @@ risponde 500.
 ## Accedi con un link via email
 
 Disponibile dalla **0.26.0**. Registra un `IEmailLinkLoginMailer`, aggiungi
-`LoginMethods.EmailLink` e Foundation mappa le route di richiesta e di
-completamento con `MapFoundationLogin`. Servono il resolver degli account,
-`AddFoundationOneTimeIntents` con uno store e un `ISessionPrincipalSource`. Il
+`LoginMethods.EmailLink` e Tasselli mappa le route di richiesta e di
+completamento con `MapTasselliLogin`. Servono il resolver degli account,
+`AddTasselliOneTimeIntents` con uno store e un `ISessionPrincipalSource`. Il
 mailer viene eseguito all'interno della finestra di durata minima, quindi si
 limita ad accodare:
 
@@ -519,7 +519,7 @@ public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
 services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 ```
 
-| Opzione (`FoundationIdentityOptions.EmailLink`) | Predefinito | Regola |
+| Opzione (`TasselliIdentityOptions.EmailLink`) | Predefinito | Regola |
 | --- | --- | --- |
 | `Lifetime` | 15 minuti | Da 5 minuti a 1 ora |
 | `SameClient` | true | Solo il contesto del client che ha richiesto un link può riscattarlo |
@@ -550,7 +550,7 @@ link stesso. Un cambio di password o di fattore invalida i link in sospeso, ogni
 fallimento del link risponde 400 `Authentication.InvalidProof`, e un nuovo
 tentativo con lo stesso link e lo stesso `requestId` dopo una risposta persa
 ottiene la stessa sessione. Un link consumato da una richiesta concorrente non
-ancora terminata risponde 409 `Authentication.Conflict`. Foundation non segna
+ancora terminata risponde 409 `Authentication.Conflict`. Tasselli non segna
 alcun indirizzo come verificato:
 l'[hook post-login](doc:strong-authentication#react-to-logins-and-security-events)
 riceve `Method = EmailLink` ed `EmailLinkLogin`, il login a cui il link è stato
@@ -558,18 +558,18 @@ inviato, così il prodotto può segnarlo.
 
 ## Accedi tramite un provider esterno
 
-Disponibile dalla **0.26.0**. `AddFoundationIdentityOidcLogin()` registra il
-completamento di Foundation per il bridge di login OIDC, e `MapFoundationLogin`
+Disponibile dalla **0.26.0**. `AddTasselliIdentityOidcLogin()` registra il
+completamento di Tasselli per il bridge di login OIDC, e `MapTasselliLogin`
 mappa poi `POST /login/browser/oidc/complete`. La chiamata di avvio deve essere
 una XHR, il callback imposta un cookie di continuazione e la SPA conclude con
 quella route. L'intero flusso, `ILoginProviderLinks` e il POST di modulo
 cross-site di Apple sono in
-[login esterno](doc:oidc-login#sign-in-through-foundation).
+[login esterno](doc:oidc-login#sign-in-through-tasselli).
 
 ## Mappa le route delle password
 
-Disponibile dalla **0.26.0**. `MapFoundationPasswordRoutes()` richiede
-`AddFoundationIdentity` con le password:
+Disponibile dalla **0.26.0**. `MapTasselliPasswordRoutes()` richiede
+`AddTasselliIdentity` con le password:
 
 | Metodo e percorso | Chi | Valore |
 | --- | --- | --- |
@@ -600,13 +600,13 @@ detiene, la sua richiesta successiva risponde 401
 
 ## Scollega un provider di login
 
-Disponibile dalla **0.26.0**. `MapFoundationLoginProviders()` mappa `DELETE
+Disponibile dalla **0.26.0**. `MapTasselliLoginProviders()` mappa `DELETE
 /login-providers/{providerId}`: una route di sessione con
-`AcceptFoundationStepUp()` che richiede una verifica rafforzata corrente (i
+`AcceptTasselliStepUp()` che richiede una verifica rafforzata corrente (i
 browser inviano `X-Session-CSRF`) e risponde 204. Richiede un
 `ILoginProviderLinks` registrato dall'host che implementi `UnlinkAsync`.
 
-Foundation passa `keepAtLeastOne`, true quando il soggetto non ha né una
+Tasselli passa `keepAtLeastOne`, true quando il soggetto non ha né una
 password né una passkey. La porta deve allora rifiutare in modo atomico, nella
 propria transazione, di rimuovere l'ultimo collegamento e restituire false, il
 che risponde 409 `Authentication.LastLoginMethod`. Una sessione di
@@ -614,15 +614,15 @@ impersonificazione risponde 409 `Impersonation.ActorRefused`. Resta aperta una
 condizione di corsa: la rimozione di una passkey o l'eliminazione della password
 da parte dell'host tra il controllo e la chiamata può lasciare un account senza
 alcun metodo di accesso, perché chiuderla richiederebbe un'unica transazione tra
-gli store di Foundation e del prodotto. Il reset della password o il percorso
+gli store di Tasselli e del prodotto. Il reset della password o il percorso
 dello staff lo recuperano.
 
 ## Condividi una sessione con un BFF e avvia l'impersonificazione
 
-Altre due chiamate mappano route. `MapFoundationSessionContext()` mappa `POST
+Altre due chiamate mappano route. `MapTasselliSessionContext()` mappa `POST
 /session-context`, `GET /jwks` e `GET /session` per le
 [asserzioni di sessione](doc:bff-authentication#verify-the-session-assertion-in-the-bff).
-`MapFoundationImpersonation()` mappa `POST /impersonation/{profile}` per
+`MapTasselliImpersonation()` mappa `POST /impersonation/{profile}` per
 l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-as-staff).
 
 ## Leggi lo stato di autenticazione
@@ -663,7 +663,7 @@ riautenticazione con password è abilitata, il soggetto ha una password, la
 verifica rafforzata richiede solo Primary e la sessione non è una sessione di
 recupero. `providers` elenca i provider di riautenticazione configurati che il
 soggetto ha collegato, da `IReauthenticationProviderCatalog` (registrato da
-`AddFoundationOidc`) e da `IExternalAccountLinks` del prodotto; è vuoto senza
+`AddTasselliOidc`) e da `IExternalAccountLinks` del prodotto; è vuoto senza
 entrambi; dalla 0.26.0 i provider collegati provengono da
 `ILoginProviderLinks` quando è registrato e dall'obsoleto
 `IExternalAccountLinks` altrimenti. Con `?tenantId=`, `tenants` contiene solo
@@ -682,17 +682,17 @@ corpo contiene `"actor": null`.
 ## Invia una prova di verifica rafforzata con una richiesta
 
 Un client che dispone di una prova di verifica rafforzata la invia nell'header
-`X-Fabricators-Step-Up` a un endpoint che dichiara `RequireFoundationAssurance`
-o `AcceptFoundationStepUp` (consulta i
+`X-Tasselli-Step-Up` a un endpoint che dichiara `RequireTasselliAssurance`
+o `AcceptTasselliStepUp` (consulta i
 [requisiti degli endpoint](doc:authorization#combine-permission-and-assurance)).
-Foundation riscatta la prova solo dopo che l'autorizzazione ha ammesso la
+Tasselli riscatta la prova solo dopo che l'autorizzazione ha ammesso la
 richiesta, solo su quegli endpoint e una volta per richiesta; gli altri endpoint
 non leggono né consumano mai l'header. Una prova vale per una sola richiesta;
 il completamento di una registrazione avviata con una prova non ne richiede
 un'altra (consulta
 [esegui la verifica rafforzata e registra un fattore](doc:identity-http#step-up-and-enroll-a-factor)).
 
-Registra `AddFoundationAssurance(options => ...)`, che `AddFoundationIdentity`
+Registra `AddTasselliAssurance(options => ...)`, che `AddTasselliIdentity`
 chiama già, per cambiare l'header. Più di un valore di header di verifica
 rafforzata risponde 400 `Authentication.InvalidInput`. `WriteDenial` sostituisce il
 corpo `ResultEnvelope` dei rifiuti del wrapper, per un host che mantiene il
@@ -708,7 +708,7 @@ identità.
 | 400 `Authentication.InvalidProof` | No | Chiedi una nuova verifica rafforzata; la prova non è valida, è insufficiente o troppo vecchia |
 | 401 `Authentication.StepUpRequired` | Sì, quando ne è stata inviata e riscattata una | Esegui la verifica rafforzata e riprova con l'header, oppure usa `/elevate` quando l'endpoint ammette l'elevazione |
 | 401 `Authentication.ReauthenticationRequired` | Come sopra | Riautenticati con una password o un provider, poi riprova |
-| 401 `Authentication.MfaLoginRequired` | Sì, quando ne è stata inviata una: `RequireFoundationTenantMfaAsync` viene eseguito nell'endpoint, dopo il riscatto | Accedi di nuovo con un secondo fattore |
+| 401 `Authentication.MfaLoginRequired` | Sì, quando ne è stata inviata una: `RequireTasselliTenantMfaAsync` viene eseguito nell'endpoint, dopo il riscatto | Accedi di nuovo con un secondo fattore |
 | 401 `Authentication.InvalidSession` o `Authentication.Unauthorized` | No | Rinnova la sessione o accedi |
 | 403 `Authentication.SessionRestricted` | No | Vai alla configurazione o alla registrazione |
 | 403 `Authentication.MfaSetupRequired` | Sì, quando ne è stata inviata una, come per `MfaLoginRequired` | Vai alla configurazione o alla registrazione |
@@ -736,17 +736,17 @@ le modifiche elencate di seguito. Procedi in quest'ordine.
    `LoginContinuationConfiguration` (applicala al tuo contesto insieme alle altre
    configurazioni di autenticazione).
 2. **Leggi le modifiche di comportamento.** Si applicano senza adesione:
-   - `FoundationAssuranceOptions.LegacyStepUpHeader` è rimossa. Una richiesta che
+   - `TasselliAssuranceOptions.LegacyStepUpHeader` è rimossa. Una richiesta che
      porta solo `X-Identity-Step-Up` conta come priva di prova, gli host che
      impostano la proprietà non compilano più e un assembly compilato contro la
      0.25 che la imposta genera `MissingMethodException`. Passa i client a
-     `X-Fabricators-Step-Up` prima di adottare la 0.26.0.
+     `X-Tasselli-Step-Up` prima di adottare la 0.26.0.
    - `StrongAuthenticationException.ClientError` mappa
      `Authentication.ReauthenticationRequired` (401),
      `Authentication.InvalidProof` (400) e `Authentication.Conflict` (409), e i
      nuovi `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked`
      (403) e `Authentication.LastLoginMethod` (409). Dove uno dei primi tre
-     arrivava a `UseFoundationExceptionHandler`, un 500 diventa un
+     arrivava a `UseTasselliExceptionHandler`, un 500 diventa un
      `ResultEnvelope` 4xx. Le route `/auth/session/*` e `/auth/identity/*`
      mantengono la propria mappatura.
    - Un soggetto con un secondo fattore consentito può impostare o reimpostare
@@ -782,9 +782,9 @@ le modifiche elencate di seguito. Procedi in quest'ordine.
 
    Le asserzioni di sessione e la selezione del contesto sono sicure in una flotta
    mista.
-4. **Mappa le route gruppo per gruppo.** `MapFoundationLogin`,
-   `MapFoundationPasswordRoutes`, `MapFoundationLoginProviders`,
-   `MapFoundationSessionContext` e `MapFoundationImpersonation` sono adesioni
+4. **Mappa le route gruppo per gruppo.** `MapTasselliLogin`,
+   `MapTasselliPasswordRoutes`, `MapTasselliLoginProviders`,
+   `MapTasselliSessionContext` e `MapTasselliImpersonation` sono adesioni
    separate.
 
 Avanti: [autorizza gli endpoint](doc:authorization) e

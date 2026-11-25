@@ -1,7 +1,7 @@
 # Configure outgoing email
 
 Choose SMTP, Microsoft Graph or the Gmail API, protect runtime secrets and preserve the difference
-between provider acceptance and delivery. Foundation supplies sending adapters
+between provider acceptance and delivery. Tasselli supplies sending adapters
 and, since 0.24.0, a mail outbox with retry, a delivery log and redacted
 previews; campaigns, mailing lists, pacing and recipient consent belong to the
 application.
@@ -10,11 +10,11 @@ application.
 
 | Situation | Path | What you supply |
 | --- | --- | --- |
-| One deployment-owned SMTP sender | `AddFabricatorsMail` and `IMailTransport` | Trusted host SMTP settings and authorized system-mail use |
-| Customers configure their own SMTP | `AddFabricatorsConnectedSmtp` and `IConnectedMailTransport` | Current connection authority and runtime settings source |
-| Microsoft 365 mailbox or shared mailbox | `AddFabricatorsGraphMail` and `IConnectedMailTransport` | Exact selected mailbox, approved OAuth grant and token source |
-| One Microsoft 365 system mailbox (since 0.22.0) | `AddFoundationGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
-| One Google Workspace system mailbox (since 0.22.0) | `AddFoundationGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
+| One deployment-owned SMTP sender | `AddTasselliMail` and `IMailTransport` | Trusted host SMTP settings and authorized system-mail use |
+| Customers configure their own SMTP | `AddTasselliConnectedSmtp` and `IConnectedMailTransport` | Current connection authority and runtime settings source |
+| Microsoft 365 mailbox or shared mailbox | `AddTasselliGraphMail` and `IConnectedMailTransport` | Exact selected mailbox, approved OAuth grant and token source |
+| One Microsoft 365 system mailbox (since 0.22.0) | `AddTasselliGraphSystemMail` and `IMailTransport` | Entra app certificate, Exchange RBAC scope and allowed senders |
+| One Google Workspace system mailbox (since 0.22.0) | `AddTasselliGoogleSystemMail` and `IMailTransport` | Service account key, `gmail.send` domain-wide delegation and allowed senders |
 | HTML/text from reviewed data | Optional Scriban adapter | Reviewed template, JSON data and rendering budget |
 
 A relay is not a requirement for Microsoft 365: use Graph with the mailbox's
@@ -49,7 +49,7 @@ network submission. An opaque connection ID is a selector, not authorization.
 OAuth connections also need `IMailAccessTokenSource`. The token lease must match
 the connection/revision/audience and remain valid for the submission window.
 Protect persisted refresh tokens, serialize refresh across replicas and handle
-revoked grants explicitly. Foundation does not supply a consent UI, MSAL refresh
+revoked grants explicitly. Tasselli does not supply a consent UI, MSAL refresh
 store or silent fallback from OAuth to a password. These boundaries avoid hiding
 token-loss bugs inside the sender.
 
@@ -79,7 +79,7 @@ when selecting host and per-connection limits.
 Persist the business change and outbox intent atomically. A worker then leases the
 item, resolves current authority, renders if needed and submits outside that database
 transaction. Persist the outcome before advancing the queue. Since 0.24.0
-`AddFoundationMailOutbox` and `AddFoundationMailOutboxDispatcher` do this for
+`AddTasselliMailOutbox` and `AddTasselliMailOutboxDispatcher` do this for
 you; see [the outbox](doc:background-work#persist-before-delivery).
 
 SMTP acceptance or Graph HTTP 202 means accepted for processing, not delivered to

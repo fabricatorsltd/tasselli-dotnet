@@ -1,17 +1,17 @@
 # Choose packages by responsibility
 
 Use the smallest dependency surface needed by each layer. The current family is
-0.28.0; pin an explicit release and keep its packages aligned. Installing an
+0.29.0; pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
 ## Start with the code's role
 
 | Layer | Package | Boundary |
 | --- | --- | --- |
-| Domain/shared values | `Fabricators.Kernel` | Results/errors and identity primitives; no DI, EF or ASP.NET dependency |
-| Use cases/contracts | `Fabricators.Application` | CQRS and provider-neutral ports; product orchestration remains yours |
-| HTTP host | `Fabricators.Kernel.AspNetCore` | Explicit HTTP/session-adjacent security bindings, endpoints, module composition and presentation |
-| Relational integration | `Fabricators.Infrastructure` | EF repositories/model contributions/factories and existing compatibility adapters |
+| Domain/shared values | `Tasselli.Kernel` | Results/errors and identity primitives; no DI, EF or ASP.NET dependency |
+| Use cases/contracts | `Tasselli.Application` | CQRS and provider-neutral ports; product orchestration remains yours |
+| HTTP host | `Tasselli.Kernel.AspNetCore` | Explicit HTTP/session-adjacent security bindings, endpoints, module composition and presentation |
+| Relational integration | `Tasselli.Infrastructure` | EF repositories/model contributions/factories and existing compatibility adapters |
 
 For a first host, use the [API tutorial](doc:first-api). A console/cache integration
 can start with [the independent consumer](doc:getting-started). Add an EF provider
@@ -21,33 +21,33 @@ only in the integration layer that actually needs it.
 
 | Capability | Package(s) | Integration path |
 | --- | --- | --- |
-| Strong authentication and local sessions | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
-| Google/Apple/Microsoft sign-in | `Fabricators.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
-| Operation audit trail (since 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
-| Intrusion detection (since 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
-| Security drill CLI (since 0.28.0) | `Fabricators.Detection.Drill.Tool` | [Drill](doc:security-drill) |
-| Protected persisted secrets | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
-| Cache without EF | `Fabricators.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
-| Structured logs and OTLP | `Fabricators.Observability` | [Observability](doc:observability) |
-| HTTP/EF timing | `Fabricators.Observability.AspNetCore`, `Fabricators.Observability.EntityFrameworkCore` | [Disclosure authorization](doc:authorization) |
-| OpenAPI and Scalar | `Fabricators.OpenApi` | [First API](doc:first-api) |
-| Realtime transport | `Fabricators.Realtime.SignalR` | [Reference](doc:api.tasselli.realtime.signalr) |
-| Cron calculation | `Fabricators.Scheduling.Cronos` | [Background work](doc:background-work) |
-| Connection dispatch and SMTP/Graph sending | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
-| Gmail API system sending (since 0.22.0) | `Fabricators.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
-| Reviewed JSON-data templates | `Fabricators.Templating.Scriban` | [Mail composition](doc:connected-mail) |
-| Validators and handler decorators | `Fabricators.Validation` | [Authoring](doc:authoring) |
-| Progressive application MCP | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |
-| Developer documentation MCP | `Fabricators.DeveloperMcp` tool | [MCP setup](doc:mcp) |
-| Source conventions | `Fabricators.Authoring`, `Fabricators.Authoring.Tool` | [Checks for contributors](doc:authoring) |
-| Documentation export | `Fabricators.Documentation`, `Fabricators.Documentation.Tool` | [Content contract](doc:documentation) |
+| Strong authentication and local sessions | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
+| Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
+| Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
+| Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
+| Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
+| Protected persisted secrets | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
+| Cache without EF | `Tasselli.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
+| Structured logs and OTLP | `Tasselli.Observability` | [Observability](doc:observability) |
+| HTTP/EF timing | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Disclosure authorization](doc:authorization) |
+| OpenAPI and Scalar | `Tasselli.OpenApi` | [First API](doc:first-api) |
+| Realtime transport | `Tasselli.Realtime.SignalR` | [Reference](doc:api.tasselli.realtime.signalr) |
+| Cron calculation | `Tasselli.Scheduling.Cronos` | [Background work](doc:background-work) |
+| Connection dispatch and SMTP/Graph sending | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Outgoing mail](doc:mail-setup) |
+| Gmail API system sending (since 0.22.0) | `Tasselli.Mailing.Google` | [Transactional mail](doc:transactional-mail) |
+| Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](doc:connected-mail) |
+| Validators and handler decorators | `Tasselli.Validation` | [Authoring](doc:authoring) |
+| Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](doc:mcp) |
+| Developer documentation MCP | `Tasselli.DeveloperMcp` tool | [MCP setup](doc:mcp) |
+| Source conventions | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Checks for contributors](doc:authoring) |
+| Documentation export | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Content contract](doc:documentation) |
 
 Consult the
 [compiled reference](doc:api-reference) for exact public contracts.
 
 ## Keep product ownership visible
 
-Foundation does not own your customer directory, Company/Party model, accounting,
+Tasselli does not own your customer directory, Company/Party model, accounting,
 licenses, tenant provisioning or business recurrence. User registration, linking,
 mail OAuth storage/refresh, outbox orchestration and effective tenant permissions
 remain product integrations behind explicit ports.

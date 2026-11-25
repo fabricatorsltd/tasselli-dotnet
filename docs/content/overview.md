@@ -1,6 +1,6 @@
-# Build a product with foundation
+# Build a product with Tasselli
 
-foundation provides reusable .NET building blocks for product backends. Choose
+Tasselli provides reusable .NET building blocks for product backends. Choose
 the capabilities your host needs, retain ownership of your domain and deployment,
 and upgrade through explicit NuGet versions. It does not install a business application or own
 your customer directory, tenant membership, database migrations or frontend.
@@ -22,13 +22,18 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.28.0**. It adds, each opt-in,
+This bundle describes **0.29.0**. It renames the product to Tasselli: every
+package, namespace, type, extension method, tool, wire name and telemetry name
+that carried `Fabricators` or `Foundation` now carries `Tasselli`, and stored
+format labels keep their old bytes, so no schema change is needed. Versions
+0.28.0 and earlier shipped as `Fabricators.*` packages.
+Version 0.28.0 added, each opt-in,
 [intrusion detection](doc:intrusion-detection): decoy accounts and decoy API
 credentials, honeypot routes, durable alerts to a webhook or a mailbox, and a
 [security drill](doc:security-drill) for test environments, in three new
 packages. A host that registers nothing keeps its schema and behaviour; a
-migration is needed only for the detection tables a host maps. Foundation is
-now licensed under the Mozilla Public License 2.0.
+migration is needed only for the detection tables a host maps. It also moved
+to the Mozilla Public License 2.0.
 Version 0.27.0 added an [operation audit trail](doc:audit-trail) with a hash
 chain, signed checkpoints, offline verification and export, an
 [access context](doc:access-context) and access chain for authentication events
@@ -42,7 +47,7 @@ blocked accounts, [signed session assertions](doc:bff-authentication) and
 before 0.26.0 is deployed, see
 [upgrade from 0.25.0](doc:identity-http#upgrade-from-0250).
 Version 0.25.0 added opt-in password credentials with protected Argon2id
-storage, a Foundation MFA policy with identity routes for factors, step-up,
+storage, a Tasselli MFA policy with identity routes for factors, step-up,
 password reauthentication and discoverable passkey login, and
 [endpoint assurance](doc:authorization#combine-permission-and-assurance) with
 opt-in `ResultEnvelope` denials.
@@ -59,7 +64,7 @@ sessions, trusted factor resets, an owner-keyed
 [permission router](doc:authorization), request correlation, app-only Graph and
 Gmail system senders, [single-use emailed intents](doc:one-time-intents),
 durable [action limits](doc:action-limits) and localized database mail
-templates, and version 0.22.1 the `FoundationExceptionLogging` policy.
+templates, and version 0.22.1 the `TasselliExceptionLogging` policy.
 Consumers retain their explicitly selected release line. The exported version
 must match compiled assemblies; select an explicit package version from the feed.
 Page status distinguishes released capabilities from future integrations.

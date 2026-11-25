@@ -5,14 +5,14 @@ have different identities, trust boundaries and data-access policies.
 
 ## Developer documentation server
 
-Fabricators.DeveloperMcp is a readonly stdio .NET tool. It exposes a reviewed,
+Tasselli.DeveloperMcp is a readonly stdio .NET tool. It exposes a reviewed,
 embedded documentation catalog. It cannot inspect arbitrary local files, resolve
 runtime secrets or act on customer data. The existing embedded catalog has not
 yet been replaced by the new full documentation bundle.
 
 ## Application server
 
-Fabricators.Mcp uses the official MCP SDK. Typed contributions declare their
+Tasselli.Mcp uses the official MCP SDK. Typed contributions declare their
 capability descriptors and execution contracts. Progressive discovery and dispatch
 keep a small external tool surface: discover the relevant capabilities, then call
 one with explicit typed arguments. Bound discovery results; do not dump every app
@@ -24,7 +24,7 @@ required assurance and approvals. Discovery is not an authorization grant.
 
 ## Transport
 
-Fabricators.Mcp.AspNetCore maps authenticated stateless Streamable HTTP. Configure
+Tasselli.Mcp.AspNetCore maps authenticated stateless Streamable HTTP. Configure
 the host's authentication and policy before mapping it. A connector is not a
 trusted native app simply because it can obtain an OAuth token.
 

@@ -5,12 +5,12 @@ to a future page-performance panel without disclosing SQL or sensitive input.
 
 ## Configure the host
 
-AddFoundationObservability configures compact Serilog JSON, trace correlation and
+AddTasselliObservability configures compact Serilog JSON, trace correlation and
 OpenTelemetry resources. Supply ServiceName and ServiceVersion. OTLP exporters
 are enabled only when OtlpEndpoint is explicitly configured. A logging worker can
 use this package without ASP.NET or EF adapters.
 
-AddFabricatorsHttpDiagnostics and UseFoundationRequestDiagnosticsWithPolicy add request
+AddTasselliHttpDiagnostics and UseTasselliRequestDiagnosticsWithPolicy add request
 measurements. The optional EF interceptor measures command duration without
 collecting SQL text or parameters. Add domain spans for meaningful product work;
 do not put document bodies, credentials or customer identifiers into span names.
@@ -18,13 +18,13 @@ do not put document bodies, credentials or customer identifiers into span names.
 ## Correlate requests
 
 Available since **0.22.0**. Every response from a host that calls
-AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
-`X-Fabricators-TraceId`; `UseFoundationRequestDiagnosticsWithPolicy` also sets it on the
-responses it sees. Every Foundation error body carries the same value in a
+AddTasselliHttpDiagnostics or AddTasselliRequestCorrelation carries
+`X-Tasselli-TraceId`; `UseTasselliRequestDiagnosticsWithPolicy` also sets it on the
+responses it sees. Every Tasselli error body carries the same value in a
 top-level `traceId` member. The value is the 32-hex W3C trace id of the current
 activity. When the request has no W3C trace, it falls back to
 `HttpContext.TraceIdentifier`. The correlation middleware pins it with
-`FoundationTraceId.Pin` when the request starts, so a handler running under
+`TasselliTraceId.Pin` when the request starts, so a handler running under
 another trace cannot make the body and header differ. Show it on error pages and ask users to quote it,
 as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
 
@@ -32,16 +32,16 @@ as with a Cloudflare Ray ID. It identifies one trace and contains no user data.
 | --- | --- |
 | `ToApiResult` failures, including validation | `{ "isSuccess": false, "value": null, "error": { ... }, "traceId": "..." }` |
 | API key challenge and forbid, antiforgery rejection | the same envelope |
-| `UseFoundationExceptionHandler` | the same envelope, 500 `General.Unexpected`, 4xx `General.BadRequest`, or the error of an `IClientErrorException` |
+| `UseTasselliExceptionHandler` | the same envelope, 500 `General.Unexpected`, 4xx `General.BadRequest`, or the error of an `IClientErrorException` |
 | Session, credential, OIDC and presentation rejections | their existing `code` or `error` member plus `traceId` |
 
-Call `app.UseFoundationExceptionHandler()` first in the pipeline for unhandled
+Call `app.UseTasselliExceptionHandler()` first in the pipeline for unhandled
 exceptions. The body never contains the exception message or type. By default
 ASP.NET Core still logs the full exception, message included. Pass
-`new FoundationExceptionHandlerOptions { Logging = FoundationExceptionLogging.Redacted }`
+`new TasselliExceptionHandlerOptions { Logging = TasselliExceptionLogging.Redacted }`
 to log instead an Error whose message carries only the exception and inner
 exception types, the `traceId` and their stack traces, or
-`FoundationExceptionLogging.None` to log nothing for it. The Redacted event is
+`TasselliExceptionLogging.None` to log nothing for it. The Redacted event is
 written inside the request logging scope, so scope properties such as the
 request path still attach. Both suppress the diagnostics of the ASP.NET Core
 exception handler: its log, its `HandledException` diagnostic event and the
@@ -57,9 +57,9 @@ event 13 `ApplicationError`, as of ASP.NET Core 10):
   `Unhandled exception {ExceptionTypes} in trace {TraceId} after the response
   started; request aborted`. The exception no longer reaches hosting, so the
   server span and the request metric keep the status already sent, usually 200.
-  Foundation sets `error.type` to the exception type's full name on both and
+  Tasselli sets `error.type` to the exception type's full name on both and
   sets Error status on the span, never the message.
-- A failure of the Foundation handler itself answers an empty 500, or aborts the
+- A failure of the Tasselli handler itself answers an empty 500, or aborts the
   request if the handler already started the response, as Kestrel does in Full
   mode, with the `no-store` and `no-cache` headers of the ASP.NET Core exception
   handler. Redacted logs `Exception handler failed with {ExceptionTypes}` next
@@ -69,19 +69,19 @@ event 13 `ApplicationError`, as of ASP.NET Core 10):
 On the path after the response started, a client abort, an
 `OperationCanceledException` or `IOException` once `RequestAborted` fired, still
 reaches ASP.NET Core, which logs it at Debug without the exception. The request
-log of `UseFoundationRequestDiagnosticsWithPolicy` keeps recording the exception type
+log of `UseTasselliRequestDiagnosticsWithPolicy` keeps recording the exception type
 name. Apart from those cache headers, the response is the same in every mode.
 
 Not covered: an `IExceptionHandler` service you register yourself, middleware
-placed before `UseFoundationExceptionHandler`, `Response.OnStarting` and
+placed before `UseTasselliExceptionHandler`, `Response.OnStarting` and
 `Response.OnCompleted` callbacks, which Kestrel runs and logs itself as event 13
 with the full exception, and the exception events OpenTelemetry tracing records when you enable
 `RecordException`. If one of them can carry personal data, drop those entries
 in the logging pipeline, for example in the Serilog callback of
-`AddFoundationObservability`:
+`AddTasselliObservability`:
 
 ```csharp
-builder.AddFoundationObservability(
+builder.AddTasselliObservability(
     options => options.ServiceName = "orders",
     logger => logger.Filter.ByExcluding(entry =>
         entry.Exception is not null
@@ -92,7 +92,7 @@ builder.AddFoundationObservability(
 ```
 
 The filter drops the whole entry, not only its message, so keep Redacted on to
-retain the Foundation event for the exceptions the handler sees. An exception that
+retain the Tasselli event for the exceptions the handler sees. An exception that
 implements `IClientErrorException` with a non-null `ClientError` gets that error
 and its status instead of a 500. A 404 from such an error is answered even when
 the response body is buffered.
@@ -103,16 +103,16 @@ thrown: 403 `Authentication.SessionRestricted`, for example from
 session endpoints. Every other code stays a 500. A credential bearer challenge
 keeps its empty 401 body; the header still identifies it.
 
-Foundation keeps `X-Fabricators-TraceId` rather than the W3C `traceresponse`
+Tasselli keeps `X-Tasselli-TraceId` rather than the W3C `traceresponse`
 header. `traceresponse` is still a Trace Context Level 2 draft, it exposes the
-server span id and sampling flag, and existing BFFs already read the Foundation
+server span id and sampling flag, and existing BFFs already read the Tasselli
 header. The header is no longer gated by diagnostic disclosure: a trace id grants
 no access to telemetry. A shared cache that stores a response also replays the
 trace id of the request that filled it, so correlate cached pages with care.
 
 Each request opens a log scope with `TraceId` set to the same value, and the
 Serilog enricher adds `TraceId` and `SpanId` to every event. OpenTelemetry log
-records carry the trace id natively. Foundation keeps `IncludeScopes` disabled
+records carry the trace id natively. Tasselli keeps `IncludeScopes` disabled
 for OTLP because the ASP.NET Core hosting scope contains the raw request path.
 
 ## Trust incoming trace context
@@ -120,7 +120,7 @@ for OTLP because the ASP.NET Core hosting scope contains the raw request path.
 ASP.NET Core creates the request activity from `traceparent`, `tracestate` and
 `baggage` before any middleware runs. Plain ASP.NET Core trusts every caller, so
 a browser or attacker can choose the trace id, force sampling and inject baggage.
-Foundation replaces the hosting `DistributedContextPropagator` and applies
+Tasselli replaces the hosting `DistributedContextPropagator` and applies
 `RequestCorrelationOptions.IncomingTraceContext`:
 
 | Mode | Behavior |
@@ -132,7 +132,7 @@ Foundation replaces the hosting `DistributedContextPropagator` and applies
 The default is `None` because an untrusted parent lets a caller join our traces
 to its own, choose the sampling decision and attach baggage that downstream code
 may log. An untrusted, malformed or repeated `traceparent` is dropped, and
-Foundation removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context`
+Tasselli removes `traceparent`, `tracestate`, `baggage`, `Correlation-Context`
 and `Request-Id` from the request, plus every header read by the current
 OpenTelemetry default propagator. Removing them stops the OpenTelemetry ASP.NET
 Core instrumentation from re-reading a parent. Only the W3C version `00`
@@ -146,23 +146,23 @@ peer before forwarding middleware runs, so `X-Forwarded-For` and
 balancer or sidecar, the network matches every caller: use the secret instead.
 Several networks that together cover the address space, such as two `/1`
 networks, are not rejected. "Authenticated client" means the shared secret in
-`TrustedClientSecretHeaderName` (default `X-Fabricators-Trace-Secret`), compared
+`TrustedClientSecretHeaderName` (default `X-Tasselli-Trace-Secret`), compared
 in constant time when the activity is created. ASP.NET Core authentication
-schemes run later, so they cannot decide trust. Foundation removes that header
+schemes run later, so they cannot decide trust. Tasselli removes that header
 from every request, so `X-Bff-Secret`, which `UseBffClientIp` needs, is rejected
 at startup; keep it distinct from a renamed `SecretHeaderName` too. A propagator
 that reads headers it does not list in `Fields` is not fully stripped. A
 trusted caller also decides sampling through the `traceparent` flags.
 
 `RecordUntrustedParent` adds the dropped parent as a span link and sets
-`fabricators.trace.untrusted_parent` on the new root span. It is off by default
+`tasselli.trace.untrusted_parent` on the new root span. It is off by default
 because the linked ids are caller-controlled. Registering another
-`DistributedContextPropagator` after Foundation fails at startup unless the mode
+`DistributedContextPropagator` after Tasselli fails at startup unless the mode
 is `Any`.
 
 ```csharp
-builder.Services.AddFabricatorsHttpDiagnostics();
-builder.Services.AddFoundationRequestCorrelation(options =>
+builder.Services.AddTasselliHttpDiagnostics();
+builder.Services.AddTasselliRequestCorrelation(options =>
 {
     options.IncomingTraceContext = TraceContextTrust.Trusted;
     options.TrustedNetworks = ["10.0.4.0/24"];
@@ -171,7 +171,7 @@ builder.Services.AddFoundationRequestCorrelation(options =>
 
 A SvelteKit BFF that mints its own `traceparent` must be trusted this way after
 the upgrade. Otherwise the API starts a new trace and the id shown by the BFF
-differs from `X-Fabricators-TraceId`.
+differs from `X-Tasselli-TraceId`.
 
 ## Response timing contract
 
@@ -214,7 +214,7 @@ boundary rather than copying private timing into a public cached response.
 
 EF command errors and hosting errors, including startup exceptions, are retained
 starting in 0.16.0. Successful SQL and raw ASP.NET request start/end events
-remain suppressed by default; Foundation supplies sanitized completion events.
+remain suppressed by default; Tasselli supplies sanitized completion events.
 `ObservabilityOptions.IncludeFrameworkRequestLogs` explicitly enables raw events
 when a host needs them; they can contain full URLs and duplicate completion logs.
 Failed SQL retains EF's default parameter redaction. Raw SQL literals and
@@ -223,7 +223,7 @@ EnableSensitiveDataLogging can still expose data; this is not a SQL sanitizer.
 ## Verify your deployment
 
 Check structured logs locally, then confirm resource identity and trace propagation
-at the real collector. Foundation's loopback acceptance suite does not prove a
+at the real collector. Tasselli's loopback acceptance suite does not prove a
 customer's collector, network policy or retention settings.
 
 Next: [observability API](doc:api.tasselli.observability) and

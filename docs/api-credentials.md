@@ -20,7 +20,7 @@ client_credentials adapter, not an authorization server offering every OAuth gra
 
 ## Compose the host
 
-Register `AddFoundationCredentials`, a durable `ICredentialStore` and a live
+Register `AddTasselliCredentials`, a durable `ICredentialStore` and a live
 `ICredentialAuthority`. There is no production in-memory fallback. The product
 owns management endpoints, users/workloads, grants, credential quotas, migrations,
 atomic audit, pruning and current tenant/company/app/license authorization.
@@ -38,11 +38,11 @@ is 366 days, maximum active credentials per owner is 20, machine access lifetime
 random secret once. Use SHA-256 for 256-bit random secrets, never for passwords.
 Record creation/revocation without raw secrets, access tokens or stored digests.
 
-For HTTP, register `AddAuthentication().AddFoundationCredentialBearer(options =>
+For HTTP, register `AddAuthentication().AddTasselliCredentialBearer(options =>
 { options.Audience = "product-api"; /* explicitly select client IP source */ })`,
-add authorization policies that select `FoundationCredential` and require the
-needed `scope` claims, and call `MapFoundationClientCredentials`. Configure the
-named `FoundationCredentials` rate-limit policy and `UseRateLimiter` before serving
+add authorization policies that select `TasselliCredential` and require the
+needed `scope` claims, and call `MapTasselliClientCredentials`. Configure the
+named `TasselliCredentials` rate-limit policy and `UseRateLimiter` before serving
 requests. Limit token requests per trusted client address/credential and the
 protected APIs themselves. Register `UseAuthentication` and `UseAuthorization`.
 Use the `CredentialIdentity` request feature,

@@ -1,6 +1,6 @@
 # Browser request security integration
 
-The foundation provides backend primitives, not an application host. Each product owns its
+The Tasselli provides backend primitives, not an application host. Each product owns its
 routes, authorization policies, cookie names, Data Protection key persistence, BFF and deployment.
 
 ## Middleware order
@@ -41,7 +41,7 @@ app.UseAntiforgeryEnforcement();
 Place authentication before rate limiting instead if a product uses authenticated-user
 partitions; IP resolution must still precede both. Register the rate-limit policies in DI.
 The examples require the usual ASP.NET Core namespaces, `System.Net` and
-`Fabricators.Kernel.AspNetCore`.
+`Tasselli.Kernel.AspNetCore`.
 
 Forwarded proto is required when the trusted BFF reports HTTPS over a plain-HTTP connector hop.
 The helper never enables X-Forwarded-For and rejects a configuration that trusts every proxy.
@@ -93,7 +93,7 @@ The .NET package cannot invalidate a BFF's stored token or change its proxy beha
    retry on a generic 400 or keep retrying failed writes. Re-mint failure must not bypass validation.
 
 Verify these obligations in a consuming
-product; the foundation integration tests prove the backend identity-binding behavior only.
+product; the Tasselli integration tests prove the backend identity-binding behavior only.
 
 ## Authenticated visitor IP
 
@@ -133,7 +133,7 @@ Use `context.GetClientIp()` for audit/login-abuse records. Use
 `context.GetClientIpPartition()` for per-IP limits: IPv4-mapped IPv6 normalizes to IPv4 and native
 IPv6 partitions by /64. API consumers use `ApiKeyRateLimitPartition.ResolveClientKey(context)`,
 which prefers authenticated consumer identity and otherwise uses the same resolved IP partition.
-Choose product-owned login failure counters and ban policy; the foundation does not implement bans.
+Choose product-owned login failure counters and ban policy; the Tasselli does not implement bans.
 
 The retained boolean `ResolveClientKey(context, behindCloudflare)` overload ignores the flag.
 Its old trust behavior is intentionally removed. Recompile consumers against 0.4.0 and adopt
@@ -141,7 +141,7 @@ the forwarding middleware instead of expecting raw Cloudflare headers to select 
 
 ## Verification boundary
 
-Foundation tests exercise actual ASP.NET token issuance/validation, routing, authorization and
+Tasselli tests exercise actual ASP.NET token issuance/validation, routing, authorization and
 rate limiting through TestServer, plus malformed forwarding inputs and configuration failures.
 They do not prove a deployed Cloudflare Worker overwrites headers correctly, a production
 firewall restricts ingress, or a consumer installed the package and middleware. Those checks

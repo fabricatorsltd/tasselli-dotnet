@@ -12,8 +12,8 @@ changes. Avoid user-controlled cross-scope lookups.
 
 ## Select the adapter
 
-Fabricators.Caching.FusionCache implements ICacheService without requiring EF.
-Fabricators.Infrastructure retains its existing facade for compatibility. New
+Tasselli.Caching.FusionCache implements ICacheService without requiring EF.
+Tasselli.Infrastructure retains its existing facade for compatibility. New
 cache-only consumers should reference the separate adapter.
 
 The default registration is process-local. Multiple replicas require a deliberate
@@ -32,7 +32,7 @@ scopes. Verify invalidation and failure behavior against the selected deployment
 
 ## Default metadata and template caches
 
-`AddFoundationHandlers` and `AddEndpoints` cache immutable discovery results per
+`AddTasselliHandlers` and `AddEndpoints` cache immutable discovery results per
 explicitly approved assembly. Weak assembly keys allow collectible assemblies to
 be unloaded. They do not scan all loaded assemblies, cache service instances or
 cache authorization decisions. Module order is snapshotted once per service
@@ -40,7 +40,7 @@ provider composed with `AddModules`; activation changes require a new host.
 EF keeps its own model cache: when the module set varies within one process, the
 host must include that set in its EF model cache key.
 
-`AddFabricatorsTemplates()` enables a private process-local cache of parsed
+`AddTasselliTemplates()` enables a private process-local cache of parsed
 Scriban syntax: 128 entries, 30-minute lifetime, with local stampede protection.
 Keys hash the exact source content, so changed content is parsed immediately.
 Parse errors are not cached. Each render creates a fresh context, data object and
@@ -49,7 +49,7 @@ Neither rendered output nor recipient data is cached. Identical template source
 may share syntax across tenants because no tenant state is attached to the AST.
 
 ```csharp
-services.AddFabricatorsTemplates(options =>
+services.AddTasselliTemplates(options =>
 {
     options.MaximumEntries = 256;
     options.Duration = TimeSpan.FromMinutes(15);

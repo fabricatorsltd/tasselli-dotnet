@@ -2,9 +2,9 @@
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
-uses Foundation 0.28.0; the exact API contract is in [external login](doc:oidc-login).
+uses Tasselli 0.29.0; the exact API contract is in [external login](doc:oidc-login).
 
-A signed session assertion never authorizes an API call. Since 0.26.0 Foundation
+A signed session assertion never authorizes an API call. Since 0.26.0 Tasselli
 can give a stateless BFF a signed statement of who the session belongs to, but
 every API request is still authenticated by the opaque access token and the
 session row and authorized by the product inside the API; see
@@ -20,13 +20,13 @@ For example, the browser reaches `https://app.example.test` and the BFF proxies
 Register the exact public URL with the provider:
 `https://app.example.test/api/auth/oidc/callback/google`. The Microsoft and Apple
 profiles use their own final provider ID. Register Google's/Apple's client IDs and
-Microsoft's tenant mode deliberately; Foundation does not configure consoles.
+Microsoft's tenant mode deliberately; Tasselli does not configure consoles.
 Version 0.21.1 supports the explicit `common`, `organizations` and `consumers`
 Microsoft profiles with maintained multi-tenant issuer/key validation.
 
 ## Authenticate the BFF-to-API transport
 
-Install `UseFoundationOidcBff` before authentication on the protected proxy branch.
+Install `UseTasselliOidcBff` before authentication on the protected proxy branch.
 Its mandatory delegate verifies actual server-to-server provenance, such as mTLS
 or a checked service credential. It then applies only the fixed public origin and
 prefix. A browser cookie, Origin or X-Forwarded-Host does not authenticate a proxy.
@@ -40,11 +40,11 @@ See [request security](doc:request-security) for the rest of the private transpo
 
 From **0.21.1**, add the explicitly admitted HTTPS origins to
 `AdditionalPublicOrigins` on both `OidcProvider` and `OidcBffOptions` (or the
-options passed to `AddFoundationExternalProviders`). They share `PublicPathBase`;
+options passed to `AddTasselliExternalProviders`). They share `PublicPathBase`;
 register the exact derived callback for each origin in the provider console.
 Keep provider IDs and client namespaces stable when adding a frontend.
 
-The four-argument `UseFoundationOidcBff` overload authenticates the proxy first,
+The four-argument `UseTasselliOidcBff` overload authenticates the proxy first,
 then calls the product's origin resolver. Map a verified BFF credential or mTLS
 identity to its configured public origin. The selected origin must belong to the
 allowlist; a forwarded host, browser Origin or shared unverified site label alone
@@ -56,13 +56,13 @@ fails before token exchange, even if somebody copies the original state/cookies.
 This applies to the fixed OIDC profiles and the runtime OIDC/OAuth bridges.
 
 All start and callback responses must preserve individual `Set-Cookie` headers:
-not only local access/refresh cookies, but also Foundation intent, correlation
+not only local access/refresh cookies, but also Tasselli intent, correlation
 and nonce cookies, including deletions. Forward their cookies back only through
 the matching public frontend. Retain Secure, HttpOnly, SameSite and host-only
 semantics; never combine several Set-Cookie headers into a comma-separated value.
 An interceptor forwarding only `__access` and `__refresh` is insufficient. Test
 two independent frontend cookie jars and Apple's cross-site form POST before
-switching traffic; Foundation cannot configure the product's BFF routes.
+switching traffic; Tasselli cannot configure the product's BFF routes.
 
 ## Implement the product ports
 
@@ -81,14 +81,14 @@ stores. A valid provider identity is not an application session or tenant grant.
 ## Complete browser login
 
 From a CSRF-protected product POST, create the trusted `OidcLoginContext` and call
-`BeginAsync`. Since 0.26.0, when Foundation completes the login, the context comes
-from `FoundationOidcLogin.CreateContext`, which needs `X-Session-CSRF`: the begin
+`BeginAsync`. Since 0.26.0, when Tasselli completes the login, the context comes
+from `TasselliOidcLogin.CreateContext`, which needs `X-Session-CSRF`: the begin
 call is a JSON POST from script, not a top-level form POST, which cannot send
 that header. `BeginAsync` answers a 302 challenge, which a cross-origin XHR or
 fetch cannot use: the host endpoint turns it into a 200 JSON body
 `{ "authorizationUrl": <Location> }` that keeps the Set-Cookie headers, and the
 SPA navigates to that URL. The BFF returns that JSON to the SPA, never a raw 302.
-See [sign in through Foundation](doc:oidc-login#sign-in-through-foundation).
+See [sign in through Tasselli](doc:oidc-login#sign-in-through-tasselli).
 Preserve Origin and the individual Set-Cookie headers. Correlation, nonce and intent cookies belong to the BFF's public host.
 Apple's form POST needs its cross-site SameSite behavior preserved.
 
@@ -98,27 +98,27 @@ that result and sets its own session cookies. Never put a provider token or unbo
 ContextId into a redirect as a completion credential. Do not sign the upstream
 provider principal directly into the application's session.
 
-## Forward the Foundation cookies and headers
+## Forward the Tasselli cookies and headers
 
-The BFF must forward every Foundation cookie and header in both directions, and
+The BFF must forward every Tasselli cookie and header in both directions, and
 preserve each `Set-Cookie` header individually. With the default
-`CookiePrefix` of `__Host-foundation-`:
+`CookiePrefix` of `__Host-tasselli-`:
 
 | Cookie | Written by | Purpose |
 | --- | --- | --- |
-| `__Host-foundation-access` | session login, refresh | Opaque access token |
-| `__Host-foundation-refresh` | session login, refresh | Opaque refresh token |
-| `__Host-foundation-client` | session context, login | Session client binding |
-| `__Host-foundation-context` | session grants, since 0.26.0 | Signed session assertion; only with `AddFoundationSessionAssertions` |
-| `__Host-foundation-continuation` | OIDC callback, since 0.26.0 | Sealed outcome of an OIDC login for 5 minutes; only with `AddFoundationIdentityOidcLogin` |
-| `__Host-foundation.oidc.*`, `__Host-foundation.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
+| `__Host-tasselli-access` | session login, refresh | Opaque access token |
+| `__Host-tasselli-refresh` | session login, refresh | Opaque refresh token |
+| `__Host-tasselli-client` | session context, login | Session client binding |
+| `__Host-tasselli-context` | session grants, since 0.26.0 | Signed session assertion; only with `AddTasselliSessionAssertions` |
+| `__Host-tasselli-continuation` | OIDC callback, since 0.26.0 | Sealed outcome of an OIDC login for 5 minutes; only with `AddTasselliIdentityOidcLogin` |
+| `__Host-tasselli.oidc.*`, `__Host-tasselli.external.*` | OIDC begin and callback | Intent, correlation and nonce state, including their deletions |
 
 Browser writes also need the `X-Session-CSRF` header, and native clients the
 `X-Session-Binding` header. The context cookie is `HttpOnly`, `Secure`,
 `SameSite=Lax` and expires with the access token; for a transient login
 (`persistent: false`) and for an impersonation it is a session cookie. The
 continuation cookie is `HttpOnly`, `Secure`, `SameSite=Lax`, path `/` and lasts 5
-minutes. Foundation deletes the context cookie on logout, on revoke-all and
+minutes. Tasselli deletes the context cookie on logout, on revoke-all and
 whenever it writes a grant or a context selection without an assertion, so the BFF
 never keeps an older context.
 
@@ -131,17 +131,17 @@ rejection only, and the API must authorize the team, tenant and permission
 itself. Available since **0.26.0**, and only when the host opts in:
 
 ```csharp
-services.AddFoundationSessionHttp(...);
+services.AddTasselliSessionHttp(...);
 services.AddScoped<ISessionClaimsSource, ProductSessionClaims>();
-services.AddFoundationSessionAssertions(options =>
+services.AddTasselliSessionAssertions(options =>
     options.Keys = [new SessionAssertionKey("2026-11", privateKeyPemFromVault)]);
 
-app.MapFoundationSessionContext();
+app.MapTasselliSessionContext();
 ```
 
 Wherever a session grant is written (the session login and refresh, every
-Foundation login route, impersonation start and context selection), Foundation
-issues a compact ES256 JWS with the header `typ` `foundation-session+jwt` and
+Tasselli login route, impersonation start and context selection), Tasselli
+issues a compact ES256 JWS with the header `typ` `tasselli-session+jwt` and
 these claims:
 
 | Claim | Value |
@@ -156,7 +156,7 @@ these claims:
 | `act` | `{ "sub": "<staff user id>" }` in an impersonation session |
 | `prd` | Product claims from `ISessionClaimsSource`, when it returns any |
 
-Browsers receive it in the `__Host-foundation-context` cookie, which the Worker
+Browsers receive it in the `__Host-tasselli-context` cookie, which the Worker
 reads from the forwarded cookie header; native clients get a `context` member in
 the grant, `null` when none was issued. Verify the signature with the public key
 from `GET /auth/identity/jwks` (anonymous, `Cache-Control: public, max-age=300`,
@@ -174,7 +174,7 @@ Limits and freshness:
   under the 4,096-byte browser limit; a larger cookie is dropped silently. Over the
   cap, or when `ISessionClaimsSource` throws, no assertion is issued, the cookie is
   deleted, the login succeeds and the skip is counted on
-  `fabricators.session_assertions.skipped`. Keep product claims within about 2 KB.
+  `tasselli.session_assertions.skipped`. Keep product claims within about 2 KB.
   The API path is unaffected.
 - `prd` is readable by anyone who holds the cookie. Never put a secret there.
 - A claims source that returns null omits `prd`; the assertion is still issued.

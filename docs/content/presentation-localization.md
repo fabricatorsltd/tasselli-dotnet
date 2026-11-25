@@ -2,7 +2,7 @@
 
 Status: supplied in **0.15.0**. These APIs are not in 0.14.0.
 
-`AddFoundationPresentation` and `UseFoundationPresentation` provide a scoped
+`AddTasselliPresentation` and `UseTasselliPresentation` provide a scoped
 `RequestPresentation` without changing CurrentCulture/CurrentUICulture. Explicit
 supported locales and timezones are resolved at startup, independently of the
 machine's defaults. Default preferences are en-US and UTC. A consumer can enable
@@ -79,7 +79,7 @@ is preserved. Malformed/duplicate/oversized headers remain errors even with
 `RejectUnsupportedOverrides = false`; unsupported values alone may fall back.
 
 ```csharp
-services.AddFoundationPresentation(options =>
+services.AddTasselliPresentation(options =>
 {
     options.RejectUnsupportedOverrides = false;
     options.AcceptAnyResolvableTimeZone = true;
@@ -103,7 +103,7 @@ IUserContext/ITenantContext and staff/team semantics remain product-owned.
 
 ## Runtime catalog contract
 
-`ITranslationCatalogSource` in Fabricators.Application.Localization reads an
+`ITranslationCatalogSource` in Tasselli.Application.Localization reads an
 exact authorized authority/app/tenant/locale scope at runtime. A null tenant
 identifies the app-owned base catalog. `TranslationCatalogComposer` copies a
 bounded exact-locale base catalog plus optional matching-tenant overrides into
@@ -181,7 +181,7 @@ explicit DateTimeOffset offsets and do not convert UTC output automatically.
 For products whose BFF always forwards the effective preference headers, opt in:
 
 ```csharp
-services.AddFoundationPresentation(options =>
+services.AddTasselliPresentation(options =>
 {
     options.DefaultLocale = "it-IT";
     options.SupportedLocales = ["it-IT", "en-US"];
@@ -190,14 +190,14 @@ services.AddFoundationPresentation(options =>
     options.RequireAuthenticationMiddleware = true;
     options.RequireHttpContext = true;
 });
-// Register after other Foundation JSON defaults. Numbers retain existing parsing.
-services.AddFoundationRequestZoneJson();
+// Register after other Tasselli JSON defaults. Numbers retain existing parsing.
+services.AddTasselliRequestZoneJson();
 
 app.UseAuthentication();
-app.UseFoundationPresentation();
+app.UseTasselliPresentation();
 ```
 
-G-01: `AddFoundationRequestZoneJson` converts every outgoing DateTimeOffset using
+G-01: `AddTasselliRequestZoneJson` converts every outgoing DateTimeOffset using
 that request's resolved `RequestPresentation.TimeZone`, including UTC values from
 the database. DST is evaluated at each instant; the instant never changes.
 Nullable timestamps, collections and nested DTOs use the same converter. Strict
@@ -224,7 +224,7 @@ options. The new request-zone registration preserves number handling by default.
 No locale-dependent decimal parsing is introduced.
 
 G-05: a standalone worker that does not register presentation fails DI resolution;
-there is no automatic Foundation service in that host. The subtle case is a job
+there is no automatic Tasselli service in that host. The subtle case is a job
 running in an API host which registered presentation: without an HTTP request,
 its scoped resolution historically used the configured defaults (for example UTC/it,
 not necessarily UTC/en). `HasHttpRequest` now exposes that absence and
@@ -248,7 +248,7 @@ values now fall back to their respective configured defaults too, with fallback
 flags and a debug event containing only the header name. Invalid raw values are
 never logged/echoed. This includes duplicates, comma-joined, empty and overlong
 values reaching the middleware. HTTP server/proxy protocol parsing can still
-reject invalid wire headers before Foundation runs. Strict mode remains the
+reject invalid wire headers before Tasselli runs. Strict mode remains the
 unchanged default; malformed Accept-Language negotiation remains bounded and
 strict. Earlier sections describing non-strict malformed rejection apply through
 0.18.0 only. This opt-in compatibility change is intentional, not a global change
@@ -256,7 +256,7 @@ to request validation.
 
 ## Calendar days in a zone
 
-Status: **supplied in 0.23.0**. `IZonedClock` in Fabricators.Kernel.Common
+Status: **supplied in 0.23.0**. `IZonedClock` in Tasselli.Kernel.Common
 answers calendar-day questions in one zone. `Today` is the current `DateOnly`
 in that zone, read from the injected `TimeProvider`. `StartOfDay(date)` is the
 first instant of the date and `EndOfDay(date)` is the exclusive end, equal to
@@ -275,17 +275,17 @@ so `EndOfDay(d)` always equals `StartOfDay(d.AddDays(1))`.
 `ArgumentOutOfRangeException`.
 
 Register one clock for the business zone with
-`AddFoundationZonedClock(ianaZoneId)` from Fabricators.Kernel.AspNetCore. It
+`AddTasselliZonedClock(ianaZoneId)` from Tasselli.Kernel.AspNetCore. It
 resolves the IANA ID when it registers, so an unknown ID fails at startup,
 registers a singleton `IZonedClock` and adds `TimeProvider.System` unless the
 host registered its own. It throws `InvalidOperationException` when an
 `IZonedClock` is already registered. Request headers such as `x-timezone` never
 move it, so API requests and jobs see the same `Today`.
-`AddFoundationPresentation` does not register a clock. Without the registration,
+`AddTasselliPresentation` does not register a clock. Without the registration,
 construct one directly:
 
 ```csharp
-services.AddFoundationZonedClock("Europe/Rome");
+services.AddTasselliZonedClock("Europe/Rome");
 
 // Or, without DI:
 var clock = new ZonedClock(

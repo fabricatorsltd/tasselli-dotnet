@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "product": "dotnet-foundation",
-  "title": "fabricators .NET foundation",
-  "version": "0.28.0",
+  "product": "tasselli-dotnet",
+  "title": "Tasselli",
+  "version": "0.29.0",
   "channel": "stable",
   "locale": "en",
   "pages": [
     {
       "id": "overview",
-      "title": "Build a product with foundation",
+      "title": "Build a product with Tasselli",
       "summary": "Start from your goal and understand the ownership boundaries.",
       "group": "Start here",
       "kind": "concept",
@@ -21,7 +21,7 @@
     },
     {
       "id": "getting-started",
-      "title": "Install your first foundation packages",
+      "title": "Install your first Tasselli packages",
       "summary": "Restore and execute an independently verified package consumer.",
       "group": "Start here",
       "kind": "tutorial",
@@ -189,7 +189,7 @@
     },
     {
       "id": "identity-http",
-      "title": "Map the Foundation identity routes",
+      "title": "Map the Tasselli identity routes",
       "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication, passkey, password, email-link and OIDC login, reset and unlink routes, and upgrade from 0.25.0.",
       "group": "Security",
       "kind": "guide",
@@ -307,14 +307,14 @@
     {
       "id": "security-drill",
       "title": "Prove your alerts with a security drill",
-      "summary": "Fire every drillable detection rule in a test environment and check that each alert reaches your sinks, in process or with fab-drill.",
+      "summary": "Fire every drillable detection rule in a test environment and check that each alert reaches your sinks, in process or with tasselli-drill.",
       "group": "Security",
       "kind": "guide",
       "status": "released",
       "source": "docs/content/security-drill.md",
       "keywords": [
         "drill",
-        "fab-drill",
+        "tasselli-drill",
         "CI",
         "alerts",
         "test environment"
@@ -430,7 +430,7 @@
     {
       "id": "oidc-login",
       "title": "Validate external login before product admission",
-      "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports, or let Foundation complete a browser login.",
+      "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports, or let Tasselli complete a browser login.",
       "group": "Security",
       "kind": "guide",
       "status": "released",

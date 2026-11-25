@@ -6,17 +6,17 @@ Versions 0.15.0–0.17.0 normalize both input and output to UTC. Version 0.14.0
 does not supply these configuration methods. This contract is independent of
 machine locale/TZ.
 
-Call `FoundationRuntime.UseInvariantCulture()` from `Fabricators.Kernel.Common`
+Call `TasselliRuntime.UseInvariantCulture()` from `Tasselli.Kernel.Common`
 at executable entry, before constructing the host, parsing technical settings
 or starting workers. It sets current/default thread cultures and UI cultures to
-InvariantCulture. Foundation libraries do not mutate global process culture as
+InvariantCulture. Tasselli libraries do not mutate global process culture as
 a side effect of registering unrelated services. Deliberately localize human
 presentation using a requested culture; do not reuse it for hashes or storage.
 
-Configure owned serializers with `FoundationRuntime.ConfigureJson(options)`;
+Configure owned serializers with `TasselliRuntime.ConfigureJson(options)`;
 for ASP.NET Minimal APIs use `ConfigureHttpJsonOptions` and for MVC configure
 its separate JSON options. Configure persistence/event serializers explicitly
-as well; Foundation does not rewrite existing stored payloads or fingerprints.
+as well; Tasselli does not rewrite existing stored payloads or fingerprints.
 
 The configuration requires numeric JSON tokens and ISO timestamps containing Z
 or a numeric offset. DateTimeOffset **input** normalizes to UTC; its **output**
@@ -29,18 +29,18 @@ remains identical to `"2026-11-17T19:45:00Z"`.
 Products requiring UTC-only output can opt in explicitly:
 
 ```csharp
-FoundationRuntime.ConfigureJson(options, new JsonTimeOptions
+TasselliRuntime.ConfigureJson(options, new JsonTimeOptions
 {
     NormalizeOutputToUtc = true,
 });
 
 // ASP.NET Minimal API host configuration:
-services.AddFoundationRuntimeDefaults(time => time.NormalizeOutputToUtc = true);
+services.AddTasselliRuntimeDefaults(time => time.NormalizeOutputToUtc = true);
 ```
 
-`JsonTimeOptions` is in `Fabricators.Kernel.Common`. Output policy is snapshotted
+`JsonTimeOptions` is in `Tasselli.Kernel.Common`. Output policy is snapshotted
 at registration; later mutations do not change serialization. Configure before
-first serializer use. Reconfiguration replaces Foundation's converters without
+first serializer use. Reconfiguration replaces Tasselli's converters without
 duplicating them or removing unrelated converters. For existing durable
 serializers, signed payloads and fingerprints, explicitly keep UTC-only output
 to preserve the previous wire representation before adopting this increment.
@@ -108,4 +108,4 @@ value converter/convention on those properties which reads using
 the storage invariant and exclude wall-clock/business date properties. Never
 apply that relabeling to arbitrary incoming values or to Local timestamps.
 PostgreSQL timestamptz should use its native UTC mapping. This is a consumer
-mapping/migration decision; Foundation does not silently rewrite an EF model.
+mapping/migration decision; Tasselli does not silently rewrite an EF model.

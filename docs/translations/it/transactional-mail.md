@@ -1,21 +1,21 @@
 # Inviare posta transazionale da Microsoft 365 o Google Workspace
 
 Questa guida è per l'operatore che configura reimpostazioni della password,
-inviti e altra posta transazionale per un host Foundation. Spiega perché la posta
+inviti e altra posta transazionale per un host Tasselli. Spiega perché la posta
 inoltrata tramite relay non supera l'autenticazione, prepara il DNS e configura
 uno dei due mittenti solo applicazione:
 
-- `AddFoundationGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, che
+- `AddTasselliGraphSystemMail` in `Tasselli.Mailing.MicrosoftGraph`, che
   invia tramite `sendMail` di Microsoft Graph da una sola casella Microsoft 365;
-- `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, che invia
+- `AddTasselliGoogleSystemMail` in `Tasselli.Mailing.Google`, che invia
   tramite l'API Gmail da una sola casella Google Workspace.
 
 Entrambi i mittenti sono disponibili dalla **0.22.0**. Ciascuno registra
-l'`IMailTransport` dell'host al posto di SMTP di `AddFabricatorsMail`; registrane
+l'`IMailTransport` dell'host al posto di SMTP di `AddTasselliMail`; registrane
 uno solo, perché una seconda registrazione di uno qualsiasi dei tre genera
-un'eccezione all'avvio. Il contratto Foundation del mittente Graph è descritto in
+un'eccezione all'avvio. Il contratto Tasselli del mittente Graph è descritto in
 [posta con connessioni](doc:connected-mail#app-only-microsoft-graph-sender).
-Foundation non esegue nessuno dei passaggi sul tenant descritti sotto e non
+Tasselli non esegue nessuno dei passaggi sul tenant descritti sotto e non
 verifica che siano stati completati.
 
 ## Perché la posta inoltrata finisce nella posta indesiderata
@@ -200,14 +200,14 @@ quanto il tenant lascia arrivare lontano quell'app.
 - **Modalità B, su tutto il tenant.** L'autorizzazione applicativa Microsoft
   Graph `Mail.Send` con consenso amministratore. L'app può allora inviare come
   qualsiasi casella del tenant, e gli unici limiti sono `MailboxId` e
-  `AllowedSenders` di Foundation, che proteggono dagli errori dell'host, non da
+  `AllowedSenders` di Tasselli, che proteggono dagli errori dell'host, non da
   una credenziale sottratta.
 
 | | Modalità A, limitata | Modalità B, su tutto il tenant |
 | --- | --- | --- |
 | Ambito | Caselle nell'ambito di gestione o nell'unità amministrativa | Tutte le caselle del tenant |
 | Impegno di configurazione | App Entra più Exchange Online PowerShell, come Organization Management o Exchange Administrator | Solo interfaccia di amministrazione di Entra; il consenso amministratore richiede almeno un Privileged Role Administrator |
-| Impatto se il certificato viene sottratto | Posta inviata come la casella nell'ambito | Posta inviata come qualsiasi utente del tenant, fuori dai controlli di Foundation |
+| Impatto se il certificato viene sottratto | Posta inviata come la casella nell'ambito | Posta inviata come qualsiasi utente del tenant, fuori dai controlli di Tasselli |
 | Tempo di propagazione | Da 30 minuti a 2 ore di cache di Exchange | Microsoft non documenta un ritardo; verifica con un invio di prova |
 
 La modalità B è accettabile quando il tenant è dedicato alla posta
@@ -344,16 +344,16 @@ interrompe
    [`Remove-ApplicationAccessPolicy`](https://learn.microsoft.com/en-us/powershell/module/exchange/remove-applicationaccesspolicy);
    la rimozione può richiedere fino a 30 minuti per applicarsi.
 5. Riavvia l'host. Un token di accesso emesso prima della revoca contiene ancora
-   `Mail.Send` fino alla scadenza, e Foundation riusa il token in cache fino a
+   `Mail.Send` fino alla scadenza, e Tasselli riusa il token in cache fino a
    poco prima della scadenza.
 6. Invia un messaggio di prova, e verifica che **API permissions** non elenchi
    più `Mail.Send` e che `Test-ServicePrincipalAuthorization` indichi `InScope`
    uguale a `False` per un'altra casella.
 
-Foundation non richiede modifiche alla configurazione per nessuna delle due
+Tasselli non richiede modifiche alla configurazione per nessuna delle due
 modalità.
 
-### Configurare Foundation per Microsoft 365
+### Configurare Tasselli per Microsoft 365
 
 La configurazione è la stessa in entrambe le modalità. Carica il certificato dal tuo archivio dei segreti e registra il mittente. La
 fonte dei token conserva questo oggetto certificato, quindi non eliminarlo mentre
@@ -363,7 +363,7 @@ l'host è in esecuzione.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
     Convert.FromBase64String(builder.Configuration["Mail:CertificatePfx"]!),
     builder.Configuration["Mail:CertificatePassword"]);
-builder.Services.AddFoundationGraphSystemMail(options =>
+builder.Services.AddTasselliGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -417,7 +417,7 @@ Google consiglia di evitare le chiavi per la delega a livello di dominio: un
 carico di lavoro con un service account associato o con Workload Identity
 Federation può firmare l'asserzione con l'API `signJwt` di IAM Credentials
 ([Google: gestire le chiavi dei service account](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)).
-Foundation firma l'asserzione localmente e richiede la chiave privata, quindi
+Tasselli firma l'asserzione localmente e richiede la chiave privata, quindi
 questo mittente non supporta la firma senza chiave.
 
 ### Autorizzare la delega a livello di dominio
@@ -439,7 +439,7 @@ Di solito le modifiche si applicano in pochi minuti e possono richiedere fino a
 [Google: service account](https://developers.google.com/identity/protocols/oauth2/service-account)).
 La delega autorizza il client per gli utenti di tutto il dominio, non per una
 sola casella: la Console di amministrazione non prevede una limitazione per
-utente. Foundation richiede sempre la casella configurata, ma chiunque possieda la
+utente. Tasselli richiede sempre la casella configurata, ma chiunque possieda la
 chiave può richiedere token per altri utenti con lo stesso ambito.
 
 ### Preparare la casella mittente e gli alias
@@ -451,19 +451,19 @@ alias esistano prima dell'uso, e un alias che richiede verifica resta in attesa
 finché non viene verificato
 ([API Gmail: alias](https://developers.google.com/workspace/gmail/api/guides/alias_and_signature_settings),
 [Guida di Gmail: inviare da un altro indirizzo](https://support.google.com/mail/answer/22370)).
-Elenca l'indirizzo principale e quegli alias in `AllowedSenders`. Foundation
+Elenca l'indirizzo principale e quegli alias in `AllowedSenders`. Tasselli
 confronta `From` solo con quell'elenco e non chiede a Google quali alias
 esistano, quindi controlla il `From` di un messaggio di prova recapitato.
 
 Attiva DKIM per il dominio come descritto in [Preparare il DNS](doc:transactional-mail#dkim-for-google-workspace).
 
-### Configurare Foundation per Google Workspace
+### Configurare Tasselli per Google Workspace
 
 Leggi la chiave JSON dal tuo archivio dei segreti e passa il testo al mittente.
-Foundation non legge mai il file direttamente.
+Tasselli non legge mai il file direttamente.
 
 ```csharp
-builder.Services.AddFoundationGoogleSystemMail(options =>
+builder.Services.AddTasselliGoogleSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -524,7 +524,7 @@ Per i risultati 4xx, `ProviderErrorCode` contiene l'`error` OAuth, oppure il
 valore Gmail `error.errors[0].reason` e in sua assenza `error.status`, conservato
 solo se è composto da 1 a 64 lettere ASCII, cifre, `.`, `-` o `_`. Gmail segnala
 anche alcuni limiti di quota come 403 con i motivi `userRateLimitExceeded`,
-`rateLimitExceeded` o `dailyLimitExceeded`; Foundation li classifica come
+`rateLimitExceeded` o `dailyLimitExceeded`; Tasselli li classifica come
 `Throttled` e conserva il motivo, quindi attendi prima di riprovare invece di
 trattarli come un problema di autorizzazioni
 ([API Gmail: errori](https://developers.google.com/workspace/gmail/api/guides/handle-errors)).
@@ -532,7 +532,7 @@ trattarli come un problema di autorizzazioni
 ### API Gmail o relay SMTP
 
 Il relay SMTP di Google Workspace, `smtp-relay.gmail.com`, funziona con il
-trasporto SMTP esistente di `AddFabricatorsMail`. Si configura nella Console di
+trasporto SMTP esistente di `AddTasselliMail`. Si configura nella Console di
 amministrazione in **Menu** > **Apps** > **Google Workspace** > **Gmail** >
 **Routing** > **SMTP relay service**, dove scegli i mittenti ammessi, se
 accettare posta solo da indirizzi IP specificati e/o richiedere l'autenticazione
@@ -572,7 +572,7 @@ var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
 };
 ```
 
-Foundation scrive le intestazioni su una sola riga per SMTP, Microsoft Graph e
+Tasselli scrive le intestazioni su una sola riga per SMTP, Microsoft Graph e
 Gmail:
 
 ```text
@@ -580,7 +580,7 @@ List-Unsubscribe: <https://app.example.com/unsubscribe/abc123>, <mailto:unsubscr
 List-Unsubscribe-Post: List-Unsubscribe=One-Click
 ```
 
-- `Url` deve essere un URL `https` assoluto senza informazioni utente. Foundation
+- `Url` deve essere un URL `https` assoluto senza informazioni utente. Tasselli
   scrive il suo `AbsoluteUri`, che deve contenere solo ASCII stampabile senza
   `<`, `>` o `,` ed essere lungo al massimo
   `MailListUnsubscribe.MaximumUrlLength` (512) caratteri.
@@ -601,7 +601,7 @@ idempotente: un POST ripetuto ha esito positivo e non cambia nient'altro.
 Gmail e Yahoo considerano la disiscrizione con un clic per le loro regole sui
 mittenti di posta massiva solo se una firma DKIM copre entrambe le intestazioni.
 Il messaggio viene firmato dal provider di invio (Microsoft 365, Google Workspace
-o il tuo relay SMTP), non da Foundation, quindi Foundation non può garantirlo.
+o il tuo relay SMTP), non da Tasselli, quindi Tasselli non può garantirlo.
 Controlla il tag `h=` dell'intestazione `DKIM-Signature` recapitata: deve
 elencare `List-Unsubscribe` e `List-Unsubscribe-Post`.
 
@@ -663,7 +663,7 @@ reputazione o di contenuto, non di autenticazione.
 
 - Limita il mittente a una sola casella. Su Microsoft 365 la modalità A lo impone
   nel tenant; nella modalità B lo fanno solo `MailboxId` e `AllowedSenders` di
-  Foundation, quindi un certificato sottratto può inviare come chiunque finché non
+  Tasselli, quindi un certificato sottratto può inviare come chiunque finché non
   lo revochi. Su Google Workspace la delega non può essere limitata a un solo utente,
   quindi concedi solo `gmail.send`, usa un progetto dedicato e proteggi la chiave
   come una credenziale di amministratore.
@@ -674,7 +674,7 @@ reputazione o di contenuto, non di autenticazione.
   essere riavviato per usare un nuovo certificato o una nuova chiave.
 - Tieni i segreti fuori dai file di configurazione e dal controllo del codice
   sorgente. Carica il PFX, la sua password e la chiave JSON da un archivio dei
-  segreti o da variabili d'ambiente protette. Foundation oscura opzioni, token e
+  segreti o da variabili d'ambiente protette. Tasselli oscura opzioni, token e
   fonti dei token in `ToString` e non include mai segreti, asserzioni o corpi delle
   risposte del provider nelle eccezioni.
 - Rimuovi il vecchio connettore di relay o le credenziali SMTP quando il nuovo

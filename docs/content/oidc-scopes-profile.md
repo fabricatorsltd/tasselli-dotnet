@@ -6,11 +6,11 @@ without replacing the protocol handler or changing existing consumers implicitly
 ## Configure exact scopes
 
 `OidcProvider.Scopes` defaults to `["openid", "email"]` for every provider.
-An explicit list replaces that default; Foundation never appends hidden scopes.
+An explicit list replaces that default; Tasselli never appends hidden scopes.
 Request `profile` for Google when the product needs the optional profile claims:
 
 ```csharp
-services.AddFoundationOidc(new OidcProvider(
+services.AddTasselliOidc(new OidcProvider(
     "google",
     OidcProviderProfile.Google,
     configuredClientId,
@@ -29,7 +29,7 @@ The backend's audience, issuer, signature, nonce and intent checks remain requir
 Lists must contain `openid`, have 1–64 distinct case-sensitive OAuth scope tokens,
 and use at most 256 characters per token and 8,192 characters including separators.
 Empty/default arrays, null items, duplicates, whitespace, quotes, backslashes,
-non-ASCII characters and control characters fail registration. Foundation does
+non-ASCII characters and control characters fail registration. Tasselli does
 not maintain a provider-specific allowlist for consumer scopes.
 
 ## Read optional profile claims
@@ -38,7 +38,7 @@ not maintain a provider-specific allowlist for consumer scopes.
 `picture` claims from the validated ID token in both web and native completion.
 An absent claim produces null. Profile availability depends on the provider,
 consent and the actual token; requesting a scope does not guarantee a claim.
-Foundation does not call UserInfo, Microsoft Graph or an image endpoint.
+Tasselli does not call UserInfo, Microsoft Graph or an image endpoint.
 Apple's unsigned first-login `user` payload remains excluded.
 
 Names must be nonempty string claims of at most 512 characters with no control
@@ -60,11 +60,11 @@ Provider tokens remain excluded from completion, responses and diagnostic string
 
 From **0.21.2**, `OidcExternalIdentity.EmailDomainOwnerVerified` carries the
 signed `xms_edov` claim and `IsPrivateEmail` carries the signed `is_private_email`
-claim, in both web and native completion. Foundation reads both from the
+claim, in both web and native completion. Tasselli reads both from the
 validated ID token whichever provider signed it. An absent claim produces null.
 
 Microsoft emits `xms_edov` only when the app registration enables it as an
-optional ID token claim together with `email`; Foundation cannot make Microsoft
+optional ID token claim together with `email`; Tasselli cannot make Microsoft
 send it. Apple sets `is_private_email` to true for a private relay address.
 
 Each claim may occur at most once, as a JSON boolean or the lowercase string `true` or

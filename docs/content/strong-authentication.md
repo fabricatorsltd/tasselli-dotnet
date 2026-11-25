@@ -3,7 +3,7 @@
 Status: backend integration supplied in **0.7.0**. Version **0.7.1** adds
 the policy/metadata corrections below; they are not in 0.7.0.
 Products own their directory, trusted actor resolution, policy, deployment and
-client integration; foundation supplies the reusable backend lifecycle.
+client integration; Tasselli supplies the reusable backend lifecycle.
 
 ## Methods and assurance
 
@@ -18,7 +18,7 @@ Proprietary push approvals and YubiOTP remain separate integrations.
 No method is enabled by default. Mandatory MFA must complete before ordinary
 session issuance. CompletePrimaryLoginAsync accepts only a trusted, fresh host
 actor and current policy; OIDC and magic-link verification remain with the
-host unless it opts in to the 0.26.0 routes. Since 0.25.0 Foundation can
+host unless it opts in to the 0.26.0 routes. Since 0.25.0 Tasselli can
 [verify passwords](doc:passwords), and since 0.26.0 it can run password, email-link
 and OIDC browser login through [opt-in routes](doc:identity-http#map-the-login-routes). Never trust a client biometric-success flag or arbitrary OIDC amr/acr.
 
@@ -26,13 +26,13 @@ and OIDC browser login through [opt-in routes](doc:identity-http#map-the-login-r
 
 Compose AddStrongAuthentication, AddNativePasskeys,
 AddStrongAuthenticationStore<TContext>, AddInteractiveSessions and
-AddFoundationSessionHttp. Supply IStrongAuthenticationAuthority and
+AddTasselliSessionHttp. Supply IStrongAuthenticationAuthority and
 ISessionPrincipalSource with current enabled status, roles and policy. Apply the
 four authentication mappings and both interactive-session mappings. Own the EF
 migration and persist/protect shared Data Protection keys across replicas.
 
 UseRouting, UseCors, UseAuthentication and UseAuthorization precede
-MapFoundationSessions. Select the FoundationSession authentication scheme for
+MapTasselliSessions. Select the TasselliSession authentication scheme for
 product endpoints. Browser/PWA uses Secure/HttpOnly host-only access/refresh
 cookies and a binding-specific X-Session-CSRF token. Capacitor uses opaque bearer
 access, rotating refresh and X-Session-Binding in native secure storage. Native
@@ -91,8 +91,8 @@ until appropriate reauthentication. Recovery is never silently promoted to MFA.
 
 ## Realtime connections in 0.21.3
 
-The FoundationSession ticket carries the presented access token's expiry, and
-hubs mapped with MapFabricatorsRealtime close when it passes. A revoked
+The TasselliSession ticket carries the presented access token's expiry, and
+hubs mapped with MapTasselliRealtime close when it passes. A revoked
 session's socket therefore survives at most one access lifetime (default 5
 minutes, maximum 15). Immediate close on revocation is not provided.
 
@@ -120,9 +120,9 @@ authentication_audit record which trusted operator or service triggered a
 change. Pass an opaque key of 1 to 128 ASCII letters, digits, `.`, `_`, `:` or
 `-`, such as a directory ID or a service name. Text with spaces or `@`, such as
 an email address or a full display name, is rejected. The charset cannot detect
-every personal name, so keep keys opaque by convention. Foundation still has no
+every personal name, so keep keys opaque by convention. Tasselli still has no
 public audit sink: products keep their own audit trail and correlate it with
-Foundation rows through the event ID or the account key.
+Tasselli rows through the event ID or the account key.
 
 Besides a host commit that sets AuthenticationCommit.ActorKey, three trusted
 operations write the key on their audit rows:
@@ -244,20 +244,20 @@ At login the store caps the session's absolute expiry at that lifetime and
 persists the restriction inside the protected session record.
 SessionState.Restriction carries the kind and the capped expiry.
 
-The FoundationSession handler rejects a restricted session on every endpoint
+The TasselliSession handler rejects a restricted session on every endpoint
 that does not opt in, before any authorization policy runs: plain
-RequireAuthorization, custom policies, RequireFoundationPermission and realtime
+RequireAuthorization, custom policies, RequireTasselliPermission and realtime
 hubs all see an unauthenticated request and answer 403
 Authentication.SessionRestricted. The check uses the routed endpoint, so
 UseRouting must precede UseAuthentication; without an endpoint a restricted
 session is always rejected. Opt endpoints in with
 AllowRestrictedSession(kinds), or with no kinds for any restriction. Of
-Foundation's own routes, GET /me opts in and returns the restriction, and
+Tasselli's own routes, GET /me opts in and returns the restriction, and
 refresh and logout work because they use the refresh credential. Revocation
-routes do not opt in. Before 0.25.0 Foundation had no factor-enrollment HTTP
+routes do not opt in. Before 0.25.0 Tasselli had no factor-enrollment HTTP
 routes, so the host maps its enrollment endpoints and opts them in; since
-0.25.0 [MapFoundationIdentity](doc:identity-http) maps them already opted in. On allowed endpoints the
-principal carries the fabricators:session_restriction claim and
+0.25.0 [MapTasselliIdentity](doc:identity-http) maps them already opted in. On allowed endpoints the
+principal carries the tasselli:session_restriction claim and
 SessionHttpIdentityFeature exposes the restriction.
 RequireUnrestrictedSession() on an endpoint, or on an AuthorizationPolicyBuilder,
 denies restricted sessions even inside an allowed group.
@@ -274,7 +274,7 @@ the capped lifetime. Sign in again for a session with the normal lifetime.
 Hosts that call InteractiveSessionService.AuthenticateAsync directly instead of
 the handler must call SessionIdentity.RequireUnrestricted themselves; the
 service's own revocation methods already reject restricted sessions. Behind
-UseFoundationExceptionHandler, the exception it throws answers 403
+UseTasselliExceptionHandler, the exception it throws answers 403
 Authentication.SessionRestricted with the request traceId instead of a 500. If a
 custom store returns a login grant without the requested restriction or with a
 longer lifetime, the service revokes it and rejects the login.
@@ -289,7 +289,7 @@ meets the policy under `RequireChangeAtLogin` (see
 [tighten the policy](doc:passwords#tighten-the-policy-without-locking-anyone-out)).
 The identity routes admit it on the credential-repair routes: `/state`,
 `/password`, password reauthentication, the factor routes and recovery codes.
-Foundation lifts a stored `SetupRequired` or `PasswordChangeRequired` restriction
+Tasselli lifts a stored `SetupRequired` or `PasswordChangeRequired` restriction
 after a password change or an enrollment only once the principal source returns
 no restriction, so a subject who owes both repairs does both. A 0.25 node
 rejects the new kind as an invalid session; enable it only once every node runs
@@ -301,7 +301,7 @@ Available since **0.24.0**. A session elevation lets one fresh step-up cover
 the sensitive calls that follow it for a few minutes, instead of a proof per
 call. The client completes a step-up as today and then posts its proof to
 `POST /auth/session/browser/elevate` or `POST /auth/session/native/elevate`
-with the body `{ "proof": "..." }`. The route belongs to the FoundationSession
+with the body `{ "proof": "..." }`. The route belongs to the TasselliSession
 scheme, so the browser profile needs its X-Session-CSRF token and the native
 profile its X-Session-Binding header. The response is `{ "session": ... }`
 with `elevatedUntil` and `elevatedAssurance` (the numeric assurance value, as
@@ -350,8 +350,8 @@ ends after ElevationLifetime or at the session's absolute expiry, whichever
 comes first. Every request applies the current policy: a shorter lifetime
 shortens the window, and a null lifetime or a method removed from the policy
 drops it. Refresh keeps the window and never extends it. SessionState.Elevation
-carries it, and the FoundationSession principal gets the
-fabricators:elevated_until claim (Unix seconds). The claim is advisory, for
+carries it, and the TasselliSession principal gets the
+tasselli:elevated_until claim (Unix seconds). The claim is advisory, for
 display only: authorize sensitive operations with RequireCurrentAssuranceAsync,
 never with the claim.
 
@@ -412,7 +412,7 @@ proof again: 200 means the window that proof opened is still open, and
 Authentication.InvalidProof means no open window came from it, so ask for a
 new step-up. The client does not need GET /me to find out.
 
-Foundation maps no rate limiter on /elevate. A 429 can only come from a host or
+Tasselli maps no rate limiter on /elevate. A 429 can only come from a host or
 proxy limiter, which rejects the request before the endpoint runs, so the proof
 is not consumed and can be posted again while it is still valid.
 
@@ -450,7 +450,7 @@ The stricter of the endpoint and the policy applies: both levels must be met
 and the shorter age wins, so a requirement can tighten the policy and never
 relax it. `RedeemAsync` with a minimum answers `Authentication.InvalidProof`
 for a proof below the level or older than the age and leaves it unconsumed.
-The existing overloads keep their behavior. `RequireFoundationAssurance` on an
+The existing overloads keep their behavior. `RequireTasselliAssurance` on an
 endpoint uses these overloads; see
 [endpoint requirements](doc:authorization#combine-permission-and-assurance).
 
@@ -459,11 +459,11 @@ concurrent use inside it. `RunAsAsync(actor, body)` is a trusted host seam:
 while `body` runs, a `StrongAuthenticationService` built with the scope uses
 that actor instead of calling `IStrongAuthenticationAuthority.GetActorAsync`.
 Calls nest, and the previous actor comes back when `body` ends, also on an
-exception. Foundation's own flows (password login and reauthentication,
+exception. Tasselli's own flows (password login and reauthentication,
 passkey login, the identity routes and the assurance wrapper) always act
 through it, so they work under any host authority, including one that keeps
 per-request state. Build the actor only from server-verified state, never from
-request input; Foundation's anonymous flows use a null subject.
+request input; Tasselli's anonymous flows use a null subject.
 
 When the assurance wrapper redeemed a step-up proof for the request,
 `AuthenticationActorScope.StepUp` holds it, and every actor the service reads
@@ -477,7 +477,7 @@ throws `InvalidOperationException` instead of applying or ignoring the proof.
 
 Inside an [impersonation session](doc:strong-authentication#impersonate-a-user-as-staff)
 every assurance gate answers 409 `Impersonation.ActorRefused`, both
-`RequireFoundationAssurance` and the service-level `RequireCurrentAssuranceAsync`
+`RequireTasselliAssurance` and the service-level `RequireCurrentAssuranceAsync`
 (all three public overloads), because the staff member's fresh MultiFactor
 authentication would otherwise satisfy a product step-up gate such as a payout
 account change as the target. An endpoint that must work inside impersonation
@@ -485,7 +485,7 @@ declares `.AllowImpersonation()`; that lets the assurance comparison run against
 the copied staff authentication, and never accepts a step-up proof, which stays
 forbidden inside impersonation. `AuthenticationActor` gains `Impersonator`, the
 staff `SessionActor`, and `ImpersonationAllowed`. A host authority that builds
-`AuthenticationActor` itself must copy both from the session; Foundation's
+`AuthenticationActor` itself must copy both from the session; Tasselli's
 routes also refuse at route level, so an authority that forgets only loses the
 service-level gate.
 
@@ -503,7 +503,7 @@ a "do not remember me" login on a shared computer, passes
 `new SessionLoginOptions { Persistent = false }` to the new
 `InteractiveSessionService.LoginWithInformationAsync` overload; the 0.25
 overloads mean `Persistent = true`. `/auth/session/{profile}/login` and the
-Foundation login routes accept an optional `persistent` member, and omitting it
+Tasselli login routes accept an optional `persistent` member, and omitting it
 changes nothing.
 
 A transient session is capped at `InteractiveSessionOptions.TransientAbsoluteLifetime`
@@ -558,12 +558,12 @@ format requires: with the source above and `Issuer = "Example"`, the app lists
 `Example:ada@example.com`. `RelyingPartyName` names passkeys only. A `Name`
 holding `:` would move the issuer split, so TOTP falls back to `UserId` for it.
 
-Foundation resolves the source from the request scope at each passkey
+Tasselli resolves the source from the request scope at each passkey
 registration and TOTP enrollment, including on the identity routes. A
 `StrongAuthenticationService` built by hand takes it through the constructor
 overload with an `IAccountDisplayNameSource?` parameter. Without a registration,
 or with a null result, nothing changes. The passkey user handle stays the
-Foundation subject key and never carries product data. Foundation treats both
+Tasselli subject key and never carries product data. Tasselli treats both
 names as untrusted: it trims each one, normalizes it to NFC and replaces it with
 its default when it is empty, longer than 64 UTF-8 bytes (the length every
 passkey authenticator must store), or holds control, format (bidi overrides,
@@ -580,7 +580,7 @@ the same rules fails options validation at startup.
 ## React to logins and security events
 
 Available since **0.26.0**. Two ports let a product react without joining
-Foundation's transactions.
+Tasselli's transactions.
 
 `IPostLoginHook` runs after a new session is committed and before the response,
 for every method, in registration order:
@@ -611,12 +611,12 @@ reports `Method = None` in the hook context.
 The hook cannot veto a login; blocking belongs to the account resolver and the
 facts source. It is best effort and at most once per session: an exception,
 including a cancellation after the session committed, is counted on
-`fabricators.post_login.failures` and the login succeeds. It never runs on a
+`tasselli.post_login.failures` and the login succeeds. It never runs on a
 replayed request (`SessionGrant.Replayed`), so write it idempotent by
 `Session.Id` and put work that must happen into an outbox write. The login
 response reflects the principal from before the hook; roles it grants apply from
 the next request, and a hook that removes the reason for a product restriction
-calls `LiftRestrictionAsync` itself. Foundation login flows fill the scoped
+calls `LiftRestrictionAsync` itself. Tasselli login flows fill the scoped
 `LoginFlowScope` before they start the session; a host that calls
 `LoginWithInformationAsync` itself may call `LoginFlowScope.Set` first, and
 without it `Method` is `LoginMethods.None`. A host that registered
@@ -663,7 +663,7 @@ keeps the 0.26 behaviour: audit rows, no event. A host that calls the store's
 for one. An impersonation that ends because the target's credentials were
 reset with `RevokeAll` (its security version changed, no row is revoked) still
 emits nothing. An observer exception is swallowed and counted on
-`fabricators.security_events.failures`; the `authentication_audit` row written in
+`tasselli.security_events.failures`; the `authentication_audit` row written in
 the same transaction stays the durable record. `SecondFactorLimitReached` is not
 in 0.26.0.
 
@@ -676,7 +676,7 @@ both 0.25 constructors stay. A host that registers a factory for
 
 Available since **0.26.0**, off by default. A support member signs in as a target
 user for a bounded time, every action stays attributable to the staff member, and
-Foundation refuses the operations that would let the staff member change the
+Tasselli refuses the operations that would let the staff member change the
 target's credentials. Enable it only once every node runs 0.26.0: a 0.25 node
 ignores the actor columns and would treat the session as the target's own.
 
@@ -692,18 +692,18 @@ public sealed class SupportImpersonation : IImpersonationAuthorizer
 }
 
 services.AddScoped<IImpersonationAuthorizer, SupportImpersonation>();
-services.AddFoundationIdentity(options =>
+services.AddTasselliIdentity(options =>
 {
     options.Impersonation.Enabled = true;
     options.Impersonation.MaximumLifetime = TimeSpan.FromHours(1);
 });
 
-app.MapFoundationImpersonation();
+app.MapTasselliImpersonation();
 ```
 
-| Option (`FoundationIdentityOptions.Impersonation`) | Default | Rule |
+| Option (`TasselliIdentityOptions.Impersonation`) | Default | Rule |
 | --- | --- | --- |
-| `Enabled` | false | `MapFoundationImpersonation` throws at map time while false, or without an `IImpersonationAuthorizer` |
+| `Enabled` | false | `MapTasselliImpersonation` throws at map time while false, or without an `IImpersonationAuthorizer` |
 | `MaximumLifetime` | 1 hour | 5 minutes to 8 hours; a smaller grant wins, at least 1 minute |
 | `StartFreshness` | 5 minutes | 1 to 15 minutes; the staff MultiFactor authentication must be this recent |
 
@@ -722,7 +722,7 @@ your own audit. The route answers:
 | The target is the staff member, or `reasonCode` is invalid | 400 `Authentication.InvalidInput` |
 
 The authorizer receives the actor and target subjects and roles. Deny
-staff-to-staff and more privileged targets there: Foundation decides nothing
+staff-to-staff and more privileged targets there: Tasselli decides nothing
 about roles. It runs again at every refresh; null ends the session, and a
 shorter `MaximumLifetime` returned then caps the absolute expiry from the start
 of the session, never extending it.
@@ -742,7 +742,7 @@ the response signs in again. The impersonation session:
   the step-up proof redeemed for the request, else a stronger current elevation,
   else the login;
 - applies the staff member's MFA policy for admission, never the target's:
-  Foundation-derived `SetupRequired` and `PasswordChangeRequired` restrictions
+  Tasselli-derived `SetupRequired` and `PasswordChangeRequired` restrictions
   are ignored (`SessionPrincipal.RestrictionIsCredentialSetup`), a product
   restriction stays in force, `principal.Policy` still applies, and tenant MFA is
   judged on the staff member's factors;
@@ -772,13 +772,13 @@ and the error names the action from `ImpersonationActions`:
 
 | Action | Operations |
 | --- | --- |
-| `foundation.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
-| `foundation.factor-management` | Factor enrollment and removal, recovery codes |
-| `foundation.password` | Password reauthentication and change |
-| `foundation.session-revocation` | Revoke-all, revoke-others and revoking another session |
-| `foundation.login-provider-unlink` | Unlink |
-| `foundation.login-provider-link` | An OIDC link begin |
-| `foundation.impersonation.nested` | Starting another impersonation |
+| `tasselli.step-up` | Step-up begin and completion, `/auth/session/{profile}/elevate`, and any assurance gate without `AllowImpersonation()` |
+| `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
+| `tasselli.password` | Password reauthentication and change |
+| `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |
+| `tasselli.login-provider-unlink` | Unlink |
+| `tasselli.login-provider-link` | An OIDC link begin |
+| `tasselli.impersonation.nested` | Starting another impersonation |
 
 Logout and revoking the impersonation session itself are allowed. The 409 body
 is the `ResultEnvelope` on the identity routes and the flat `{code, traceId}` on
@@ -808,5 +808,5 @@ refreshes a session created against the 0.21.4 model, on SQLite and PostgreSQL.
 ## Related integration guides
 
 Start with [choose an authentication path](doc:authentication-paths) for the client/identity decision, then [the BFF guide](doc:bff-authentication) for provider login.
-For Foundation-owned MFA policy and routes see [the identity routes](doc:identity-http), and for password storage and verification [passwords](doc:passwords).
+For Tasselli-owned MFA policy and routes see [the identity routes](doc:identity-http), and for password storage and verification [passwords](doc:passwords).
 Before you move to 0.26.0 read [upgrade from 0.25.0](doc:identity-http#upgrade-from-0250): the migration comes first.

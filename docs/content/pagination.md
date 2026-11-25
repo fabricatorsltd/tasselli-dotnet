@@ -6,10 +6,10 @@ contain the APIs described below. Consumer adoption remains explicit.
 
 ## Contracts and endpoint policy
 
-`Fabricators.Kernel.Common.Pagination` supplies `PaginationInput`, `PaginationPolicy`,
+`Tasselli.Kernel.Common.Pagination` supplies `PaginationInput`, `PaginationPolicy`,
 `PaginationParser`, validated immutable requests and result builders. It has
 no HTTP, EF, DI or database dependency. The optional
-`Fabricators.Kernel.AspNetCore.PaginationQuery.ReadPagination` adapter reads
+`Tasselli.Kernel.AspNetCore.PaginationQuery.ReadPagination` adapter reads
 query parameters and delegates to the same parser.
 
 | Input | Normalized request | Semantics |
@@ -38,8 +38,8 @@ if (parsed.IsFailure)
 }
 ```
 
-The example uses `Fabricators.Kernel.Common`, `Fabricators.Kernel.Common.Pagination` and
-`Fabricators.Kernel.AspNetCore`; `http` is an authenticated product endpoint's
+The example uses `Tasselli.Kernel.Common`, `Tasselli.Kernel.Common.Pagination` and
+`Tasselli.Kernel.AspNetCore`; `http` is an authenticated product endpoint's
 `HttpContext`. Pagination itself does not authenticate or authorize callers.
 
 Default policy: page mode, all three modes supported, size 50, maximum size
@@ -61,7 +61,7 @@ Every normalized request provides `Limit` and `WindowSize = Limit + 1`. Apply
 authorization and filters first, then a deterministic order and a bounded query.
 For `OffsetPaginationRequest`, use its validated `Offset` and `WindowSize`.
 For Cursor, validate/decode `After` and apply the corresponding keyset predicate.
-Foundation does not generate that predicate or execute a COUNT query.
+Tasselli does not generate that predicate or execute a COUNT query.
 
 Pass the ordered result window to:
 
@@ -91,7 +91,7 @@ pagination supports direct page access but can shift when rows are inserted or
 deleted. A cursor avoids growing OFFSET work; it does not itself provide a
 cross-request snapshot or freeze mutable sort fields.
 
-Treat cursors as opaque, untrusted input. Foundation bounds their length and
+Treat cursors as opaque, untrusted input. Tasselli bounds their length and
 rejects whitespace/control characters; it does not interpret, sign or encrypt
 application positions. Products must validate their version, order/filter and
 tenant/company scope. Use a scoped protected token when those bindings must be
@@ -100,7 +100,7 @@ Recheck current authorization on every page regardless of cursor protection.
 Never use an in-memory authorization cache or cursor claim to preserve a
 revoked permission, and never expose an unauthorized total count.
 
-An endpoint may support only one mode when appropriate; Foundation supports
+An endpoint may support only one mode when appropriate; Tasselli supports
 all three without imposing all three on every route. Export scans and mutable
 feeds must document their stronger consistency/resumption contract separately.
 

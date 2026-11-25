@@ -17,7 +17,7 @@ rigorosa rimane l'impostazione predefinita.
 | `InsecureAcceptAny` | Accetta qualsiasi certificato presentato dal server, inclusi certificati autofirmati, scaduti o con nomi non corrispondenti |
 
 ```csharp
-services.AddFabricatorsMail(options =>
+services.AddTasselliMail(options =>
 {
     options.Host = "smtp.internal.example";
     options.Port = 587;
@@ -55,21 +55,21 @@ delle credenziali del prodotto richiedono implementazioni separate.
 
 ## Pacchetti e compatibilità
 
-- `Fabricators.Application` definisce porte indipendenti dal provider per
+- `Tasselli.Application` definisce porte indipendenti dal provider per
   connessioni, fonti dei token, invio e lettori futuri. Le firme dei
   costruttori e della decostruzione di OutgoingMail/MailSubmission restano
   valide. I campi facoltativi Cc/Bcc/ReplyTo, InReplyTo e References usano
   proprietà init. OutgoingMail.ToString oscura i dati sensibili.
-- `Fabricators.Mailing` fornisce l'inoltro e la composizione comune di MIME
+- `Tasselli.Mailing` fornisce l'inoltro e la composizione comune di MIME
   con limiti, riusando MimeKit 4.16 già incluso tramite MailKit. Non dipende
   da EF o dal web.
-- `Fabricators.Mailing.MailKit` conserva il trasporto configurato IMailTransport
+- `Tasselli.Mailing.MailKit` conserva il trasporto configurato IMailTransport
   e aggiunge un provider SMTP associato alla connessione, con password,
   accesso anonimo e SASL XOAUTH2.
-- `Fabricators.Mailing.MicrosoftGraph` aggiunge l'invio MIME tramite Graph
+- `Tasselli.Mailing.MicrosoftGraph` aggiunge l'invio MIME tramite Graph
   con le primitive HTTP di .NET e lo stesso compositore. Non introduce
   dipendenze dall'adattatore SMTP o dall'SDK Graph.
-- Dalla 0.22.0, `Fabricators.Mailing.Google` aggiunge un mittente
+- Dalla 0.22.0, `Tasselli.Mailing.Google` aggiunge un mittente
   API Gmail solo applicazione per una casella Google Workspace tramite un
   service account delegato, con lo stesso compositore e la stessa cache dei
   token e senza l'SDK Google. Vedi [posta transazionale](doc:transactional-mail).
@@ -115,14 +115,14 @@ trasporto, indipendentemente dal conteggio dei caratteri nel corpo o dal
 limite di output del renderer.
 
 ```csharp
-services.AddFabricatorsTemplates(
+services.AddTasselliTemplates(
     configure: _ => { },
     configureRendering: options =>
     {
         options.MaximumModelCharacters = 8 * 1024 * 1024;
         options.MaximumOutputCharacters = 4 * 1024 * 1024;
     });
-services.AddFabricatorsMail(options =>
+services.AddTasselliMail(options =>
 {
     options.Host = "smtp.example.test";
     options.MaximumMimeBytes = 20L * 1024 * 1024;
@@ -155,7 +155,7 @@ un token o inviare la richiesta HTTP. Il limite del provider si applica
 anche se aumenti il limite MIME. Una risposta Graph HTTP 413 viene
 classificata come `MessageTooLarge` e non rivela un limite numerico della
 casella. L'accettazione del provider dipende comunque dalla policy della
-casella e del tenant. Foundation non deduce variazioni delle quote né
+casella e del tenant. Tasselli non deduce variazioni delle quote né
 l'avvenuto recapito.
 
 Il rifiuto locale per dimensioni genera `MailSubmissionException` con
@@ -168,7 +168,7 @@ rifiuto esclude corpo, credenziali, indirizzi e risposta del provider.
 o negativi non superano la convalida. Nessun trasporto divide, tronca,
 ritenta, cambia provider o invia un messaggio alternativo automaticamente.
 
-Foundation fornisce gli strumenti di invio. Le applicazioni gestiscono
+Tasselli fornisce gli strumenti di invio. Le applicazioni gestiscono
 campagne, liste, consenso, link e testi di disiscrizione, idoneità dei
 destinatari, persistenza della coda, frequenza di invio, quote di throughput
 del provider, tentativi e riconciliazione. Questa versione non aggiunge un
@@ -255,7 +255,7 @@ salvate, e ricostruire le immagini prima dell'invio.
 
 ## Autorità e credenziali del prodotto
 
-Registra `AddFabricatorsConnectedSmtp` e/o `AddFabricatorsGraphMail`, poi
+Registra `AddTasselliConnectedSmtp` e/o `AddTasselliGraphMail`, poi
 risolvi `IConnectedMailTransport` nello scope di esecuzione autorizzato
 del prodotto. SubmitAsync riceve un selettore opaco di connessione e una
 richiesta OutgoingMail. I selettori sconosciuti o negati restituiscono
@@ -287,7 +287,7 @@ La modalità password richiede nome utente e password. La modalità anonima
 rifiuta credenziali con password configurate. La modalità OAuth usa
 OAuthUsername separato e `IMailAccessTokenSource`. Non esegue fallback
 automatico all'autenticazione con password. Il percorso di configurazione
-AddFabricatorsMail/IMailTransport a livello di distribuzione resta
+AddTasselliMail/IMailTransport a livello di distribuzione resta
 disponibile per i chiamanti già autorizzati alla posta di sistema. Il
 [mittente Microsoft Graph solo applicazione](doc:connected-mail#app-only-microsoft-graph-sender)
 può sostituirlo.
@@ -296,7 +296,7 @@ Graph richiede `IMailAccessTokenSource`. SMTP lo richiede solo per OAuth.
 La fonte acquisisce e memorizza in cache i token tramite
 l'implementazione OAuth attendibile dell'host, serializza i rinnovi,
 protegge la persistenza, riconvalida scope e audience e impedisce l'uso
-di sessioni o token dopo la disconnessione. Qui Foundation non
+di sessioni o token dopo la disconnessione. Qui Tasselli non
 implementa acquisizione MSAL, database dei token di rinnovo o callback
 di consenso. MailAccessToken esiste solo a runtime, oscura ToString e
 non serializza il valore bearer. Il suo lease è associato a ID
@@ -313,11 +313,11 @@ correttamente scope e trasporti.
 
 ## Mittente Microsoft Graph solo applicazione
 
-Disponibile dalla **0.22.0**. `AddFoundationGraphSystemMail` registra un
+Disponibile dalla **0.22.0**. `AddTasselliGraphSystemMail` registra un
 `IMailTransport` Graph per la posta di sistema gestita dall'host, come i messaggi
-transazionali, in alternativa a SMTP tramite `AddFabricatorsMail`. Registra solo
+transazionali, in alternativa a SMTP tramite `AddTasselliMail`. Registra solo
 uno dei due: ciascuna chiamata genera `InvalidOperationException` se un
-`IMailTransport` è già registrato, in qualunque ordine. Foundation non
+`IMailTransport` è già registrato, in qualunque ordine. Tasselli non
 cambia trasporto in base alla configurazione: l'host sceglie la registrazione nel
 codice, di solito in base a una propria impostazione, e carica da sé il
 certificato.
@@ -346,7 +346,7 @@ modalità A.
 | | Modalità A, limitata (consigliata) | Modalità B, su tutto il tenant |
 | --- | --- | --- |
 | Concessione | Ruolo `Application Mail.Send` di Exchange RBAC for Applications su un ambito di gestione o un'unità amministrativa | Autorizzazione applicativa Microsoft Graph `Mail.Send` con consenso amministratore in Entra |
-| Ambito | Caselle nell'ambito | Tutte le caselle del tenant; limitano il mittente solo `MailboxId` e `AllowedSenders` di Foundation |
+| Ambito | Caselle nell'ambito | Tutte le caselle del tenant; limitano il mittente solo `MailboxId` e `AllowedSenders` di Tasselli |
 | Impegno di configurazione | App Entra più Exchange Online PowerShell | Solo interfaccia di amministrazione di Entra |
 | Impatto se il certificato viene sottratto | La casella nell'ambito | Qualsiasi casella del tenant |
 | Tempo di propagazione | Da 30 minuti a 2 ore di cache di Exchange | Non documentato da Microsoft |
@@ -396,7 +396,7 @@ Test-ApplicationAccessPolicy -AppId <client-id> -Identity noreply@example.com
 Le modifiche di RBAC for Applications diventano effettive dopo un tempo compreso
 tra 30 minuti e 2 ore perché Exchange le memorizza in cache;
 `Test-ServicePrincipalAuthorization` ignora quella cache, quindi può indicare
-l'accesso prima che l'invio funzioni. Foundation non esegue questi cmdlet e non
+l'accesso prima che l'invio funzioni. Tasselli non esegue questi cmdlet e non
 verifica la configurazione del tenant.
 
 ### Credenziale certificato
@@ -406,7 +406,7 @@ La fonte dei token invia una client assertion JWT firmata a
 `https://graph.microsoft.com/.default`. L'header contiene `alg` (`PS256` per
 impostazione predefinita, `RS256` tramite `AssertionAlgorithm`), `typ` e
 `x5t#S256`, l'impronta SHA-256 del certificato in base64url. Microsoft documenta
-`x5t#S256` con PS256; RS256 è offerto per compatibilità e Foundation non lo ha
+`x5t#S256` con PS256; RS256 è offerto per compatibilità e Tasselli non lo ha
 verificato su un tenant reale. I claim sono `aud`
 uguale al token endpoint, `iss` e `sub` uguali al client ID, un `jti` casuale,
 `nbf`, `iat` e un `exp` cinque minuti dopo.
@@ -427,7 +427,7 @@ credenziale alternativa; deve essere impostata esattamente una delle due.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12FromFile(
     certificatePath,
     certificatePassword);
-builder.Services.AddFoundationGraphSystemMail(options =>
+builder.Services.AddTasselliGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -543,7 +543,7 @@ esito tramite un flusso di chiusura che prosegue anche dopo l'annullamento.
 Una nuova verifica delle autorizzazioni non può annullare atomicamente
 l'elaborazione SMTP o Graph già in corso. SMTP e Graph non possono
 partecipare alla transazione del database del prodotto o garantire un
-recapito esattamente una volta. Dalla 0.24.0 la outbox di Foundation salva
+recapito esattamente una volta. Dalla 0.24.0 la outbox di Tasselli salva
 gli intenti, ripete gli errori noti, lascia sconosciuti gli esiti sconosciuti
 salvo che l'host abiliti il nuovo invio e registra ogni tentativo; consulta
 [l'outbox](doc:background-work#persist-before-delivery). I prodotti

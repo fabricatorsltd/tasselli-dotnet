@@ -1,7 +1,7 @@
 # Configurare la posta in uscita
 
 Scegli SMTP, Microsoft Graph o la Gmail API, proteggi i segreti a runtime e distingui
-l'accettazione del provider dal recapito. Foundation fornisce gli adattatori di
+l'accettazione del provider dal recapito. Tasselli fornisce gli adattatori di
 invio e, dalla 0.24.0, una outbox con nuovi tentativi, un registro degli invii e
 anteprime oscurate. L'applicazione gestisce campagne, liste, frequenza di invio
 e consenso dei destinatari.
@@ -10,11 +10,11 @@ e consenso dei destinatari.
 
 | Situazione | Percorso | Cosa configurare |
 | --- | --- | --- |
-| Un mittente SMTP gestito dalla distribuzione | `AddFabricatorsMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
-| Clienti che configurano il proprio SMTP | `AddFabricatorsConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
-| Casella Microsoft 365, anche condivisa | `AddFabricatorsGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
-| Una casella di sistema Microsoft 365 (dalla 0.22.0) | `AddFoundationGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
-| Una casella di sistema Google Workspace (dalla 0.22.0) | `AddFoundationGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
+| Un mittente SMTP gestito dalla distribuzione | `AddTasselliMail` e `IMailTransport` | Impostazioni SMTP attendibili dell'host e uso autorizzato della posta di sistema |
+| Clienti che configurano il proprio SMTP | `AddTasselliConnectedSmtp` e `IConnectedMailTransport` | Autorità corrente della connessione e fonte delle impostazioni a runtime |
+| Casella Microsoft 365, anche condivisa | `AddTasselliGraphMail` e `IConnectedMailTransport` | Casella esatta selezionata, autorizzazione OAuth approvata e fonte dei token |
+| Una casella di sistema Microsoft 365 (dalla 0.22.0) | `AddTasselliGraphSystemMail` e `IMailTransport` | Certificato dell'app Entra, ambito RBAC di Exchange e mittenti consentiti |
+| Una casella di sistema Google Workspace (dalla 0.22.0) | `AddTasselliGoogleSystemMail` e `IMailTransport` | Chiave del service account, delega a livello di dominio `gmail.send` e mittenti consentiti |
 | Testo o HTML da dati verificati | Adattatore Scriban facoltativo | Template verificato, dati JSON e limiti di rendering |
 
 Microsoft 365 può usare Graph con le autorizzazioni applicative o
@@ -56,7 +56,7 @@ Le connessioni OAuth richiedono anche `IMailAccessTokenSource`. Il lease
 del token deve corrispondere a connessione, revisione e audience e
 restare valido per la finestra di invio. Proteggi i token di rinnovo
 persistenti, serializza i rinnovi tra repliche e gestisci esplicitamente
-le autorizzazioni revocate. Foundation non fornisce un'interfaccia di
+le autorizzazioni revocate. Tasselli non fornisce un'interfaccia di
 consenso, un archivio di rinnovo MSAL o un fallback automatico da OAuth
 a password. La gestione esplicita di questi aspetti evita che
 l'adattatore nasconda errori di perdita dei token.
@@ -93,8 +93,8 @@ Salva in modo atomico la modifica di business e l'intento nell'outbox.
 Un worker acquisisce quindi un lease sull'elemento, risolve l'autorità
 corrente, esegue il rendering se necessario e invia fuori da quella
 transazione del database. Salva l'esito prima di avanzare nella coda.
-Dalla 0.24.0 lo fanno `AddFoundationMailOutbox` e
-`AddFoundationMailOutboxDispatcher`; consulta
+Dalla 0.24.0 lo fanno `AddTasselliMailOutbox` e
+`AddTasselliMailOutboxDispatcher`; consulta
 [l'outbox](doc:background-work#persist-before-delivery).
 
 L'accettazione SMTP o Graph HTTP 202 indica che il provider ha

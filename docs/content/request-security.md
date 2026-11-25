@@ -19,7 +19,7 @@ the handler changes data. A valid login cookie alone is insufficient.
 Use GetClientIp or GetClientIpPartition for audit and rate-limit partitioning.
 Never interpret raw Cloudflare or forwarded headers as authority. Authenticated
 BFF forwarding is explicitly enabled and requires proof over an overwritten IP
-header. Foundation strips forwarding proof before downstream middleware.
+header. Tasselli strips forwarding proof before downstream middleware.
 
 ## API keys
 

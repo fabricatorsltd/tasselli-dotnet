@@ -2,7 +2,7 @@
 
 Disponibile dalla **0.15.0**. Le API descritte qui sono assenti nella 0.14.0.
 
-`AddFoundationPresentation` e `UseFoundationPresentation` forniscono un
+`AddTasselliPresentation` e `UseTasselliPresentation` forniscono un
 `RequestPresentation` con scope, mantenendo CurrentCulture/CurrentUICulture.
 I locale e i fusi orari supportati sono dichiarati esplicitamente e risolti
 all'avvio, indipendentemente dalle impostazioni predefinite della macchina.
@@ -97,7 +97,7 @@ anche con `RejectUnsupportedOverrides = false`. Solo i valori non
 supportati possono usare il fallback.
 
 ```csharp
-services.AddFoundationPresentation(options =>
+services.AddTasselliPresentation(options =>
 {
     options.RejectUnsupportedOverrides = false;
     options.AcceptAnyResolvableTimeZone = true;
@@ -123,7 +123,7 @@ staff e team restano responsabilità del prodotto.
 
 ## Contratto dei cataloghi a runtime
 
-`ITranslationCatalogSource`, in Fabricators.Application.Localization, legge a
+`ITranslationCatalogSource`, in Tasselli.Application.Localization, legge a
 runtime l'ambito esatto autorizzato di autorità, app, tenant e locale. Un tenant
 null identifica il catalogo di base dell'app. `TranslationCatalogComposer` copia
 il catalogo di base per il locale esatto, entro i limiti configurati, e le
@@ -214,7 +214,7 @@ valori UTC in uscita. Per i prodotti il cui BFF inoltra sempre le
 intestazioni delle preferenze effettive, abilita esplicitamente l'opzione.
 
 ```csharp
-services.AddFoundationPresentation(options =>
+services.AddTasselliPresentation(options =>
 {
     options.DefaultLocale = "it-IT";
     options.SupportedLocales = ["it-IT", "en-US"];
@@ -223,14 +223,14 @@ services.AddFoundationPresentation(options =>
     options.RequireAuthenticationMiddleware = true;
     options.RequireHttpContext = true;
 });
-// Register after other Foundation JSON defaults. Numbers retain existing parsing.
-services.AddFoundationRequestZoneJson();
+// Register after other Tasselli JSON defaults. Numbers retain existing parsing.
+services.AddTasselliRequestZoneJson();
 
 app.UseAuthentication();
-app.UseFoundationPresentation();
+app.UseTasselliPresentation();
 ```
 
-G-01 introduce `AddFoundationRequestZoneJson`, che converte tutti i
+G-01 introduce `AddTasselliRequestZoneJson`, che converte tutti i
 DateTimeOffset in uscita secondo `RequestPresentation.TimeZone` della
 richiesta, inclusi i valori UTC del database. L'ora legale viene valutata
 per ogni istante e l'istante rimane identico. Timestamp nullable,
@@ -265,7 +265,7 @@ comportamento numerico per impostazione predefinita. L'analisi dei
 decimali resta indipendente dalla lingua.
 
 G-05 riguarda i worker. La risoluzione DI fallisce in un worker autonomo
-che omette la registrazione della presentazione, perché Foundation non
+che omette la registrazione della presentazione, perché Tasselli non
 aggiunge automaticamente quel servizio. Un job in un host API che la
 registra ha un caso diverso. Senza una richiesta HTTP, storicamente la
 risoluzione con scope usava i valori predefiniti configurati, per esempio
@@ -300,7 +300,7 @@ I valori grezzi non validi restano esclusi da log e risposte. Questo
 vale anche per i valori duplicati, separati da virgole, vuoti o troppo
 lunghi che raggiungono il middleware. L'analisi del protocollo nel
 server HTTP o nel proxy può comunque rifiutare intestazioni non valide
-prima che Foundation le elabori. La modalità rigorosa rimane l'impostazione
+prima che Tasselli le elabori. La modalità rigorosa rimane l'impostazione
 predefinita e la negoziazione di Accept-Language malformato rimane limitata
 e rigorosa. Il rifiuto dei valori malformati in modalità permissiva,
 descritto nelle sezioni precedenti, vale fino alla 0.18.0. La modifica
@@ -308,7 +308,7 @@ di compatibilità si applica solo se abiliti il fallback.
 
 ## Giorni di calendario in un fuso
 
-Disponibile dalla **0.23.0**. `IZonedClock`, in Fabricators.Kernel.Common,
+Disponibile dalla **0.23.0**. `IZonedClock`, in Tasselli.Kernel.Common,
 risponde a domande sui giorni di calendario in un unico fuso. `Today` è la
 data corrente (`DateOnly`) in quel fuso, letta dal `TimeProvider` iniettato.
 `StartOfDay(date)` è il primo istante della data ed `EndOfDay(date)` è la fine
@@ -328,17 +328,17 @@ ripetuta alla data successiva, quindi `EndOfDay(d)` è sempre uguale a
 `EndOfDay(DateOnly.MaxValue)` generano `ArgumentOutOfRangeException`.
 
 Registra un solo clock per il fuso aziendale con
-`AddFoundationZonedClock(ianaZoneId)` di Fabricators.Kernel.AspNetCore. Risolve
+`AddTasselliZonedClock(ianaZoneId)` di Tasselli.Kernel.AspNetCore. Risolve
 l'ID IANA alla registrazione, quindi un ID sconosciuto fa fallire l'avvio,
 registra un `IZonedClock` singleton e aggiunge `TimeProvider.System` se l'host
 non ne ha registrato uno proprio. Genera `InvalidOperationException` quando un
 `IZonedClock` è già registrato. Intestazioni della richiesta come `x-timezone`
 non lo spostano mai, quindi le richieste API e i job vedono lo stesso `Today`.
-`AddFoundationPresentation` non registra alcun clock. Senza la registrazione,
+`AddTasselliPresentation` non registra alcun clock. Senza la registrazione,
 costruiscine uno direttamente:
 
 ```csharp
-services.AddFoundationZonedClock("Europe/Rome");
+services.AddTasselliZonedClock("Europe/Rome");
 
 // Or, without DI:
 var clock = new ZonedClock(

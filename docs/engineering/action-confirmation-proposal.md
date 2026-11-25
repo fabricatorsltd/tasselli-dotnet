@@ -6,8 +6,8 @@ factor step-up primitives described below, not generic business enforcement.
 
 ## Current source boundaries
 
-Foundation contains `ConfirmationMode.Simple`, `ConfirmationMode.Password` and
-`RequireAuthConfirmationError` in `Fabricators.Kernel.Common`, plus its error
+Tasselli contains `ConfirmationMode.Simple`, `ConfirmationMode.Password` and
+`RequireAuthConfirmationError` in `Tasselli.Kernel.Common`, plus its error
 serialization/status mapping. These are wire contracts, not enforcement.
 There is no generic action challenge issuer/store, endpoint requirement or
 confirmation interceptor shipped with them. StrongAuthentication supplies
@@ -47,7 +47,7 @@ binding and provider authentication time. This mints an audited one-use StepUp
 proof, not a login proof, and cannot satisfy a stronger MFA policy. Redemption
 rechecks current freshness, assurance, methods and epochs. The host's atomic
 completion must still bind the operation hash and fence concurrent revocation;
-generic Foundation proofs alone do not authorize arbitrary business operations.
+generic Tasselli proofs alone do not authorize arbitrary business operations.
 
 An enrolled passkey/TOTP can also renew proof freshness from an older admitted
 session when `AuthenticationPolicy.AllowStepUpFromExistingSession` is explicitly
@@ -79,7 +79,7 @@ calls for the user to acknowledge significant transaction data and for the
 server to protect that data throughout authorization. Neither source defines
 an interoperable resource-name-confirmation HTTP header standard.
 
-## Recommended Foundation contract
+## Recommended Tasselli contract
 
 Use an explicit endpoint/action requirement and a generic host error handler.
 After normal session, authorization and CSRF checks, an unmet requirement should
@@ -93,7 +93,7 @@ expected phrases on the server after authorization; do not accept a client-
 selected expected phrase or expose inaccessible resource names through errors.
 
 Submit credentials/typed input to a dedicated protected verification endpoint
-using a JSON body. Reuse Foundation's authentication proofs instead of adding
+using a JSON body. Reuse Tasselli's authentication proofs instead of adding
 a second password-verification path inside arbitrary business middleware. Do
 not carry plaintext passwords in custom headers, URLs, logs or retry ledgers.
 An action ticket is still sensitive even when opaque.

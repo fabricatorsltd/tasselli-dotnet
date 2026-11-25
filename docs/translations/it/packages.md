@@ -1,7 +1,7 @@
 # Scegli i pacchetti in base alle responsabilità
 
 Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
-è la 0.28.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
+è la 0.29.0. Indica esplicitamente la release e allinea le versioni dei pacchetti.
 L'host resta responsabile di configurare middleware, credenziali, dati, job e
 policy di accesso dopo l'installazione di ogni adattatore.
 
@@ -9,10 +9,10 @@ policy di accesso dopo l'installazione di ogni adattatore.
 
 | Livello | Pacchetto | Responsabilità |
 | --- | --- | --- |
-| Dominio e valori condivisi | `Fabricators.Kernel` | Risultati, errori e primitive di identità, senza dipendenze da DI, EF o ASP.NET |
-| Casi d'uso e contratti | `Fabricators.Application` | CQRS e interfacce indipendenti dal provider. L'orchestrazione resta al prodotto |
-| Host HTTP | `Fabricators.Kernel.AspNetCore` | Integrazioni esplicite per la sicurezza HTTP e delle sessioni, endpoint, composizione dei moduli e presentazione |
-| Integrazione relazionale | `Fabricators.Infrastructure` | Repository, contributi al modello e factory EF, oltre agli adattatori di compatibilità esistenti |
+| Dominio e valori condivisi | `Tasselli.Kernel` | Risultati, errori e primitive di identità, senza dipendenze da DI, EF o ASP.NET |
+| Casi d'uso e contratti | `Tasselli.Application` | CQRS e interfacce indipendenti dal provider. L'orchestrazione resta al prodotto |
+| Host HTTP | `Tasselli.Kernel.AspNetCore` | Integrazioni esplicite per la sicurezza HTTP e delle sessioni, endpoint, composizione dei moduli e presentazione |
+| Integrazione relazionale | `Tasselli.Infrastructure` | Repository, contributi al modello e factory EF, oltre agli adattatori di compatibilità esistenti |
 
 Per il primo host, segui [il tutorial dell'API](doc:first-api). Per
 integrare la cache in un'app console, parti [dall'applicazione indipendente](doc:getting-started).
@@ -22,26 +22,26 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 
 | Funzionalità | Pacchetti | Percorso di integrazione |
 | --- | --- | --- |
-| Autenticazione forte e sessioni locali | `Fabricators.Authentication`, `Fabricators.Authentication.AspNetCore`, `Fabricators.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
-| Accesso con Google, Apple o Microsoft | `Fabricators.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
-| Audit trail delle operazioni (dalla 0.27.0) | `Fabricators.Auditing`, `Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
-| Rilevamento delle intrusioni (dalla 0.28.0) | `Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`, `Fabricators.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
-| CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Fabricators.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
-| Protezione dei segreti persistiti | `Fabricators.Security.DataProtection`, `Fabricators.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
-| Cache senza EF | `Fabricators.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
-| Log strutturati e OTLP | `Fabricators.Observability` | [Osservabilità](doc:observability) |
-| Misurazioni HTTP ed EF | `Fabricators.Observability.AspNetCore`, `Fabricators.Observability.EntityFrameworkCore` | [Autorizzazione a esporre la diagnostica](doc:authorization) |
-| OpenAPI e Scalar | `Fabricators.OpenApi` | [Prima API](doc:first-api) |
-| Trasporto in tempo reale | `Fabricators.Realtime.SignalR` | [Riferimento](doc:api.tasselli.realtime.signalr) |
-| Calcolo delle occorrenze cron | `Fabricators.Scheduling.Cronos` | [Attività in background](doc:background-work) |
-| Instradamento tramite connessione e invio SMTP o Graph | `Fabricators.Mailing`, `Fabricators.Mailing.MailKit`, `Fabricators.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
-| Invio di sistema tramite API Gmail (dalla 0.22.0) | `Fabricators.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
-| Template revisionati con dati JSON | `Fabricators.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
-| Validatori e decoratori per gli handler | `Fabricators.Validation` | [Sviluppo](doc:authoring) |
-| Integrazione MCP progressiva nell'applicazione | `Fabricators.Mcp.Contracts`, `Fabricators.Mcp`, `Fabricators.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |
-| Documentazione per sviluppatori via MCP | Strumento `Fabricators.DeveloperMcp` | [Configurazione MCP](doc:mcp) |
-| Convenzioni dei sorgenti | `Fabricators.Authoring`, `Fabricators.Authoring.Tool` | [Controlli per chi contribuisce](doc:authoring) |
-| Esportazione della documentazione | `Fabricators.Documentation`, `Fabricators.Documentation.Tool` | [Contratto dei contenuti](doc:documentation) |
+| Autenticazione forte e sessioni locali | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
+| Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
+| Audit trail delle operazioni (dalla 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
+| Rilevamento delle intrusioni (dalla 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
+| CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
+| Protezione dei segreti persistiti | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
+| Cache senza EF | `Tasselli.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
+| Log strutturati e OTLP | `Tasselli.Observability` | [Osservabilità](doc:observability) |
+| Misurazioni HTTP ed EF | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Autorizzazione a esporre la diagnostica](doc:authorization) |
+| OpenAPI e Scalar | `Tasselli.OpenApi` | [Prima API](doc:first-api) |
+| Trasporto in tempo reale | `Tasselli.Realtime.SignalR` | [Riferimento](doc:api.tasselli.realtime.signalr) |
+| Calcolo delle occorrenze cron | `Tasselli.Scheduling.Cronos` | [Attività in background](doc:background-work) |
+| Instradamento tramite connessione e invio SMTP o Graph | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Posta in uscita](doc:mail-setup) |
+| Invio di sistema tramite API Gmail (dalla 0.22.0) | `Tasselli.Mailing.Google` | [Posta transazionale](doc:transactional-mail) |
+| Template revisionati con dati JSON | `Tasselli.Templating.Scriban` | [Composizione delle email](doc:connected-mail) |
+| Validatori e decoratori per gli handler | `Tasselli.Validation` | [Sviluppo](doc:authoring) |
+| Integrazione MCP progressiva nell'applicazione | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [Responsabilità dell'integrazione MCP](doc:mcp) |
+| Documentazione per sviluppatori via MCP | Strumento `Tasselli.DeveloperMcp` | [Configurazione MCP](doc:mcp) |
+| Convenzioni dei sorgenti | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Controlli per chi contribuisce](doc:authoring) |
+| Esportazione della documentazione | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Contratto dei contenuti](doc:documentation) |
 
 Consulta il [riferimento generato dagli assembly compilati](doc:api-reference)
 per i contratti pubblici esatti.

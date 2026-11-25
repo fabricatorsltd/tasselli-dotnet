@@ -3,7 +3,7 @@
 Available since **0.21.0**. Version 0.20.0 does not contain these APIs. Existing
 [Google/Apple/Microsoft integration](doc:oidc-login) remains unchanged.
 
-Use `Fabricators.Authentication.OpenIdConnect` for two additive code-flow drivers:
+Use `Tasselli.Authentication.OpenIdConnect` for two additive code-flow drivers:
 OIDC validates signed identity tokens using discovery and public signing keys;
 OAuth obtains a stable identity through authenticated provider APIs. Both use
 maintained ASP.NET Core protocol handlers. Neither signs the provider principal
@@ -45,7 +45,7 @@ configuration can enable it. OAuth never supplies fresh authentication evidence.
 For example, a GitHub driver can use the standard JSON reader:
 
 ```csharp
-services.AddFoundationExternalProviders(
+services.AddTasselliExternalProviders(
     new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
     new ExternalProviderDriver("github", ExternalLoginProtocol.OAuth2)
     {
@@ -81,7 +81,7 @@ requesting `user:email` alone does not prove a public profile email is verified.
 Discord avatar URL composition is likewise adapter behavior. A custom keyed
 reader uses `ExternalOAuthIdentityContext.GetAsync` for bounded, role-approved
 provider API requests, without exposing the access token. API requests carry a
-stable Foundation User-Agent. Returned pictures are validated but never fetched.
+stable Tasselli User-Agent. Returned pictures are validated but never fetched.
 
 For a generic OIDC driver, configure metadata, key, authorization and token origin
 policies and set the tenant definition's exact `Issuer` and `MetadataAddress`.
@@ -97,9 +97,9 @@ Microsoft and `is_private_email` only from Apple.
 
 ## Bind the BFF flow and complete locally
 
-Install `UseFoundationOidcBff` with verified server-to-server provenance on a
+Install `UseTasselliOidcBff` with verified server-to-server provenance on a
 BFF-only pipeline. Install product `UseAuthentication` when configured, then
-`UseFoundationExternalLoginCallbacks` before authorization/endpoints. This lets
+`UseTasselliExternalLoginCallbacks` before authorization/endpoints. This lets
 a product completion adapter inspect its current session without requiring a
 local login for the external-login callback. The fixed callback is `/auth/external/callback`, prefixed by
 the configured public BFF path base: the example registers
@@ -125,7 +125,7 @@ old-secret fallback. Unrelated tenant flows remain independent.
 lifetime **atomically** before one-use consumption. Use shared durable storage,
 prune expired intents and enforce product pending-flow quotas. The real PostgreSQL
 consumer fixture tests wrong tenant/client/revision/fingerprint and concurrent
-consumption; Foundation supplies no process-local production fallback.
+consumption; Tasselli supplies no process-local production fallback.
 
 `IExternalLoginCompletion.AuthorizeAsync` runs before redirect and completion.
 `CompleteAsync` must atomically compare the current provider revision/enablement
@@ -145,7 +145,7 @@ local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
 ## Network and supported-protocol boundaries
 
-From **0.21.1**, consumers can reuse the same HTTP protections outside Foundation
+From **0.21.1**, consumers can reuse the same HTTP protections outside Tasselli
 login through public `ExternalHttpClientPolicy` and
 `ExternalHttpClientFactory.Create(policy)`. Explicit HTTPS `AllowedOrigins` are
 required; optional `PinnedEndpoints` restrict every request to exact URLs.

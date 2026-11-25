@@ -1,13 +1,13 @@
 # Identity providers and connected mailboxes
 
-Available in this release. Foundation supplies
+Available in this release. Tasselli supplies
 [connected sending and reading contracts](doc:connected-mail). The [OIDC bridge](doc:oidc-login) supports the flows described for the selected version; product admission,
 OAuth acquisition/consent/storage and incoming adapters remain separate work.
 No real provider or mailbox configuration is performed.
 
 ## Current reusable implementation
 
-Foundation supplies Argon2id through Infrastructure, strong-authentication/MFA
+Tasselli supplies Argon2id through Infrastructure, strong-authentication/MFA
 ceremonies, opaque browser/native sessions, transactional EF mappings, MailKit
 submission and Scriban rendering. Product hosts supply the identity directory,
 trusted authority/principal resolution, migrations and real authorization policy.
@@ -16,7 +16,7 @@ The legacy mail port retains one configured SMTP transport. Version 0.8.0 also
 supplies connection-bound SMTP/Graph dispatch, Cc/Bcc and reply/thread metadata.
 OAuth grant lifecycle, actual reading and attachments remain separate requirements.
 
-## Foundation responsibilities
+## Tasselli responsibilities
 
 | Area | Reusable extension | Product-owned boundary |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 # Consume and contribute documentation
 
 Status: headless content pipeline supplied in **0.7.0**. The first
-consumer is dotnet-foundation itself. A future app SDK can reuse this
+consumer is tasselli-dotnet itself. A future app SDK can reuse this
 contract after its contribution/visibility policy is defined.
 
 ## Content sources
@@ -22,7 +22,7 @@ replace authored tutorials or invent explanations for undocumented members.
 Build Release, then run from the checkout root:
 
 ```sh
-dotnet run --project tools/Fabricators.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.28.0
+dotnet run --project tools/Tasselli.Documentation.Tool -c Release --no-build -- . docs/documentation.json artifacts/documentation/0.29.0
 ```
 
 The destination must be new. The exporter validates all content first, writes a
@@ -78,7 +78,7 @@ developer MCP's embedded catalog are tracked next steps, not implemented exports
 ## Public portal publication
 
 The public documentation is published with docsp at
-[docs.fabricators.dev](https://docs.fabricators.dev/foundation/guides/overview/).
+[docs.fabricators.dev](https://docs.fabricators.dev/tasselli/guides/overview/).
 Authored Markdown remains in this repository; the versioned export supplies the
 same guides and compiler-derived API reference to the shared portal.
 

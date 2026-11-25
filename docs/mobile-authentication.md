@@ -37,7 +37,7 @@ is not a new authentication proof or an MFA upgrade.
 
 Register AddStrongAuthentication, AddNativePasskeys,
 `AddStrongAuthenticationStore<TContext>`, AddInteractiveSessions and
-AddFoundationSessionHttp. Configure the same authority and application ID in
+AddTasselliSessionHttp. Configure the same authority and application ID in
 ceremony and session options. Configure explicit browser HTTPS origins and native
 clients with their approved IDs, signing fingerprints and WebView origins.
 No identity provider or permissive user directory is supplied by default.
@@ -61,16 +61,16 @@ zero default; legacy protected account payloads deserialize it as zero. Sessions
 and token hashes are new tables. Keep existing rows, keys and encrypted payloads.
 The acceptance suite generates the populated-schema upgrade through EF's model
 differ/SQL generator and verifies transactional DDL rollback on SQLite and
-PostgreSQL. No product migration history is supplied or rewritten by foundation.
+PostgreSQL. No product migration history is supplied or rewritten by Tasselli.
 
 Persist and protect the Data Protection key ring across restarts and replicas;
 use shared authoritative database state and consistent authority, RP, application
 and client configuration. The adapter has no production in-memory fallback.
 
 The HTTP pipeline must call UseRouting, UseCors, UseAuthentication and
-UseAuthorization in that order. Select the FoundationSession authentication
+UseAuthorization in that order. Select the TasselliSession authentication
 scheme as the default for product endpoints or name it explicitly in their
-policy. Call MapFoundationSessions and optionally MapFoundationAppAssociations.
+policy. Call MapTasselliSessions and optionally MapTasselliAppAssociations.
 Ceremony endpoints remain product-owned and must use the same trusted client
 binding and browser-write validation as the session endpoints. The HTTP fixtures
 exercise this composition; they are not a permissive production authority.
@@ -92,7 +92,7 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | POST /browser/revoke-others or /native/revoke-others | Requires active access and management policy; retains the authenticated caller's family and credentials, revokes all other families for the same authority/subject and clears outstanding completion proofs |
 | POST /browser/elevate or /native/elevate | Body: proof; requires active access, rejects restricted sessions; opens an elevation window when SessionPolicy.ElevationLifetime is set (403 Authentication.ElevationUnavailable otherwise); a missing or rejected proof answers 400 |
 | POST /browser/revoke/{sessionId} or /native/revoke/{sessionId} | Requires active access; only the owner's session can be revoked |
-| GET /me | Requires the FoundationSession scheme; returns bounded session metadata |
+| GET /me | Requires the TasselliSession scheme; returns bounded session metadata |
 
 Browser responses set access/refresh cookies without returning credentials in
 JSON. Send credentials with browser requests and X-Session-CSRF with the returned
@@ -194,7 +194,7 @@ ConsentReported. Coordinate ranges, finite values, accuracy and capture time are
 bounded. ConsentReported must be true and server capture enabled. This records
 the client's declaration; it does not verify location or legal consent. Products
 must actually request permission and explain capture. No GPS collection, IP
-geolocation provider, external lookup or fingerprinting is performed by foundation.
+geolocation provider, external lookup or fingerprinting is performed by Tasselli.
 
 The non-HTTP API LoginWithInformationAsync accepts a host-created
 SessionLoginInformation. Device/version labels and GPS are unverified client
@@ -226,7 +226,7 @@ remain unchanged; new optional data uses init properties.
 Apply the additive migration before deploying the new mapping. Tests generate
 the actual EF model difference and SQL on SQLite and PostgreSQL, roll DDL back,
 then apply it and authenticate/refresh a session created against the 0.7.0 model.
-Products retain their own migration history; foundation supplies configurations
+Products retain their own migration history; Tasselli supplies configurations
 and upgrade acceptance, not an applied product migration chain.
 
 For trusted password-reset, directory-disable or other security events call
@@ -246,7 +246,7 @@ revoked state.
 
 ## Native association and acceptance
 
-MapFoundationAppAssociations serves /.well-known/apple-app-site-association and
+MapTasselliAppAssociations serves /.well-known/apple-app-site-association and
 /.well-known/assetlinks.json on the configured RP host only. Configure Apple
 TEAMID.bundleid values and Android package IDs with approved colon-separated
 SHA-256 signing-certificate fingerprints. Serve these over the real identity
@@ -261,7 +261,7 @@ Backend tests cover software WebAuthn registration/assertion through HTTP,
 cookie and bearer protected requests, expiry, refresh, logout, origin rejection,
 CSRF/CORS, concurrent/replayed rotation, rollback, global/factor revocation and
 populated-schema upgrades. Run scripts/verify.sh (Windows: scripts\\verify.cmd)
-and its postgres mode. The latter uses FOUNDATION_TEST_POSTGRES when configured
+and its postgres mode. The latter uses TASSELLI_TEST_POSTGRES when configured
 or a disposable loopback-only cluster using installed PostgreSQL binaries. CI
 has a separate PostgreSQL 16 service job. No Python or Node runtime is required.
 

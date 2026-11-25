@@ -8,12 +8,12 @@ transazione del database. Disponibile dalla **0.22.0**.
 
 ## Registrare il limiter
 
-Referenzia `Fabricators.Authentication.EntityFrameworkCore`, applica il mapping
+Referenzia `Tasselli.Authentication.EntityFrameworkCore`, applica il mapping
 e genera la migrazione con il tuo tooling EF:
 
 ```csharp
 modelBuilder.ApplyConfiguration(new ActionLimitConfiguration("security"));
-services.AddFoundationActionLimiter<AppDbContext>(options =>
+services.AddTasselliActionLimiter<AppDbContext>(options =>
     options.PartitionKey = [.. Convert.FromBase64String(limitKeyFromVault)]
 );
 ```
@@ -22,7 +22,7 @@ services.AddFoundationActionLimiter<AppDbContext>(options =>
 letto dal tuo archivio di segreti e mai da file di configurazione sotto
 controllo di versione. Senza di essa l'avvio fallisce. Tutte le repliche devono
 usare la stessa chiave; ruotarla fa ripartire da zero ogni limite.
-`AddFoundationActionLimiter` registra `EfActionLimiter<AppDbContext>` con ciclo
+`AddTasselliActionLimiter` registra `EfActionLimiter<AppDbContext>` con ciclo
 di vita scoped sull'`AppDbContext` scoped, e risolve `IActionLimiter` sulla
 stessa istanza. Con una context factory, costruisci
 `new EfActionLimiter<AppDbContext>(context, options)` sul contesto che possiede
@@ -32,7 +32,7 @@ dentro la finestra e una scadenza indicizzata.
 
 ## Acquisire, confermare, poi agire
 
-Gli store e i trasporti di posta di Foundation non partecipano alla tua
+Gli store e i trasporti di posta di Tasselli non partecipano alla tua
 transazione: `OneTimeIntentService`, i reset dei fattori e le operazioni sulle
 sessioni aprono connessioni al database proprie, e `IMailTransport` invia
 subito. Acquisisci il limite in
@@ -67,7 +67,7 @@ await authentication.ResetFactorsAsync(
 );
 ```
 
-Non chiamare uno store di Foundation e non inviare posta mentre la transazione
+Non chiamare uno store di Tasselli e non inviare posta mentre la transazione
 del limiter è aperta. Su SQLite la seconda connessione dello store attende il
 lock di scrittura tenuto dal limiter e fallisce allo scadere del busy timeout.
 Su PostgreSQL non si blocca, ma l'azione viene confermata da sola e il limite non è
@@ -114,11 +114,11 @@ chiavi non possono andare in deadlock tra loro. Acquisisci i limiti prima che la
 transazione blocchi altre righe. Su SQLite la prima scrittura blocca l'intero
 database, quindi l'ordine conta su PostgreSQL e SQL Server.
 
-## Limiti usati da Foundation
+## Limiti usati da Tasselli
 
 Dalla 0.25.0 i [servizi per le password](doc:passwords) e il login con passkey
 delle route di identità registrano i tentativi tramite
-`IAuthenticationAttemptLimiter`. `AddFoundationPasswordStore` lo implementa con
+`IAuthenticationAttemptLimiter`. `AddTasselliPasswordStore` lo implementa con
 `EfAuthenticationAttemptLimiter`, che esegue questo limiter in un contesto e in
 una transazione propri, con la strategia di esecuzione del contesto, e conferma
 prima che il chiamante prosegua, così un tentativo conta anche quando il
@@ -140,7 +140,7 @@ soggetto e della coppia tramite `ReleaseAsync`) e `email-link.pair`,
 
 Il limiter non usa SQL scritto a mano, solo query EF, `ExecuteUpdate`,
 `SaveChanges` e savepoint, quindi funziona con qualsiasi provider relazionale che
-supporti i savepoint. Foundation lo esegue su SQLite e PostgreSQL, inclusi i test
+supporti i savepoint. Tasselli lo esegue su SQLite e PostgreSQL, inclusi i test
 di concorrenza e deadlock. Per SQL Server verifica la DDL generata senza un server
 attivo; esegui un tuo test di concorrenza su SQL Server prima del rilascio.
 

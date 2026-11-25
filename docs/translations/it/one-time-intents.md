@@ -1,24 +1,24 @@
 # Inviare link monouso per email
 
 Usa `OneTimeIntentService` per i link di recupero password, di accesso magico e
-di reset della sicurezza. Foundation genera il token, salva solo il suo digest e
+di reset della sicurezza. Tasselli genera il token, salva solo il suo digest e
 lo consuma in modo atomico. Il prodotto decide comunque chi può richiedere un
 link, cosa fa il link una volta riscattato e come viene inviata la posta. Disponibile
 dalla **0.22.0**.
 
 ## Registrare il servizio e lo store
 
-Referenzia `Fabricators.Authentication` e
-`Fabricators.Authentication.EntityFrameworkCore`, poi registra entrambe le parti:
+Referenzia `Tasselli.Authentication` e
+`Tasselli.Authentication.EntityFrameworkCore`, poi registra entrambe le parti:
 
 ```csharp
-services.AddFoundationOneTimeIntents();
-services.AddFoundationOneTimeIntentStore<AppDbContext>();
+services.AddTasselliOneTimeIntents();
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
 ```
 
 Lo store usa l'`IDbContextFactory<AppDbContext>` dell'host. Applica
 `OneTimeIntentConfiguration` in `OnModelCreating` e genera la migrazione con il
-tuo tooling EF; Foundation non distribuisce migrazioni.
+tuo tooling EF; Tasselli non distribuisce migrazioni.
 
 ```csharp
 modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
@@ -164,15 +164,15 @@ accesso via email con `EmailLinkLoginService.Purpose`.
 - Limitazione delle richieste per indirizzo, attore e destinatario; usa un
   [limite di azione](doc:action-limits).
 - Ricerca dell'account, risposte che non rivelano gli account e invio della posta.
-- Decidere quando revocare i link aperti: Foundation non li revoca mai da sola,
+- Decidere quando revocare i link aperti: Tasselli non li revoca mai da sola,
   né quando viene emesso un link nuovo né quando un account viene bloccato.
   Chiama `RevokeForSubjectAsync`, oppure aumenta la versione delle credenziali,
   che li invalida tutti.
 - Creazione o restrizione della sessione dopo il riscatto.
 
-Lo store usa solo operazioni EF indipendenti dal provider. Foundation lo esegue
+Lo store usa solo operazioni EF indipendenti dal provider. Tasselli lo esegue
 su SQLite e PostgreSQL e verifica la DDL per SQL Server senza un server attivo.
-Non esiste uno store in memoria: Foundation non distribuisce adattatori in
+Non esiste uno store in memoria: Tasselli non distribuisce adattatori in
 memoria per i propri store di sicurezza.
 
 Avanti: [autenticazione forte](doc:strong-authentication) e

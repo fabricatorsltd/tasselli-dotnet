@@ -1,20 +1,20 @@
 # Send transactional mail from Microsoft 365 or Google Workspace
 
 This guide is for the operator who sets up password resets, invitations and
-other transactional mail for a Foundation host. It explains why relayed mail
+other transactional mail for a Tasselli host. It explains why relayed mail
 fails authentication, prepares DNS, and configures one of the two app-only
 senders:
 
-- `AddFoundationGraphSystemMail` in `Fabricators.Mailing.MicrosoftGraph`, which
+- `AddTasselliGraphSystemMail` in `Tasselli.Mailing.MicrosoftGraph`, which
   sends through Microsoft Graph `sendMail` from one Microsoft 365 mailbox;
-- `AddFoundationGoogleSystemMail` in `Fabricators.Mailing.Google`, which sends
+- `AddTasselliGoogleSystemMail` in `Tasselli.Mailing.Google`, which sends
   through the Gmail API from one Google Workspace mailbox.
 
 Both senders are available since **0.22.0**. Each registers the host's
-`IMailTransport` in place of SMTP from `AddFabricatorsMail`; register only one,
-because a second registration of any of the three throws at startup. The Foundation contract for the Graph
+`IMailTransport` in place of SMTP from `AddTasselliMail`; register only one,
+because a second registration of any of the three throws at startup. The Tasselli contract for the Graph
 sender is in [connected mail](doc:connected-mail#app-only-microsoft-graph-sender).
-Foundation does not run any of the tenant steps below or check that they were
+Tasselli does not run any of the tenant steps below or check that they were
 done.
 
 ## Why relayed mail lands in junk
@@ -186,14 +186,14 @@ tenant lets that app reach.
   unit that contains only the sender mailbox.
 - **Mode B, tenant-wide.** The Microsoft Graph `Mail.Send` application permission
   with admin consent. The app can then send as any mailbox in the tenant, and the
-  only limits are Foundation's bound `MailboxId` and `AllowedSenders`, which
+  only limits are Tasselli's bound `MailboxId` and `AllowedSenders`, which
   protect against mistakes in the host, not against a stolen credential.
 
 | | Mode A, restricted | Mode B, tenant-wide |
 | --- | --- | --- |
 | Scope | Mailboxes in the management scope or administrative unit | Every mailbox in the tenant |
 | Setup effort | Entra app plus Exchange Online PowerShell, as Organization Management or Exchange Administrator | Entra admin center only; admin consent needs at least a Privileged Role Administrator |
-| Blast radius if the certificate leaks | Mail sent as the scoped mailbox | Mail sent as any user in the tenant, outside Foundation's checks |
+| Blast radius if the certificate leaks | Mail sent as the scoped mailbox | Mail sent as any user in the tenant, outside Tasselli's checks |
 | Propagation time | 30 minutes to 2 hours of Exchange caching | Microsoft documents no delay; confirm with a test send |
 
 Mode B is acceptable when the tenant is dedicated to the application's mail and
@@ -325,15 +325,15 @@ the Entra consent last, so sending continues throughout
    [`Remove-ApplicationAccessPolicy`](https://learn.microsoft.com/en-us/powershell/module/exchange/remove-applicationaccesspolicy);
    the removal can take up to 30 minutes to apply.
 5. Restart the host. An access token issued before the revocation still carries
-   `Mail.Send` until it expires, and Foundation reuses its cached token until
+   `Mail.Send` until it expires, and Tasselli reuses its cached token until
    shortly before expiry.
 6. Send a test message, and confirm that **API permissions** no longer lists
    `Mail.Send` and that `Test-ServicePrincipalAuthorization` reports `InScope` as
    `False` for another mailbox.
 
-Foundation needs no configuration change for either mode.
+Tasselli needs no configuration change for either mode.
 
-### Configure Foundation for Microsoft 365
+### Configure Tasselli for Microsoft 365
 
 The configuration is the same in both modes. Load the certificate from your secret store and register the sender. The token
 source keeps this certificate object, so do not dispose it while the host runs.
@@ -342,7 +342,7 @@ source keeps this certificate object, so do not dispose it while the host runs.
 X509Certificate2 certificate = X509CertificateLoader.LoadPkcs12(
     Convert.FromBase64String(builder.Configuration["Mail:CertificatePfx"]!),
     builder.Configuration["Mail:CertificatePassword"]);
-builder.Services.AddFoundationGraphSystemMail(options =>
+builder.Services.AddTasselliGraphSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -394,7 +394,7 @@ Google recommends avoiding keys for domain-wide delegation: a workload with an
 attached service account or Workload Identity Federation can sign the assertion
 with the IAM Credentials `signJwt` API instead
 ([Google: managing service account keys](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)).
-Foundation signs the assertion locally and needs the private key, so keyless
+Tasselli signs the assertion locally and needs the private key, so keyless
 signing is not supported by this sender.
 
 ### Authorize domain-wide delegation
@@ -412,7 +412,7 @@ Changes usually apply within minutes and can take up to 24 hours
 ([Google: domain-wide delegation](https://knowledge.workspace.google.com/admin/apps/control-api-access-with-domain-wide-delegation),
 [Google: service accounts](https://developers.google.com/identity/protocols/oauth2/service-account)).
 Delegation authorizes the client for users across the domain, not for one
-mailbox: the Admin console has no per-user restriction. Foundation always asks
+mailbox: the Admin console has no per-user restriction. Tasselli always asks
 for the configured mailbox, but anyone holding the key can request tokens for
 other users with the same scope.
 
@@ -424,19 +424,19 @@ address of that user first; Gmail requires aliases to exist before they are used
 and an alias that needs verification stays pending until it is verified
 ([Gmail API: aliases](https://developers.google.com/workspace/gmail/api/guides/alias_and_signature_settings),
 [Gmail Help: send from a different address](https://support.google.com/mail/answer/22370)).
-List the primary address and those aliases in `AllowedSenders`. Foundation checks
+List the primary address and those aliases in `AllowedSenders`. Tasselli checks
 `From` against that list only; it does not ask Google which aliases exist, so check
 the `From` of a delivered test message.
 
 Turn on DKIM for the domain as described in [Prepare DNS](doc:transactional-mail#dkim-for-google-workspace).
 
-### Configure Foundation for Google Workspace
+### Configure Tasselli for Google Workspace
 
 Read the JSON key from your secret store and pass its text to the sender.
-Foundation never reads the file itself.
+Tasselli never reads the file itself.
 
 ```csharp
-builder.Services.AddFoundationGoogleSystemMail(options =>
+builder.Services.AddTasselliGoogleSystemMail(options =>
 {
     options.MailboxId = "noreply@example.com";
     options.AllowedSenders.Add("noreply@example.com");
@@ -494,14 +494,14 @@ For 4xx results, `ProviderErrorCode` carries the OAuth `error`, or the Gmail
 `error.errors[0].reason` and otherwise `error.status`, kept only when it is 1 to
 64 ASCII letters, digits, `.`, `-` or `_`. Gmail also reports some quota limits as
 403 with the reasons `userRateLimitExceeded`, `rateLimitExceeded` or
-`dailyLimitExceeded`; Foundation maps these to `Throttled` and keeps the reason,
+`dailyLimitExceeded`; Tasselli maps these to `Throttled` and keeps the reason,
 so wait before retrying instead of treating them as a permission problem
 ([Gmail API: errors](https://developers.google.com/workspace/gmail/api/guides/handle-errors)).
 
 ### Gmail API or SMTP relay
 
 The Google Workspace SMTP relay, `smtp-relay.gmail.com`, works with the existing
-SMTP transport from `AddFabricatorsMail`. It is configured in the Admin console
+SMTP transport from `AddTasselliMail`. It is configured in the Admin console
 under **Menu** > **Apps** > **Google Workspace** > **Gmail** > **Routing** >
 **SMTP relay service**, where you choose the allowed senders, whether to accept
 mail only from specified IP addresses and/or require SMTP authentication, and
@@ -540,7 +540,7 @@ var mail = new OutgoingMail(messageId, from, [to], subject, text, html)
 };
 ```
 
-Foundation writes the headers on one line for SMTP, Microsoft Graph and Gmail:
+Tasselli writes the headers on one line for SMTP, Microsoft Graph and Gmail:
 
 ```text
 List-Unsubscribe: <https://app.example.com/unsubscribe/abc123>, <mailto:unsubscribe@example.com>
@@ -548,7 +548,7 @@ List-Unsubscribe-Post: List-Unsubscribe=One-Click
 ```
 
 - `Url` must be an absolute `https` URL without user info. Its `AbsoluteUri` is
-  what Foundation writes; it must be printable ASCII without `<`, `>` or `,`, and
+  what Tasselli writes; it must be printable ASCII without `<`, `>` or `,`, and
   at most `MailListUnsubscribe.MaximumUrlLength` (512) characters.
 - `MailTo` is optional. It is a bare address such as `unsubscribe@example.com`,
   made of ASCII letters, digits, `.`, `-`, `_`, `+` and one `@`, at most
@@ -566,7 +566,7 @@ idempotent: a repeated POST succeeds and changes nothing more.
 
 Gmail and Yahoo count one-click unsubscribe for their bulk-sender rules only when
 a DKIM signature covers both headers. The sending provider (Microsoft 365, Google
-Workspace or your SMTP relay) signs the message, not Foundation, so Foundation
+Workspace or your SMTP relay) signs the message, not Tasselli, so Tasselli
 cannot guarantee it. Check the `h=` tag of the delivered `DKIM-Signature` header:
 it should list `List-Unsubscribe` and `List-Unsubscribe-Post`.
 
@@ -625,7 +625,7 @@ results passing is a reputation or content problem, not an authentication one.
 ## Security notes
 
 - Keep the sender to one mailbox. On Microsoft 365, Mode A enforces it in the
-  tenant; in Mode B only Foundation's `MailboxId` and `AllowedSenders` do, so a
+  tenant; in Mode B only Tasselli's `MailboxId` and `AllowedSenders` do, so a
   leaked certificate can send as anyone until you revoke it.
   On Google Workspace, delegation cannot be limited to one user, so grant only
   `gmail.send`, use a dedicated project and protect the key as tightly as an
@@ -636,7 +636,7 @@ results passing is a reputation or content problem, not an authentication one.
   the credential once, so the host must restart to use a new certificate or key.
 - Keep secrets out of configuration files and source control. Load the PFX, its
   password and the JSON key from a secret store or protected environment
-  variables. Foundation redacts the options, tokens and token sources in
+  variables. Tasselli redacts the options, tokens and token sources in
   `ToString` and never includes secrets, assertions or provider bodies in
   exceptions.
 - Remove the old relay connector or SMTP credentials once the new sender works.

@@ -1,6 +1,6 @@
 # Extensible external login providers
 
-Status: supplied in Foundation 0.21.0. Version 0.20.0 adds configurable
+Status: supplied in Tasselli 0.21.0. Version 0.20.0 adds configurable
 scopes and optional signed profile claims to the existing Google, Apple and
 Microsoft profiles; it does not yet register arbitrary OAuth/OIDC platforms.
 
@@ -10,7 +10,7 @@ retain ownership of runtime configuration persistence and final admission.
 
 ## Confirmed product requirement
 
-Consumers must add providers without updating Foundation for each platform.
+Consumers must add providers without updating Tasselli for each platform.
 Support both trusted host startup registration and runtime configuration per
 tenant. Consumers own configuration persistence, management authorization,
 secret storage and UI. Tenant configuration must not load executable plugins;
@@ -28,7 +28,7 @@ The host supplies exact approved authorization/token/self-profile endpoints,
 role-specific origins, scopes, client-authentication/PKCE policy
 and a typed identity reader. Common profile formats can use bounded declarative
 field mapping; extra API requests and provider-specific semantics belong in a
-small consumer plugin, not a script or growing enum inside Foundation.
+small consumer plugin, not a script or growing enum inside Tasselli.
 
 OAuth-only identity comes from an authenticated provider API after the server's
 own correlated code exchange. It must not be represented as a signed OIDC claim

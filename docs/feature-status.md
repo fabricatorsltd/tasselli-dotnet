@@ -1,25 +1,31 @@
-# Foundation capability status
+# Tasselli capability status
 
 Updated 2026-11-24. Release version: **0.28.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
+Version **0.29.0** (unreleased, test counts are recorded at release) renames the
+product to Tasselli: packages, namespaces, types, extension methods, tools, wire
+names and telemetry names that carried `Fabricators` or `Foundation` now carry
+`Tasselli`. Stored format labels and values keep their old bytes. See
+[the changelog](../CHANGELOG.md).
+
 Version **0.28.0** adds, each opt-in, phase 1 of intrusion detection
-(`Fabricators.Detection`, `Fabricators.Detection.EntityFrameworkCore`,
-`Fabricators.Detection.AspNetCore` and the `fab-drill` tool): decoy accounts and
+(`Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`,
+`Tasselli.Detection.AspNetCore` and the `tasselli-drill` tool): decoy accounts and
 decoy API credentials that never get a session, an attempt observer seam on the
 authentication services, honeypot routes, security alerts with a durable
 delivery outbox and webhook and mail sinks, a decoy sweep, and a security drill
 for test environments. A migration is needed only for the detection tables a
 host maps. See [intrusion detection](content/intrusion-detection.md) and
-[security drill](content/security-drill.md). Foundation is now licensed under
+[security drill](content/security-drill.md). Tasselli is now licensed under
 the Mozilla Public License 2.0. Phases 2 and 3 are not included. The SDK-only
-suites pass **2881 tests** (251 in Foundation.Tests, 2630 of 2727 in
+suites pass **2881 tests** (251 in Tasselli.Tests, 2630 of 2727 in
 Integrations.Tests, 97 skipped). The 89 PostgreSQL cases, 20 of them new, pass
 against a local PostgreSQL 16, and a live SQL Server remains unverified.
 
 Version **0.27.0** adds, each opt-in, an operation audit trail for FDA 21 CFR
-Part 11 section 11.10(e) (`Fabricators.Auditing`,
-`Fabricators.Auditing.EntityFrameworkCore`, `Fabricators.Auditing.AspNetCore`),
+Part 11 section 11.10(e) (`Tasselli.Auditing`,
+`Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore`),
 an access context and access chain for authentication events, account names in
 authenticators, an OIDC registration handle for unlinked identities, issuer and
 context on password reset links, `ImpersonationEnded` events for store
@@ -50,9 +56,9 @@ PostgreSQL 16, and a live SQL Server remains unverified.
 Version **0.25.0** adds opt-in password credentials (protected Argon2id storage
 in `authentication_passwords`, enumeration-safe login verification,
 reauthentication to a Primary proof, attempt limits, a verification gate,
-import of existing hashes and a reset service without routes), a Foundation
-MFA policy over product facts with `AddFoundationIdentity` and
-`MapFoundationIdentity`, endpoint assurance with the `X-Fabricators-Step-Up`
+import of existing hashes and a reset service without routes), a Tasselli
+MFA policy over product facts with `AddTasselliIdentity` and
+`MapTasselliIdentity`, endpoint assurance with the `X-Tasselli-Step-Up`
 header, opt-in `ResultEnvelope` denials and `Retry-After` for exceptions that
 carry it. A host that opts into nothing keeps its schema, wire output and
 binaries. The SDK-only
@@ -79,20 +85,20 @@ live SQL Server remain unverified.
 Version **0.23.0** adds RFC 2369 `List-Unsubscribe` and RFC 8058 one-click
 headers for SMTP, Graph and Gmail, mail templates shipped as JSON with a
 read-only store and an EF sync, configurable translation catalog bounds under
-hard caps, `IZonedClock` with `AddFoundationZonedClock` for calendar days in one
+hard caps, `IZonedClock` with `AddTasselliZonedClock` for calendar days in one
 business zone and
 `ProbeKeyRingAsync` before clearing factor summaries. No schema change. A second
-`AddFoundationMailTemplates` call throws, `ClearFactorSummariesAsync` throws
+`AddTasselliMailTemplates` call throws, `ClearFactorSummariesAsync` throws
 without clearing when a payload does not decrypt, and with `Redacted` or `None`
 an exception after the response started, or a handler failure, no longer
 reaches ASP.NET Core or Kestrel logs: the request is aborted, or answered with
-an empty 500, and Foundation sets `error.type` on the metric and span. The
+an empty 500, and Tasselli sets `error.type` on the metric and span. The
 complete test suites pass **1478 SDK-only and 28 real PostgreSQL cases (1508
 distinct tests)**; 2 attack tests remain skipped as recorded open findings. DKIM coverage of the unsubscribe
 headers and a live SQL Server remain deployment steps.
 
-Version **0.22.1** adds `FoundationExceptionLogging` to
-`UseFoundationExceptionHandler`: `Full` keeps the default ASP.NET Core log,
+Version **0.22.1** adds `TasselliExceptionLogging` to
+`UseTasselliExceptionHandler`: `Full` keeps the default ASP.NET Core log,
 `Redacted` logs only exception types, `traceId` and stack traces, and `None` logs
 nothing itself; both suppress the ASP.NET Core handler log, its diagnostic event
 and the `error.type` metric tag. An exception thrown after the response started,
@@ -124,9 +130,9 @@ IdPs sending such tokens now fail before the intent is consumed. The complete
 test suites pass **1107 SDK-only and 20 real PostgreSQL cases (1129 distinct
 tests)**; 2 attack tests remain skipped as recorded open findings.
 
-Version **0.21.3** closes `MapFabricatorsRealtime` connections when the
+Version **0.21.3** closes `MapTasselliRealtime` connections when the
 authentication ticket's `ExpiresUtc` passes, for any scheme that sets it.
-FoundationSession tickets expire with the presented access token through the new
+TasselliSession tickets expire with the presented access token through the new
 `SessionState.TokenExpiresAt`, so a revoked session's socket survives at most one
 access lifetime; clients reconnect with fresh credentials and rejoin groups.
 Native OIDC tokens now require `azp` whenever `ValidAuthorizedParties` is
@@ -160,7 +166,7 @@ consumer activation remain separate acceptance gates.
 Version **0.20.0** adds explicit per-provider OIDC scopes, preserving the default
 `openid email`, and optional signed `DisplayName`/`PictureUrl` values in web and
 native completion. Profile data never grants identity/linking authority, and
-Foundation fetches neither UserInfo nor pictures. See
+Tasselli fetches neither UserInfo nor pictures. See
 [scope/profile configuration](content/oidc-scopes-profile.md).
 Local release verification: **781 SDK-only tests and all 18 real PostgreSQL tests
 pass (799 distinct tests)**. The full source/unused-import/style/analyzer/layout
@@ -257,7 +263,7 @@ the release workflow separately verifies the exact commit before publication.
 | UTC instants and invariant technical culture | Supplied in 0.15.0; output-offset fix in 0.18.0 | Explicit process/JSON defaults, UTC-normalized input and strict numbers; preserve explicit DateTimeOffset output offsets with an opt-in UTC-only policy; non-UTC DateTime output stays invalid; no implicit request-zone conversion or DateOnly change |
 | Scoped locale/timezone presentation and runtime translation catalog ports | Supplied in 0.15.0 | [Presentation contract](content/presentation-localization.md); configurable locale and timezone headers, no ambient culture mutation, app catalog plus tenant override composition and scoped revisions; product storage/publication, BFF/frontend and distributed invalidation remain consumer work |
 | Configurable translation catalog bounds | Supplied in 0.23.0 | [Catalog bounds](content/presentation-localization.md#catalog-bounds); `TranslationCatalogOptions` with the previous limits as defaults, fixed hard caps enforced by the composer and an options-taking `Compose` overload; catalog storage and cache sizing remain product work |
-| Calendar days in a zone | Supplied in 0.23.0 | [Zoned clock](content/presentation-localization.md#calendar-days-in-a-zone); `IZonedClock`/`ZonedClock` with exclusive day end, skipped and repeated midnight tests, singleton `AddFoundationZonedClock` registration in one business zone that request headers never move |
+| Calendar days in a zone | Supplied in 0.23.0 | [Zoned clock](content/presentation-localization.md#calendar-days-in-a-zone); `IZonedClock`/`ZonedClock` with exclusive day end, skipped and repeated midnight tests, singleton `AddTasselliZonedClock` registration in one business zone that request headers never move |
 | Public permission catalog, trusted binding and live authorization port | Supplied in 0.14.0 | [Public authorization](content/authorization.md); no product role/store or implicit claim grants |
 | Owner-keyed permission router | Supplied in 0.22.0 | [Public authorization](content/authorization.md#several-modules-one-host); exact owner match, deny without coverage, explicit fallback that never overrides a dedicated denial, duplicate/plain-authorizer startup failures; grants-as-data remains the recommended default |
 | Permission/environment-gated diagnostic timing | Supplied in 0.14.0 | Disabled defaults, exact environment, missing-adapter/anonymous/revocation and independent-assurance HTTP tests; consumer adoption pending |
@@ -285,13 +291,13 @@ the release workflow separately verifies the exact commit before publication.
 | Google, Apple and explicit Microsoft directory OIDC bridge/profiles | Supplied in 0.9.0 | [OIDC guide](oidc-login.md); 22 OIDC/Apple signing tests, official handler, durable-intent/product-completion ports, PKCE/form POST and controlled HTTPS issuer fixtures; no product sessions, generic Microsoft multitenant aliases or live-provider claim |
 | Provider-neutral mail connections and token-source ports | Supplied in 0.8.0 | Current authority, scoped DI, sender/capability/revision/audience checks; product owns OAuth consent, acquisition/cache/protected storage and refresh fencing |
 | Microsoft Graph sending alongside connected SMTP | Supplied in 0.8.0 | [Connected mail](connected-mail.md); MIME, delegated/application modes, SMTP password/XOAUTH2 and explicit acceptance/failure/unknown outcomes; compatibility retained |
-| Request correlation and trusted W3C trace context | Supplied in 0.22.0 | [Observability](content/observability.md#correlate-requests); `traceId` in every Foundation error body, `X-Fabricators-TraceId` on every response, TraceId log scope, `None`/`Trusted`/`Any` incoming trace policy defaulting to `None` with CIDR or shared-secret trust; mTLS client-certificate trust is not provided |
-| Exception log containment after the response started | Supplied in 0.23.0 | [Observability](content/observability.md#correlate-requests); with `Redacted` or `None`, ExceptionHandlerMiddleware events 1 and 3 and Kestrel event 13 no longer carry the exception, the request is aborted or answered with an empty 500, with `error.type` and Error span status set by Foundation; host `IExceptionHandler`, earlier middleware, response callbacks and OpenTelemetry `RecordException` remain host filtering |
+| Request correlation and trusted W3C trace context | Supplied in 0.22.0 | [Observability](content/observability.md#correlate-requests); `traceId` in every Tasselli error body, `X-Tasselli-TraceId` on every response, TraceId log scope, `None`/`Trusted`/`Any` incoming trace policy defaulting to `None` with CIDR or shared-secret trust; mTLS client-certificate trust is not provided |
+| Exception log containment after the response started | Supplied in 0.23.0 | [Observability](content/observability.md#correlate-requests); with `Redacted` or `None`, ExceptionHandlerMiddleware events 1 and 3 and Kestrel event 13 no longer carry the exception, the request is aborted or answered with an empty 500, with `error.type` and Error span status set by Tasselli; host `IExceptionHandler`, earlier middleware, response callbacks and OpenTelemetry `RecordException` remain host filtering |
 | App-only Graph system sender and inline images | Supplied in 0.22.0 | [Connected mail](connected-mail.md#app-only-microsoft-graph-sender); one mailbox with enforced AllowedSenders, certificate or secret client credentials with single-flight cache, bounded `error.code`, CID-referenced PNG/JPEG/GIF parts for SMTP and Graph; tenant mailbox scoping and live delivery remain deployment steps |
-| App-only Google Workspace system sender | Supplied in 0.22.0 | [Transactional mail guide](content/transactional-mail.md); `Fabricators.Mailing.Google`, one delegated mailbox with enforced AllowedSenders, RS256 JWT bearer grant limited to `gmail.send` sharing the Graph single-flight token cache, raw MIME media upload within the 35 MiB Gmail limit, bounded error reason and Gmail message ID; domain-wide delegation, DKIM and live delivery remain deployment steps |
+| App-only Google Workspace system sender | Supplied in 0.22.0 | [Transactional mail guide](content/transactional-mail.md); `Tasselli.Mailing.Google`, one delegated mailbox with enforced AllowedSenders, RS256 JWT bearer grant limited to `gmail.send` sharing the Graph single-flight token cache, raw MIME media upload within the 35 MiB Gmail limit, bounded error reason and Gmail message ID; domain-wide delegation, DKIM and live delivery remain deployment steps |
 | List-Unsubscribe and one-click headers | Supplied in 0.23.0 | [Transactional mail guide](content/transactional-mail.md#add-a-list-unsubscribe-header); RFC 2369 and RFC 8058 headers for SMTP, Graph and Gmail, https-only bounded URL and bare mailbox validated before sending; DKIM coverage depends on the sending provider, Exchange Online drops `List-Unsubscribe-Post` (see [List-Unsubscribe through Microsoft 365](content/transactional-mail.md#list-unsubscribe-through-microsoft-365)) and the unsubscribe endpoint is product-owned |
 | Single-use emailed intents | Supplied in 0.22.0 | [One-time intents](content/one-time-intents.md); selector plus 256-bit secret, digest-only storage, constant-time comparison, one conditional consume update with purpose and credential-version binding, optional finish phase, SQLite and PostgreSQL concurrency tests; request throttling, mail delivery and account lookup remain product-owned |
-| Durable windowed action limits | Supplied in 0.22.0 | [Action limits](content/action-limits.md); sliding windows acquired in a database transaction that is committed before Foundation-owned actions or mail sends, ordered row locks, all-or-nothing acquisition with `RetryAfterError`, bounded keys, partitions only inside an HMAC-SHA256 under a required host key, no hand-written SQL, SQLite and PostgreSQL concurrency and deadlock tests, SQL Server DDL checked without a live server; HTTP endpoint rate limiting remains separate |
+| Durable windowed action limits | Supplied in 0.22.0 | [Action limits](content/action-limits.md); sliding windows acquired in a database transaction that is committed before Tasselli-owned actions or mail sends, ordered row locks, all-or-nothing acquisition with `RetryAfterError`, bounded keys, partitions only inside an HMAC-SHA256 under a required host key, no hand-written SQL, SQLite and PostgreSQL concurrency and deadlock tests, SQL Server DDL checked without a live server; HTTP endpoint rate limiting remains separate |
 | Localized database mail templates | Supplied in 0.22.0 | [Mail templates](content/mail-templates.md); rows keyed by app, key and locale, content-hash revisions, mandatory allowlist with explicit parent and default fallback, one bounded lookup per render, rendering into `OutgoingMail` with CID inline images, migration note for an existing template table; provider-neutral store run on SQLite and PostgreSQL with SQL Server DDL and command checks but no live SQL Server test; template editing authorization remains product-owned |
 | Packaged mail templates and database sync | Supplied in 0.23.0 | [Mail templates](content/mail-templates.md#ship-templates-with-the-application); validated JSON format 1 from embedded resources or an `IFileProvider`, read-only store, `SyncAsync` with `InsertMissing` or `ReplaceChanged` and conditional replacement counting concurrent changes as `Conflicted`, on SQLite, with the SQL Server read and insert checked without a live server |
 | Durable mail outbox and delivery log | Supplied in 0.24.0 | [Outbox](content/background-work.md#persist-before-delivery) and [delivery log](content/background-work.md#read-and-map-the-delivery-log); enqueue in the caller's transaction, one conditional claim per row on SQLite, PostgreSQL and SQL Server, render once with a stable Message-ID, deduplication markers and supersede keys, back-off and per-sender pause, no resend after submission started unless `ResendUnknownOutcome` is set, encrypted payloads bound to the routing columns, one log row per attempt with the transport name, `customize` hooks verified by EF model-diff tests for mapping existing tables, a PostgreSQL test with 4 dispatchers that submit each item once; Gmail Message-ID preservation and a live SQL Server are not verified |
@@ -299,13 +305,13 @@ the release workflow separately verifies the exact commit before publication.
 | Mail template layouts and derived text | Supplied in 0.24.0 | [Layouts](content/mail-templates.md#wrap-mail-in-a-layout) and [derived text](content/mail-templates.md#derive-the-text-from-html); two-pass rendering with the layout resolved through the template's locale chain, `ApplyLayoutAsync`, host-registered layout images, `HtmlMailTextDeriver` registered by every mail registration, 0.23.0 revisions kept for content without a layout; layout rows must wait until no 0.23.x node runs |
 | Combined packaged mail templates | Supplied in 0.24.0 | [Mail templates](content/mail-templates.md#ship-templates-with-the-application); `PackagedMailTemplates.Combine` merges one package per module and rejects a duplicate (app, key, locale), compared without case, or more than 16384 templates in total |
 | Password credentials, verification and import | Supplied in 0.25.0 | [Passwords](content/passwords.md); hash encrypted per account key, one verification per admitted attempt against the stored or a dummy hash (`DummyHash` sets its parameters) with equal store reads and audit rows, pair, name, network and subject limits committed before verification with the name attempt given back on a verified password, process-wide verification gate, CAS rehash, `IfAbsent` import without version changes, SQLite tests and PostgreSQL concurrency tests; the login and second-factor routes were host-owned in 0.25.0; see the 0.26.0 rows |
-| Password reset service | Supplied in 0.25.0 | [Reset a password](content/passwords.md#reset-a-password); single-use link bound to the credential version, padded and enumeration-safe request, only the network limit reported, eligibility rechecked, metrics on the `Fabricators.Authentication` meter; request and completion routes and mail content were host-owned in 0.25.0; routes since 0.26.0, mail content stays with the host |
-| Foundation identity policy and routes | Supplied in 0.25.0 | [Identity routes](content/identity-http.md); MFA by global, role and tenant rules over `IAuthenticationFactsSource`, SetupRequired sessions with a lift after enrollment, factor, step-up, password reauthentication and discoverable passkey login routes on both profiles, authentication state version 1, identity CORS policy; non-discoverable passkey login and tenant enforcement outside `RequireFoundationTenantMfaAsync` remain host-owned |
+| Password reset service | Supplied in 0.25.0 | [Reset a password](content/passwords.md#reset-a-password); single-use link bound to the credential version, padded and enumeration-safe request, only the network limit reported, eligibility rechecked, metrics on the `Tasselli.Authentication` meter; request and completion routes and mail content were host-owned in 0.25.0; routes since 0.26.0, mail content stays with the host |
+| Tasselli identity policy and routes | Supplied in 0.25.0 | [Identity routes](content/identity-http.md); MFA by global, role and tenant rules over `IAuthenticationFactsSource`, SetupRequired sessions with a lift after enrollment, factor, step-up, password reauthentication and discoverable passkey login routes on both profiles, authentication state version 1, identity CORS policy; non-discoverable passkey login and tenant enforcement outside `RequireTasselliTenantMfaAsync` remain host-owned |
 | Endpoint assurance and opt-in denials | Supplied in 0.25.0 | [Combine permission and assurance](content/authorization.md#combine-permission-and-assurance); proof redeemed after authorization and once per request, folded group and endpoint requirements, actor seam and overlay with a binding check, `ResultEnvelope` denials only on marked endpoints with `/auth/session/*`, API-key and MCP bodies unchanged |
 | Runtime password and MFA policy | Supplied in 0.26.0 | [Set the password policy](content/passwords.md#set-the-password-policy); `IIdentityPolicyProvider` resolved per check and cached per request scope, default provider over `IOptionsMonitor`, rune-counted length with 8 for subjects with an allowed second factor and 12 otherwise, `IPasswordCandidateCheck`, `AllowedFactors`; no breach corpus is shipped |
 | Policy tightening without lockout | Supplied in 0.26.0 | [Tighten the policy](content/passwords.md#tighten-the-policy-without-locking-anyone-out); `RequireChangeAtLogin` marks the account at a correct login, `PasswordChangeRequired` restricted sessions, change route that revokes other sessions in one transaction, fail-open re-check; enable only after every node runs 0.26.0 |
-| Login continuation and login routes | Supplied in 0.26.0 | [Map the login routes](content/identity-http.md#map-the-login-routes); server-side continuation with an account-version epoch checked at every step, attempt, pair and subject limits, lost-response replay by `requestId`, retry of account commits that lose to another completion, `MapFoundationLogin` and `MapFoundationPasswordRoutes`; SQL Server concurrency untested |
-| Email-link and OIDC login through Foundation | Supplied in 0.26.0 | [Email link](content/identity-http.md#sign-in-by-email-link) and [OIDC login](oidc-login.md#sign-in-through-foundation); same-client binding by default, padded enumeration-safe request, `ILoginProviderLinks`, continuation cookie for Apple's cross-site POST; browsers only for OIDC, native OIDC stays product-owned |
+| Login continuation and login routes | Supplied in 0.26.0 | [Map the login routes](content/identity-http.md#map-the-login-routes); server-side continuation with an account-version epoch checked at every step, attempt, pair and subject limits, lost-response replay by `requestId`, retry of account commits that lose to another completion, `MapTasselliLogin` and `MapTasselliPasswordRoutes`; SQL Server concurrency untested |
+| Email-link and OIDC login through Tasselli | Supplied in 0.26.0 | [Email link](content/identity-http.md#sign-in-by-email-link) and [OIDC login](oidc-login.md#sign-in-through-tasselli); same-client binding by default, padded enumeration-safe request, `ILoginProviderLinks`, continuation cookie for Apple's cross-site POST; browsers only for OIDC, native OIDC stays product-owned |
 | Blocked accounts and unlinking a provider | Supplied in 0.26.0 | [Blocked accounts](content/passwords.md#report-a-blocked-account) and [unlink](content/identity-http.md#unlink-a-login-provider); the block is answered only after a correct password and every factor, refusal of the last login method by the port |
 | Session assertions for a stateless BFF | Supplied in 0.26.0 | [Verify the session assertion](content/bff-authentication.md#verify-the-session-assertion-in-the-bff); ES256 JWS from host-held P-256 keys, JWKS and introspection routes, context selection, never authorizes an API call; key rotation is a host procedure |
 | Staff impersonation and staff-issued reset | Supplied in 0.26.0 | [Impersonate a user](content/strong-authentication.md#impersonate-a-user-as-staff) and [staff reset](content/passwords.md#issue-a-staff-reset); fresh MultiFactor staff start, product authorizer at start and refresh, staff session replaced and revoked, actor visible everywhere, step-up and credential changes refused, mail-only reset; impersonation ends that store cascades cause emit `ImpersonationEnded` after the commit since 0.27.0 (third-party stores without the reporting members stay audit-only) |
@@ -315,17 +321,17 @@ the release workflow separately verifies the exact commit before publication.
 | Decoy API credentials | Supplied in 0.28.0 | [Provision decoys](content/intrusion-detection.md#provision-decoys-and-plant-credentials); planted credential entries presented as a catalog hit raise a signal and never authenticate; the optional product credential row is the product's to write; SQL Server not run live |
 | Honeypot routes | Supplied in 0.28.0 | [Add honeypots](content/intrusion-detection.md#add-honeypots); per-source threshold and aggregate summary, optional login budget spending; paths that a mapped endpoint serves are refused |
 | Security alerts with webhook and mail sinks | Supplied in 0.28.0 | [Register alerts and sinks](content/intrusion-detection.md#register-alerts-and-sinks), [webhook sink](content/intrusion-detection.md#webhook-sink) and [mail sink](content/intrusion-detection.md#mail-sink); sealed signals, deduplication, soft caps across nodes, durable outbox, Standard Webhooks signatures, hourly mail digest per node; delivery is at least once and needs a host shutdown timeout of 90 seconds; SQL Server not run live |
-| Decoy sweep | Supplied in 0.28.0 | [The decoy sweep](content/intrusion-detection.md#the-decoy-sweep); recovers decoy login attempts from `authentication_audit` after a lost signal, database-per-tenant mode through `AddFoundationDetectionDatabases`; SQL Server not run live |
-| Security drill and fab-drill | Supplied in 0.28.0 | [Security drill](content/security-drill.md) and [fab-drill](content/security-drill.md#run-the-drill-from-the-command-line); test environments only, closed in production; leaves throwaway rows and sends marked alerts; the timing test of the decoy answers is opt-in and not part of the default run; phase 2 and 3 not included |
+| Decoy sweep | Supplied in 0.28.0 | [The decoy sweep](content/intrusion-detection.md#the-decoy-sweep); recovers decoy login attempts from `authentication_audit` after a lost signal, database-per-tenant mode through `AddTasselliDetectionDatabases`; SQL Server not run live |
+| Security drill and tasselli-drill | Supplied in 0.28.0 | [Security drill](content/security-drill.md) and [tasselli-drill](content/security-drill.md#run-the-drill-from-the-command-line); test environments only, closed in production; leaves throwaway rows and sends marked alerts; the timing test of the decoy answers is opt-in and not part of the default run; phase 2 and 3 not included |
 | Post-login hook and security event observer | Supplied in 0.26.0 | [React to logins and security events](content/strong-authentication.md#react-to-logins-and-security-events); after commit, best effort, counted failures; `SecondFactorLimitReached` is not included |
 | Incoming Graph/IMAP mailbox reading | Contracts supplied in 0.8.0; adapters planned | Confirmed first increment includes contracts only; no reader, synchronization, attachment fetch or webhook worker is implemented |
 | Reusable documentation contract/exporter | Supplied in 0.7.0 | Bounded explicit inputs, deterministic Markdown/JSON assets and installed-tool checks |
-| First foundation documentation corpus | Supplied in 0.7.0 | 13 authored pages plus generated reference for 25 declared packages; source examples reuse tested fixtures |
+| First Tasselli documentation corpus | Supplied in 0.7.0 | 13 authored pages plus generated reference for 25 declared packages; source examples reuse tested fixtures |
 | Complete public API explanatory coverage | Incomplete | Missing XML summaries are counted explicitly; no generated prose invented |
 | Documentation visual renderer | Planned | Future frontend agent; Cloudflare primary reference alongside Stripe/rfw |
 | Rich interactive docs, OpenAPI import and SDK-language examples | Planned | Versioned renderer/content extensions; Swashbuckle remains the HTTP contract source |
 | New full bundle served through developer MCP | Planned | Current MCP retains its embedded catalog; do not claim automatic adoption |
-| Third-party app documentation composition and access filtering | Planned | Reuse Foundation contract with publisher/app IDs and server-side filtering of all indexes |
+| Third-party app documentation composition and access filtering | Planned | Reuse Tasselli contract with publisher/app IDs and server-side filtering of all indexes |
 
 Run the complete verification gate from the repository root. Published v0.7.1
 contains 25 packages; version 0.8.0 has 27, with two new mail

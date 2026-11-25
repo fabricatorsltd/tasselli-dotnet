@@ -1,6 +1,6 @@
-# Persistence rules for Foundation packages
+# Persistence rules for Tasselli packages
 
-## No hand-written SQL (FAB0002)
+## No hand-written SQL (TAS0002)
 
 Packages under `src/` reach the database only through EF Core: LINQ queries,
 `ExecuteUpdate`/`ExecuteDelete`, `SaveChanges`, transactions and savepoints.
@@ -25,7 +25,7 @@ ignored. Tests and build fixtures may use raw SQL.
 
 Stores ship `IEntityTypeConfiguration` classes with an optional schema and
 snake_case table names, and store instants as UTC ticks. Consumers apply the
-mappings and generate their own migrations; Foundation ships none. Each store's
+mappings and generate their own migrations; Tasselli ships none. Each store's
 guide names the providers it runs against in tests.
 
 | Store | Package | SQLite and PostgreSQL | SQL Server |

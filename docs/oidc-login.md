@@ -1,11 +1,11 @@
 # External login with product-owned admission
 
-Status: supplied in Foundation 0.9.0. The older 0.8.0 packages do not contain this
+Status: supplied in Tasselli 0.9.0. The older 0.8.0 packages do not contain this
 adapter. No real provider applications or callbacks are configured.
 
 ## Ownership
 
-`Fabricators.Authentication.OpenIdConnect` uses the official
+`Tasselli.Authentication.OpenIdConnect` uses the official
 Microsoft.AspNetCore.Authentication.OpenIdConnect handler for discovery, code
 exchange, signature, issuer/audience/lifetime, correlation and nonce validation.
 The provider-neutral contracts live in Application, without HTTP/EF dependencies.
@@ -24,13 +24,13 @@ changes, or perform an explicitly reviewed identity migration.
 
 Existing products can keep their current external-link keys in their completion
 adapter. Map only the explicitly approved provider/client/issuer namespace to the
-existing key format; reject ambiguous mappings. Foundation does not require its
+existing key format; reject ambiguous mappings. Tasselli does not require its
 transport records to become product database keys or force a data migration.
 
 ## Register the bridge
 
 ```csharp
-services.AddFoundationOidc(new OidcProvider(
+services.AddTasselliOidc(new OidcProvider(
     "google",
     OidcProviderProfile.Google,
     configuredClientId,
@@ -84,7 +84,7 @@ principal into a product cookie. No application session scheme is installed here
 
 VerifiedAt is the local validation time. ProviderAuthenticatedAt is the signed
 auth_time when supplied; its absence does not prove recent reauthentication.
-An upstream amr/acr claim does not satisfy local MFA. Product mapping to Foundation
+An upstream amr/acr claim does not satisfy local MFA. Product mapping to Tasselli
 primary-login proofs must preserve these distinctions and enforce the chosen policy.
 The adapter does not solve cross-store credential/session transactions.
 
@@ -94,29 +94,29 @@ to the original registered app/client. Do not return provider tokens through a
 custom URL scheme or treat an embedded WebView as a trusted authentication origin.
 Native handoff/client UX and physical-device acceptance remain product work.
 
-## Sign in through Foundation
+## Sign in through Tasselli
 
 Available since **0.26.0**, for browsers. The completion port above stays the
 product's, and a product that wrote its own `IOidcLoginCompletion` keeps it:
-`AddFoundationIdentityOidcLogin()` registers `FoundationOidcLoginCompletion` only
+`AddTasselliIdentityOidcLogin()` registers `TasselliOidcLoginCompletion` only
 when the host registered none, and a product completion calls
-`FoundationOidcLogin.CompleteLoginAsync` for the Login contexts it does not
+`TasselliOidcLogin.CompleteLoginAsync` for the Login contexts it does not
 handle itself. Link and Reauthenticate contexts stay product-owned. The call
-needs `AddFoundationIdentity`, a host `ILoginProviderLinks` and an
+needs `AddTasselliIdentity`, a host `ILoginProviderLinks` and an
 `ILoginContinuationStore`; a missing port fails start with
-`OptionsValidationException`, and `MapFoundationLogin` throws
+`OptionsValidationException`, and `MapTasselliLogin` throws
 `InvalidOperationException` naming `ILoginProviderLinks`.
 
 ```csharp
-services.AddFoundationIdentityOidcLogin();
+services.AddTasselliIdentityOidcLogin();
 services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>();
 
-app.MapFoundationLogin();   // adds POST /auth/identity/login/browser/oidc/complete
+app.MapTasselliLogin();   // adds POST /auth/identity/login/browser/oidc/complete
 
-// google is the OidcProvider registered with AddFoundationOidc.
+// google is the OidcProvider registered with AddTasselliOidc.
 app.MapPost("/auth/oidc/google/begin", async (HttpContext http, OidcLoginBridge bridge) =>
 {
-    await bridge.BeginAsync(http, google, FoundationOidcLogin.CreateContext(http, "/dashboard"));
+    await bridge.BeginAsync(http, google, TasselliOidcLogin.CreateContext(http, "/dashboard"));
 
     // BeginAsync answers a 302 challenge, which a cross-origin XHR or fetch
     // cannot use. Turn it into a 200 JSON body and keep the Set-Cookie headers.
@@ -133,7 +133,7 @@ app.MapPost("/auth/oidc/google/begin", async (HttpContext http, OidcLoginBridge 
 The flow has three steps:
 
 1. **Begin, as an XHR.** The product's begin route passes
-   `FoundationOidcLogin.CreateContext(http, returnPath)` to
+   `TasselliOidcLogin.CreateContext(http, returnPath)` to
    `OidcLoginBridge.BeginAsync`. `CreateContext` reads the session client and needs
    the `X-Session-CSRF` header, so the begin call is a JSON POST from the SPA
    (`BeginAsync` already requires HTTPS, a same-origin `Origin` and JSON). A
@@ -146,18 +146,18 @@ The flow has three steps:
    `Authentication.MethodUnavailable` otherwise. It sets the context id to
    `foundation:` plus a hash of the client binding.
 2. **Callback.** The bridge validates the full flow as before.
-   `FoundationOidcLoginCompletion` resolves the identity through
+   `TasselliOidcLoginCompletion` resolves the identity through
    `ILoginProviderLinks.ResolveAsync`, which maps provider, issuer and subject to
    a subject and never goes by email. For a linked subject it reads the account
    versions and stores a login continuation; for a subject that is not linked it
    records `notLinked` and, from **0.27.0**, stores the validated identity behind
-   a registration handle (see below). It then writes the `__Host-foundation-continuation` cookie
+   a registration handle (see below). It then writes the `__Host-tasselli-continuation` cookie
    (`HttpOnly`, `Secure`, `SameSite=Lax`, 5 minutes) sealed with the binding hash,
    and the bridge redirects to the return path. Setting the cookie on Apple's
    cross-site form POST is allowed, and sending the session cookies on it is not,
    so the binding travels in the context id and the sealed cookie instead.
 3. **Finish.** The SPA posts `{requestId, persistent?, context?, loginInformation?}` to
-   `/auth/identity/login/browser/oidc/complete`. Foundation reads and deletes the
+   `/auth/identity/login/browser/oidc/complete`. Tasselli reads and deletes the
    cookie, checks its binding against the current client and continues: a signed-in
    answer, or the second-factor prompt with the continuation token, after which the
    client uses the [second-factor routes](doc:identity-http#map-the-login-routes).
@@ -176,7 +176,7 @@ returns an `AccountResolution` (null when not linked, `Blocked` with a reason fo
 a blocked link) and may still provision on a first login; from 0.27.0 the
 product can instead register the account through the handle described below.
 `UnlinkAsync` serves the
-[unlink route](doc:identity-http#unlink-a-login-provider). Foundation consumers
+[unlink route](doc:identity-http#unlink-a-login-provider). Tasselli consumers
 resolve the new port first and fall back to the old one at request time, so a host
 that registers only `IExternalAccountLinks` keeps its `/state` output and keeps
 starting.
@@ -201,8 +201,8 @@ answers:
 }
 ```
 
-The error is an `AccountNotLinkedError`; `AddFoundationIdentity` and
-`AddFoundationIdentityOidcLogin` register it for serialization. The SPA offers to
+The error is an `AccountNotLinkedError`; `AddTasselliIdentity` and
+`AddTasselliIdentityOidcLogin` register it for serialization. The SPA offers to
 create an account and posts the handle to a product route, from the same browser:
 
 ```csharp
@@ -212,7 +212,7 @@ app.MapPost("/account/register-external", async (
     // Consumes the handle: 400 Authentication.InvalidProof when unknown,
     // spent, expired, or issued to another client context or application.
     RedeemedOidcRegistration registration =
-        await FoundationOidcRegistration.RedeemAsync(http, input.Handle);
+        await TasselliOidcRegistration.RedeemAsync(http, input.Handle);
     OidcExternalIdentity identity = registration.Identity;
 
     // Product rules: terms, invitations, uniqueness. Trust the email only when
@@ -221,8 +221,8 @@ app.MapPost("/account/register-external", async (
     AuthenticationSubject subject = await accounts.CreateAsync(identity, input);
     await accounts.LinkAsync(subject, identity); // ResolveAsync now finds it
 
-    // Records the login for the finish route; Foundation starts the session.
-    await FoundationOidcRegistration.ContinueLoginAsync(http, registration);
+    // Records the login for the finish route; Tasselli starts the session.
+    await TasselliOidcRegistration.ContinueLoginAsync(http, registration);
     return Results.NoContent();
 });
 ```
@@ -240,12 +240,12 @@ login was validated.
   `ContinueLoginAsync` belong in one product route; a multi-step sign-up form
   collects its fields before it posts the handle.
 - Both calls throw `StrongAuthenticationException`; the 400 and 403 answers
-  above come from `UseFoundationExceptionHandler`. Without it the route answers
+  above come from `UseTasselliExceptionHandler`. Without it the route answers
   500.
   `ContinueLoginAsync` runs once per redeemed registration and resolves the
   identity again through `ILoginProviderLinks`; when it is still not linked it
   answers 403 `Authentication.AccountNotLinked` without a new handle.
-- The handle lives for `FoundationIdentityOptions.OidcRegistrationLifetime`
+- The handle lives for `TasselliIdentityOptions.OidcRegistrationLifetime`
   (10 minutes by default, 1 to 30 minutes) and never longer than
   `StepUpMaximumAge` after the provider login, because the finish checks the login
   age against it: the time the user spends on the sign-up form, and on a second
@@ -256,9 +256,9 @@ login was validated.
   account row (authority `foundation.oidc-registration`), so there is no schema
   change. `ILoginContinuationStore.PurgeAsync` removes expired ones with the
   other continuations.
-- Foundation never links by email and runs no product hook during the login.
+- Tasselli never links by email and runs no product hook during the login.
 
-`VerifiedAt` is the Foundation validation time, not the provider's `auth_time`,
+`VerifiedAt` is the Tasselli validation time, not the provider's `auth_time`,
 and provider `amr` and `acr` never count as local MFA. An OIDC link begin
 (`OidcLoginPurpose.Link`) inside an impersonation session answers 409
 `Impersonation.ActorRefused`, because linking an identity the staff member
@@ -305,7 +305,7 @@ for issuer capability opt-in, expected linked identity, live session/operation
 admission, signed auth_time and one-use primary StepUp integration. Ordinary
 Login and Link retain their existing semantics. No provider is opted in by
 default and controlled issuer tests do not certify any live provider profile.
-Since 0.25.0 `AddFoundationOidc` also registers an
+Since 0.25.0 `AddTasselliOidc` also registers an
 `IReauthenticationProviderCatalog` with the IDs of the providers whose
 `SupportsReauthentication` is true. Only the
 [authentication state](doc:identity-http#read-the-authentication-state) reads
@@ -368,7 +368,7 @@ var google = new OidcProvider("google", OidcProviderProfile.Google,
         },
     ],
 };
-services.AddFoundationOidc(apple, google);
+services.AddTasselliOidc(apple, google);
 ```
 
 `NativeClients` defaults to empty. Each profile's `ValidAudiences` is a nonempty,
@@ -389,7 +389,7 @@ From a product-owned HTTPS JSON POST after CSRF/native-client admission:
    and never be an anonymous UserId or a freely submitted JSON field.
 2. Call `BeginNativeAsync(http, provider, "ios", context, clientBinding)`.
    Return the resulting `OidcNativeChallenge` (ID, raw nonce, UTC expiry) through a
-   no-store response. Foundation persists a five-minute intent using the existing
+   no-store response. Tasselli persists a five-minute intent using the existing
    `IOidcLoginIntentStore`; no new production schema or memory fallback is supplied.
 3. Give the SDK the nonce in the configured convention. `Raw` compares the nonce
    directly; `Sha256Hex` compares lowercase hexadecimal SHA-256 of the UTF-8 raw
@@ -428,10 +428,10 @@ Two supported arrangements are explicit:
 - A conventional trusted reverse proxy can use ASP.NET forwarded-header middleware
   with fixed known proxies/networks before authentication, restoring the public
   HTTPS host and path base. Never trust arbitrary forwarded headers globally.
-- A BFF-only pipeline can install `UseFoundationOidcBff` before authentication:
+- A BFF-only pipeline can install `UseTasselliOidcBff` before authentication:
 
 ```csharp
-app.UseFoundationOidcBff(
+app.UseTasselliOidcBff(
     new OidcBffOptions(new Uri("https://app.example.test"), "/api"),
     authenticateProxy: (http, cancellationToken) =>
         proxyCredentials.VerifyAsync(http, cancellationToken));

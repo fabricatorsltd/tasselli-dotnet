@@ -1,7 +1,7 @@
 # Rilevare un'intrusione con decoy e avvisi
 
 Usa il rilevamento delle intrusioni per accorgerti subito che qualcuno sta
-usando dati che solo un ladro possiede. Foundation pianta account decoy e
+usando dati che solo un ladro possiede. Tasselli pianta account decoy e
 credenziali API decoy, controlla le richieste a percorsi che nessun client
 legittimo visita e consegna ogni rilevamento a un webhook o a una casella di
 posta, lontano dalla macchina che un attaccante può controllare. Un decoy ha
@@ -28,11 +28,11 @@ schema, l'output sul wire e i propri binari. Puoi adottarlo per fasi:
 
 | Funzione | Scatta quando | Cosa registri |
 | --- | --- | --- |
-| Account decoy | Un login, un link per email, un reset della password, un'azione dello staff, un login con provider o un avvio di sessione nomina un decoy | `AddFoundationDecoys` |
-| Credenziali API decoy | Un token piantato viene presentato allo schema bearer o all'endpoint client-credentials | `AddFoundationDecoys`, poi `IssueCredentialAsync` |
-| Route honeypot | Una richiesta raggiunge un percorso come `/.env` o `/wp-login.php` | `UseFoundationHoneypots` |
-| Avvisi | Qualsiasi segnale sopra | `AddFoundationSecurityAlerts` e uno o più sink |
-| Esercitazione | La esegui tu, solo in un ambiente di test | `AddFoundationSecurityDrill`, `MapFoundationSecurityDrill` |
+| Account decoy | Un login, un link per email, un reset della password, un'azione dello staff, un login con provider o un avvio di sessione nomina un decoy | `AddTasselliDecoys` |
+| Credenziali API decoy | Un token piantato viene presentato allo schema bearer o all'endpoint client-credentials | `AddTasselliDecoys`, poi `IssueCredentialAsync` |
+| Route honeypot | Una richiesta raggiunge un percorso come `/.env` o `/wp-login.php` | `UseTasselliHoneypots` |
+| Avvisi | Qualsiasi segnale sopra | `AddTasselliSecurityAlerts` e uno o più sink |
+| Esercitazione | La esegui tu, solo in un ambiente di test | `AddTasselliSecurityDrill`, `MapTasselliSecurityDrill` |
 
 Un **segnale** è un singolo rilevamento, conservato come evidenza per il
 periodo di conservazione. Un **avviso** è ciò che riceve un sink: segnali
@@ -45,14 +45,14 @@ da 1 a 128 caratteri tratti da `[a-z0-9._-]`, come `tenant.4f1c` o
 
 | Pacchetto | Contenuto |
 | --- | --- |
-| `Fabricators.Detection` | Registro e catalogo, provisioner, scrittore dei segnali, sigillatura, router predefinito, sink di posta |
-| `Fabricators.Detection.EntityFrameworkCore` | Mapping delle tabelle, store del registro e dei segnali, l'outbox degli avvisi e il dispatcher, lo sweep dei decoy, `AddFoundationSecurityAlerts`, `AddFoundationDecoys` |
-| `Fabricators.Detection.AspNetCore` | `UseFoundationHoneypots`, il sink webhook, la route dell'esercitazione |
-| `fab-drill` (strumento) | Una riga di comando per la route dell'esercitazione, vedi [l'esercitazione](doc:security-drill) |
+| `Tasselli.Detection` | Registro e catalogo, provisioner, scrittore dei segnali, sigillatura, router predefinito, sink di posta |
+| `Tasselli.Detection.EntityFrameworkCore` | Mapping delle tabelle, store del registro e dei segnali, l'outbox degli avvisi e il dispatcher, lo sweep dei decoy, `AddTasselliSecurityAlerts`, `AddTasselliDecoys` |
+| `Tasselli.Detection.AspNetCore` | `UseTasselliHoneypots`, il sink webhook, la route dell'esercitazione |
+| `tasselli-drill` (strumento) | Una riga di comando per la route dell'esercitazione, vedi [l'esercitazione](doc:security-drill) |
 
-I contratti stanno in `Fabricators.Application` sotto
-`Fabricators.Application.Security.Detection`, e il punto di aggancio dei
-tentativi sotto `Fabricators.Application.Security.StrongAuthentication`.
+I contratti stanno in `Tasselli.Application` sotto
+`Tasselli.Application.Security.Detection`, e il punto di aggancio dei
+tentativi sotto `Tasselli.Application.Security.StrongAuthentication`.
 Installa i tre pacchetti alla stessa versione.
 
 ## Creare le chiavi
@@ -78,7 +78,7 @@ openssl rand -base64 32
 
 L'export del registro è cifrato per i **destinatari dell'escrow**, quindi resta
 leggibile quando la chiave dei decoy va persa. Crea una coppia di chiavi P-256,
-tieni la chiave privata offline e dai a Foundation solo la chiave pubblica:
+tieni la chiave privata offline e dai a Tasselli solo la chiave pubblica:
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out escrow-private.pem
@@ -87,7 +87,7 @@ openssl ec -in escrow-private.pem -pubout -out escrow-public.pem
 
 ## Mappare le tabelle di rilevamento
 
-Il rilevamento salva le proprie righe tramite EF Core. Foundation fornisce i
+Il rilevamento salva le proprie righe tramite EF Core. Tasselli fornisce i
 mapping e nessuna migrazione: la generi con il tuo tooling. Si consiglia un
 database separato con credenziali proprie (vedi
 [cosa mostra un dump del database](doc:intrusion-detection#what-a-database-dump-shows)); un tipo di
@@ -99,15 +99,15 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.AddFoundationSecurityAlertTables("detection");
-        modelBuilder.AddFoundationDecoyRegistryTable("detection");
+        modelBuilder.AddTasselliSecurityAlertTables("detection");
+        modelBuilder.AddTasselliDecoyRegistryTable("detection");
     }
 }
 ```
 
-- `AddFoundationSecurityAlertTables` mappa `security_signals`,
+- `AddTasselliSecurityAlertTables` mappa `security_signals`,
   `security_alert_markers` e `security_alert_deliveries`.
-- `AddFoundationDecoyRegistryTable` mappa `security_decoy_registry`. Ti serve
+- `AddTasselliDecoyRegistryTable` mappa `security_decoy_registry`. Ti serve
   solo per i decoy.
 - Le entità del rilevamento sono `internal`. Non compaiono nei test del tuo
   modello, non puoi interrogarle tramite un tuo `DbSet`, e un contesto che le
@@ -115,17 +115,17 @@ public sealed class DetectionDbContext(DbContextOptions<DetectionDbContext> opti
   perché il modello generato non può nominare un tipo internal di un altro
   assembly. Tieni il contesto del rilevamento fuori dai tuoi modelli compilati.
   Tabelle, colonne e indici seguono le convenzioni degli altri store di
-  Foundation: nomi in snake_case, uno schema facoltativo, istanti come tick UTC,
+  Tasselli: nomi in snake_case, uno schema facoltativo, istanti come tick UTC,
   nessuna chiave esterna verso le tue tabelle.
 - Il contesto richiede un `IDbContextFactory<TContext>`. Registralo con
   `AddDbContextFactory`.
 - Le tabelle funzionano su SQLite, PostgreSQL e SQL Server. SQLite e PostgreSQL
-  girano nei test di Foundation; il mapping per SQL Server è controllato senza
-  un server attivo, come per ogni altro store di Foundation.
+  girano nei test di Tasselli; il mapping per SQL Server è controllato senza
+  un server attivo, come per ogni altro store di Tasselli.
 
 ## Registrare avvisi e sink
 
-`AddFoundationSecurityAlerts` registra lo scrittore dei segnali, l'outbox degli
+`AddTasselliSecurityAlerts` registra lo scrittore dei segnali, l'outbox degli
 avvisi e il dispatcher, il router predefinito e il job di conservazione.
 Aggiungi uno o più sink nella stessa chiamata:
 
@@ -133,7 +133,7 @@ Aggiungi uno o più sink nella stessa chiamata:
 builder.Services.AddDbContextFactory<DetectionDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Detection")));
 
-builder.Services.AddFoundationSecurityAlerts<DetectionDbContext>(
+builder.Services.AddTasselliSecurityAlerts<DetectionDbContext>(
     options =>
     {
         options.Key = [.. Convert.FromBase64String(builder.Configuration["Detection:Key"]!)];
@@ -141,7 +141,7 @@ builder.Services.AddFoundationSecurityAlerts<DetectionDbContext>(
     sinks => sinks
         .AddWebhookSink("soc", webhook =>
         {
-            webhook.Endpoint = new Uri("https://alerts.example.com/hooks/foundation");
+            webhook.Endpoint = new Uri("https://alerts.example.com/hooks/tasselli");
             webhook.Secrets = [builder.Configuration["Detection:WebhookSecret"]!];
         })
         .AddMailSink("oncall", mail =>
@@ -152,8 +152,8 @@ builder.Services.AddFoundationSecurityAlerts<DetectionDbContext>(
 );
 ```
 
-`AddWebhookSink` sta in `Fabricators.Detection.AspNetCore` e `AddMailSink` in
-`Fabricators.Detection`. Il nome di un sink è di 1-64 caratteri tratti da
+`AddWebhookSink` sta in `Tasselli.Detection.AspNetCore` e `AddMailSink` in
+`Tasselli.Detection`. Il nome di un sink è di 1-64 caratteri tratti da
 `[a-z0-9._-]` e unico per host; un nome non valido o duplicato lancia
 un'eccezione alla registrazione.
 
@@ -234,7 +234,7 @@ Il payload:
   "id": "msg_3f1c...",
   "alertId": "0b5c...",
   "update": false,
-  "type": "fab.security.alert",
+  "type": "tasselli.security.alert",
   "rule": "decoy.login.attempt",
   "severity": "High",
   "firstSeenAt": "2026-11-24T10:15:03Z",
@@ -243,7 +243,7 @@ Il payload:
   "placement": "tenant.4f1c",
   "source": "ip:203.0.113.9",
   "drill": false,
-  "foundationVersion": "0.28.0"
+  "tasselliVersion": "0.29.0"
 }
 ```
 
@@ -263,7 +263,7 @@ firmano), aggiornando il ricevente e poi rimuovendo il vecchio.
 ### Sink di posta
 
 Il sink di posta invia tramite l'`IMailTransport` di sistema, quindi funziona
-con ogni transport che Foundation distribuisce. Non scrive mai nelle tue tabelle
+con ogni transport che Tasselli distribuisce. Non scrive mai nelle tue tabelle
 `mail_outbox`: altrimenti la posta degli avvisi starebbe accanto ai dati che
 un ladro può scaricare con un dump.
 
@@ -327,7 +327,7 @@ builder.Services.AddScoped<IDecoyPersonaSource, AppDecoyPersonaSource>();
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("App")));
 
-builder.Services.AddFoundationDecoys<AppDbContext>(options =>
+builder.Services.AddTasselliDecoys<AppDbContext>(options =>
 {
     options.Key = [.. Convert.FromBase64String(builder.Configuration["Decoys:Key"]!)];
     options.EscrowRecipients = [File.ReadAllText("escrow-public.pem")];
@@ -342,7 +342,7 @@ prima che parta il job di provisioning.
 
 `TIdentityContext` è il contesto che mappa `authentication_audit`. Lo sweep dei
 decoy lo legge tramite un `IDbContextFactory<TIdentityContext>` che registri tu
-(come sopra). Chiama prima `AddFoundationSecurityAlerts`: il registro vive nel
+(come sopra). Chiama prima `AddTasselliSecurityAlerts`: il registro vive nel
 contesto del rilevamento ed è letto tramite la sua factory.
 
 | Opzione | Predefinito | Significato |
@@ -389,14 +389,14 @@ host che non può servire i decoy non arriva mai al suo primo login:
 | `Detection.CrackableUnavailable` | Meno di 10 candidati violabili su 100 superano la tua policy delle password |
 
 Altri fallimenti nominano ciò che manca: lo scrittore degli account, la sorgente
-delle persone, `AddFoundationSecurityAlerts`, `AddFoundationPasswords`, il
+delle persone, `AddTasselliSecurityAlerts`, `AddTasselliPasswords`, il
 mapping del registro, un `StrongAuthenticationOptions.Authority`, destinatari
 dell'escrow che si leggano come chiavi pubbliche P-256, una chiave dell'attore di
 1-128 lettere ASCII, cifre e `.`, `_`, `:`, `-`. Imposta un
 `EmailLink.MinimumDuration` e un `ResetMinimumDuration` diversi da zero: il
 padding nasconde che un decoy salta l'intent e la mail.
 
-Foundation scrive nel log un warning all'avvio quando i contesti del rilevamento e
+Tasselli scrive nel log un warning all'avvio quando i contesti del rilevamento e
 dell'identità usano lo stesso database.
 
 Con `Crackable`, `ValidateCrackableAtStartup` estrae 100 candidati e chiama ogni
@@ -451,7 +451,7 @@ public sealed class AppDecoyAccountWriter(AppDbContext db) : IDecoyAccountWriter
 }
 ```
 
-I tuoi obblighi, che Foundation non può controllare:
+I tuoi obblighi, che Tasselli non può controllare:
 
 - Inserisci la riga attraverso lo stesso percorso di salvataggio di un vero
   account creato dal sistema: appartenenza al tenant, nessun ruolo, nessun
@@ -516,7 +516,7 @@ coincida con quello di un decoy.
 Con `TenantDomain` il decoy somiglia a un collega, cosa adatta a un tenant
 aziendale. Inserisce anche un'identità falsa in dati che il cliente controlla,
 quindi serve prima l'accordo del cliente, nel contratto o nell'accordo sul
-trattamento dei dati. Foundation non decide se quella clausola esista. Inserisci
+trattamento dei dati. Tasselli non decide se quella clausola esista. Inserisci
 il controllo in `ModeFor`, come sopra.
 
 - `Domain` deve restituire solo un dominio che il tenant ha verificato. Il
@@ -553,7 +553,7 @@ una chiave di placement del set di caratteri ammesso
   `ProvisionSpread` e non prima di un `RefreshInterval` da adesso, così i decoy
   di un tenant non compaiono come una raffica di righe con orari ravvicinati. Un
   job in background crea le righe di prodotto e imposta la password al momento
-  pianificato. Nulla è retrodatato: la riga di prodotto, le righe di Foundation
+  pianificato. Nulla è retrodatato: la riga di prodotto, le righe di Tasselli
   e le righe di audit portano l'orario reale di creazione.
 - La voce del registro è scritta per prima, e le righe di prodotto seguono un
   `RefreshInterval` dopo, così ogni nodo conosce un decoy prima che le sue righe
@@ -626,9 +626,9 @@ trattarlo come assente:
 | `IAccessHistory` | Nessuna modifica: restituisce lo storico di un decoy solo a chi indica il soggetto decoy |
 | Export e cancellazione dei dati dell'interessato | Salta i decoy: un decoy non è un interessato |
 
-I flussi di Foundation saltano già i decoy: nessuna email va a un decoy, il
+I flussi di Tasselli saltano già i decoy: nessuna email va a un decoy, il
 reset e l'impersonificazione dello staff sono rifiutati o silenziosi, e nessuna
-sessione parte mai. Foundation non espone alcun elenco di utenti.
+sessione parte mai. Tasselli non espone alcun elenco di utenti.
 
 Escludi da un elenco:
 
@@ -652,7 +652,7 @@ a livello di piattaforma con `Count`. Un elenco che una sola istruzione filtra,
 Server accetta al massimo 2.100 parametri per istruzione.
 
 Su EF Core 10.0.15, SQLite e SQL Server inviano un parametro scalare per
-elemento, con il padding che Foundation conta: esatto fino a 5 elementi, poi
+elemento, con il padding che Tasselli conta: esatto fino a 5 elementi, poi
 multipli di 10 fino a 200, di 50 fino a 1.000 e di 100 oltre. PostgreSQL invia
 un parametro array per lista. L'istruzione più grande che il budget consente è
 di 1.500 parametri.
@@ -774,7 +774,7 @@ gestione del not-found del tuo host risponde e la risposta è la stessa di
 quando il middleware non c'è.
 
 ```csharp
-app.UseFoundationHoneypots(options =>
+app.UseTasselliHoneypots(options =>
 {
     options.TrustedClientAddress = true;
     options.IgnoredSources = ["ip:203.0.113.7"];
@@ -802,11 +802,11 @@ I percorsi predefiniti sono `/.env`, `/.git/config`, `/.git/HEAD`, `/wp-admin*`,
   mappato. Gli endpoint di fallback e catch-all vengono ignorati: in una
   single-page app, una richiesta honeypot ricade sull'app shell come qualsiasi
   altro percorso sconosciuto.
-- Gli endpoint che mappi **dopo** `UseFoundationHoneypots` vengono controllati
+- Gli endpoint che mappi **dopo** `UseTasselliHoneypots` vengono controllati
   quando l'applicazione è partita. Un conflitto trovato allora è **persistente**:
-  Foundation scrive nel log un messaggio critico e ogni richiesta fallisce finché non
+  Tasselli scrive nel log un messaggio critico e ogni richiesta fallisce finché non
   riavvii con il conflitto risolto. Mappa i tuoi endpoint prima di chiamare
-  `UseFoundationHoneypots`, oppure tieni i percorsi honeypot lontani da tutto ciò
+  `UseTasselliHoneypots`, oppure tieni i percorsi honeypot lontani da tutto ciò
   che mappi dopo.
 - Gli accessi sono conteggiati in memoria, per nodo, senza scritture sul
   database. Con N nodi dietro un load balancer un'origine può raggiungere N
@@ -814,7 +814,7 @@ I percorsi predefiniti sono `/.env`, `/.git/config`, `/.git/HEAD`, `/wp-admin*`,
 - Con `TrustedClientAddress`, un'origine che supera `Threshold` fa sì che un
   worker in background consumi i suoi budget di login di rete, una volta per
   origine e finestra, tramite le chiavi di `LoginNetworkKeys` (registrate da
-  `AddFoundationIdentity`). Un client dietro un indirizzo condiviso (un NAT
+  `AddTasselliIdentity`). Un client dietro un indirizzo condiviso (un NAT
   aziendale) condivide quel budget, la stessa esposizione dei login falliti di
   oggi. Lascia l'opzione a `false` quando davanti c'è un proxy di cui non ti
   fidi: gli accessi vanno allora a un unico aggregato globale e non consumano
@@ -853,7 +853,7 @@ sai spiegare è un'intrusione.
 
 Gli avvisi sono deduplicati per decoy e origine per un'ora, e `honeypot.hits`
 per origine per un'ora. Il primo avviso è immediato; gli accessi successivi
-aumentano il conteggio di quell'avviso. Alla fine della finestra, Foundation
+aumentano il conteggio di quell'avviso. Alla fine della finestra, Tasselli
 invia un **avviso di aggiornamento** con il conteggio totale se è cresciuto. Un
 avviso di aggiornamento riporta la fine della finestra come `lastSeenAt`: il
 marcatore non conserva un orario esatto.
@@ -877,7 +877,7 @@ una flotta di nodi può superare un limite di un piccolo multiplo prima che i
 contatori convergano.
 
 Un segnale soppresso viene comunque salvato. Un riepilogo
-`fab.alerts.suppressed` per ora e gravità riporta il conteggio, e i riepiloghi
+`tasselli.alerts.suppressed` per ora e gravità riporta il conteggio, e i riepiloghi
 sono esenti da ogni limite. Una coda è limitata per gravità, quindi
 un'ondata di Low non può affamare un avviso Critical.
 
@@ -897,7 +897,7 @@ modello di minaccia).
 
 Un database separato, con credenziali proprie, tiene queste righe fuori da un
 dump del tuo database di identità e fuori dalla portata di chi ha un accesso in
-lettura attivo. È consigliato, non obbligatorio. Foundation scrive nel log un warning
+lettura attivo. È consigliato, non obbligatorio. Tasselli scrive nel log un warning
 una volta quando entrambi i contesti usano lo stesso database.
 
 ### Ruotare la chiave di rilevamento
@@ -970,7 +970,7 @@ await provisioner.ExportRegistryAsync(output, cancellationToken);
 Se la chiave dei decoy va persa, i nodi non riconoscono più i decoy: uno shard
 che non si decifra resta al suo snapshot precedente (nessuno dopo un riavvio),
 viene scritto nel log come warning e conteggiato su
-`fabricators.detection.registry_reloads` con esito `failed`. Un nodo che si
+`tasselli.detection.registry_reloads` con esito `failed`. Un nodo che si
 riavvia senza il registro tratta ogni decoy come un account ordinario, e un
 decoy con una password violata (`Crackable`) potrebbe allora ricevere una
 sessione. Agisci quindi prima di riavviare i nodi, in quest'ordine:
@@ -1011,7 +1011,7 @@ testo in chiaro come un segreto.
 del decoy (così un link che un nodo 0.27 ha inviato durante un deploy misto non
 può essere riscattato), cancella le righe di prodotto in ordine inverso di
 creazione e rimuove la voce. Uno store che non può revocare per soggetto conta
-la chiamata su `fabricators.detection.retire_revocation_unsupported` e il ritiro
+la chiamata su `tasselli.detection.retire_revocation_unsupported` e il ritiro
 continua. Un decoy ritirato non c'è più: un tentativo successivo sul suo login è
 un normale login fallito.
 
@@ -1024,7 +1024,7 @@ sweep recupera la perdita: ogni 5 minuti legge le righe
 confronta con i segnali salvati tramite tag (compreso il bucket vicino entro 5
 secondi da un confine), e scrive `decoy.login.attempt` (High, mai Critical) per
 una riga senza segnale. Il conteggio dei recuperi è
-`fabricators.detection.sweep_recovered`. Lo sweep recupera solo le righe
+`tasselli.detection.sweep_recovered`. Lo sweep recupera solo le righe
 `PasswordRejected`. Le richieste di link per email e di reset e le presentazioni
 di credenziali non scrivono nessuna riga di questo tipo (un link per email
 rifiutato scrive una riga `Authentication.EmailLinkRejected`, che lo sweep non
@@ -1043,7 +1043,7 @@ database del rilevamento, lo scrittore degli account crea le righe nel database
 del tenant e lo sweep visita ogni database di tenant. Dagli l'elenco:
 
 ```csharp
-builder.Services.AddFoundationDetectionDatabases(new TenantDatabaseCatalog());
+builder.Services.AddTasselliDetectionDatabases(new TenantDatabaseCatalog());
 
 public sealed class TenantDatabaseCatalog : IDetectionDatabaseCatalog
 {
@@ -1125,12 +1125,12 @@ questa guida segnala dove compaiono.
   `SignalRetention`. Imposta `SourcePrecision = Truncated` quando non ti serve la
   parte host. Un webhook invia l'origine solo con `IncludeSourceAddress`, e
   un'email non lo fa mai per impostazione predefinita.
-- Foundation non ricava alcuna posizione da un indirizzo.
+- Tasselli non ricava alcuna posizione da un indirizzo.
 - Le persone dei decoy sono generate. Non mettere mai il nome di una persona
   reale in una sorgente delle persone.
 - `TenantDomain` colloca identità false in dati che il tuo cliente controlla.
   Ti serve l'accordo del cliente, nel contratto o nell'accordo sul trattamento
-  dei dati, prima di abilitarlo per quel tenant, e Foundation non può
+  dei dati, prima di abilitarlo per quel tenant, e Tasselli non può
   controllare che tu lo abbia. La posta che raggiunge un indirizzo decoy su un
   dominio del tenant è vista dal tenant, per esempio da una regola catch-all.
 - Un decoy non è un interessato: non richiede export, cancellazione né consenso.
@@ -1211,7 +1211,7 @@ Sono note e accettate. Pianifica tenendone conto:
   account reale.
 - **Ordinamento `xmin` su un database PostgreSQL condiviso.** PostgreSQL marca
   ogni riga con il proprio id di transazione, che ordina le righe tra le tabelle
-  anche se Foundation non salva alcun orario esatto. Chi ha un accesso attivo o
+  anche se Tasselli non salva alcun orario esatto. Chi ha un accesso attivo o
   una copia a livello di file di un database condiviso può abbinare un segnale a
   un login fallito tramite quell'ordine. Un database separato lo elimina.
 - **La colonna `Sink`.** È salvata in chiaro, quindi instradare per gravità dice
@@ -1225,7 +1225,7 @@ Sono note e accettate. Pianifica tenendone conto:
 - **Una sessione decoy riprodotta** solleva `decoy.session.probe` (High) invece di
   `decoy.session.refused`, quindi riporta una gravità inferiore al dovuto.
 - **Il router.** Un router che fa I/O o blocca ferma la transazione di flush e
-  ritarda ogni avviso. Foundation non può controllarlo.
+  ritarda ogni avviso. Tasselli non può controllarlo.
 - **Un avvio di sessione con prova valida.** Il decoy conserva una riga
   `SessionCreated` e una riga `SessionRevoked` a pochi millisecondi di distanza,
   e la risposta con prova valida differisce da un percorso che non raggiunge mai
@@ -1249,7 +1249,7 @@ questi casi:
 - La chiave dell'attore della riga `PasswordSet`, quando il tuo prodotto non ha
   account creati dal sistema.
 - Su `OperatorDomains`, il dominio di login, dentro un tenant aziendale.
-- Foundation non offre attività simulata. Falsi login scriverebbero righe
+- Tasselli non offre attività simulata. Falsi login scriverebbero righe
   fuorvianti in una traccia di audit validata.
 
 Un decoy non sostituisce mai i tuoi controlli. È una trappola, e una trappola è
@@ -1273,24 +1273,24 @@ Errori del rilevamento:
 | `Detection.DrillRefused` | L'esercitazione è disabilitata o l'ambiente non è ammesso |
 | `Detection.DrillFailed` | Un'esecuzione dell'esercitazione non ha visto consegnato ogni avviso atteso |
 
-Il meter `Fabricators.Detection` pubblica:
+Il meter `Tasselli.Detection` pubblica:
 
 | Strumento | Significato |
 | --- | --- |
-| `fabricators.detection.signals` | Segnali presi dalla coda per la scrittura, per gravità e classe di regola |
-| `fabricators.detection.signals_dropped` | Segnali rifiutati perché la coda era piena o perché non validi |
-| `fabricators.detection.alerts_suppressed` | Avvisi soppressi da un limite, per classe di limite |
-| `fabricators.detection.deliveries` | Tentativi di consegna, per sink ed esito |
-| `fabricators.detection.delivery_lag` | Secondi dalla creazione di un avviso alla sua consegna (istogramma) |
-| `fabricators.detection.honeypot_hits` | Richieste a percorsi honeypot |
-| `fabricators.detection.registry_reloads` | Ricaricamenti degli shard del registro, per esito (`reloaded`, `failed`) |
-| `fabricators.detection.sweep_recovered` | Tentativi sui decoy recuperati dallo sweep |
-| `fabricators.detection.retire_revocation_unsupported` | Ritiri il cui store non può revocare gli intent per soggetto |
+| `tasselli.detection.signals` | Segnali presi dalla coda per la scrittura, per gravità e classe di regola |
+| `tasselli.detection.signals_dropped` | Segnali rifiutati perché la coda era piena o perché non validi |
+| `tasselli.detection.alerts_suppressed` | Avvisi soppressi da un limite, per classe di limite |
+| `tasselli.detection.deliveries` | Tentativi di consegna, per sink ed esito |
+| `tasselli.detection.delivery_lag` | Secondi dalla creazione di un avviso alla sua consegna (istogramma) |
+| `tasselli.detection.honeypot_hits` | Richieste a percorsi honeypot |
+| `tasselli.detection.registry_reloads` | Ricaricamenti degli shard del registro, per esito (`reloaded`, `failed`) |
+| `tasselli.detection.sweep_recovered` | Tentativi sui decoy recuperati dallo sweep |
+| `tasselli.detection.retire_revocation_unsupported` | Ritiri il cui store non può revocare gli intent per soggetto |
 
-Il meter `Fabricators.Authentication` aggiunge
-`fabricators.authentication.attempt_observer_failures` (observer e ricerche
+Il meter `Tasselli.Authentication` aggiunge
+`tasselli.authentication.attempt_observer_failures` (observer e ricerche
 nel catalogo che hanno lanciato un'eccezione) e
-`fabricators.authentication.decoy_revoke_failures` (sessioni decoy che il
+`tasselli.authentication.decoy_revoke_failures` (sessioni decoy che il
 controllo di avvio non ha potuto revocare; il login è stato
 rifiutato comunque).
 
