@@ -26,7 +26,11 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 
 La tabella `one_time_intents` contiene ID, scopo, authority, ID utente,
 versione delle credenziali, digest del token e colonne in tick UTC per
-creazione, scadenza, consumo e completamento. È indicizzata per scadenza.
+creazione, scadenza, consumo e completamento. È indicizzata per scadenza e per
+soggetto (autorità e ID utente). L'indice per soggetto è arrivato con la 0.29.0:
+genera una migrazione dopo l'aggiornamento. Su una tabella PostgreSQL grande,
+costruiscilo in modo concorrente modificando la migrazione generata, così le
+scritture sulla tabella non restano bloccate.
 
 ## Emettere un link
 
@@ -139,9 +143,9 @@ Le chiamate non richiedono modifiche allo schema né migrazioni.
 Passano per due membri predefiniti di `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
 `NotSupportedException` finché uno store di terze parti non li implementa. Lo
-store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server. Il soggetto
-non è indicizzato: la tabella contiene solo i link non ancora eliminati dalla
-pulizia, quindi l'eliminazione la scorre.
+store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server.
+L'eliminazione per soggetto usa l'indice per soggetto su `Authority` e
+`UserId`.
 
 ## Pulizia
 

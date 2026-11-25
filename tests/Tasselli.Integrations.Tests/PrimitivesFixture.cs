@@ -1,19 +1,39 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Infrastructure.Mailing;
 
 namespace Tasselli.Integrations.Tests;
 
 internal sealed class PrimitivesContext(
-    DbContextOptions<PrimitivesContext> options
+    DbContextOptions<PrimitivesContext> options,
+    bool version028 = false
 ) : DbContext(options)
 {
+    public bool Version028 { get; } = version028;
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(new MailTemplateConfiguration());
+        if (Version028)
+        {
+            // The 0.28 model had no subject index on one_time_intents.
+            IMutableEntityType intents = modelBuilder
+                .Entity<OneTimeIntentRecord>()
+                .Metadata;
+            intents.RemoveIndex(
+                intents.FindIndex([
+                    intents.FindProperty(
+                        nameof(OneTimeIntentRecord.Authority)
+                    )!,
+                    intents.FindProperty(nameof(OneTimeIntentRecord.UserId))!,
+                ])!
+            );
+        }
     }
 }
 
@@ -65,6 +85,15 @@ internal sealed class PrimitivesFixture
 
     public PrimitivesContext CreateDbContext() => new(_options);
 
+    // A separate model cache entry, so the two models never share one.
+    public PrimitivesContext CreateDbContext(bool version028) =>
+        new(
+            new DbContextOptionsBuilder<PrimitivesContext>(_options)
+                .ReplaceService<IModelCacheKeyFactory, VersionCacheKeyFactory>()
+                .Options,
+            version028
+        );
+
     public async Task InitializeAsync()
     {
         await using PrimitivesContext context = CreateDbContext();
@@ -83,4 +112,14 @@ internal sealed class PrimitivesFixture
             File.Delete(Path);
         }
     }
+}
+
+internal sealed class VersionCacheKeyFactory : IModelCacheKeyFactory
+{
+    public object Create(DbContext context, bool designTime) =>
+        (
+            context.GetType(),
+            context is PrimitivesContext { Version028: true },
+            designTime
+        );
 }

@@ -38,6 +38,8 @@ public sealed class OneTimeIntentConfiguration(string? schema = null)
         builder.Property(row => row.TokenHash).IsRequired().HasMaxLength(64);
         builder.Property(row => row.Login).HasMaxLength(256);
         builder.HasIndex(row => row.ExpiresUtcTicks);
+        // RevokeForSubjectAsync deletes by subject.
+        builder.HasIndex(row => new { row.Authority, row.UserId });
     }
 }
 

@@ -26,7 +26,10 @@ modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration("security"));
 
 The `one_time_intents` table holds the ID, purpose, authority, user ID,
 credential version, token digest and UTC tick columns for creation, expiry,
-consumption and completion. It is indexed by expiry.
+consumption and completion. It is indexed by expiry and by subject (authority
+and user ID). The subject index arrived in 0.29.0: generate a migration after
+the upgrade. On a large PostgreSQL table, build it concurrently by editing the
+generated migration, so writes to the table are not blocked.
 
 ## Issue a link
 
@@ -135,9 +138,8 @@ for them. The calls need no schema change and no migration.
 They run through two default members of `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` and `TryRevokeAsync`, which throw
 `NotSupportedException` until a third-party store implements them. The EF store
-implements both on SQLite, PostgreSQL and SQL Server. The subject is not
-indexed: the table holds only links that have not been purged, so the delete
-scans it.
+implements both on SQLite, PostgreSQL and SQL Server. The subject delete uses
+the subject index on `Authority` and `UserId`.
 
 ## Clean up
 

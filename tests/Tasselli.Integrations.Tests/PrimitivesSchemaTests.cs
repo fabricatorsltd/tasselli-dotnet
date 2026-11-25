@@ -16,6 +16,42 @@ public sealed class PrimitivesSchemaTests
     public Task PostgresMigrationCreatesThePrimitiveTables() =>
         GeneratedAsync(postgres: true);
 
+    [Fact]
+    public Task SqliteUpgradeFrom028AddsOnlyTheSubjectIndex() =>
+        UpgradeAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresUpgradeFrom028AddsOnlyTheSubjectIndex() =>
+        UpgradeAsync(postgres: true);
+
+    // What a product's generated migration holds after the 0.29 upgrade.
+    private static async Task UpgradeAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await using PrimitivesContext current = f.CreateDbContext();
+        await using PrimitivesContext legacy = f.CreateDbContext(
+            version028: true
+        );
+        IReadOnlyList<MigrationOperation> operations = current
+            .GetService<IMigrationsModelDiffer>()
+            .GetDifferences(
+                legacy
+                    .GetService<IDesignTimeModel>()
+                    .Model.GetRelationalModel(),
+                current
+                    .GetService<IDesignTimeModel>()
+                    .Model.GetRelationalModel()
+            );
+
+        CreateIndexOperation index = Assert.IsType<CreateIndexOperation>(
+            Assert.Single(operations)
+        );
+        Assert.Equal("one_time_intents", index.Table);
+        Assert.Equal(["Authority", "UserId"], index.Columns);
+        Assert.Equal("IX_one_time_intents_Authority_UserId", index.Name);
+        Assert.False(index.IsUnique);
+    }
+
     private static async Task GeneratedAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);
@@ -50,6 +86,11 @@ public sealed class PrimitivesSchemaTests
                 .Count(index =>
                     index.Columns.SequenceEqual(["ExpiresUtcTicks"])
                 )
+        );
+        Assert.Single(operations.OfType<CreateIndexOperation>(), index =>
+            index.Table == "one_time_intents"
+            && index.Columns.SequenceEqual(["Authority", "UserId"])
+            && !index.IsUnique
         );
         IReadOnlyList<MigrationCommand> commands = context
             .GetService<IMigrationsSqlGenerator>()
