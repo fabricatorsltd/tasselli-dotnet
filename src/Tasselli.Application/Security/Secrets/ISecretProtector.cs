@@ -46,7 +46,7 @@ public interface IBinarySecretProtector
 /// <summary>
 /// Reads text protected by a host before it used Tasselli, under a raw purpose
 /// on the host's allowlist. It never protects and refuses purposes that start
-/// with "foundation.".
+/// with "foundation." or "tasselli.".
 /// </summary>
 public interface ILegacySecretReader
 {

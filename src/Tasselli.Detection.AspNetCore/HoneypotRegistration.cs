@@ -66,7 +66,7 @@ public static class HoneypotRegistration
             services.GetService<IInlineConstraintResolver>();
         ILogger logger = services
             .GetRequiredService<ILoggerFactory>()
-            .CreateLogger("Fabricators.Detection.Honeypots");
+            .CreateLogger("Tasselli.Detection.Honeypots");
         paths.EnsureNoMappedEndpoint(sources(), constraints);
 
         var monitor = new HoneypotMonitor(

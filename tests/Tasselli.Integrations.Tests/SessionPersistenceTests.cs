@@ -94,7 +94,7 @@ public sealed partial class SessionHttpTests
                 .Headers.GetValues("Set-Cookie")
                 .Where(cookie =>
                     cookie.StartsWith(
-                        "__Host-foundation-",
+                        "__Host-tasselli-",
                         StringComparison.Ordinal
                     )
                 ),
@@ -102,7 +102,7 @@ public sealed partial class SessionHttpTests
         Assert.Equal(
             ["access", "refresh", "client"],
             cookies.Select(cookie =>
-                cookie.Split('=')[0]["__Host-foundation-".Length..]
+                cookie.Split('=')[0]["__Host-tasselli-".Length..]
             )
         );
         Assert.All(cookies, cookie =>

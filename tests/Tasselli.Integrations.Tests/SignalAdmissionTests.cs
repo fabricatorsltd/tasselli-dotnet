@@ -66,7 +66,7 @@ public sealed class SignalAdmissionTests
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meter) =>
         {
-            if (instrument.Name == "fabricators.detection.signals_dropped")
+            if (instrument.Name == "tasselli.detection.signals_dropped")
             {
                 meter.EnableMeasurementEvents(instrument);
             }

@@ -6,12 +6,12 @@ namespace Tasselli.Authentication;
 internal static class SecurityEventEmitter
 {
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Failures =
         Telemetry.CreateCounter<long>(
-            "fabricators.security_events.failures",
+            "tasselli.security_events.failures",
             description: "Security event observers that threw or were cancelled; the write still succeeded."
         );
 

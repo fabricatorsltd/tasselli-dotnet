@@ -30,7 +30,7 @@ public sealed class ObservabilityOptions
 
 public static class ObservabilityRegistration
 {
-    public const string SourceName = "Fabricators.Observability";
+    public const string SourceName = "Tasselli.Observability";
 
     public static IHostApplicationBuilder AddTasselliObservability(
         this IHostApplicationBuilder builder,
@@ -124,7 +124,7 @@ public static class ObservabilityRegistration
                             )
                         )
                     )
-                    .AddSource(SourceName, "Fabricators.Mcp")
+                    .AddSource(SourceName, "Tasselli.Mcp")
                     .AddHttpClientInstrumentation(x =>
                     {
                         x.RecordException = false;
@@ -145,8 +145,8 @@ public static class ObservabilityRegistration
                 metrics
                     .AddMeter(
                         SourceName,
-                        "Fabricators.Mcp",
-                        "Fabricators.Authentication"
+                        "Tasselli.Mcp",
+                        "Tasselli.Authentication"
                     )
                     .AddHttpClientInstrumentation();
                 if (options.OtlpEndpoint is not null)

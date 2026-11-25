@@ -20,7 +20,7 @@ namespace Tasselli.Integrations.Tests;
 // OidcFixture and the session stack over the real stores (SQLite).
 public sealed class OidcTasselliLoginTests
 {
-    private const string ContinuationCookie = "__Host-foundation-continuation";
+    private const string ContinuationCookie = "__Host-tasselli-continuation";
 
     private static readonly JsonSerializerOptions RegisterJson =
         new JsonSerializerOptions(
@@ -203,7 +203,7 @@ public sealed class OidcTasselliLoginTests
             notLinked.Headers.GetValues("Set-Cookie"),
             value =>
                 value.StartsWith(
-                    "__Host-foundation-access=",
+                    "__Host-tasselli-access=",
                     StringComparison.Ordinal
                 )
         );
@@ -988,7 +988,7 @@ public sealed class OidcTasselliLoginTests
                 if (
                     !pair[0]
                         .StartsWith(
-                            "__Host-foundation-",
+                            "__Host-tasselli-",
                             StringComparison.Ordinal
                         )
                 )

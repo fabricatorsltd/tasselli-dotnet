@@ -13,24 +13,24 @@ namespace Tasselli.Authentication.AspNetCore;
 
 public static class InteractiveSessionDefaults
 {
-    public const string Scheme = "FoundationSession";
-    public const string BrowserCors = "FoundationSession.Browser";
-    public const string NativeCors = "FoundationSession.Native";
-    public const string ReadCors = "FoundationSession.Read";
+    public const string Scheme = "TasselliSession";
+    public const string BrowserCors = "TasselliSession.Browser";
+    public const string NativeCors = "TasselliSession.Native";
+    public const string ReadCors = "TasselliSession.Read";
 
     /// <summary>CORS policy of the MapTasselliIdentity routes, served by AddTasselliIdentity.</summary>
-    public const string IdentityCors = "FoundationSession.Identity";
-    public const string AuthorityClaim = "fabricators:authority";
-    public const string AssuranceClaim = "fabricators:assurance";
+    public const string IdentityCors = "TasselliSession.Identity";
+    public const string AuthorityClaim = "tasselli:authority";
+    public const string AssuranceClaim = "tasselli:assurance";
     public const string AuthenticationTimeClaim =
-        "fabricators:authentication_time";
+        "tasselli:authentication_time";
     public const string SecurityVersionClaim =
-        "fabricators:strong_security_version";
-    public const string SessionIdClaim = "fabricators:session_id";
-    public const string RestrictionClaim = "fabricators:session_restriction";
+        "tasselli:strong_security_version";
+    public const string SessionIdClaim = "tasselli:session_id";
+    public const string RestrictionClaim = "tasselli:session_restriction";
 
     /// <summary>Advisory only: the end of the session's elevation window in Unix seconds. Authorize sensitive operations with StrongAuthenticationService.RequireCurrentAssuranceAsync, never with this claim.</summary>
-    public const string ElevatedUntilClaim = "fabricators:elevated_until";
+    public const string ElevatedUntilClaim = "tasselli:elevated_until";
 }
 
 public sealed record SessionHttpIdentityFeature(

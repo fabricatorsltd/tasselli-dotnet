@@ -23,7 +23,7 @@ public sealed class DiagnosticDisclosureOptions
 /// </summary>
 public static class TasselliDiagnosticDisclosure
 {
-    public const string Policy = "FoundationDiagnosticsDisclosure";
+    public const string Policy = "TasselliDiagnosticsDisclosure";
 
     /// <summary>
     /// Register after AddTasselliAuthorization. Products supply current binding,

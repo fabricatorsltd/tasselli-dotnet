@@ -265,7 +265,7 @@ public sealed class AuditExporter(
         writer.WriteStartObject();
         writer.WriteString("type", "manifest");
         writer.WriteNumber("formatVersion", AuditBundleFormat.FormatVersion);
-        writer.WriteString("foundationVersion", TasselliVersion);
+        writer.WriteString("tasselliVersion", TasselliVersion);
         writer.WriteString("chainId", request.ChainId);
         writer.WriteString("stream", AuditChains.Name(stream));
         writer.WriteNumber("fromSequence", from);

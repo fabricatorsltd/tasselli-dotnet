@@ -141,7 +141,7 @@ public sealed class OidcTests
                 .Cookies.Split("; ")
                 .Where(cookie =>
                     !cookie.StartsWith(
-                        "__Host-foundation.oidc.",
+                        "__Host-tasselli.oidc.",
                         StringComparison.Ordinal
                     )
                 )

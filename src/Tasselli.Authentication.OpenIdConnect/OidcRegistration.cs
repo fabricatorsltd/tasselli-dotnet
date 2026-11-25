@@ -14,7 +14,7 @@ namespace Tasselli.Authentication.OpenIdConnect;
 
 public static class OidcRegistration
 {
-    private const string BlockedScheme = "foundation.oidc.no-session";
+    private const string BlockedScheme = "tasselli.oidc.no-session";
 
     public static AuthenticationBuilder AddTasselliOidc(
         this IServiceCollection services,

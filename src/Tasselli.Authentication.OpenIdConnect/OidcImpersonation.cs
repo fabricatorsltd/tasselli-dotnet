@@ -7,7 +7,7 @@ namespace Tasselli.Authentication.OpenIdConnect;
 
 internal static class OidcImpersonation
 {
-    internal const string LinkAction = "foundation.login-provider-link";
+    internal const string LinkAction = "tasselli.login-provider-link";
 
     // Linking a provider inside an impersonation session would attach a
     // staff-controlled identity to the target: 409 Impersonation.ActorRefused.

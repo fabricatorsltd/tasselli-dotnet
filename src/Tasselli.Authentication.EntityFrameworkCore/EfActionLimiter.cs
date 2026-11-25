@@ -66,7 +66,7 @@ public sealed class EfActionLimiter<TContext>(
 ) : IActionLimiter
     where TContext : DbContext
 {
-    private const string Savepoint = "fabricators_action_limit";
+    private const string Savepoint = "tasselli_action_limit";
 
     private readonly byte[] _key =
         options?.IsValid() == true

@@ -58,8 +58,8 @@ public sealed partial class ExternalLoginBridge
             {
                 ClientId = definition.ClientId,
                 CallbackPath = _host.CallbackPath,
-                SignInScheme = "foundation.external.no-session",
-                SignOutScheme = "foundation.external.no-session",
+                SignInScheme = "tasselli.external.no-session",
+                SignOutScheme = "tasselli.external.no-session",
                 RemoteSignOutPath = "",
                 SignedOutCallbackPath = "",
                 ResponseType = OpenIdConnectResponseType.Code,
@@ -197,7 +197,7 @@ public sealed partial class ExternalLoginBridge
                 ClientId = definition.ClientId,
                 ClientSecret = "resolved-at-code-exchange",
                 CallbackPath = _host.CallbackPath,
-                SignInScheme = "foundation.external.no-session",
+                SignInScheme = "tasselli.external.no-session",
                 AuthorizationEndpoint = definition
                     .AuthorizationEndpoint!
                     .AbsoluteUri,
@@ -274,14 +274,14 @@ public sealed partial class ExternalLoginBridge
     private static void ConfigureCookies(RemoteAuthenticationOptions options)
     {
         options.CorrelationCookie.Name =
-            "__Host-foundation.external.correlation.";
+            "__Host-tasselli.external.correlation.";
         options.CorrelationCookie.Path = "/";
         options.CorrelationCookie.SecurePolicy = CookieSecurePolicy.Always;
         options.CorrelationCookie.HttpOnly = true;
         options.CorrelationCookie.SameSite = SameSiteMode.None;
         if (options is OpenIdConnectOptions oidc)
         {
-            oidc.NonceCookie.Name = "__Host-foundation.external.nonce.";
+            oidc.NonceCookie.Name = "__Host-tasselli.external.nonce.";
             oidc.NonceCookie.Path = "/";
             oidc.NonceCookie.SecurePolicy = CookieSecurePolicy.Always;
             oidc.NonceCookie.HttpOnly = true;

@@ -392,7 +392,7 @@ public sealed class PermissionHttpTests
         {
             Assert.True(response.Headers.CacheControl!.NoStore);
         }
-        Assert.True(response.Headers.Contains("X-Fabricators-TraceId"));
+        Assert.True(response.Headers.Contains("X-Tasselli-TraceId"));
     }
 
     private sealed class CaptureSink : ILogEventSink
@@ -470,7 +470,7 @@ public sealed class PermissionHttpTests
                                         new Claim(ClaimTypes.Role, "Owner"),
                                         new Claim(
                                             "scope",
-                                            "foundation.diagnostics.read acme.helpdesk.read"
+                                            "tasselli.diagnostics.read acme.helpdesk.read"
                                         ),
                                     ],
                                     "fixture"

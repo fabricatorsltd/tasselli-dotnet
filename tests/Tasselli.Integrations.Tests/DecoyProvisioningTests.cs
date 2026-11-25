@@ -342,7 +342,7 @@ public sealed class DecoyProvisioningTests
         );
         DecoyEntry account = await host.CreateAccountAsync(Placement);
         using var recorder = new CounterRecorder(
-            "fabricators.detection.retire_revocation_unsupported"
+            "tasselli.detection.retire_revocation_unsupported"
         );
 
         await host.Provisioner.RetireAsync(account.Id, default);
@@ -1018,7 +1018,7 @@ public sealed class DecoyProvisioningTests
             _listener.InstrumentPublished = (instrument, listener) =>
             {
                 if (
-                    instrument.Meter.Name == "Fabricators.Detection"
+                    instrument.Meter.Name == "Tasselli.Detection"
                     && instrument.Name == name
                 )
                 {

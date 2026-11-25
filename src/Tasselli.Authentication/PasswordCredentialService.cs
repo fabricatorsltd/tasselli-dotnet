@@ -22,30 +22,30 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     private const string InvalidLoginPartition = "invalid-login";
 
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> ReleaseFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.password_login.release_failures",
+            "tasselli.password_login.release_failures",
             description: "Verified logins whose login-name attempt could not be given back."
         );
 
     private static readonly Counter<long> RecheckFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.password_login.recheck_failures",
+            "tasselli.password_login.recheck_failures",
             description: "Verified logins whose password policy re-check failed; the login completed and the marker was left unchanged."
         );
 
     private static readonly Counter<long> ComplianceUnsupported =
         Telemetry.CreateCounter<long>(
-            "fabricators.password_login.compliance_unsupported",
+            "tasselli.password_login.compliance_unsupported",
             description: "Verified logins under RequireChangeAtLogin whose password store cannot record the compliance marker."
         );
 
     // Read for unknown logins, so both paths do the same store reads.
     private static readonly string AbsentUserId =
-        "foundation.absent." + AuthenticationRules.Token();
+        "tasselli.absent." + AuthenticationRules.Token();
 
     private readonly PasswordVerifier _verifier;
     private readonly IPasswordCredentialStore _passwords;

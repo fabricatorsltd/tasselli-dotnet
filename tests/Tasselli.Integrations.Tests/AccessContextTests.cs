@@ -326,10 +326,7 @@ public sealed class AccessContextTests
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meter) =>
         {
-            if (
-                instrument.Name
-                == "fabricators.access_context.observer_failures"
-            )
+            if (instrument.Name == "tasselli.access_context.observer_failures")
             {
                 meter.EnableMeasurementEvents(instrument);
             }

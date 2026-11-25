@@ -68,6 +68,10 @@ public sealed class DataProtectionLegacySecretReader(
                 "foundation.",
                 StringComparison.OrdinalIgnoreCase
             )
+            && !purpose.StartsWith(
+                "tasselli.",
+                StringComparison.OrdinalIgnoreCase
+            )
         );
 
     private static ImmutableHashSet<string> Allowlist(

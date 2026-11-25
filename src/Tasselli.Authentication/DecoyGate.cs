@@ -17,12 +17,12 @@ internal sealed class DecoyGate
     internal static readonly DecoyGate Disabled = new(null, []);
 
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> ObserverFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.authentication.attempt_observer_failures",
+            "tasselli.authentication.attempt_observer_failures",
             description: "Authentication attempt observers and decoy catalog lookups that threw; the request was answered as without them."
         );
 

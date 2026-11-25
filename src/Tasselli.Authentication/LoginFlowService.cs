@@ -76,12 +76,12 @@ public sealed class LoginFlowService
     private const int MaximumAttempts = 5;
 
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> ReleaseFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.login_flow.release_failures",
+            "tasselli.login_flow.release_failures",
             description: "Correct second factors whose subject and pair attempts could not be given back."
         );
     private const int MaximumProductContextBytes = 4096;

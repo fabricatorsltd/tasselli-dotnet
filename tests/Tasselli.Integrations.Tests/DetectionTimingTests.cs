@@ -119,7 +119,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         );
         Assert.Equal(decoy.Sent, host.AllAttempts);
         Assert.InRange(
-            host.Overruns("fabricators.email_link.overruns"),
+            host.Overruns("tasselli.email_link.overruns"),
             0,
             (real.Sent + decoy.Sent) / 100
         );
@@ -152,7 +152,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
         );
         Assert.Equal(decoy.Sent, host.AllAttempts);
         Assert.InRange(
-            host.Overruns("fabricators.password_reset.overruns"),
+            host.Overruns("tasselli.password_reset.overruns"),
             0,
             (real.Sent + decoy.Sent) / 100
         );

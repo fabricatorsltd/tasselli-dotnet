@@ -19,7 +19,7 @@ namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
 /// IStrongAuthenticationAuthority for hosts without their own: the actor is
-/// the request's FoundationSession, the policy is TasselliAuthenticationPolicy.
+/// the request's TasselliSession, the policy is TasselliAuthenticationPolicy.
 /// A request without a session is denied; Tasselli's anonymous flows set
 /// their actor through AuthenticationActorScope.RunAsAsync.
 /// </summary>
@@ -1125,7 +1125,7 @@ public static partial class IdentityEndpoints
     private static SessionHttpIdentityFeature Feature(HttpContext http) =>
         http.Features.Get<SessionHttpIdentityFeature>()
         ?? throw new InvalidOperationException(
-            "The identity route requires the FoundationSession scheme."
+            "The identity route requires the TasselliSession scheme."
         );
 
     private static AuthenticationActorScope Scope(HttpContext http) =>

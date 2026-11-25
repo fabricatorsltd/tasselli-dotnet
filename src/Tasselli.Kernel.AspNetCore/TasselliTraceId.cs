@@ -14,10 +14,10 @@ public static class TasselliTraceId
     public const string FieldName = "traceId";
 
     /// <summary>Response header carrying the same correlation id on every response.</summary>
-    public const string HeaderName = "X-Fabricators-TraceId";
+    public const string HeaderName = "X-Tasselli-TraceId";
 
     // Shared by name with Tasselli.Authentication.OpenIdConnect.
-    private const string ItemKey = "Fabricators.TraceId";
+    private const string ItemKey = "Tasselli.TraceId";
 
     /// <summary>Returns the correlation id for the request; never null or empty.</summary>
     public static string Get(HttpContext context)

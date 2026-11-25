@@ -20,7 +20,7 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed partial class SessionHttpTests
 {
-    private const string StepUpHeader = "X-Fabricators-Step-Up";
+    private const string StepUpHeader = "X-Tasselli-Step-Up";
     private const string LegacyHeader = "X-Identity-Step-Up";
 
     [Theory]

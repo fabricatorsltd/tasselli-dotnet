@@ -63,18 +63,18 @@ public sealed class PasswordResetService
     );
 
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> DeliveryFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.password_reset.delivery_failures",
+            "tasselli.password_reset.delivery_failures",
             description: "Reset requests whose link could not be issued or handed to the mailer."
         );
 
     private static readonly Histogram<double> Overruns =
         Telemetry.CreateHistogram<double>(
-            "fabricators.password_reset.overruns",
+            "tasselli.password_reset.overruns",
             "ms",
             "Reset requests that took longer than ResetMinimumDuration, by duration."
         );

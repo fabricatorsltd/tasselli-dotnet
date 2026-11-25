@@ -50,7 +50,7 @@ public sealed class RequestCorrelationOptions
     /// because UseBffClientIp needs it. Must also differ from a renamed BffClientIpOptions.SecretHeaderName.
     /// </summary>
     public string TrustedClientSecretHeaderName { get; set; } =
-        "X-Fabricators-Trace-Secret";
+        "X-Tasselli-Trace-Secret";
 
     /// <summary>Links a dropped well-formed parent to the new root span and tags it; off by default.</summary>
     public bool RecordUntrustedParent { get; set; }
@@ -60,11 +60,10 @@ public sealed class RequestCorrelationOptions
 public static class RequestCorrelation
 {
     /// <summary>Span tag set to true on a new root span whose untrusted parent was dropped.</summary>
-    public const string UntrustedParentTag =
-        "fabricators.trace.untrusted_parent";
+    public const string UntrustedParentTag = "tasselli.trace.untrusted_parent";
 
     /// <summary>
-    /// Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Fabricators-TraceId on every
+    /// Replaces the ASP.NET Core hosting propagator with the trust policy, stamps X-Tasselli-TraceId on every
     /// response and opens a TraceId log scope for each request. AddTasselliHttpDiagnostics calls this with
     /// defaults; call it again to configure the policy.
     /// </summary>
@@ -472,7 +471,7 @@ internal sealed class CorrelationMiddleware(
     ILoggerFactory loggers
 )
 {
-    private readonly ILogger _logger = loggers.CreateLogger("Fabricators.Http");
+    private readonly ILogger _logger = loggers.CreateLogger("Tasselli.Http");
 
     public async Task InvokeAsync(HttpContext context)
     {

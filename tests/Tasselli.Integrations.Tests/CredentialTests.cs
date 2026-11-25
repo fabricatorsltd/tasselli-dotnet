@@ -414,7 +414,7 @@ public sealed class CredentialTests
                     .RequireClaim("scope", "read")
             );
         builder.Services.AddRateLimiter(options =>
-            options.AddPolicy("FoundationCredentials", _ =>
+            options.AddPolicy("TasselliCredentials", _ =>
                 RateLimitPartition.GetNoLimiter("test")
             )
         );

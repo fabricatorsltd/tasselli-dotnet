@@ -15,9 +15,9 @@ public sealed partial class OidcLoginBridge(
     TimeProvider clock
 )
 {
-    private const string IntentProperty = "foundation.oidc.intent";
-    private const string OriginProperty = "foundation.oidc.origin";
-    private const string CookiePrefix = "__Host-foundation.oidc.";
+    private const string IntentProperty = "tasselli.oidc.intent";
+    private const string OriginProperty = "tasselli.oidc.origin";
+    private const string CookiePrefix = "__Host-tasselli.oidc.";
     private static readonly object IdentityKey = new();
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 

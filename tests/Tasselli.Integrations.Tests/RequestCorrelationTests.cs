@@ -603,7 +603,7 @@ public sealed class RequestCorrelationTests
                 "SourceContext",
                 out LogEventPropertyValue? category
             )
-            && category.ToString() == "\"Fabricators.Http\""
+            && category.ToString() == "\"Tasselli.Http\""
             && ((ScalarValue)item.Properties["TraceId"]).Value as string
                 == traceId
         );

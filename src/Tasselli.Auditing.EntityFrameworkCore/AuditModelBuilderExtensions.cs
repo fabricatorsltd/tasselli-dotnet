@@ -100,7 +100,7 @@ public sealed class AuditedRecordOptions<T>
 
 public static class AuditModelBuilderExtensions
 {
-    internal const string Annotation = "Fabricators:AuditedRecord";
+    internal const string Annotation = "Tasselli:AuditedRecord";
 
     /// <summary>
     /// Marks an entity as an electronic record. Keys must be known before

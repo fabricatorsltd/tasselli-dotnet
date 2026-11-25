@@ -22,7 +22,7 @@ public sealed class SecretProtectionOptions
     /// <summary>
     /// Raw purposes that ILegacySecretReader may unprotect, such as data a host
     /// protected before it used Tasselli. Empty registers no reader. At most 16
-    /// purposes; none may start with "foundation.".
+    /// purposes; none may start with "foundation." or "tasselli.".
     /// </summary>
     public ImmutableArray<string> LegacyReadPurposes { get; set; } = [];
 

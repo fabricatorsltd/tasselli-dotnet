@@ -88,7 +88,7 @@ public sealed record AuthenticationAttempt(
 /// <summary>
 /// Called on the request path; must not perform I/O (hand work to a queue).
 /// Register it as a singleton. Exceptions are counted on
-/// fabricators.authentication.attempt_observer_failures and swallowed.
+/// tasselli.authentication.attempt_observer_failures and swallowed.
 /// Phase 1 calls it on decoy matches only.
 /// </summary>
 public interface IAuthenticationAttemptObserver

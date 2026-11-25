@@ -8,7 +8,7 @@ namespace Tasselli.Authentication.AspNetCore;
 
 /// <summary>
 /// The audit actor of the current request's Tasselli session, read from
-/// the session the FoundationSession handler authenticated
+/// the session the TasselliSession handler authenticated
 /// (SessionHttpIdentityFeature). In an impersonation session the staff
 /// subject is the actor and the impersonated subject is OnBehalfOfKey, so
 /// the entry names the human present. SessionId is the session that carried

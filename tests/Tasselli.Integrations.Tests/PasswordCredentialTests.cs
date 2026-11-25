@@ -840,9 +840,8 @@ public sealed class PasswordCredentialTests
         listener.InstrumentPublished = (instrument, meters) =>
         {
             if (
-                instrument.Meter.Name == "Fabricators.Authentication"
-                && instrument.Name
-                    == "fabricators.password_login.release_failures"
+                instrument.Meter.Name == "Tasselli.Authentication"
+                && instrument.Name == "tasselli.password_login.release_failures"
             )
             {
                 meters.EnableMeasurementEvents(instrument);

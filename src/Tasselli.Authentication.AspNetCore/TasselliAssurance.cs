@@ -13,7 +13,7 @@ namespace Tasselli.Authentication.AspNetCore;
 public sealed class TasselliAssuranceOptions
 {
     /// <summary>Request header that carries a step-up proof for one request.</summary>
-    public string StepUpHeader { get; set; } = "X-Fabricators-Step-Up";
+    public string StepUpHeader { get; set; } = "X-Tasselli-Step-Up";
 
     /// <summary>Writes a denial (error, status); null writes the Tasselli ResultEnvelope.</summary>
     public Func<HttpContext, Error, int, Task>? WriteDenial { get; set; }
@@ -76,7 +76,7 @@ public static class TasselliAssurance
     }
 
     /// <summary>
-    /// Requires a FoundationSession whose authentication, or a step-up proof
+    /// Requires a TasselliSession whose authentication, or a step-up proof
     /// sent in the step-up header, meets level within maximumAge and the host
     /// step-up policy. The proof is redeemed only after authorization admitted
     /// the request. allowElevation also accepts the session's elevation window.
@@ -128,7 +128,7 @@ public static class TasselliAssurance
     }
 
     /// <summary>
-    /// Enforces the tenant MFA rule for the request's FoundationSession with
+    /// Enforces the tenant MFA rule for the request's TasselliSession with
     /// AuthenticationPolicyEvaluator.RequireTenantMfaAsync; requires
     /// AddTasselliIdentity. Throws StrongAuthenticationException:
     /// Authentication.Unauthorized (401) without a session,
@@ -162,7 +162,7 @@ public static class TasselliAssurance
             );
     }
 
-    /// <summary>The actor of the request's FoundationSession: its login, the request's session binding, its elevation and, in an impersonation session, the staff actor with the endpoint's AllowImpersonation().</summary>
+    /// <summary>The actor of the request's TasselliSession: its login, the request's session binding, its elevation and, in an impersonation session, the staff actor with the endpoint's AllowImpersonation().</summary>
     internal static AuthenticationActor SessionActor(
         SessionHttpIdentityFeature feature,
         HttpContext? http = null

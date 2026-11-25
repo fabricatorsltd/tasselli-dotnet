@@ -100,8 +100,8 @@ internal static class AlertKeys
 // the routing of what remains. Counters are taken in order and given back
 // when a later cap refuses, so a refused signal consumes no quota. A drill
 // signal touches only its run's counter and never a production one. An alert
-// over a cap is not created; one fab.alerts.suppressed summary per hour and
-// severity (per decoy for the decoy cap, fab.drill.cap per run) stands for
+// over a cap is not created; one tasselli.alerts.suppressed summary per hour and
+// severity (per decoy for the decoy cap, tasselli.drill.cap per run) stands for
 // it and is itself a dedup marker, so its growth reaches the sinks as an
 // update alert.
 internal sealed class AlertAdmission(

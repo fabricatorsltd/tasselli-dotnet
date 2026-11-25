@@ -450,10 +450,10 @@ public sealed class AccessChainTests
             listener.InstrumentPublished = (instrument, meter) =>
             {
                 if (
-                    instrument.Meter.Name == "Fabricators.Auditing"
+                    instrument.Meter.Name == "Tasselli.Auditing"
                     && instrument.Name
-                        is "fabricators.audit.orphan_entries"
-                            or "fabricators.audit.pending_rejected"
+                        is "tasselli.audit.orphan_entries"
+                            or "tasselli.audit.pending_rejected"
                 )
                 {
                     meter.EnableMeasurementEvents(instrument);
@@ -474,10 +474,10 @@ public sealed class AccessChainTests
             await f.Maintenance.MaintainAsync(default);
         }
         Assert.True(
-            counted.GetValueOrDefault("fabricators.audit.orphan_entries") >= 1
+            counted.GetValueOrDefault("tasselli.audit.orphan_entries") >= 1
         );
         Assert.True(
-            counted.GetValueOrDefault("fabricators.audit.pending_rejected") >= 3
+            counted.GetValueOrDefault("tasselli.audit.pending_rejected") >= 3
         );
         await using (AccessChainContext db = f.CreateDbContext())
         {
@@ -876,9 +876,8 @@ public sealed class AccessChainTests
             listener.InstrumentPublished = (instrument, meter) =>
             {
                 if (
-                    instrument.Meter.Name == "Fabricators.Auditing"
-                    && instrument.Name
-                        == "fabricators.audit.checkpoints_skipped"
+                    instrument.Meter.Name == "Tasselli.Auditing"
+                    && instrument.Name == "tasselli.audit.checkpoints_skipped"
                 )
                 {
                     meter.EnableMeasurementEvents(instrument);

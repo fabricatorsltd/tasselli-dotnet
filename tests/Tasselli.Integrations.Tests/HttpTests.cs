@@ -122,7 +122,7 @@ public sealed class HttpTests
                 "SourceContext",
                 out Serilog.Events.LogEventPropertyValue? category
             )
-            && category.ToString() == "\"Fabricators.Http\""
+            && category.ToString() == "\"Tasselli.Http\""
         );
         Assert.True(request.Properties.ContainsKey("TraceId"));
         Assert.True(request.Properties.ContainsKey("SpanId"));

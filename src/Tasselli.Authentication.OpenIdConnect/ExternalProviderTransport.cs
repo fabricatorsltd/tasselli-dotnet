@@ -101,7 +101,7 @@ internal sealed class ExternalProviderTransport : IDisposable
             new DestinationHandler(driver, role, factory(driver))
         );
         client.DefaultRequestHeaders.UserAgent.Add(
-            new ProductInfoHeaderValue("Foundation-ExternalLogin", "1.0")
+            new ProductInfoHeaderValue("Tasselli-ExternalLogin", "1.0")
         );
         client.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/json")

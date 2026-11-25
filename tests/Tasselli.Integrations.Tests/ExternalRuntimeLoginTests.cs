@@ -245,7 +245,7 @@ public sealed class ExternalRuntimeLoginTests
 
         using HttpResponseMessage wrongCookie = await fixture.CallbackAsync(
             callback,
-            "__Host-foundation.external.invalid=other"
+            "__Host-tasselli.external.invalid=other"
         );
         using HttpResponseMessage duplicate = await fixture.CallbackAsync(
             callback,
@@ -310,10 +310,7 @@ public sealed class ExternalRuntimeLoginTests
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.StartsWith("Basic ", fixture.LastTokenAuthorization);
-        Assert.Equal(
-            "Foundation-ExternalLogin/1.0",
-            fixture.LastTokenUserAgent
-        );
+        Assert.Equal("Tasselli-ExternalLogin/1.0", fixture.LastTokenUserAgent);
     }
 
     [Theory]

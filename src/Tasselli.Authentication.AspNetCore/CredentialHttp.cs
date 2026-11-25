@@ -27,15 +27,15 @@ public sealed class CredentialHttpOptions : AuthenticationSchemeOptions
     public string Audience { get; set; } = "";
     public CredentialClientIpSource ClientIpSource { get; set; } =
         CredentialClientIpSource.AuthenticatedBff;
-    public string RateLimitPolicy { get; set; } = "FoundationCredentials";
+    public string RateLimitPolicy { get; set; } = "TasselliCredentials";
 }
 
 public static class CredentialHttpDefaults
 {
-    public const string Scheme = "FoundationCredential";
-    public const string KindClaim = "fabricators:credential_owner_kind";
-    public const string IdClaim = "fabricators:credential_id";
-    public const string AuthorityClaim = "fabricators:credential_authority";
+    public const string Scheme = "TasselliCredential";
+    public const string KindClaim = "tasselli:credential_owner_kind";
+    public const string IdClaim = "tasselli:credential_id";
+    public const string AuthorityClaim = "tasselli:credential_authority";
     public const string ScopeClaim = "scope";
 }
 

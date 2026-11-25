@@ -113,7 +113,7 @@ public sealed record AccessContextEvent(
 /// <summary>
 /// After the write committed, awaited, at most once; for alerting rules the
 /// product writes (new device, new country). Exceptions are counted on
-/// fabricators.access_context.observer_failures and swallowed. The
+/// tasselli.access_context.observer_failures and swallowed. The
 /// authentication_audit row is the durable record.
 /// </summary>
 public interface IAccessContextObserver

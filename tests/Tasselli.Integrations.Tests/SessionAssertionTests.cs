@@ -15,7 +15,7 @@ namespace Tasselli.Integrations.Tests;
 // Session assertions for a stateless BFF (9.9).
 public sealed partial class SessionHttpTests
 {
-    private const string ContextCookie = "__Host-foundation-context";
+    private const string ContextCookie = "__Host-tasselli-context";
 
     // ASP.NET Core writes "+" unescaped; compare with the same escaping.
     private static readonly JsonWriterOptions Relaxed = new()
@@ -61,7 +61,7 @@ public sealed partial class SessionHttpTests
         Assert.True(Verifies(login, jwks));
         Assert.Equal("k1", Part(login, 0).GetProperty("kid").GetString());
         Assert.Equal(
-            "foundation-session+jwt",
+            "tasselli-session+jwt",
             Part(login, 0).GetProperty("typ").GetString()
         );
         JsonElement payload = Part(login, 1);
@@ -477,9 +477,9 @@ public sealed partial class SessionHttpTests
         string[] written = browser
             ?
             [
-                "__Host-foundation-access=*; expires=*; path=/; secure; samesite=lax; httponly",
-                "__Host-foundation-refresh=*; expires=*; path=/; secure; samesite=lax; httponly",
-                "__Host-foundation-client=*; expires=*; path=/; secure; samesite=lax; httponly",
+                "__Host-tasselli-access=*; expires=*; path=/; secure; samesite=lax; httponly",
+                "__Host-tasselli-refresh=*; expires=*; path=/; secure; samesite=lax; httponly",
+                "__Host-tasselli-client=*; expires=*; path=/; secure; samesite=lax; httponly",
             ]
             : [];
         string? binding = null;
@@ -594,9 +594,9 @@ public sealed partial class SessionHttpTests
             browser
                 ?
                 [
-                    "__Host-foundation-access=; expires=*; path=/; secure; samesite=lax; httponly",
-                    "__Host-foundation-refresh=; expires=*; path=/; secure; samesite=lax; httponly",
-                    "__Host-foundation-client=; expires=*; path=/; secure; samesite=lax; httponly",
+                    "__Host-tasselli-access=; expires=*; path=/; secure; samesite=lax; httponly",
+                    "__Host-tasselli-refresh=; expires=*; path=/; secure; samesite=lax; httponly",
+                    "__Host-tasselli-client=; expires=*; path=/; secure; samesite=lax; httponly",
                 ]
                 : [],
             Cookies(logout)

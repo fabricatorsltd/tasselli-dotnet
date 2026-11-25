@@ -55,13 +55,13 @@ public sealed record PermissionDefinition
 /// </summary>
 public static class TasselliPermissions
 {
-    public const string DiagnosticsRead = "foundation.diagnostics.read";
+    public const string DiagnosticsRead = "tasselli.diagnostics.read";
 
     public static IReadOnlyList<PermissionDefinition> Definitions { get; } =
         Array.AsReadOnly<PermissionDefinition>([
             new(
                 DiagnosticsRead,
-                "foundation",
+                "tasselli",
                 "Read server diagnostic timing for an authorized request."
             ),
         ]);

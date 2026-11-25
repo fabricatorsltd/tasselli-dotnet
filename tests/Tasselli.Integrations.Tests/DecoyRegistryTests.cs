@@ -698,9 +698,8 @@ public sealed class DecoyRegistryTests
                 // By name: comparing with the static field would read it while
                 // DetectionTelemetry is still initializing.
                 if (
-                    instrument.Meter.Name == "Fabricators.Detection"
-                    && instrument.Name
-                        == "fabricators.detection.registry_reloads"
+                    instrument.Meter.Name == "Tasselli.Detection"
+                    && instrument.Name == "tasselli.detection.registry_reloads"
                 )
                 {
                     listener.EnableMeasurementEvents(instrument);

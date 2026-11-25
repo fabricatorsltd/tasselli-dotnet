@@ -8,7 +8,7 @@ namespace Tasselli.Authentication.OpenIdConnect;
 public sealed partial class OidcLoginBridge
 {
     internal const string ReauthenticationProperty =
-        "foundation.oidc.reauthentication";
+        "tasselli.oidc.reauthentication";
     private static readonly TimeSpan ReauthenticationSkew =
         TimeSpan.FromSeconds(30);
 

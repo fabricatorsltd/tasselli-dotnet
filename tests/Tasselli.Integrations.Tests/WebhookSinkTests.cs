@@ -182,7 +182,7 @@ public sealed class WebhookSinkTests
         );
         Assert.False(root.GetProperty("update").GetBoolean());
         Assert.Equal(
-            "fab.security.alert",
+            "tasselli.security.alert",
             root.GetProperty("type").GetString()
         );
         Assert.Equal(
@@ -206,7 +206,7 @@ public sealed class WebhookSinkTests
         Assert.False(root.TryGetProperty("drillRunId", out _));
         Assert.False(
             string.IsNullOrEmpty(
-                root.GetProperty("foundationVersion").GetString()
+                root.GetProperty("tasselliVersion").GetString()
             )
         );
     }

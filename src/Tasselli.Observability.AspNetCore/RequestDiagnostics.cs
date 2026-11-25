@@ -54,7 +54,7 @@ public static class RequestDiagnostics
     );
     private static readonly Histogram<double> ResponseStart =
         Meter.CreateHistogram<double>(
-            "fabricators.http.response_start.duration",
+            "tasselli.http.response_start.duration",
             "ms"
         );
 
@@ -189,7 +189,7 @@ public static class RequestDiagnostics
                 });
                 ILogger logger = context
                     .RequestServices.GetRequiredService<ILoggerFactory>()
-                    .CreateLogger("Fabricators.Http");
+                    .CreateLogger("Tasselli.Http");
                 try
                 {
                     await next(context);

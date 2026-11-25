@@ -349,7 +349,7 @@ public sealed class SecurityEventTests
         long failures = 0;
         using System.Diagnostics.Metrics.MeterListener listener =
             PostLoginHookTests.Listen(
-                "fabricators.security_events.failures",
+                "tasselli.security_events.failures",
                 value => Interlocked.Add(ref failures, value)
             );
         var after = new SecurityEventSink();

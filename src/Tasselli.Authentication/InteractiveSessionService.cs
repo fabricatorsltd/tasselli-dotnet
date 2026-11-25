@@ -54,18 +54,18 @@ public sealed partial class InteractiveSessionService(
 )
 {
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> HookFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.post_login.failures",
+            "tasselli.post_login.failures",
             description: "Post-login hooks that threw or were cancelled; the login still succeeded."
         );
 
     private static readonly Counter<long> DecoyRevokeFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.authentication.decoy_revoke_failures",
+            "tasselli.authentication.decoy_revoke_failures",
             description: "Decoy sessions the session backstop could not revoke; the login was refused all the same."
         );
 
@@ -1226,13 +1226,12 @@ public sealed partial class InteractiveSessionService(
 /// <summary>The ImpersonationRefusedError action names Tasselli answers in an impersonation session.</summary>
 public static class ImpersonationActions
 {
-    public const string StepUp = "foundation.step-up";
-    public const string Nested = "foundation.impersonation.nested";
-    public const string FactorManagement = "foundation.factor-management";
-    public const string Password = "foundation.password";
-    public const string SessionRevocation = "foundation.session-revocation";
-    public const string LoginProviderUnlink =
-        "foundation.login-provider-unlink";
+    public const string StepUp = "tasselli.step-up";
+    public const string Nested = "tasselli.impersonation.nested";
+    public const string FactorManagement = "tasselli.factor-management";
+    public const string Password = "tasselli.password";
+    public const string SessionRevocation = "tasselli.session-revocation";
+    public const string LoginProviderUnlink = "tasselli.login-provider-unlink";
 
     internal static bool ValidReason(string? value) =>
         value is { Length: >= 1 and <= 64 }

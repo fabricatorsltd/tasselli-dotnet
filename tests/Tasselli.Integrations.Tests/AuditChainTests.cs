@@ -737,9 +737,9 @@ public sealed class AuditChainTests
                 listener.InstrumentPublished = (instrument, meter) =>
                 {
                     if (
-                        instrument.Meter.Name == "Fabricators.Auditing"
+                        instrument.Meter.Name == "Tasselli.Auditing"
                         && instrument.Name
-                            == "fabricators.audit.checkpoints_refused"
+                            == "tasselli.audit.checkpoints_refused"
                     )
                     {
                         meter.EnableMeasurementEvents(instrument);

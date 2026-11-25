@@ -29,18 +29,18 @@ public sealed class EmailLinkLoginService
     public const string Purpose = "foundation.email-link";
 
     // The Authentication package has no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> DeliveryFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.email_link.delivery_failures",
+            "tasselli.email_link.delivery_failures",
             description: "Email link requests whose link could not be issued or handed to the mailer."
         );
 
     private static readonly Histogram<double> Overruns =
         Telemetry.CreateHistogram<double>(
-            "fabricators.email_link.overruns",
+            "tasselli.email_link.overruns",
             "ms",
             "Email link requests that took longer than EmailLink.MinimumDuration, by duration."
         );

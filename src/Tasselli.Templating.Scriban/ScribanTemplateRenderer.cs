@@ -71,7 +71,7 @@ public sealed class ScribanTemplateRenderer : ITemplateRenderer, IDisposable
                 Options.Create(
                     new FusionCacheOptions
                     {
-                        CacheName = "fabricators-template-parsing",
+                        CacheName = "tasselli-template-parsing",
                         DisableTagging = true,
                         DefaultEntryOptions = new FusionCacheEntryOptions
                         {

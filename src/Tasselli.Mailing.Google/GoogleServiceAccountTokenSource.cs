@@ -121,7 +121,7 @@ public sealed class GoogleServiceAccountOptions
             if (
                 key.KeySize >= 2048
                 && key.SignData(
-                    "Fabricators Google assertion probe"u8,
+                    "Tasselli Google assertion probe"u8,
                     HashAlgorithmName.SHA256,
                     RSASignaturePadding.Pkcs1
                 ).Length > 0

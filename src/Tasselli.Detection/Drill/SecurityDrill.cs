@@ -695,7 +695,7 @@ internal sealed class SecurityDrill(
     // Waits until every fired step has its alert Delivered to every sink,
     // or a delivery failed, or the budget ran out. The expected rule of the
     // cap step is the drill's own cap summary, which stands for
-    // fab.alerts.suppressed.
+    // tasselli.alerts.suppressed.
     private async Task VerifyAsync(
         Run run,
         TimeSpan timeout,

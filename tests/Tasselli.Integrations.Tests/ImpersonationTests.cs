@@ -588,7 +588,7 @@ public sealed partial class SessionHttpTests
                 )
             );
         Assert.Equal(
-            "foundation.login-provider-link",
+            "tasselli.login-provider-link",
             Assert.IsType<ImpersonationRefusedError>(refused.ClientError).Action
         );
     }

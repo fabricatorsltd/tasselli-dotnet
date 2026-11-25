@@ -259,7 +259,7 @@ public sealed record SessionIdentity(
     ImmutableArray<string> Roles
 )
 {
-    /// <summary>For hosts that call InteractiveSessionService directly instead of the FoundationSession handler.</summary>
+    /// <summary>For hosts that call InteractiveSessionService directly instead of the TasselliSession handler.</summary>
     public void RequireUnrestricted()
     {
         if (Session.Restriction is not null)

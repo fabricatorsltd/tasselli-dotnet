@@ -87,43 +87,41 @@ public sealed class AuditScope : IAuditScope
     }
 }
 
-/// <summary>Meter "Fabricators.Auditing".</summary>
+/// <summary>Meter "Tasselli.Auditing".</summary>
 internal static class AuditMetrics
 {
-    private static readonly Meter Telemetry = new("Fabricators.Auditing");
+    private static readonly Meter Telemetry = new("Tasselli.Auditing");
 
     public static readonly Counter<long> Entries =
-        Telemetry.CreateCounter<long>("fabricators.audit.entries");
+        Telemetry.CreateCounter<long>("tasselli.audit.entries");
 
     public static readonly Histogram<double> SealLag =
-        Telemetry.CreateHistogram<double>("fabricators.audit.seal_lag", "s");
+        Telemetry.CreateHistogram<double>("tasselli.audit.seal_lag", "s");
 
     public static readonly Counter<long> OrphanEntries =
-        Telemetry.CreateCounter<long>("fabricators.audit.orphan_entries");
+        Telemetry.CreateCounter<long>("tasselli.audit.orphan_entries");
 
     public static readonly Counter<long> PendingRejected =
-        Telemetry.CreateCounter<long>("fabricators.audit.pending_rejected");
+        Telemetry.CreateCounter<long>("tasselli.audit.pending_rejected");
 
     public static readonly Counter<long> ContentMismatches =
-        Telemetry.CreateCounter<long>("fabricators.audit.content_mismatches");
+        Telemetry.CreateCounter<long>("tasselli.audit.content_mismatches");
 
     public static readonly Counter<long> VerificationFailures =
-        Telemetry.CreateCounter<long>(
-            "fabricators.audit.verification_failures"
-        );
+        Telemetry.CreateCounter<long>("tasselli.audit.verification_failures");
 
     public static readonly Counter<long> CheckpointsSkipped =
         Telemetry.CreateCounter<long>(
-            "fabricators.audit.checkpoints_skipped",
+            "tasselli.audit.checkpoints_skipped",
             description: "Due checkpoints not written because no signing key was valid."
         );
 
     public static readonly Counter<long> CheckpointsRefused =
         Telemetry.CreateCounter<long>(
-            "fabricators.audit.checkpoints_refused",
+            "tasselli.audit.checkpoints_refused",
             description: "Due checkpoints not written because the head does not follow from the last signed checkpoint."
         );
 
     public static readonly Counter<long> ObserverFailures =
-        Telemetry.CreateCounter<long>("fabricators.audit.observer_failures");
+        Telemetry.CreateCounter<long>("tasselli.audit.observer_failures");
 }

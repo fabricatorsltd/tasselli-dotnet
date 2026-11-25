@@ -16,7 +16,7 @@ public sealed class McpDispatcher(
     ILogger<McpDispatcher> logger
 )
 {
-    private static readonly ActivitySource Activities = new("Fabricators.Mcp");
+    private static readonly ActivitySource Activities = new("Tasselli.Mcp");
 
     public async Task<ToolSearchResult> SearchAsync(
         ClaimsPrincipal user,

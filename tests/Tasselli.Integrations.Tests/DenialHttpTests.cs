@@ -476,7 +476,7 @@ public sealed partial class SessionHttpTests
         );
     }
 
-    // Every 0.24 shape: session routes, an unmarked FoundationSession
+    // Every 0.24 shape: session routes, an unmarked TasselliSession
     // endpoint (challenge, forbid, restricted, invalid), API key and MCP.
     private static async Task<string[]> UnmarkedScriptAsync(HttpFixture host)
     {

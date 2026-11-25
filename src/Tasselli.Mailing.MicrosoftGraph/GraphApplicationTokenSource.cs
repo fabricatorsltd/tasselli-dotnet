@@ -112,7 +112,7 @@ public sealed class GraphApplicationTokenOptions
             // Prove the key can sign now so an unusable key fails at startup.
             return key is { KeySize: >= 2048 }
                 && key.SignData(
-                    "Fabricators Graph assertion probe"u8,
+                    "Tasselli Graph assertion probe"u8,
                     HashAlgorithmName.SHA256,
                     algorithm == GraphClientAssertionAlgorithm.Rs256
                         ? RSASignaturePadding.Pkcs1

@@ -23,12 +23,12 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     private const int ProtectedContextLimit = 8192;
 
     // The Authentication packages have no logging dependency; operators read
-    // these through the "Fabricators.Authentication" meter.
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    // these through the "Tasselli.Authentication" meter.
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> ObserverFailures =
         Telemetry.CreateCounter<long>(
-            "fabricators.access_context.observer_failures",
+            "tasselli.access_context.observer_failures",
             description: "Access context observers that threw or were cancelled; the write still succeeded."
         );
 

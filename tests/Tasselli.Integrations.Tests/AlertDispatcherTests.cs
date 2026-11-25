@@ -496,10 +496,10 @@ public sealed class AlertDispatcherTests
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
             if (
-                instrument.Meter.Name == "Fabricators.Detection"
+                instrument.Meter.Name == "Tasselli.Detection"
                 && instrument.Name
-                    is "fabricators.detection.deliveries"
-                        or "fabricators.detection.delivery_lag"
+                    is "tasselli.detection.deliveries"
+                        or "tasselli.detection.delivery_lag"
             )
             {
                 meterListener.EnableMeasurementEvents(instrument);

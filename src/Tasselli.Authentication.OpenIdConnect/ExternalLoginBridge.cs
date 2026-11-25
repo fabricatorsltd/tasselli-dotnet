@@ -11,11 +11,11 @@ namespace Tasselli.Authentication.OpenIdConnect;
 /// <summary>Runtime OIDC/OAuth browser code-flow bridge. Never creates an application session directly.</summary>
 public sealed partial class ExternalLoginBridge
 {
-    private const string IntentProperty = "foundation.external.intent";
-    private const string BindingProperty = "foundation.external.provider";
-    private const string OriginProperty = "foundation.external.origin";
-    private const string CookiePrefix = "__Host-foundation.external.";
-    private const string Scheme = "foundation.external";
+    private const string IntentProperty = "tasselli.external.intent";
+    private const string BindingProperty = "tasselli.external.provider";
+    private const string OriginProperty = "tasselli.external.origin";
+    private const string CookiePrefix = "__Host-tasselli.external.";
+    private const string Scheme = "tasselli.external";
     private static readonly object IdentityKey = new();
     private readonly ExternalLoginHost _host;
     private readonly ExternalProviderTransport _transport;

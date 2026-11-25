@@ -36,7 +36,7 @@ public sealed class AllowRestrictedSessionAttribute
     }
 }
 
-/// <summary>Succeeds only for an authenticated FoundationSession without a restriction.</summary>
+/// <summary>Succeeds only for an authenticated TasselliSession without a restriction.</summary>
 public sealed class UnrestrictedSessionRequirement : IAuthorizationRequirement;
 
 public sealed class UnrestrictedSessionHandler
@@ -76,7 +76,7 @@ public sealed class UnrestrictedSessionHandler
 
 public static class SessionRestrictionExtensions
 {
-    /// <summary>Admits restricted FoundationSession requests on these endpoints; every other endpoint rejects them during authentication.</summary>
+    /// <summary>Admits restricted TasselliSession requests on these endpoints; every other endpoint rejects them during authentication.</summary>
     public static TBuilder AllowRestrictedSession<TBuilder>(
         this TBuilder builder,
         params SessionRestrictionKind[] kinds
@@ -89,7 +89,7 @@ public static class SessionRestrictionExtensions
         return builder;
     }
 
-    /// <summary>Adds a FoundationSession requirement that denies restricted sessions even where AllowRestrictedSession applies.</summary>
+    /// <summary>Adds a TasselliSession requirement that denies restricted sessions even where AllowRestrictedSession applies.</summary>
     public static TBuilder RequireUnrestrictedSession<TBuilder>(
         this TBuilder builder
     )

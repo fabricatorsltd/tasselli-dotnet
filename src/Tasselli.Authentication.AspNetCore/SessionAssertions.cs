@@ -304,7 +304,7 @@ internal sealed class SessionAssertionSigner : IDisposable
                 new
                 {
                     alg = "ES256",
-                    typ = "foundation-session+jwt",
+                    typ = "tasselli-session+jwt",
                     kid = keyId,
                 }
             )
@@ -374,11 +374,11 @@ internal sealed class SessionAssertionIssuer(
     // a larger cookie is dropped silently.
     internal const int MaximumLength = 3800;
 
-    private static readonly Meter Telemetry = new("Fabricators.Authentication");
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
 
     private static readonly Counter<long> Skipped =
         Telemetry.CreateCounter<long>(
-            "fabricators.session_assertions.skipped",
+            "tasselli.session_assertions.skipped",
             description: "Session assertions not issued (oversize or claims source failure); the grant was still written."
         );
 

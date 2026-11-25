@@ -129,7 +129,7 @@ public sealed class PasswordComplianceTests
         long failures = 0;
         using System.Diagnostics.Metrics.MeterListener listener =
             PostLoginHookTests.Listen(
-                "fabricators.password_login.recheck_failures",
+                "tasselli.password_login.recheck_failures",
                 value => Interlocked.Add(ref failures, value)
             );
         var policy = new MutablePolicy
@@ -158,7 +158,7 @@ public sealed class PasswordComplianceTests
         long unsupported = 0;
         using System.Diagnostics.Metrics.MeterListener listener =
             PostLoginHookTests.Listen(
-                "fabricators.password_login.compliance_unsupported",
+                "tasselli.password_login.compliance_unsupported",
                 value => Interlocked.Add(ref unsupported, value)
             );
         var policy = new MutablePolicy

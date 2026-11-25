@@ -87,7 +87,7 @@ internal sealed record WebhookSinkSettings(
 // permanent.
 internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
 {
-    internal const string AlertType = "fab.security.alert";
+    internal const string AlertType = "tasselli.security.alert";
     private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
     private static readonly string TasselliVersion = ReadVersion();
 
@@ -142,7 +142,7 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
             WebhookSigning.Header(_settings.Keys, id, timestamp, body)
         );
         request.Headers.UserAgent.ParseAdd(
-            "Fabricators-Detection/" + TasselliVersion
+            "Tasselli-Detection/" + TasselliVersion
         );
         HttpResponseMessage response;
         try
@@ -222,7 +222,7 @@ internal sealed class WebhookAlertSink : ISecurityAlertSink, IDisposable
             {
                 json.WriteString("drillRunId", run.ToString("D"));
             }
-            json.WriteString("foundationVersion", TasselliVersion);
+            json.WriteString("tasselliVersion", TasselliVersion);
             json.WriteEndObject();
         }
         return stream.ToArray();

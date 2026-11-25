@@ -3,7 +3,7 @@ namespace Tasselli.Application.Security.Detection;
 /// <summary>
 /// Rule names of the signals Tasselli raises. Rule names are lowercase
 /// dotted identifiers of at most 64 characters. Tasselli reserves the
-/// prefixes "fab.", "decoy." and "honeypot."; product rules use other
+/// prefixes "tasselli.", "fab.", "decoy." and "honeypot."; product rules use other
 /// prefixes, except DecoyCollision, which the product writes.
 /// </summary>
 public static class SecurityRules
@@ -66,10 +66,10 @@ public static class SecurityRules
     public const string HoneypotSummary = "honeypot.summary";
 
     /// <summary>Alerts suppressed by a cap; the severity of the suppressed class.</summary>
-    public const string AlertsSuppressed = "fab.alerts.suppressed";
+    public const string AlertsSuppressed = "tasselli.alerts.suppressed";
 
     /// <summary>The drill's own cap rule. Low, drill only.</summary>
-    public const string DrillCap = "fab.drill.cap";
+    public const string DrillCap = "tasselli.drill.cap";
 
     /// <summary>True for [a-z0-9]+(\.[a-z0-9-]+)+ of at most 64 characters.</summary>
     public static bool IsValid(string rule)
@@ -113,7 +113,8 @@ public static class SecurityRules
         ArgumentNullException.ThrowIfNull(rule);
         return !string.Equals(rule, DecoyCollision, StringComparison.Ordinal)
             && (
-                rule.StartsWith("fab.", StringComparison.Ordinal)
+                rule.StartsWith("tasselli.", StringComparison.Ordinal)
+                || rule.StartsWith("fab.", StringComparison.Ordinal)
                 || rule.StartsWith("decoy.", StringComparison.Ordinal)
                 || rule.StartsWith("honeypot.", StringComparison.Ordinal)
             );

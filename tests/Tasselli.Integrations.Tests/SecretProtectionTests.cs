@@ -237,6 +237,8 @@ public sealed class SecretProtectionTests
             {
                 "foundation.secrets.v1",
                 "Foundation.secrets.v1",
+                "tasselli.secrets.v1",
+                "Tasselli.Mail.v1",
             }
         )
         {

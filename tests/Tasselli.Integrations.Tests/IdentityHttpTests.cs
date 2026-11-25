@@ -2141,7 +2141,7 @@ public sealed partial class SessionHttpTests
         using HttpResponseMessage browser = await PreflightAsync(
             host,
             "https://example.test",
-            "content-type,x-session-csrf,x-fabricators-step-up"
+            "content-type,x-session-csrf,x-tasselli-step-up"
         );
         Assert.Equal(
             "https://example.test",
@@ -2152,7 +2152,7 @@ public sealed partial class SessionHttpTests
             Header(browser, "Access-Control-Allow-Credentials")
         );
         Assert.Contains(
-            "x-fabricators-step-up",
+            "x-tasselli-step-up",
             Header(browser, "Access-Control-Allow-Headers"),
             StringComparison.OrdinalIgnoreCase
         );
@@ -2161,7 +2161,7 @@ public sealed partial class SessionHttpTests
         using HttpResponseMessage native = await PreflightAsync(
             host,
             "capacitor://localhost",
-            "authorization,x-session-binding,x-fabricators-step-up"
+            "authorization,x-session-binding,x-tasselli-step-up"
         );
         Assert.Equal(
             "capacitor://localhost",
@@ -2172,7 +2172,7 @@ public sealed partial class SessionHttpTests
         using HttpResponseMessage unknown = await PreflightAsync(
             host,
             "https://attacker.test",
-            "x-fabricators-step-up"
+            "x-tasselli-step-up"
         );
         Assert.Null(Header(unknown, "Access-Control-Allow-Origin"));
         Assert.Contains("Origin", Header(unknown, "Vary"));

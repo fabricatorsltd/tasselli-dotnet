@@ -85,7 +85,7 @@ public sealed class PostLoginHookTests
     {
         long failures = 0;
         using MeterListener listener = Listen(
-            "fabricators.post_login.failures",
+            "tasselli.post_login.failures",
             value => Interlocked.Add(ref failures, value)
         );
         await using var f = new SessionFixture();
@@ -227,7 +227,7 @@ public sealed class PostLoginHookTests
             InstrumentPublished = (instrument, meters) =>
             {
                 if (
-                    instrument.Meter.Name == "Fabricators.Authentication"
+                    instrument.Meter.Name == "Tasselli.Authentication"
                     && instrument.Name == name
                 )
                 {

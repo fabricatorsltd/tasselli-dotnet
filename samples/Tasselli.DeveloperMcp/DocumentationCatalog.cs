@@ -18,7 +18,7 @@ internal sealed class DeveloperAuthority
         return Task.FromResult(
             new McpCaller(
                 new ClaimsPrincipal(new ClaimsIdentity("local-stdio")),
-                "foundation-developer-docs"
+                "tasselli-developer-docs"
             )
         );
     }
@@ -30,15 +30,13 @@ internal sealed class DeveloperAuthority
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(
-            tool.ReadOnly && tool.Owner == "fabricators.foundation"
-        );
+        return Task.FromResult(tool.ReadOnly && tool.Owner == "tasselli");
     }
 }
 
 internal static class DocumentationCatalog
 {
-    private const string Owner = "fabricators.foundation";
+    private const string Owner = "tasselli";
     private static readonly Dictionary<string, string> Documents = Load();
 
     public static McpToolCatalog Create() =>
@@ -153,7 +151,7 @@ internal static class DocumentationCatalog
         {
             using Stream stream = Assembly
                 .GetExecutingAssembly()
-                .GetManifestResourceStream("foundation." + id)!;
+                .GetManifestResourceStream("tasselli." + id)!;
             using var reader = new StreamReader(stream);
             result[id] = reader
                 .ReadToEnd()

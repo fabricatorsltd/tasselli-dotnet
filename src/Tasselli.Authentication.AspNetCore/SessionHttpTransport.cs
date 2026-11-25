@@ -33,7 +33,7 @@ public sealed class SessionHttpOptions
 {
     public string[] BrowserOrigins { get; set; } = [];
     public NativeSessionClient[] NativeClients { get; set; } = [];
-    public string CookiePrefix { get; set; } = "__Host-foundation-";
+    public string CookiePrefix { get; set; } = "__Host-tasselli-";
     public TimeSpan ContextLifetime { get; set; } = TimeSpan.FromDays(30);
     public TimeSpan CsrfLifetime { get; set; } = TimeSpan.FromMinutes(30);
     public bool CaptureUserAgent { get; set; }

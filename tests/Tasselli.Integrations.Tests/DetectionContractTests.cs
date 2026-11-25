@@ -180,6 +180,7 @@ public sealed class DetectionContractTests
             );
         }
         Assert.True(SecurityRules.IsReserved("fab.custom"));
+        Assert.True(SecurityRules.IsReserved("tasselli.custom"));
         Assert.True(SecurityRules.IsReserved("honeypot.custom"));
         Assert.True(SecurityRules.IsReserved("decoy.custom"));
         Assert.False(SecurityRules.IsReserved("acme.decoy.custom"));

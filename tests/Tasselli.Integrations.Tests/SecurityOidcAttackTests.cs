@@ -518,14 +518,14 @@ public sealed class SecurityOidcAttackTests
         await using OidcFixture f = await OidcFixture.StartAsync();
         OidcBrowserStart victim = await f.BeginIsolatedAsync();
         OidcBrowserStart attacker = await f.BeginIsolatedAsync();
-        string binding = Cookie(attacker.Cookies, "__Host-foundation.oidc.");
+        string binding = Cookie(attacker.Cookies, "__Host-tasselli.oidc.");
         string cookies = string.Join(
             "; ",
             victim
                 .Cookies.Split("; ")
                 .Where(cookie =>
                     !cookie.StartsWith(
-                        "__Host-foundation.oidc.",
+                        "__Host-tasselli.oidc.",
                         StringComparison.Ordinal
                     )
                 )
@@ -561,14 +561,14 @@ public sealed class SecurityOidcAttackTests
             {
                 "binding-value"
                     when name.StartsWith(
-                        "__Host-foundation.oidc.",
+                        "__Host-tasselli.oidc.",
                         StringComparison.Ordinal
                     ) => name + "=" + new string('a', 43),
                 "binding-renamed"
                     when name.StartsWith(
-                        "__Host-foundation.oidc.",
+                        "__Host-tasselli.oidc.",
                         StringComparison.Ordinal
-                    ) => "__Host-foundation.oidc."
+                    ) => "__Host-tasselli.oidc."
                     + new string('c', 43)
                     + "="
                     + cookie.Split('=', 2)[1],
