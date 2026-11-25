@@ -302,13 +302,7 @@ bypass it and are not audited:
   `SaveChanges` before it calls the base method.
 
 Do not use bulk operations on audited types, or record each affected record in
-the same transaction with `IAuditTrail.AppendAsync`. The analyzer `TAS0101`,
-shipped in `Tasselli.Authoring`, warns on an `ExecuteUpdate`, `ExecuteUpdateAsync`,
-`ExecuteDelete` or `ExecuteDeleteAsync` over a set of a type marked
-`[AuditedRecord]`, or of a type derived from one. Raw SQL is not checked. Turn
-the warning into an error in a validated build with
-`dotnet_diagnostic.TAS0101.severity = error` in an `.editorconfig` or a
-globalconfig:
+the same transaction with `IAuditTrail.AppendAsync`:
 
 ```csharp
 await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
@@ -316,9 +310,11 @@ List<Batch> open = await context.Batches
     .AsNoTracking()
     .Where(b => b.Tenant == tenant && b.Status == "open")
     .ToListAsync(cancellationToken);
+#pragma warning disable TAS0101 // Each changed batch is recorded with AppendAsync below.
 await context.Batches
     .Where(b => b.Tenant == tenant && b.Status == "open")
     .ExecuteUpdateAsync(set => set.SetProperty(b => b.Status, "closed"), cancellationToken);
+#pragma warning restore TAS0101
 foreach (Batch batch in open)
 {
     await trail.AppendAsync(
@@ -342,6 +338,26 @@ foreach (Batch batch in open)
 await context.SaveChangesAsync(cancellationToken);
 await transaction.CommitAsync(cancellationToken);
 ```
+
+The analyzer `TAS0101`, shipped in `Tasselli.Authoring`, warns on an
+`ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` or `ExecuteDeleteAsync`
+over a set of a type marked `[AuditedRecord]`, or of a type derived from one.
+Raw SQL is not checked. Turn the warning into an error in a validated build in
+an `.editorconfig` (in a globalconfig, put `is_global = true` first and leave
+out the section line):
+
+```text
+[*.cs]
+dotnet_diagnostic.TAS0101.severity = error
+```
+
+A bulk write recorded with `AppendAsync`, as in the sample above, still raises
+`TAS0101`. Suppress it for that statement only, with `#pragma warning disable
+TAS0101` and `#pragma warning restore TAS0101` around it, or for one method with
+`[SuppressMessage("Tasselli.Auditing", "TAS0101", Justification = "...")]`
+(`System.Diagnostics.CodeAnalysis`). Both work when the severity is `error`.
+Do not lower the severity for the whole project to make room for one recorded
+bulk write.
 
 Read the rows before the bulk update, in the same transaction, so the entries
 hold the real old values. In a concurrent system, lock the rows or filter by a
@@ -552,7 +568,9 @@ Without an external anchor, deleting checkpoints cannot be detected. Keep the
 checkpoints outside the database (an `IAuditCheckpointAnchor`, or the
 checkpoints of earlier exports) and pass them as `TrustedCheckpoints`: a
 trusted checkpoint the chain no longer matches is reported, and one beyond the
-head reports `Truncated`. A rewrite before the last checkpoint is reported by
+head reports `Truncated`, also when `ToSequence` ends the range before it. A
+range with `ToSequence` whose entries end before the head (or before
+`ToSequence`, when the head is further) reports `Truncated` too. A rewrite before the last checkpoint is reported by
 the verifier as `CheckpointMismatch`; a rewrite after it, with the later
 checkpoints deleted, is caught only by a trusted checkpoint.
 
@@ -589,7 +607,13 @@ public keys you trust: a bundle is reported valid only when a checkpoint signed
 by one of them covers its last sequence. Without trusted keys (the manifest's
 keys travel with the file) or with entries after the last checkpoint, it adds
 an `Unauthenticated` issue: the file is consistent, but its origin is not
-proven. Export up to a checkpoint (`to`) to hand over a fully signed copy.
+proven. A bundle without entries is never valid. Entries that end before the
+manifest's `toSequence` report `Truncated`, and so does a trusted checkpoint of
+the chain beyond the last entry, even beyond the manifest's range: the manifest
+is not signed, so a shortened range proves nothing. Pass only the trusted
+checkpoints up to the end of the exported range when the export covers part
+of the chain. Export up to a checkpoint (`to`) to hand over a fully signed
+copy.
 
 ## Export for inspection
 
@@ -693,7 +717,11 @@ optional:
 `--checkpoints anchors.jsonl` adds checkpoints you kept outside the database:
 one JSON object per line, in the format an export writes. A line that is not a
 checkpoint is ignored, so an earlier export works as the file. Such a
-checkpoint detects a removed tail. `--json` prints the result as one JSON
+checkpoint beyond the export's last entry reports `Truncated`, even beyond the
+range the manifest declares, because the manifest is not signed: when the
+export covers only part of the chain, give only the checkpoints up to its end.
+Entries that end before the manifest's `toSequence` also report `Truncated`,
+and an export without entries is never valid. `--json` prints the result as one JSON
 document with `status` (`valid`, `unauthenticated` or `broken`), the chain, the
 range, the counts, the first break and every issue with its `kind`, `sequence`
 and `entryId`.

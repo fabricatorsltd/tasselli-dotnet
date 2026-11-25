@@ -325,13 +325,7 @@ modifiche lo aggirano e non vengono sottoposte ad audit:
   in un override di `SaveChanges` prima che chiami il metodo base.
 
 Non usare operazioni bulk sui tipi sottoposti ad audit, oppure registra ogni
-record interessato nella stessa transazione con `IAuditTrail.AppendAsync`.
-L'analyzer `TAS0101`, distribuito in `Tasselli.Authoring`, segnala con un avviso
-un `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` o `ExecuteDeleteAsync`
-su un insieme di un tipo marcato `[AuditedRecord]`, o di un tipo che ne deriva.
-L'SQL grezzo non è controllato. In una build di validazione trasforma l'avviso
-in errore con `dotnet_diagnostic.TAS0101.severity = error` in un `.editorconfig`
-o in un globalconfig:
+record interessato nella stessa transazione con `IAuditTrail.AppendAsync`:
 
 ```csharp
 await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
@@ -339,9 +333,11 @@ List<Batch> open = await context.Batches
     .AsNoTracking()
     .Where(b => b.Tenant == tenant && b.Status == "open")
     .ToListAsync(cancellationToken);
+#pragma warning disable TAS0101 // Each changed batch is recorded with AppendAsync below.
 await context.Batches
     .Where(b => b.Tenant == tenant && b.Status == "open")
     .ExecuteUpdateAsync(set => set.SetProperty(b => b.Status, "closed"), cancellationToken);
+#pragma warning restore TAS0101
 foreach (Batch batch in open)
 {
     await trail.AppendAsync(
@@ -365,6 +361,27 @@ foreach (Batch batch in open)
 await context.SaveChangesAsync(cancellationToken);
 await transaction.CommitAsync(cancellationToken);
 ```
+
+L'analyzer `TAS0101`, distribuito in `Tasselli.Authoring`, segnala con un avviso
+un `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` o `ExecuteDeleteAsync`
+su un insieme di un tipo marcato `[AuditedRecord]`, o di un tipo che ne deriva.
+L'SQL grezzo non è controllato. In una build di validazione trasforma l'avviso
+in errore in un `.editorconfig` (in un globalconfig metti prima
+`is_global = true` e togli la riga di sezione):
+
+```text
+[*.cs]
+dotnet_diagnostic.TAS0101.severity = error
+```
+
+Una scrittura bulk registrata con `AppendAsync`, come nell'esempio sopra,
+genera comunque `TAS0101`. Sopprimilo solo per quell'istruzione, con
+`#pragma warning disable TAS0101` e `#pragma warning restore TAS0101` attorno,
+oppure per un metodo con
+`[SuppressMessage("Tasselli.Auditing", "TAS0101", Justification = "...")]`
+(`System.Diagnostics.CodeAnalysis`). Funzionano entrambi anche quando la
+severità è `error`. Non abbassare la severità per tutto il progetto per fare
+posto a una sola scrittura bulk registrata.
 
 Leggi le righe prima dell'update bulk, nella stessa transazione, così le voci
 contengono i vecchi valori reali. In un sistema concorrente blocca le righe o
@@ -589,7 +606,10 @@ Senza un anchor esterno, la cancellazione dei checkpoint non è rilevabile.
 Conserva i checkpoint fuori dal database (un `IAuditCheckpointAnchor`, o i
 checkpoint di export precedenti) e passali come `TrustedCheckpoints`: un
 checkpoint fidato a cui la chain non corrisponde più viene riportato, e uno
-oltre la head riporta `Truncated`. Una riscrittura precedente all'ultimo
+oltre la head riporta `Truncated`, anche quando `ToSequence` chiude
+l'intervallo prima di esso. Anche un intervallo con `ToSequence` le cui voci
+finiscono prima della head (o prima di `ToSequence`, quando la head è più
+avanti) riporta `Truncated`. Una riscrittura precedente all'ultimo
 checkpoint è riportata dal verificatore come `CheckpointMismatch`; una
 riscrittura successiva, con i checkpoint seguenti cancellati, è rilevata solo
 da un checkpoint fidato.
@@ -630,8 +650,13 @@ chiavi pubbliche di cui ti fidi: un bundle risulta valido solo quando un
 checkpoint firmato da una di esse copre la sua ultima sequenza. Senza chiavi
 fidate (quelle del manifest viaggiano con il file) o con voci dopo l'ultimo
 checkpoint, aggiunge un problema `Unauthenticated`: il file è coerente, ma la
-sua origine non è dimostrata. Esporta fino a un checkpoint (`to`) per
-consegnare una copia interamente firmata.
+sua origine non è dimostrata. Un bundle senza voci non è mai valido. Voci che
+finiscono prima del `toSequence` del manifest riportano `Truncated`, e così un
+checkpoint fidato della chain oltre l'ultima voce, anche oltre l'intervallo del
+manifest: il manifest non è firmato, quindi un intervallo accorciato non prova
+nulla. Passa solo i checkpoint fidati fino alla fine dell'intervallo esportato
+quando l'export copre una parte della chain. Esporta fino a un checkpoint
+(`to`) per consegnare una copia interamente firmata.
 
 ## Esportare per l'ispezione
 
@@ -738,7 +763,12 @@ facoltativi:
 `--checkpoints anchors.jsonl` aggiunge i checkpoint che conservi fuori dal
 database: un oggetto JSON per riga, nel formato scritto da un export. Una riga
 che non è un checkpoint viene ignorata, quindi come file va bene un export
-precedente. Un checkpoint così rileva la coda rimossa. `--json` stampa il
+precedente. Un checkpoint così, oltre l'ultima voce dell'export, riporta
+`Truncated`, anche oltre l'intervallo dichiarato dal manifest, perché il
+manifest non è firmato: quando l'export copre solo una parte della chain, passa
+solo i checkpoint fino alla sua fine. Anche voci che finiscono prima del
+`toSequence` del manifest riportano `Truncated`, e un export senza voci non è
+mai valido. `--json` stampa il
 risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`
 o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
 problema con `kind`, `sequence` ed `entryId`.
