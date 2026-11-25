@@ -249,17 +249,17 @@ identifica già un altro evento di audit.
 | Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati |
 | Sessioni e token del soggetto, e sessioni di impersonificazione che aveva su altri account | Eliminati |
 | Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
-| Intent monouso, consumati o no | Eliminati |
-| Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora |
+| Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |
+| Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora; `Failed` con `Erasure.StoreUnreachable` quando l'action limiter registrato li tiene fuori dal contesto di identità |
 | Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
-| Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento |
+| Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
 | Altri segnali che nominano una delle `ActorKeys` | Attore tolto |
 | Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Eliminata |
 | Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload rimossi |
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
-| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata |
+| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable` |
 | `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
 | `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
 
@@ -288,7 +288,22 @@ cancellazione `Incomplete` con lo stesso `ErasureId`: completa il resto e non
 scrive un secondo evento (`EventWritten` è false). Un nuovo `ErasureId` è una
 nuova cancellazione con il suo evento. Un'esecuzione è `Incomplete` quando uno
 store è fallito, quando c'era posta in volo (`Pending`) o quando delle righe
-non si decifrano (`Unreadable`).
+non si decifrano (`Unreadable`). Una riga di posta inviata la cui anteprima non
+si decifra conserva il destinatario, così una ripetizione ritrova l'anteprima.
+
+La fase di identità cancella intent, limiti di tentativi e righe di access
+context nel contesto che passi ad `AddTasselliIdentityErasure`. Quando lo store
+di intent, l'action limiter o lo store di access context che hai registrato
+tiene le sue righe altrove (un altro contesto, o uno store tuo), la fase di
+identità non può raggiungerle: la voce di quello store è `Failed` con
+`Erasure.StoreUnreachable` e l'esecuzione resta `Incomplete`. Mappa quelle
+tabelle nel contesto della cancellazione di identità, oppure registra gli store
+su di esso.
+
+Ogni challenge che non si decifra (una chiave ruotata o persa) viene contato
+`Unreadable` a ogni esecuzione: finché non arriva un pruner dei challenge, una
+riga così lascia ogni cancellazione `Incomplete`. Elimina i challenge non
+decifrabili dopo averli controllati.
 
 I segnali ancora in coda in memoria su qualsiasi nodo vengono scritti dopo la
 fase di detection. Lo store di detection riporta `RerunAfter`: esegui di nuovo
@@ -334,7 +349,10 @@ store `tasselli.decoys` `Failed` e nulla toccato. Per un decoy l'esecuzione
 risponde esattamente come per un soggetto senza nulla da cancellare, non
 modifica alcuna riga, non chiama mai i tuoi partecipanti, scrive l'evento di
 cancellazione e accoda un segnale `decoy.erasure.attempt` il cui dettaglio è
-l'`ErasureId`.
+l'`ErasureId`. La fase di detection fa per un decoy la stessa ricerca aggiornata
+nel catalogo che fa per un soggetto reale. Quando il catalogo non può
+controllare un login o un indirizzo richiesto, l'esecuzione termina allo stesso
+modo, senza toccare nulla.
 
 ### Cosa resta
 
@@ -398,6 +416,12 @@ di accesso e il tuo resolver di partizione devono concordare con il tenant che
 indichi; altrimenti la chiamata viene rifiutata senza scrivere nulla. Vengono
 toccate solo le righe che risultano appartenere alla vecchia chiave o alla
 coppia esatta; nulla con la chiave di un id utente attuale.
+
+`MailAddresses` e `Logins` vengono applicati così come sono, e un soggetto
+registrato di nuovo spesso conserva indirizzo e login. Indica solo indirizzi e
+login che il soggetto attuale non usa più: altrimenti la cancellazione legacy
+elimina la sua posta in attesa, oscura la sua posta inviata e azzera i suoi
+limiti di tentativi sul login.
 
 ## Leggere lo storico
 

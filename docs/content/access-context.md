@@ -236,17 +236,17 @@ store is read. So does an `ErasureId` that already names another audit event.
 | Account, factors, password, passkey credential ids, continuations | Deleted |
 | Sessions and tokens of the subject, and impersonation sessions it held on other accounts | Deleted |
 | Challenges | Each payload decrypted and matched; the subject's deleted |
-| One-time intents, consumed or not | Deleted |
-| Attempt limits keyed by the subject or by a named login | Deleted for every window configured now |
+| One-time intents, consumed or not | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered intent store keeps them outside the identity context |
+| Attempt limits keyed by the subject or by a named login | Deleted for every window configured now; `Failed` with `Erasure.StoreUnreachable` when the registered action limiter keeps them outside the identity context |
 | Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |
-| Access context rows of the subject and of its actor keys | Deleted, without a second event |
+| Access context rows of the subject and of its actor keys | Deleted, without a second event; `Failed` with `Erasure.StoreUnreachable` when the registered access context store is over another context |
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
 | Other signals naming one of `ActorKeys` | Actor removed |
 | Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Deleted |
 | Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads removed |
 | Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>` |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
-| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent |
+| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable` |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
 
@@ -272,6 +272,21 @@ texts. `Status` is `Completed`, `Incomplete` or `Refused`. Run an
 writes no second event (`EventWritten` is false). A new `ErasureId` is a new
 erasure with its own event. A run is `Incomplete` when a store failed, when
 mail was in flight (`Pending`) or when rows failed to decrypt (`Unreadable`).
+A sent mail row whose preview fails to decrypt keeps its recipient, so a
+retry finds the preview again.
+
+The identity stage erases intents, attempt limits and access context rows in
+the context you pass to `AddTasselliIdentityErasure`. When the intent store,
+the action limiter or the access context store you registered keeps its rows
+elsewhere (another context, or a store of your own), the identity stage
+cannot reach them: that store's entry is `Failed` with
+`Erasure.StoreUnreachable` and the run stays `Incomplete`. Map those tables in
+the identity erasure context, or register the stores over it.
+
+Any challenge that fails to decrypt (a rotated or lost key) is counted
+`Unreadable` on every run: until a challenge pruner ships, such a row keeps
+every erasure `Incomplete`. Delete the undecryptable challenges once you have
+checked them.
 
 Signals still queued in memory on any node are written after the detection
 stage. The detection store reports `RerunAfter`: run the erasure again with
@@ -311,7 +326,9 @@ answer the run ends `Incomplete` with one `tasselli.decoys` store `Failed` and
 nothing touched. For a decoy, the run answers exactly as for a subject with
 nothing to erase, changes no row, never calls your participants, writes the
 erasure event and queues one `decoy.erasure.attempt` signal whose detail is the
-`ErasureId`.
+`ErasureId`. The detection stage makes the same fresh catalog lookup for a
+decoy as for a real subject. When the catalog cannot check a requested login
+or address, the run ends the same way, with nothing touched.
 
 ### What remains
 
@@ -369,6 +386,11 @@ text, and the access chain and your partition resolver must agree with the
 tenant you assert; otherwise the call is refused with nothing written. Only
 rows proven to belong to the old key or the exact pair are touched; nothing
 keyed by a current user id is.
+
+`MailAddresses` and `Logins` are applied as given, and a re-enrolled subject
+often keeps its address and login. Name only addresses and logins the current
+subject no longer uses: otherwise the legacy erasure deletes its pending mail,
+redacts its sent mail and resets its login attempt limits.
 
 ## Read the history
 
