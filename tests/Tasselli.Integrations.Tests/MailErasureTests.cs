@@ -150,6 +150,44 @@ public sealed class MailErasureTests
         Assert.Equal(0, await mail.CountAsync(AddressA));
     }
 
+    // Two tenant contexts report the same store names; each keeps its own
+    // entry and in-flight rows in one tenant leave the run incomplete.
+    [Fact]
+    public async Task TwoTenantMailStoresKeepTheirOwnReports()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using var first = new MailHarness(false);
+        await using var second = new MailHarness(false);
+        await first.InitializeAsync();
+        await second.InitializeAsync();
+        Guid leased = await first.EnqueueAsync(AddressA);
+        await first.SetStateAsync(
+            leased,
+            MailOutboxState.Leased,
+            keepPayload: true
+        );
+        await second.EnqueueAsync(AddressA);
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [first.Store, second.Store]
+            )
+            .EraseAsync(
+                new(h.A, "staff-1") { MailAddresses = [AddressA] },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        SubjectErasureStoreReport[] outboxes =
+        [
+            .. report.Stores.Where(store => store.Store == "mail_outbox"),
+        ];
+        Assert.Equal(2, outboxes.Length);
+        Assert.Equal(1, outboxes[0].Pending);
+        Assert.Equal(0, outboxes[0].Deleted);
+        Assert.Equal(0, outboxes[1].Pending);
+        Assert.Equal(1, outboxes[1].Deleted);
+    }
+
     private static async Task States(bool postgres)
     {
         await using var mail = new MailHarness(postgres);
@@ -201,6 +239,8 @@ public sealed class MailErasureTests
         await mail.AddLogAsync(accepted, AddressA, null, null);
         await mail.AddLogAsync(other, AddressB, "550 bea", "5.1.1");
         await mail.AddMarkersAsync("marker-a", "marker-b");
+        await mail.AddItemMarkerAsync("item-a", pending);
+        await mail.AddItemMarkerAsync("item-b", other);
         string others = await mail.RowsAsync(AddressB);
         var erasureId = Guid.NewGuid();
         string token = "erased:" + erasureId.ToString("D");
@@ -217,7 +257,7 @@ public sealed class MailErasureTests
         Assert.Equal(2, outbox.Deleted);
         Assert.Equal(3, outbox.Redacted);
         Assert.Equal(1, outbox.Pending);
-        Assert.Equal(1, Store(report, "mail_outbox_markers").Deleted);
+        Assert.Equal(2, Store(report, "mail_outbox_markers").Deleted);
         Assert.Equal(2, Store(report, "mail_delivery_log").Redacted);
         await using (MailOutboxContext context = mail.Fixture.CreateDbContext())
         {
@@ -271,9 +311,10 @@ public sealed class MailErasureTests
                 row.Error is null && row.ProviderErrorCode is null
             );
             Assert.Equal(
-                ["marker-b"],
+                ["item-b", "marker-b"],
                 await context
                     .Set<MailOutboxMarkerRecord>()
+                    .OrderBy(row => row.Key)
                     .Select(row => row.Key)
                     .ToArrayAsync()
             );
@@ -495,6 +536,18 @@ internal sealed class MailHarness : IAsyncDisposable
 {
     private readonly ServiceProvider _provider;
 
+    public MailOutboxFixture Fixture { get; }
+
+    public RecordingTransport Transport { get; } = new();
+
+    public IOptions<MailOutboxOptions> Settings { get; }
+
+    public IBinarySecretProtector Protector { get; }
+
+    public EfMailErasure<MailOutboxContext> Store { get; }
+
+    public IMailOutbox Outbox => _provider.GetRequiredService<IMailOutbox>();
+
     public MailHarness(bool postgres, params IInterceptor[] interceptors)
     {
         Fixture = new MailOutboxFixture(postgres, interceptors: interceptors);
@@ -508,18 +561,6 @@ internal sealed class MailHarness : IAsyncDisposable
             Fixture.Clock
         );
     }
-
-    public MailOutboxFixture Fixture { get; }
-
-    public RecordingTransport Transport { get; } = new();
-
-    public IOptions<MailOutboxOptions> Settings { get; }
-
-    public IBinarySecretProtector Protector { get; }
-
-    public EfMailErasure<MailOutboxContext> Store { get; }
-
-    public IMailOutbox Outbox => _provider.GetRequiredService<IMailOutbox>();
 
     public async Task InitializeAsync()
     {
@@ -642,6 +683,13 @@ internal sealed class MailHarness : IAsyncDisposable
         {
             context.Add(new MailOutboxMarkerRecord { Key = key });
         }
+        await context.SaveChangesAsync();
+    }
+
+    public async Task AddItemMarkerAsync(string key, Guid item)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        context.Add(new MailOutboxMarkerRecord { Key = key, ItemId = item });
         await context.SaveChangesAsync();
     }
 

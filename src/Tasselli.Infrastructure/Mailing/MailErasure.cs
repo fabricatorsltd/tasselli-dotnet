@@ -137,7 +137,7 @@ internal sealed partial class EfMailErasure<TContext>(
             await using TContext context = await factory.CreateDbContextAsync(
                 cancellationToken
             );
-            counts.Markers = await context
+            counts.Markers += await context
                 .Set<MailOutboxMarkerRecord>()
                 .Where(
                     MailStoreParts.In<MailOutboxMarkerRecord, string>(
@@ -257,6 +257,24 @@ internal sealed partial class EfMailErasure<TContext>(
                             batch,
                             cancellationToken
                         );
+                    }
+                    if (
+                        !scope.Probe
+                        && rows.Length > 0
+                        && MailStoreParts.Maps<MailOutboxMarkerRecord>(
+                            context,
+                            nameof(MailOutboxMarkerRecord.ItemId)
+                        )
+                    )
+                    {
+                        // Markers keyed by the batch's items go with them:
+                        // after the redaction nothing finds those items by
+                        // recipient again.
+                        Guid?[] items = [.. rows.Select(row => (Guid?)row.Id)];
+                        batch.Markers += await context
+                            .Set<MailOutboxMarkerRecord>()
+                            .Where(marker => items.Contains(marker.ItemId))
+                            .ExecuteDeleteAsync(cancellationToken);
                     }
                     foreach (OwnRow row in rows)
                     {
@@ -511,7 +529,7 @@ internal sealed partial class EfMailErasure<TContext>(
         }
     }
 
-    internal static string Anonymize(
+    private static string Anonymize(
         string value,
         SubjectErasureScope scope,
         bool html
@@ -720,7 +738,7 @@ internal sealed partial class EfMailErasure<TContext>(
     // An entry is the subject's when its parsed address equals a request
     // address, ignoring case; an entry that does not parse stays (the
     // composer refuses it at send time anyway).
-    internal static ImmutableArray<string> Without(
+    private static ImmutableArray<string> Without(
         ImmutableArray<string> entries,
         ImmutableArray<string> addresses
     ) =>
@@ -855,6 +873,7 @@ internal sealed partial class EfMailErasure<TContext>(
             Redacted += other.Redacted;
             Pending += other.Pending;
             Previews += other.Previews;
+            Markers += other.Markers;
             UnreadablePreviews += other.UnreadablePreviews;
         }
 

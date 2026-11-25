@@ -329,6 +329,10 @@ internal sealed class SubjectErasureRun(
     ];
 
     private readonly List<SubjectErasureStoreReport> _reports = [];
+    private readonly Dictionary<object, List<int>> _owned = new(
+        ReferenceEqualityComparer.Instance
+    );
+    private readonly HashSet<int> _merged = [];
 
     public async Task<SubjectErasureReport> RunAsync(
         SubjectErasureScope scope,
@@ -602,7 +606,7 @@ internal sealed class SubjectErasureRun(
                     },
                 ];
             }
-            Add(reports, second);
+            Add(store, reports, second);
         }
         if (!products)
         {
@@ -616,6 +620,7 @@ internal sealed class SubjectErasureRun(
         {
             cancellationToken.ThrowIfCancellationRequested();
             Add(
+                participant,
                 await ParticipantAsync(participant, scope, cancellationToken),
                 second
             );
@@ -703,26 +708,37 @@ internal sealed class SubjectErasureRun(
         ];
     }
 
-    // The second mail pass adds its rows to the first pass's report and
-    // states the rows still pending or unreadable now.
+    // The second mail pass adds its rows to the first pass's report of the
+    // same registered instance (two tenant contexts report the same names)
+    // and states the rows still pending or unreadable now.
     private void Add(
+        object owner,
         ImmutableArray<SubjectErasureStoreReport> reports,
         bool second
     )
     {
+        if (!_owned.TryGetValue(owner, out List<int>? indexes))
+        {
+            indexes = [];
+            _owned[owner] = indexes;
+        }
         foreach (SubjectErasureStoreReport report in reports)
         {
-            int index = second
-                ? _reports.FindIndex(item =>
-                    item.Participant == report.Participant
-                    && item.Store == report.Store
+            int slot = second
+                ? indexes.FindIndex(item =>
+                    _reports[item].Participant == report.Participant
+                    && _reports[item].Store == report.Store
+                    && !_merged.Contains(item)
                 )
                 : -1;
-            if (index < 0)
+            if (slot < 0)
             {
+                indexes.Add(_reports.Count);
                 _reports.Add(report);
                 continue;
             }
+            int index = indexes[slot];
+            _merged.Add(index);
             SubjectErasureStoreReport first = _reports[index];
             _reports[index] = report with
             {
