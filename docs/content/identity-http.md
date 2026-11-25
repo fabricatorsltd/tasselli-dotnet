@@ -72,7 +72,9 @@ denies with 403 `Authentication.AccessDenied`:
 
 - `GetPrincipalAsync(subject, applicationId)` runs on every session request.
   Return the subject's roles (at most 100, each 1 to 128 characters) and an
-  optional product `SessionRestrictionPolicy`, from one cheap read.
+  optional product `SessionRestrictionPolicy`, from one cheap read. Since
+  0.29.0 the restriction can carry a stricter session policy (see
+  [carry a session policy](doc:strong-authentication#carry-a-session-policy-with-the-restriction)).
 - `GetAsync(subject, applicationId)` feeds `/state`: the principal facts, at
   most 100 tenants with `TenantsTruncated`, and an optional `Product` JSON value
   of at most 16 KB that is passed through as it is.

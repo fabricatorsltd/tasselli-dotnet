@@ -684,6 +684,39 @@ public sealed partial class SessionHttpTests
             new { }
         );
         Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+
+        // So does the session policy it carries, judged on the copied staff
+        // authentication: a passkey login fails a Primary-only policy.
+        static AuthenticationPrincipalFacts carrying(
+            StrongAuthenticationMethods methods
+        ) =>
+            new(Target, ["customer"])
+            {
+                Restriction = EnrollmentOnly with
+                {
+                    Policy = new(
+                        AuthenticationAssurance.Primary,
+                        methods,
+                        TimeSpan.FromDays(1)
+                    ),
+                },
+            };
+        facts.Principals[Target] = carrying(
+            StrongAuthenticationMethods.Primary
+        );
+        using (
+            HttpResponseMessage refused = await caller.SendAsync(
+                "/auth/session/me"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        }
+        facts.Principals[Target] = carrying(
+            StrongAuthenticationMethods.Primary
+                | StrongAuthenticationMethods.Passkey
+        );
+        await JsonOkAsync(await caller.SendAsync("/auth/session/me"));
     }
 
     [Fact]

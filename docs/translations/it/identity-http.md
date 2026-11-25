@@ -79,7 +79,9 @@ esse nega con 403 `Authentication.AccessDenied`:
 - `GetPrincipalAsync(subject, applicationId)` viene eseguito a ogni richiesta di
   sessione. Restituisci i ruoli del soggetto (al massimo 100, ciascuno da 1 a
   128 caratteri) e una `SessionRestrictionPolicy` facoltativa del prodotto, con
-  una sola lettura economica.
+  una sola lettura economica. Dalla 0.29.0 la restrizione può indicare una
+  policy di sessione più severa (consulta
+  [indica una policy di sessione](doc:strong-authentication#carry-a-session-policy-with-the-restriction)).
 - `GetAsync(subject, applicationId)` alimenta `/state`: i dati del principal, al
   massimo 100 tenant con `TenantsTruncated`, e un valore JSON `Product`
   facoltativo di al massimo 16 KB che viene passato così com'è.

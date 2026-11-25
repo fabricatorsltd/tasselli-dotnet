@@ -295,6 +295,45 @@ no restriction, so a subject who owes both repairs does both. A 0.25 node
 rejects the new kind as an invalid session; enable it only once every node runs
 0.26.0.
 
+### Carry a session policy with the restriction
+
+Since 0.29.0 a product restriction can state the session policy of the
+restricted principal, so the product no longer wraps
+`TasselliSessionPrincipalSource` to adjust it. Set
+`SessionRestrictionPolicy.Policy` on the restriction that
+`IAuthenticationFactsSource.GetPrincipalAsync` returns:
+
+```csharp
+return new AuthenticationPrincipalFacts(subject, roles)
+{
+    Restriction = new(SessionRestrictionKind.EnrollmentOnly, TimeSpan.FromHours(1))
+    {
+        Policy = new(
+            AuthenticationAssurance.Primary,
+            StrongAuthenticationMethods.Primary | StrongAuthenticationMethods.Passkey,
+            TimeSpan.FromMinutes(30)
+        ),
+    },
+};
+```
+
+`TasselliSessionPrincipalSource` then uses that policy for the principal in
+place of the one it builds from the options. The carried policy may only
+tighten that policy, field by field: `RequiredAssurance` and
+`LoginRequiredAssurance` must meet the options values, `Methods` must be a
+subset, `MaximumAuthenticationAge` and `ElevationLifetime` no longer,
+`AllowRecoverySessions` and elevation only where the options allow them, and
+the effective `Revocation` (null means `SessionRevocationPolicy.Default`) no
+weaker in assurance, age or allowed scopes. A looser or invalid policy denies
+admission, as invalid facts do. A subject with a factor gets
+`LoginRequiredAssurance` MultiFactor from the options, so a carried policy
+that leaves it null denies that subject. The policy is resolved again on every
+request, refresh included, and is never stored with the session. It also
+applies to an impersonation session of the restricted subject, judged on the
+copied staff authentication like the options policy. Derived restrictions
+(`SetupRequired`, `PasswordChangeRequired`) keep the options policy, and a
+principal source of your own decides for itself.
+
 ## Session elevation
 
 Available since **0.24.0**. A session elevation lets one fresh step-up cover

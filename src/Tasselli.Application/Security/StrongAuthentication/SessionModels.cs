@@ -64,7 +64,11 @@ public enum SessionRestrictionKind
 public sealed record SessionRestrictionPolicy(
     SessionRestrictionKind Kind,
     TimeSpan MaximumLifetime
-);
+)
+{
+    /// <summary>Session policy of a principal under this product restriction; TasselliSessionPrincipalSource uses it in place of the policy it builds from the options. It may only tighten that policy, field by field; a looser or invalid one denies admission. Null keeps the options policy.</summary>
+    public SessionPolicy? Policy { get; init; }
+}
 
 /// <summary>A restriction persisted with the session; refresh keeps it and only an explicit server-side lift removes it.</summary>
 public sealed record SessionRestriction(

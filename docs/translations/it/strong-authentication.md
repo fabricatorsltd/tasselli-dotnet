@@ -335,6 +335,46 @@ quindi un soggetto che deve entrambe le riparazioni le esegue entrambe. Un nodo
 0.25 rifiuta il nuovo tipo come sessione non valida; abilitalo solo quando ogni
 nodo esegue la 0.26.0.
 
+### Indica una policy di sessione con la restrizione
+
+Dalla 0.29.0 una restrizione del prodotto può indicare la policy di sessione del
+principal limitato, così il prodotto non deve più avvolgere
+`TasselliSessionPrincipalSource` per adattarla. Imposta
+`SessionRestrictionPolicy.Policy` sulla restrizione che restituisce
+`IAuthenticationFactsSource.GetPrincipalAsync`:
+
+```csharp
+return new AuthenticationPrincipalFacts(subject, roles)
+{
+    Restriction = new(SessionRestrictionKind.EnrollmentOnly, TimeSpan.FromHours(1))
+    {
+        Policy = new(
+            AuthenticationAssurance.Primary,
+            StrongAuthenticationMethods.Primary | StrongAuthenticationMethods.Passkey,
+            TimeSpan.FromMinutes(30)
+        ),
+    },
+};
+```
+
+`TasselliSessionPrincipalSource` usa allora quella policy per il principal al
+posto di quella che costruisce dalle opzioni. La policy indicata può solo
+rendere più severa quella policy, campo per campo: `RequiredAssurance` e
+`LoginRequiredAssurance` devono soddisfare i valori delle opzioni, `Methods`
+deve esserne un sottoinsieme, `MaximumAuthenticationAge` ed
+`ElevationLifetime` non possono essere più lunghi, `AllowRecoverySessions` e
+l'elevazione solo dove le opzioni li consentono, e la `Revocation` effettiva
+(null vale `SessionRevocationPolicy.Default`) non può essere più debole per
+livello, durata o ambiti consentiti. Una policy più permissiva o non valida
+nega l'ammissione, come i dati non validi. Un soggetto con un fattore riceve
+dalle opzioni `LoginRequiredAssurance` MultiFactor, quindi una policy indicata
+che lo lascia null nega quel soggetto. La policy viene risolta di nuovo a ogni
+richiesta, refresh compreso, e non viene mai salvata con la sessione. Si
+applica anche a una sessione di impersonificazione del soggetto limitato,
+valutata sull'autenticazione copiata dello staff come la policy delle opzioni.
+Le restrizioni derivate (`SetupRequired`, `PasswordChangeRequired`) mantengono
+la policy delle opzioni, e una tua sorgente dei principal decide da sé.
+
 ## Elevazione della sessione
 
 Disponibile dalla **0.24.0**. Un'elevazione della sessione permette a una sola

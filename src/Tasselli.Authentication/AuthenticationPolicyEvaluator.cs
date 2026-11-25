@@ -799,27 +799,75 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
                 policy.ChangeSessionLifetime
             );
         }
-        return new(
-            subject,
-            facts.Roles,
-            new SessionPolicy(
-                AuthenticationAssurance.Primary,
-                _strong.Value.Methods,
-                options.SessionMaximumAuthenticationAge
-            )
-            {
-                LoginRequiredAssurance = factors.HasFactor
-                    ? AuthenticationAssurance.MultiFactor
-                    : null,
-                AllowRecoverySessions = mfa.AllowRecoverySessions,
-                ElevationLifetime = options.ElevationLifetime,
-                Revocation = options.Revocation,
-            }
+        SessionPolicy session = new(
+            AuthenticationAssurance.Primary,
+            _strong.Value.Methods,
+            options.SessionMaximumAuthenticationAge
         )
+        {
+            LoginRequiredAssurance = factors.HasFactor
+                ? AuthenticationAssurance.MultiFactor
+                : null,
+            AllowRecoverySessions = mfa.AllowRecoverySessions,
+            ElevationLifetime = options.ElevationLifetime,
+            Revocation = options.Revocation,
+        };
+        // Only a product restriction carries a policy; a derived one keeps
+        // the options policy. The carried policy may only tighten it.
+        if (facts.Restriction?.Policy is { } carried)
+        {
+            if (!Tightens(carried, session))
+            {
+                return null;
+            }
+            session = carried;
+        }
+        return new(subject, facts.Roles, session)
         {
             Restriction = restriction,
             RestrictionIsCredentialSetup =
                 restriction is not null && facts.Restriction is null,
         };
+    }
+
+    // Whether carried is valid and no looser than current in any field.
+    private static bool Tightens(SessionPolicy carried, SessionPolicy current)
+    {
+        SessionRevocationPolicy revocation = carried.Revocation
+            ?? SessionRevocationPolicy.Default;
+        SessionRevocationPolicy limit = current.Revocation
+            ?? SessionRevocationPolicy.Default;
+        return Stronger(carried.RequiredAssurance, current.RequiredAssurance)
+            && carried.Methods != StrongAuthenticationMethods.None
+            && (carried.Methods & ~current.Methods) == 0
+            && carried.MaximumAuthenticationAge > TimeSpan.Zero
+            && carried.MaximumAuthenticationAge
+                <= current.MaximumAuthenticationAge
+            && (
+                carried.LoginRequiredAssurance is { } login
+                    ? current.LoginRequiredAssurance is not { } required
+                        ? Enum.IsDefined(login)
+                        : Stronger(login, required)
+                    : current.LoginRequiredAssurance is null
+            )
+            && (!carried.AllowRecoverySessions || current.AllowRecoverySessions)
+            && (
+                carried.ElevationLifetime is not { } elevation
+                || current.ElevationLifetime is { } allowed
+                    && elevation >= TimeSpan.FromMinutes(1)
+                    && elevation <= allowed
+            )
+            && Stronger(revocation.RequiredAssurance, limit.RequiredAssurance)
+            && revocation.MaximumAuthenticationAge > TimeSpan.Zero
+            && revocation.MaximumAuthenticationAge
+                <= limit.MaximumAuthenticationAge
+            && (!revocation.AllowIndividual || limit.AllowIndividual)
+            && (!revocation.AllowOthers || limit.AllowOthers)
+            && (!revocation.AllowAll || limit.AllowAll);
+
+        static bool Stronger(
+            AuthenticationAssurance value,
+            AuthenticationAssurance than
+        ) => Enum.IsDefined(value) && AuthenticationRules.Meets(value, than);
     }
 }

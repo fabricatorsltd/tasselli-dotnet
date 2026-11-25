@@ -658,6 +658,208 @@ public sealed class IdentityPolicyTests
     }
 
     [Fact]
+    public async Task AProductRestrictionCarriesASessionPolicyThatOnlyTightens()
+    {
+        var facts = new IdentityFactsSource();
+        var store = new AccountStore();
+        static void configure(TasselliIdentityOptions options)
+        {
+            options.SessionMaximumAuthenticationAge = TimeSpan.FromDays(7);
+            options.ElevationLifetime = TimeSpan.FromMinutes(5);
+        }
+        StrongAuthenticationMethods methods =
+            StrongAuthenticationMethods.Primary
+            | StrongAuthenticationMethods.Passkey;
+        async Task<SessionPrincipal?> ResolveAsync(SessionPolicy? carried)
+        {
+            facts.Principals[Subject] = Facts() with
+            {
+                Restriction = new(
+                    SessionRestrictionKind.EnrollmentOnly,
+                    TimeSpan.FromMinutes(30)
+                )
+                {
+                    Policy = carried,
+                },
+            };
+            return await new TasselliSessionPrincipalSource(
+                Evaluator(configure, facts: facts, store: store),
+                Strong(methods)
+            ).ResolveAsync(Subject, "test-product", default);
+        }
+
+        // Without a carried policy the options policy applies.
+        SessionPolicy options = (await ResolveAsync(null))!.Policy;
+        Assert.Equal(TimeSpan.FromDays(7), options.MaximumAuthenticationAge);
+        Assert.Equal(methods, options.Methods);
+
+        // A tighter policy replaces it as given.
+        SessionPolicy tight = new(
+            AuthenticationAssurance.MultiFactor,
+            StrongAuthenticationMethods.Passkey,
+            TimeSpan.FromMinutes(15)
+        )
+        {
+            LoginRequiredAssurance = AuthenticationAssurance.PhishingResistant,
+            AllowRecoverySessions = false,
+            ElevationLifetime = TimeSpan.FromMinutes(2),
+            Revocation = new(
+                AuthenticationAssurance.MultiFactor,
+                TimeSpan.FromMinutes(5),
+                AllowAll: false
+            ),
+        };
+        SessionPrincipal restricted = (await ResolveAsync(tight))!;
+        Assert.Same(tight, restricted.Policy);
+        Assert.Equal(
+            SessionRestrictionKind.EnrollmentOnly,
+            restricted.Restriction!.Kind
+        );
+        Assert.False(restricted.RestrictionIsCredentialSetup);
+
+        // A policy equal to the options policy is accepted.
+        Assert.NotNull(await ResolveAsync(options with { }));
+
+        // Any looser or invalid field denies admission.
+        foreach (
+            SessionPolicy looser in new[]
+            {
+                options with
+                {
+                    RequiredAssurance = AuthenticationAssurance.None,
+                },
+                options with
+                {
+                    RequiredAssurance = AuthenticationAssurance.Recovery,
+                },
+                options with
+                {
+                    RequiredAssurance = (AuthenticationAssurance)9,
+                },
+                options with
+                {
+                    Methods = methods | StrongAuthenticationMethods.Totp,
+                },
+                options with
+                {
+                    Methods = StrongAuthenticationMethods.None,
+                },
+                options with
+                {
+                    MaximumAuthenticationAge = TimeSpan.FromDays(8),
+                },
+                options with
+                {
+                    MaximumAuthenticationAge = TimeSpan.Zero,
+                },
+                options with
+                {
+                    LoginRequiredAssurance = (AuthenticationAssurance)9,
+                },
+                options with
+                {
+                    ElevationLifetime = TimeSpan.FromMinutes(6),
+                },
+                options with
+                {
+                    ElevationLifetime = TimeSpan.FromSeconds(30),
+                },
+                options with
+                {
+                    Revocation = new(
+                        AuthenticationAssurance.None,
+                        TimeSpan.FromMinutes(10)
+                    ),
+                },
+                options with
+                {
+                    Revocation = new(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromMinutes(11)
+                    ),
+                },
+            }
+        )
+        {
+            Assert.Null(await ResolveAsync(looser));
+        }
+
+        // Against a stricter options policy: a subject with a factor needs
+        // MultiFactor at login, so dropping that requirement denies.
+        store.Account = AuthenticationRules.Empty(Subject) with
+        {
+            Passkeys = [Passkey()],
+        };
+        SessionPolicy withFactor = (await ResolveAsync(null))!.Policy;
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
+            withFactor.LoginRequiredAssurance
+        );
+        Assert.Null(
+            await ResolveAsync(
+                withFactor with
+                {
+                    LoginRequiredAssurance = null,
+                }
+            )
+        );
+        Assert.Null(
+            await ResolveAsync(
+                withFactor with
+                {
+                    LoginRequiredAssurance = AuthenticationAssurance.Recovery,
+                }
+            )
+        );
+        Assert.NotNull(await ResolveAsync(withFactor));
+
+        // Recovery sessions and elevation cannot be turned on by the carried
+        // policy when the options policy has them off.
+        static void strict(TasselliIdentityOptions options) =>
+            options.AllowRecoverySessions = false;
+        facts.Principals[Subject] = Facts() with
+        {
+            Restriction = new(
+                SessionRestrictionKind.EnrollmentOnly,
+                TimeSpan.FromMinutes(30)
+            )
+            {
+                Policy = withFactor with
+                {
+                    AllowRecoverySessions = true,
+                    ElevationLifetime = null,
+                },
+            },
+        };
+        Assert.Null(
+            await new TasselliSessionPrincipalSource(
+                Evaluator(strict, facts: facts, store: store),
+                Strong(methods)
+            ).ResolveAsync(Subject, "test-product", default)
+        );
+        facts.Principals[Subject] = Facts() with
+        {
+            Restriction = new(
+                SessionRestrictionKind.EnrollmentOnly,
+                TimeSpan.FromMinutes(30)
+            )
+            {
+                Policy = withFactor with
+                {
+                    AllowRecoverySessions = false,
+                    ElevationLifetime = TimeSpan.FromMinutes(1),
+                },
+            },
+        };
+        Assert.Null(
+            await new TasselliSessionPrincipalSource(
+                Evaluator(strict, facts: facts, store: store),
+                Strong(methods)
+            ).ResolveAsync(Subject, "test-product", default)
+        );
+    }
+
+    [Fact]
     public void IdentityOptionsAreBounded()
     {
         Assert.True(new TasselliIdentityOptions().IsValid());

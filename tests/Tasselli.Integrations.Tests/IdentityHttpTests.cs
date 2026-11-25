@@ -362,6 +362,65 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    // The product restriction carries a 10 minute authentication age: the
+    // refresh keeps the restriction and applies the policy again, so the
+    // session ends once the age passes, and a looser policy denies login.
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task ARestrictionPolicyAppliesAtLoginAndAtEveryRefresh(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        var facts = new IdentityFactsSource();
+        static SessionRestrictionPolicy restriction(TimeSpan age) =>
+            new(SessionRestrictionKind.EnrollmentOnly, TimeSpan.FromHours(1))
+            {
+                Policy = new(
+                    AuthenticationAssurance.Primary,
+                    StrongAuthenticationMethods.Primary,
+                    age
+                ),
+            };
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = restriction(TimeSpan.FromMinutes(10)),
+        };
+        await StartIdentityAsync(host, facts);
+        Caller caller = await Caller.LoginAsync(host, profile);
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(9));
+        await caller.RefreshAsync();
+        Assert.Equal(
+            "enrollmentOnly",
+            (await ValueAsync(await caller.SendAsync(Identity + "/state")))
+                .GetProperty("session")
+                .GetProperty("restriction")
+                .GetProperty("kind")
+                .GetString()
+        );
+
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(2));
+        using (HttpResponseMessage refresh = await caller.SendRefreshAsync())
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        }
+
+        facts.Principals[host.State.Base.Subject] = new(
+            host.State.Base.Subject,
+            []
+        )
+        {
+            Restriction = restriction(TimeSpan.FromDays(31)),
+        };
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            Caller.LoginAsync(host, profile)
+        );
+    }
+
     // A TOTP user restricted to EnrollmentOnly, signed in 20 minutes ago,
     // steps up with TOTP to add a passkey: the proof works only where the
     // restriction already admits the session, and one proof covers the
