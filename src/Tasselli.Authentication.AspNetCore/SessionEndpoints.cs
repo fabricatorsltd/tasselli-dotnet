@@ -655,7 +655,9 @@ public static class SessionEndpoints
             ? new
             {
                 state.Id,
-                state.Authentication.Subject.UserId,
+                UserId = AuthenticationRules.UserId(
+                    state.Authentication.Subject.UserId
+                ),
                 state.Authentication.Subject.Authority,
                 state.Authentication.Assurance,
                 state.Authentication.AuthenticatedAt,
@@ -664,12 +666,17 @@ public static class SessionEndpoints
                 state.Restriction,
                 ElevatedUntil = state.Elevation?.ExpiresAt,
                 ElevatedAssurance = state.Elevation?.Assurance,
-                Actor = new { actor.Subject.UserId },
+                Actor = new
+                {
+                    UserId = AuthenticationRules.UserId(actor.Subject.UserId),
+                },
             }
             : new
             {
                 state.Id,
-                state.Authentication.Subject.UserId,
+                UserId = AuthenticationRules.UserId(
+                    state.Authentication.Subject.UserId
+                ),
                 state.Authentication.Subject.Authority,
                 state.Authentication.Assurance,
                 state.Authentication.AuthenticatedAt,

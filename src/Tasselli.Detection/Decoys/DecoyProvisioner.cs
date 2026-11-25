@@ -463,9 +463,14 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                // A plan written before 0.29 whose user id is no Guid reads
+                // without one; it is replaced like a late plan.
                 if (
                     entry.Kind == DecoyKind.Account
-                    && _clock.GetUtcNow() - entry.CreatedAt > ClaimTolerance
+                    && (
+                        entry.UserId is null
+                        || _clock.GetUtcNow() - entry.CreatedAt > ClaimTolerance
+                    )
                 )
                 {
                     await ReplanAsync(entry, cancellationToken);
