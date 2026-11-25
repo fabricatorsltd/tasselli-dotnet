@@ -691,6 +691,12 @@ default), and clears the `RequireChangeAtLogin` marker. The reset routes do not
 sign the user in and answer 400 `Authentication.InvalidProof` for every link
 failure, so the client logic is "request a new link".
 
+An exception after the link is spent, from `ResolveSubjectAsync`,
+`ISessionPrincipalSource`, the hasher or the password store, propagates to the
+caller and leaves the link spent and the password unchanged; the user requests
+a new link. Tasselli does not give the link back, so a link is never redeemed
+twice. This is the 0.29.0 decision on the 0.28 review note.
+
 ## Issue a staff reset
 
 Available since **0.26.0**. `PasswordResetService.IssueForSubjectAsync(subject,

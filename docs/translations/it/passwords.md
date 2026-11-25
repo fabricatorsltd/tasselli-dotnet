@@ -750,6 +750,13 @@ cancella il marcatore di `RequireChangeAtLogin`. Le route di reset non fanno
 accedere l'utente e rispondono 400 `Authentication.InvalidProof` per ogni
 fallimento del link, quindi la logica del client è "richiedi un nuovo link".
 
+Un'eccezione dopo che il link è stato consumato, da `ResolveSubjectAsync`,
+`ISessionPrincipalSource`, dall'hasher o dallo store delle password, arriva al
+chiamante e lascia il link consumato e la password invariata; l'utente richiede
+un nuovo link. Tasselli non restituisce il link, quindi un link non viene mai
+riscattato due volte. È la decisione della 0.29.0 sulla nota di revisione della
+0.28.
+
 ## Emetti un reset dallo staff
 
 Disponibile dalla **0.26.0**. `PasswordResetService.IssueForSubjectAsync(subject,

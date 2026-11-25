@@ -495,6 +495,48 @@ public sealed class PasswordResetTests
     }
 
     [Fact]
+    public async Task AResolverFailureAfterTheLinkIsSpentKeepsItSpentAndThePasswordUnchanged()
+    {
+        var resolver = new FailingSubjectResolver();
+        await using var r = new ResetFixture(more: services =>
+            services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        resolver.Logins.Add("alice@example.com", r.F.Subject);
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        string token = Assert.Single(r.Mailer.Links).Token;
+        AuthenticationAccount before = await r.F.AccountAsync();
+
+        resolver.FailSubject = true;
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            r.Reset.CompleteAsync(token, NewPassword)
+        );
+
+        // Accepted 0.29 behavior (2.13-1): the user requests a new link.
+        resolver.FailSubject = false;
+        Assert.Equal(
+            PasswordResetStatus.AlreadyUsed,
+            await r.Reset.CompleteAsync(token, NewPassword)
+        );
+        Assert.Equal(
+            before.CredentialVersion,
+            (await r.F.AccountAsync()).CredentialVersion
+        );
+        Assert.Equal(
+            0,
+            await r.F.AuditCountAsync("Authentication.PasswordReset")
+        );
+        Assert.Equal(
+            PasswordLoginStatus.Succeeded,
+            (await r.F.LoginAsync()).Status
+        );
+    }
+
+    [Fact]
     public async Task ConcurrentCompletionsOfOneLinkWriteOnce()
     {
         await using var r = new ResetFixture();
@@ -964,6 +1006,33 @@ internal sealed class SubjectPolicyProvider : IIdentityPolicyProvider
         IdentityPolicyContext context,
         CancellationToken cancellationToken
     ) => ValueTask.FromResult(new MfaPolicy());
+}
+
+// LoginResolver whose ResolveSubjectAsync can fail, as a resolver whose
+// database is down.
+internal sealed class FailingSubjectResolver : IAuthenticationAccountResolver
+{
+    public LoginResolver Logins { get; } = new();
+
+    public bool FailSubject { get; set; }
+
+    public Task<AuthenticationSubject?> FindByLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    ) => Logins.FindByLoginAsync(login, cancellationToken);
+
+    public Task<AccountResolution?> ResolveLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    ) => Logins.ResolveLoginAsync(login, cancellationToken);
+
+    public Task<AccountResolution?> ResolveSubjectAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) =>
+        FailSubject
+            ? throw new TimeoutException()
+            : Logins.ResolveSubjectAsync(subject, cancellationToken);
 }
 
 internal sealed class CountingPolicyProvider : IIdentityPolicyProvider

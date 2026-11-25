@@ -445,7 +445,9 @@ public sealed class PasswordResetService
     /// IAuthenticationAccountResolver.ResolveSubjectAsync reports as blocked
     /// answers Blocked with the link spent and an
     /// Authentication.LoginBlocked audit row. A staff-issued link is audited
-    /// with the actor key of the staff member who issued it.
+    /// with the actor key of the staff member who issued it. An exception
+    /// after the link is spent propagates and leaves the link spent and the
+    /// password unchanged: the user requests a new link.
     /// </summary>
     public async Task<PasswordResetStatus> CompleteAsync(
         string token,
