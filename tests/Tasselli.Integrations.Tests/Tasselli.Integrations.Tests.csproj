@@ -30,6 +30,10 @@
       ReferenceOutputAssembly="false"
     />
     <ProjectReference
+      Include="../../tools/Tasselli.Auditing.Tool/Tasselli.Auditing.Tool.csproj"
+      ReferenceOutputAssembly="false"
+    />
+    <ProjectReference
       Include="../../tools/Tasselli.Detection.Drill.Tool/Tasselli.Detection.Drill.Tool.csproj"
       ReferenceOutputAssembly="false"
     />
