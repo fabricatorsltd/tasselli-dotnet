@@ -200,20 +200,22 @@ same check for code that holds a `SessionIdentity`.
 
 ## Routes
 
-`MapTasselliIdentity(prefix = "/auth/identity")` maps:
+`MapTasselliIdentity(prefix = "/auth/identity")` maps the routes below; the
+`RepairKinds` and `SetupKinds` defaults are in
+[choose the restriction kinds per route](doc:identity-http#choose-the-restriction-kinds-per-route):
 
 | Method and path | Who | Requirements | Response value |
 | --- | --- | --- | --- |
 | GET `/state` | session | `AllowRestrictedSession()` | authentication state v1 |
-| POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `{proof, assurance, expiresAt}` |
-| GET `/factors` | session | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `[{id, name, method, createdAt}]` |
+| POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
+| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
-| POST `/factors/recovery-codes` | session | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)`, `AcceptTasselliStepUp()` | `{codes}` |
-| POST `/step-up/totp` | session | `AllowRestrictedSession(SetupRequired, EnrollmentOnly)` | `{challengeId, expiresAt}` |
+| POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
+| POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
 | POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
 | POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
 | POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
@@ -251,6 +253,43 @@ keeps its own routes calls the [password services](doc:passwords) as before.
 Every call returns a `RouteGroupBuilder` with the same group conventions,
 requires `AddTasselliIdentity`, checks its own dependencies when it maps and
 throws `InvalidOperationException` naming the missing call or interface.
+
+### Choose the restriction kinds per route
+
+Available since **0.29.0**. The overloads `MapTasselliIdentity(configure,
+prefix)` and `MapTasselliPasswordRoutes(configure, prefix)` take an
+`Action<TasselliIdentityRouteOptions>` that sets which
+[restricted sessions](doc:strong-authentication#restricted-sessions) each route
+admits. The overloads without `configure` use the defaults:
+
+| Property | Routes | Default |
+| --- | --- | --- |
+| `RepairKinds` | password reauthentication, POST `/password`, factor listing, factor enrollment, recovery codes | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
+| `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
+
+```csharp
+app.MapTasselliIdentity(routes =>
+    routes.RepairKinds =
+    [
+        SessionRestrictionKind.SetupRequired,
+        SessionRestrictionKind.PasswordChangeRequired,
+    ]);
+app.MapTasselliPasswordRoutes(routes =>
+    routes.RepairKinds = [SessionRestrictionKind.PasswordChangeRequired]);
+```
+
+An empty list admits no restricted session, unlike `AllowRestrictedSession()`
+with no kinds. `/state` admits every kind whatever the options say. The lists
+are read once when the routes are mapped: a null list throws
+`ArgumentException` and a value that is not a `SessionRestrictionKind` throws
+`ArgumentOutOfRangeException`, both naming the property. Each call takes its
+own options, so a host that maps both groups sets `RepairKinds` on both.
+
+Widening a set lets more restricted sessions reach credential routes and step
+up: a session restricted for another reason could then change factors or the
+password, and a step-up proof issued to it is accepted on every route that
+admits its kind. Add a kind only when the product means that restriction to
+allow credential repair.
 
 ### Step up and enroll a factor
 
@@ -529,7 +568,7 @@ Available since **0.26.0**. `MapTasselliPasswordRoutes()` needs
 | Method and path | Who | Value |
 | --- | --- | --- |
 | GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` (the last since 0.27.0) |
-| POST `/password` | session; admits SetupRequired, EnrollmentOnly and PasswordChangeRequired | `{restrictionLifted, otherSessionsRevoked}` |
+| POST `/password` | session; admits `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
 | POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
 | POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |
 
