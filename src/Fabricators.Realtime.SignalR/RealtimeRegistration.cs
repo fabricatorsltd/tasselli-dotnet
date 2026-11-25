@@ -52,6 +52,7 @@ public static class RealtimeRegistration
             audience.Company,
             audience.App
         ).Key(audience.Channel);
+        // Frozen pre-rename value: stored and in-flight data use it.
         return "fabricators:"
             + Convert.ToHexStringLower(
                 SHA256.HashData(Encoding.UTF8.GetBytes(key))

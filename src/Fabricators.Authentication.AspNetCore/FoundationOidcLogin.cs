@@ -23,6 +23,8 @@ public static class FoundationOidcLogin
 {
     internal const string Continuation = "continuation";
     internal const string NotLinked = "notLinked";
+
+    // Frozen pre-rename value: stored and in-flight data use it.
     private const string ContextPrefix = "foundation:";
     private static readonly TimeSpan OutcomeLifetime = TimeSpan.FromMinutes(5);
     private static readonly SearchValues<char> LowerHex = SearchValues.Create(

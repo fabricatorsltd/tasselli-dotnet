@@ -37,8 +37,10 @@ namespace Fabricators.Detection.Crypto;
 // recipient id. Key material is zeroed after use.
 internal static class RegistryEscrow
 {
+    // Frozen pre-rename format label: never change it.
     public const string Version = "fab-decoy-escrow/1";
 
+    // Frozen pre-rename format labels: never change them.
     private const string StanzaLabel = "fab-decoy-escrow/1/p256";
     private const string HeaderLabel = "fab-decoy-escrow/1/header";
     private const string PayloadLabel = "fab-decoy-escrow/1/payload";

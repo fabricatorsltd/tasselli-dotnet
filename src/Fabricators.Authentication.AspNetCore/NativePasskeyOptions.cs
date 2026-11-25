@@ -91,6 +91,7 @@ public sealed class DataProtectionAuthenticationStateProtector(
 
     private IDataProtector Protector(string purpose) =>
         provider.CreateProtector(
+            // Frozen pre-rename format label: never change it.
             "fabricators.strong-authentication.v1",
             purpose
         );

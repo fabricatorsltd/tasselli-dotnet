@@ -33,6 +33,7 @@ public static class AuditPayload
     /// <summary>HasMaxLength counts UTF-16 code units.</summary>
     public const int MaximumLength = 262_144;
 
+    // Frozen pre-rename format label: never change it.
     public const string ProtectionAuthority = "fabricators.audit";
 
     public static SecretProtectionScope FieldScope(

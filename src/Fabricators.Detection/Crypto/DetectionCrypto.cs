@@ -26,6 +26,7 @@ namespace Fabricators.Detection.Crypto;
 // rule windows. Dispose zeroes the subkeys.
 internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
 {
+    // Frozen pre-rename format labels: never change them.
     public const string SealLabel = "fab-detect/1/seal";
     public const string TagLabel = "fab-detect/1/tag";
     public const string DedupLabel = "fab-detect/1/dedup";

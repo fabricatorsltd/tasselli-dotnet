@@ -113,6 +113,7 @@ public sealed class DataProtectionSecretProtector(
             throw new ArgumentException("Invalid secret protection scope.");
         }
         IDataProtector protector = provider
+            // Frozen pre-rename format label: never change it.
             .CreateProtector("foundation.secrets.v1")
             .CreateProtector(scope.Authority);
         foreach (string segment in scope.Purposes)

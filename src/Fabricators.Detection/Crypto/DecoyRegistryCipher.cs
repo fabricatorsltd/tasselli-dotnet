@@ -24,6 +24,7 @@ namespace Fabricators.Detection.Crypto;
 // zeroes the subkeys.
 internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
 {
+    // Frozen pre-rename format labels: never change them.
     public const string RegistryLabel = "fab-decoy/1/registry";
     public const string ShardLabel = "fab-decoy/1/shard";
     public const string KeyIdLabel = "fab-decoy/1/key-id";
@@ -40,6 +41,7 @@ internal sealed class DecoyRegistryCipher : IDecoyRegistryCipher, IDisposable
         MaximumPlaintextBytes,
     ];
 
+    // Frozen pre-rename format label: never change it.
     private const string AadLabel = "fab-decoy/1";
 
     private readonly Dictionary<string, byte[]> _keys = new(

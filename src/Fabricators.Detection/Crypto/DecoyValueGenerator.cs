@@ -24,9 +24,11 @@ namespace Fabricators.Detection.Crypto;
 // until the host password policy accepts it. Dispose zeroes the subkey.
 internal sealed class DecoyValueGenerator : IDecoyValueGenerator, IDisposable
 {
+    // Frozen pre-rename format label: never change it.
     public const string ValuesLabel = "fab-decoy/1/values";
     public const int RandomPasswordLength = 24;
 
+    // Frozen pre-rename format label: never change it.
     private const string CrackableLabel = "fab-decoy/1/crackable";
     private const int MaximumAttempts = 64;
     private const string Lower = "abcdefghijklmnopqrstuvwxyz";

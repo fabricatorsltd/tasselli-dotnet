@@ -33,6 +33,7 @@ public enum PasswordResetStatus
 /// </summary>
 public sealed class PasswordResetService
 {
+    // Frozen pre-rename value: stored and in-flight data use it.
     /// <summary>
     /// The one-time intent purpose of reset links. Staff-issued links use
     /// purposes that start with it and a dot, so
@@ -40,6 +41,7 @@ public sealed class PasswordResetService
     /// </summary>
     public const string Purpose = "foundation.password-reset";
 
+    // Frozen pre-rename value: stored and in-flight data use it.
     /// <summary>
     /// Staff-issued links: this prefix and the first 32 hex characters of
     /// the issuing actor key's SHA-256, 64 characters in all.
@@ -47,9 +49,11 @@ public sealed class PasswordResetService
     internal const string StaffPurposePrefix =
         "foundation.password-reset.staff.";
 
+    // Frozen pre-rename value: stored and in-flight data use it.
     private const string ActorKey = "foundation.password-reset";
 
     // Completion of a staff link whose PasswordResetIssued row is gone.
+    // Frozen pre-rename value: stored and in-flight data use it.
     private const string StaffActorKey = "foundation.password-reset.staff";
 
     private const string IssuedEvent = "Authentication.PasswordResetIssued";

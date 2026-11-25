@@ -19,6 +19,7 @@ namespace Fabricators.Auditing;
 /// </summary>
 public sealed class AuditCanonicalWriter
 {
+    // Frozen pre-rename format label: never change it.
     public const string Prefix = "fab-audit/1/";
 
     private readonly ArrayBufferWriter<byte> _buffer = new(256);

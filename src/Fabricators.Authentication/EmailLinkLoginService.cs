@@ -20,6 +20,7 @@ namespace Fabricators.Authentication;
 /// </summary>
 public sealed class EmailLinkLoginService
 {
+    // Frozen pre-rename value: stored and in-flight data use it.
     /// <summary>
     /// The one-time intent purpose of login links. With EmailLink.SameClient
     /// a link's purpose starts with it and a dot, so

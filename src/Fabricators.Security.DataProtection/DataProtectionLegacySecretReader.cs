@@ -64,6 +64,7 @@ public sealed class DataProtectionLegacySecretReader(
             && purpose.Length <= 200
             && !purpose.Any(char.IsControl)
             && !purpose.StartsWith(
+                // Frozen pre-rename reserved prefix: never change it.
                 "foundation.",
                 StringComparison.OrdinalIgnoreCase
             )

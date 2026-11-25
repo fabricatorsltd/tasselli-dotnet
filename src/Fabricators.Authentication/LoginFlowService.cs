@@ -68,6 +68,7 @@ public sealed class LoginFlowService
 {
     // Owns every OIDC registration row; never a product subject.
     internal static readonly AuthenticationSubject RegistrationSubject = new(
+        // Frozen pre-rename value: stored and in-flight data use it.
         "foundation.oidc-registration",
         "pending"
     );

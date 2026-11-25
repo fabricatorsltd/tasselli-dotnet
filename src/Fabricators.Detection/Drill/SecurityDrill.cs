@@ -45,6 +45,7 @@ internal sealed class SecurityDrill(
     internal static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(100);
     internal static readonly TimeSpan CleanupBudget = TimeSpan.FromSeconds(30);
 
+    // Frozen pre-rename value: stored and in-flight data use it.
     private const string StaffActorKey = "foundation.drill";
 
     private readonly SemaphoreSlim _one = new(1, 1);

@@ -17,6 +17,7 @@ internal static class DrillTokenFormat
 
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
 
+    // Frozen pre-rename value: stored and in-flight data use it.
     private const string Label = "fab-drill/1";
     private const int NonceBytes = 16;
     private const int MacBytes = 32;

@@ -71,6 +71,7 @@ internal static class AccessContextCommitment
 {
     internal const int SaltLength = 32;
 
+    // Frozen pre-rename format label: never change it.
     private static readonly byte[] Prefix = Encoding.ASCII.GetBytes(
         "fab-audit/1/client"
     );

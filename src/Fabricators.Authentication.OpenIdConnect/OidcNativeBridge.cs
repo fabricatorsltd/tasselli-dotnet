@@ -197,6 +197,7 @@ public sealed partial class OidcLoginBridge
             JsonSerializer.Serialize(
                 new
                 {
+                    // Frozen pre-rename value: stored and in-flight data use it.
                     flow = "foundation.oidc.native.v1",
                     client.Id,
                     client.NonceMode,

@@ -29,6 +29,7 @@ internal sealed class ExternalLoginHost : IDisposable
         Public = publicOptions;
         Drivers = drivers.ToDictionary(d => d.Id, StringComparer.Ordinal);
         State = new PropertiesDataFormat(
+            // Frozen pre-rename value: stored and in-flight data use it.
             protection.CreateProtector("Foundation.ExternalLogin.State", "v1")
         );
     }

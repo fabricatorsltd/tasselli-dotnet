@@ -52,6 +52,7 @@ public sealed record AccessChainBackfillResult(
 public sealed partial class EfStrongAuthenticationStore<TContext>
     where TContext : DbContext
 {
+    // Frozen pre-rename format label: never change it.
     internal const string InspectionAuthority = "fabricators:audit";
     internal const string AccessChainBackfilled = "Audit.AccessChainBackfilled";
 

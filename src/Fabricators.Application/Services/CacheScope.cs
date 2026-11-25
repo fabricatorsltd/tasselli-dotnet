@@ -9,6 +9,7 @@ public sealed record CacheScope(string Tenant, string Company, string App)
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(revision);
         return string.Join(
             ':',
+            // Frozen pre-rename value: stored and in-flight data use it.
             "fabricators",
             Escape(Tenant),
             Escape(Company),
