@@ -761,6 +761,20 @@ public sealed class SubjectErasureTests
         // deletes rows a sealed chain already covers.
         await h.F.SealAsync();
         Assert.True((await h.F.VerifyAsync()).IsValid);
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            // Access context rows of A whose events the sealed chain covers.
+            Guid[] chained = await context
+                .Set<AuthenticationAuditChainRecord>()
+                .Select(row => row.AuditId)
+                .ToArrayAsync();
+            Guid[] contexts = await context
+                .Set<AuthenticationAccessContextRecord>()
+                .Where(row => row.AccountKey == h.KeyA)
+                .Select(row => row.AuditId)
+                .ToArrayAsync();
+            Assert.Contains(contexts, chained.Contains);
+        }
         string other = await h.OtherSubjectSnapshotAsync();
 
         SubjectErasureReport report = await h.Eraser()

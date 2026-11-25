@@ -210,6 +210,8 @@ public sealed class MailErasureTests
     [InlineData("ada@example.invalid>")]
     [InlineData("Ada <ada@example .invalid>")]
     [InlineData(" ADA@EXAMPLE.INVALID ")]
+    [InlineData("\"ada\"@example.invalid")]
+    [InlineData("ada(c)@example.invalid")]
     public Task ParserDisagreementsStillRemoveTheSubject(string entry) =>
         Disagreements(false, entry);
 
@@ -569,6 +571,20 @@ public sealed class MailErasureTests
         );
         await mail.CorruptPreviewAsync(item);
         await mail.AddItemMarkerAsync("dedupe-a", item);
+        // A possibly sent row with a preview (the accept lost its lease):
+        // it keeps only its recipient and can never be sent again.
+        Guid unknown = await mail.EnqueueAsync(AddressA);
+        await mail.SetStateAsync(
+            unknown,
+            MailOutboxState.UnknownOutcome,
+            lastError: "smtp said o'ada@example.invalid",
+            keepPayload: true
+        );
+        await mail.AddPreviewAsync(
+            unknown,
+            new("en", null, "For Ada", "Dear Ada", null)
+        );
+        await mail.CorruptPreviewAsync(unknown);
 
         foreach (int run in new[] { 1, 2 })
         {
@@ -582,10 +598,23 @@ public sealed class MailErasureTests
             SubjectErasureStoreReport previews = report.Stores.Single(store =>
                 store.Store == "mail_previews"
             );
-            Assert.Equal(1, previews.Unreadable);
-            Assert.Equal(1, await mail.CountAsync(AddressA));
+            Assert.Equal(2, previews.Unreadable);
+            Assert.Equal(2, await mail.CountAsync(AddressA));
             Assert.Equal(AddressA, (await mail.RowAsync(item)).Recipient);
+            MailOutboxRecord held = await mail.RowAsync(unknown);
+            Assert.Equal(AddressA, held.Recipient);
+            Assert.Null(held.Payload);
+            Assert.Null(held.RenderedPayload);
+            Assert.DoesNotContain(
+                "ada",
+                held.LastError,
+                StringComparison.OrdinalIgnoreCase
+            );
         }
+        Assert.Equal(
+            MailRequeueResult.PayloadPurged,
+            await mail.Outbox.RequeueUnknownAsync(unknown)
+        );
     }
 
     private static SubjectErasureStoreReport Store(
