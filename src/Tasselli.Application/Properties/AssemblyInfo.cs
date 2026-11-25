@@ -7,3 +7,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Tasselli.Detection.EntityFrameworkCore")]
 [assembly: InternalsVisibleTo("Tasselli.Infrastructure")]
 [assembly: InternalsVisibleTo("Tasselli.Integrations.Tests")]
+[assembly: InternalsVisibleTo("Tasselli.Tests")]
