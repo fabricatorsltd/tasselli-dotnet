@@ -908,6 +908,26 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
         public Task RefreshAsync(CancellationToken cancellationToken) =>
             Task.CompletedTask;
+
+        public Task<DecoyLookup> FindAccountFreshAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                snapshot.TryFindAccount(subject, out Guid entryId)
+                    ? new DecoyLookup(DecoyLookupResult.Decoy, entryId)
+                    : DecoyLookup.NotDecoy
+            );
+
+        public Task<DecoyLookup> FindAccountKeyFreshAsync(
+            string accountKey,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                snapshot.IsDecoyAccountKey(accountKey)
+                    ? new DecoyLookup(DecoyLookupResult.Decoy)
+                    : DecoyLookup.NotDecoy
+            );
     }
 
     // Counts attempts by method and outcome, then hands them on.

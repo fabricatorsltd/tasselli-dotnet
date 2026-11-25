@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -8,26 +9,30 @@ using Tasselli.Detection.Signals;
 
 namespace Tasselli.Detection.EntityFrameworkCore;
 
-// Erasure for a real data subject (design 14). Tags change per bucket, so
-// the subject's tags (every slot and the legacy one, SubjectTags) are
-// computed for every bucket inside the retention (4,320 buckets for 180 days
-// of hourly buckets), looked up in chunks of at most 1,000 tags, and
-// each signal found is re-sealed without its source, detail and actor; the
-// rule, severity and time stay. Delivery rows have no link to a signal, so
-// the alert of each erased signal is found through its dedup marker (the key
-// is recomputed from the decoded signal) and every delivery of that alert, in
-// any state, is re-sealed without source and detail, update alerts included.
-// A delivered row must go too: the update alert of a later window close is
-// rebuilt from it. For each signal the deliveries are cleared before the
-// signal is re-sealed, so an interrupted erasure is finished by calling it
-// again. Rows already erased change nothing, so a finished erasure returns 0.
+// Erasure of a subject's signals (subject erasure design 3.3). Tags change
+// per bucket, so the subject's tags (every slot and the legacy one,
+// SubjectTags) are computed for every bucket inside the retention and
+// looked up in chunks of at most 1,000 tags, paged by key (Id > last), never
+// by offset: deleted rows would shift an offset, and unreadable rows stay.
+// Delivery rows have no link to a signal, so the alert of each signal is
+// found through its dedup marker (the key is recomputed from the decoded
+// signal) and every delivery of that alert, in any state, is re-sealed
+// without source and detail, update alerts included. The deliveries go
+// first, so an interrupted erasure is finished by calling it again.
+// A real subject's signals are then deleted. A decoy's are kept and only
+// re-sealed without source, detail and actor: they are intrusion evidence.
+// The decoy check is the catalog's fail-closed lookup, before any write.
+// Named actor keys are removed from every other signal inside the
+// retention, which decrypts each of them. Probe runs every read and writes
+// nothing (the decoy run of the subject erasure).
 internal sealed class EfSecuritySignalEraser<TContext>(
     IDbContextFactory<TContext> factory,
     IDetectionCrypto crypto,
     ISignalPlaintextCodec signalCodec,
     IAlertPlaintextCodec alertCodec,
     IOptions<DetectionOptions> options,
-    TimeProvider clock
+    TimeProvider clock,
+    IDecoyCatalog? catalog = null
 ) : ISecuritySignalEraser
     where TContext : DbContext
 {
@@ -42,13 +47,56 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         AlertDeliveryState.Failed,
     ];
 
-    public async Task<int> EraseSubjectAsync(
+    public async Task<SecuritySignalErasure> EraseSubjectAsync(
         AuthenticationSubject subject,
+        ImmutableArray<string> actorKeys,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(subject);
-        string subjectKey = AuthenticationRules.SubjectKey(subject);
+        SignalErasureCounts counts = await EraseAccountKeyAsync(
+            AuthenticationRules.SubjectKey(subject),
+            actorKeys,
+            probe: false,
+            cancellationToken
+        );
+        return new(
+            counts.Deleted,
+            counts.Redacted + counts.Deliveries,
+            counts.Unreadable
+        );
+    }
+
+    internal async Task<SignalErasureCounts> EraseAccountKeyAsync(
+        string subjectKey,
+        ImmutableArray<string> actorKeys,
+        bool probe,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subjectKey);
+        string[] actors =
+        [
+            .. (actorKeys.IsDefault ? [] : actorKeys)
+                .Select(AuthenticationRules.ActorKey)
+                .Distinct(StringComparer.Ordinal),
+        ];
+        bool decoy = false;
+        if (!probe && catalog is not null)
+        {
+            DecoyLookup lookup = await catalog.FindAccountKeyFreshAsync(
+                subjectKey,
+                cancellationToken
+            );
+            if (lookup.Result == DecoyLookupResult.Unavailable)
+            {
+                throw new InvalidOperationException(
+                    DetectionErrors.DecoyCheckUnavailable
+                );
+            }
+            decoy = lookup.Result == DecoyLookupResult.Decoy;
+        }
+        var run = new Run(subjectKey, decoy, probe);
         DetectionOptions settings = options.Value;
         long step = settings.BucketSize.Ticks;
         DateTimeOffset now = clock.GetUtcNow();
@@ -59,9 +107,6 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        // Alerts whose deliveries this call has already cleared.
-        Dictionary<Guid, AlertWindow> alerts = [];
-        int changed = 0;
         List<string> tags = new(TagChunk);
         for (long bucket = first; bucket <= last; bucket += step)
         {
@@ -71,86 +116,86 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 || bucket + step > last
             )
             {
-                changed += await EraseSignalsAsync(
+                await EraseSignalsAsync(
                     context,
                     [.. tags],
-                    subjectKey,
-                    alerts,
+                    run,
                     cancellationToken
                 );
                 tags.Clear();
             }
         }
-        return changed;
+        if (actors.Length > 0)
+        {
+            await RedactActorsAsync(
+                context,
+                first,
+                [.. actors, subjectKey],
+                run,
+                cancellationToken
+            );
+        }
+        return new(run.Deleted, run.Redacted, run.Deliveries, run.Unreadable);
     }
 
-    private async Task<int> EraseSignalsAsync(
+    private async Task EraseSignalsAsync(
         TContext context,
         string[] tags,
-        string subjectKey,
-        Dictionary<Guid, AlertWindow> alerts,
+        Run run,
         CancellationToken cancellationToken
     )
     {
-        int changed = 0;
-        for (int skip = 0; ; skip += Page)
+        Guid after = Guid.Empty;
+        bool started = false;
+        while (true)
         {
-            // Sealed bodies change but the filter and the order do not, so
-            // paging by offset stays stable while rows are rewritten.
+            Guid from = after;
+            bool paged = started;
             SecuritySignalRecord[] rows = await context
                 .Set<SecuritySignalRecord>()
                 .AsNoTracking()
-                .Where(row => tags.Contains(row.SubjectTag!))
+                .Where(row =>
+                    tags.Contains(row.SubjectTag!)
+                    && (!paged || row.Id.CompareTo(from) > 0)
+                )
                 .OrderBy(row => row.Id)
-                .Skip(skip)
                 .Take(Page)
                 .ToArrayAsync(cancellationToken);
             foreach (SecuritySignalRecord row in rows)
             {
-                changed += await EraseSignalAsync(
-                    context,
-                    row,
-                    subjectKey,
-                    alerts,
-                    cancellationToken
-                );
+                await EraseSignalAsync(context, row, run, cancellationToken);
             }
             if (rows.Length < Page)
             {
-                return changed;
+                return;
             }
+            after = rows[^1].Id;
+            started = true;
         }
     }
 
-    private async Task<int> EraseSignalAsync(
+    private async Task EraseSignalAsync(
         TContext context,
         SecuritySignalRecord row,
-        string subjectKey,
-        Dictionary<Guid, AlertWindow> alerts,
+        Run run,
         CancellationToken cancellationToken
     )
     {
-        SecuritySignal signal;
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Decode(row) is not { } signal)
         {
-            signal = signalCodec.Decode(
-                crypto.Unseal(DetectionTableNames.Signals, row.Id, row.Sealed)
-            );
-        }
-        catch (Exception error)
-            when (error is CryptographicException or FormatException)
-        {
-            return 0;
+            run.Unreadable++;
+            return;
         }
         if (
             !string.Equals(
                 signal.SubjectKey,
-                subjectKey,
+                run.SubjectKey,
                 StringComparison.Ordinal
             )
         )
         {
-            return 0;
+            return;
         }
         string dedup = AlertKeys.Dedup(crypto, signal);
         var marker = await context
@@ -164,22 +209,34 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 item.ExpiresBucket,
             })
             .FirstOrDefaultAsync(cancellationToken);
-        int changed = 0;
-        if (marker?.AlertId is { } found && !alerts.ContainsKey(found))
+        if (marker?.AlertId is { } found && run.Alerts.Add(found))
         {
             var window = new AlertWindow(
                 marker.WindowEndBucket - AlertKeys.Window.Ticks,
                 marker.ExpiresBucket
             );
-            // The deliveries go first: once the signal is re-sealed its
-            // dedup key can no longer be recomputed, so an erasure that
-            // stops here is finished by calling it again.
-            changed += await EraseDeliveriesAsync(
+            // The deliveries go first: once the signal is deleted or
+            // re-sealed its dedup key can no longer be recomputed, so an
+            // erasure that stops here is finished by calling it again.
+            run.Deliveries += await EraseDeliveriesAsync(
                 context,
                 new Dictionary<Guid, AlertWindow> { [found] = window },
+                run.Probe,
                 cancellationToken
             );
-            alerts[found] = window;
+        }
+        if (run.Probe)
+        {
+            return;
+        }
+        Guid id = row.Id;
+        if (!run.Decoy)
+        {
+            run.Deleted += await context
+                .Set<SecuritySignalRecord>()
+                .Where(item => item.Id == id)
+                .ExecuteDeleteAsync(cancellationToken);
+            return;
         }
         if (
             signal.SourcePartition is null
@@ -187,29 +244,111 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             && signal.ActorKey is null
         )
         {
-            return changed;
+            return;
         }
-        byte[] resealed = crypto.Seal(
-            DetectionTableNames.Signals,
+        run.Redacted += await ResealAsync(
+            context,
             row.Id,
-            signalCodec.Encode(
-                signal with
-                {
-                    SourcePartition = null,
-                    Detail = null,
-                    ActorKey = null,
-                }
-            )
+            signal with
+            {
+                SourcePartition = null,
+                Detail = null,
+                ActorKey = null,
+            },
+            cancellationToken
         );
-        Guid id = row.Id;
-        return changed
-            + await context
+    }
+
+    // Every signal inside the retention, by the HourBucket index and keyed
+    // by Id; the subject's own rows are already gone or re-sealed.
+    private async Task RedactActorsAsync(
+        TContext context,
+        long first,
+        string[] actors,
+        Run run,
+        CancellationToken cancellationToken
+    )
+    {
+        Guid after = Guid.Empty;
+        bool started = false;
+        while (true)
+        {
+            Guid from = after;
+            bool paged = started;
+            SecuritySignalRecord[] rows = await context
                 .Set<SecuritySignalRecord>()
-                .Where(item => item.Id == id)
-                .ExecuteUpdateAsync(
-                    update => update.SetProperty(item => item.Sealed, resealed),
+                .AsNoTracking()
+                .Where(row =>
+                    row.HourBucket >= first
+                    && (!paged || row.Id.CompareTo(from) > 0)
+                )
+                .OrderBy(row => row.Id)
+                .Take(Page)
+                .ToArrayAsync(cancellationToken);
+            foreach (SecuritySignalRecord row in rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    Decode(row) is not { ActorKey: { } actor } signal
+                    || !actors.Contains(actor, StringComparer.Ordinal)
+                    || run.Probe
+                )
+                {
+                    continue;
+                }
+                run.Redacted += await ResealAsync(
+                    context,
+                    row.Id,
+                    signal with
+                    {
+                        ActorKey = null,
+                    },
                     cancellationToken
                 );
+            }
+            if (rows.Length < Page)
+            {
+                return;
+            }
+            after = rows[^1].Id;
+            started = true;
+        }
+    }
+
+    private SecuritySignal? Decode(SecuritySignalRecord row)
+    {
+        try
+        {
+            return signalCodec.Decode(
+                crypto.Unseal(DetectionTableNames.Signals, row.Id, row.Sealed)
+            );
+        }
+        catch (Exception error)
+            when (error is CryptographicException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<int> ResealAsync(
+        TContext context,
+        Guid id,
+        SecuritySignal signal,
+        CancellationToken cancellationToken
+    )
+    {
+        byte[] resealed = crypto.Seal(
+            DetectionTableNames.Signals,
+            id,
+            signalCodec.Encode(signal)
+        );
+        return await context
+            .Set<SecuritySignalRecord>()
+            .Where(item => item.Id == id)
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(item => item.Sealed, resealed),
+                cancellationToken
+            );
     }
 
     // The rows of an alert have due times from its window start (a retry may
@@ -218,6 +357,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
     private async Task<int> EraseDeliveriesAsync(
         TContext context,
         Dictionary<Guid, AlertWindow> alerts,
+        bool probe,
         CancellationToken cancellationToken
     )
     {
@@ -229,6 +369,8 @@ internal sealed class EfSecuritySignalEraser<TContext>(
             Guid[] ids = [.. chunk.Select(pair => pair.Key)];
             long from = chunk.Min(pair => pair.Value.Start);
             long to = chunk.Max(pair => pair.Value.Expires);
+            // Re-sealing keeps the filter and the order, so paging by
+            // offset stays stable here.
             for (int skip = 0; ; skip += Page)
             {
                 SecurityAlertDeliveryRecord[] rows = await context
@@ -249,6 +391,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                     changed += await EraseDeliveryAsync(
                         context,
                         row,
+                        probe,
                         cancellationToken
                     );
                 }
@@ -264,6 +407,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
     private async Task<int> EraseDeliveryAsync(
         TContext context,
         SecurityAlertDeliveryRecord row,
+        bool probe,
         CancellationToken cancellationToken
     )
     {
@@ -283,7 +427,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         {
             return 0;
         }
-        if (alert.SourceAddress is null && alert.Detail is null)
+        if (probe || alert.SourceAddress is null && alert.Detail is null)
         {
             return 0;
         }
@@ -312,4 +456,29 @@ internal sealed class EfSecuritySignalEraser<TContext>(
     {
         public override string ToString() => "[alert window]";
     }
+
+    private sealed class Run(string subjectKey, bool decoy, bool probe)
+    {
+        public string SubjectKey { get; } = subjectKey;
+        public bool Decoy { get; } = decoy;
+        public bool Probe { get; } = probe;
+
+        // Alerts whose deliveries this call has already cleared.
+        public HashSet<Guid> Alerts { get; } = [];
+        public int Deleted { get; set; }
+        public int Redacted { get; set; }
+        public int Deliveries { get; set; }
+        public int Unreadable { get; set; }
+
+        public override string ToString() => "[signal erasure run]";
+    }
 }
+
+// Signals deleted, signals re-sealed (decoy rows and other rows' actors),
+// deliveries re-sealed and rows that failed to decrypt.
+internal readonly record struct SignalErasureCounts(
+    int Deleted,
+    int Redacted,
+    int Deliveries,
+    int Unreadable
+);

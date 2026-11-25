@@ -56,6 +56,9 @@ public static class SecurityRules
     /// <summary>A session start for a decoy subject with an invalid proof. High.</summary>
     public const string DecoySessionProbe = "decoy.session.probe";
 
+    /// <summary>A subject erasure named a decoy account. High; nothing was erased.</summary>
+    public const string DecoyErasureAttempt = "decoy.erasure.attempt";
+
     /// <summary>A product write collided with a decoy login. High; written by the product.</summary>
     public const string DecoyCollision = "decoy.collision";
 

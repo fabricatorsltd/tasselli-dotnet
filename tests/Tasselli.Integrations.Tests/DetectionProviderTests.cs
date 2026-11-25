@@ -1609,7 +1609,7 @@ internal static class ProviderScenarios
 
     // The subject's tags over the whole retention are queried in chunks of
     // 1,000 on the provider; a signal in the first and one in the last bucket
-    // are both rewritten.
+    // are both deleted, under slot and legacy tags.
     public static async Task ErasureAsync(DetectionProvider kind)
     {
         await using var rig = new ProviderSignalRig(kind);
@@ -1656,17 +1656,11 @@ internal static class ProviderScenarios
             }
         }
 
-        int changed = await rig.EraseAsync(subject);
+        SecuritySignalErasure erased = await rig.EraseAsync(subject);
 
-        Assert.True(changed >= 3, $"{changed} rows changed.");
-        List<SecuritySignal> signals = await rig.SignalsAsync();
-        Assert.Equal(3, signals.Count);
-        Assert.All(signals, signal =>
-        {
-            Assert.Null(signal.SourcePartition);
-            Assert.Null(signal.Detail);
-            Assert.Equal(key, signal.SubjectKey);
-        });
+        Assert.Equal(3, erased.Deleted);
+        Assert.Equal(0, erased.Unreadable);
+        Assert.Empty(await rig.SignalsAsync());
     }
 
     // ---- registry ---------------------------------------------------------
@@ -2176,7 +2170,9 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
         return await retention.PurgeOnceAsync();
     }
 
-    public Task<int> EraseAsync(AuthenticationSubject subject) =>
+    public Task<SecuritySignalErasure> EraseAsync(
+        AuthenticationSubject subject
+    ) =>
         new EfSecuritySignalEraser<SignalTestContext>(
             Database,
             _nodes[0].Crypto,
@@ -2184,7 +2180,7 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
             _nodes[0].AlertCodec,
             Microsoft.Extensions.Options.Options.Create(Options),
             Clock
-        ).EraseSubjectAsync(subject, default);
+        ).EraseSubjectAsync(subject, [], default);
 
     // Rewrites a stored row's subject tag, as a row stored by 0.28.
     public async Task SetSubjectTagAsync(Guid id, string tag)

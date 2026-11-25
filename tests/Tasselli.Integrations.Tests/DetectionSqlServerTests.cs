@@ -743,6 +743,7 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
 
         await eraser.EraseSubjectAsync(
             new("fabricators", TestUserIds.Of("user-1")),
+            [],
             default
         );
 

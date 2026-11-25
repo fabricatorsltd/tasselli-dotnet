@@ -35,4 +35,7 @@ public static class DetectionErrors
 
     /// <summary>A drill run did not see every expected alert delivered.</summary>
     public const string DrillFailed = "Detection.DrillFailed";
+
+    /// <summary>The decoy catalog could not confirm whether a subject is a decoy; nothing was erased.</summary>
+    public const string DecoyCheckUnavailable = "Detection.DecoyCheckUnavailable";
 }

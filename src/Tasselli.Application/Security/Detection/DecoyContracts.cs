@@ -141,6 +141,53 @@ public interface IDecoyCatalog
 
     /// <summary>Reloads changed registry shards.</summary>
     Task RefreshAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Fail-closed lookup for erasure: reloads changed shards on this node
+    /// first and answers Unavailable when the first load has not finished,
+    /// the reload throws or any shard fails to load. Never answers NotDecoy
+    /// on a doubt.
+    /// </summary>
+    Task<DecoyLookup> FindAccountFreshAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>FindAccountFreshAsync by account key (AuthenticationRules.SubjectKey); the entry id is not reported.</summary>
+    Task<DecoyLookup> FindAccountKeyFreshAsync(
+        string accountKey,
+        CancellationToken cancellationToken
+    );
+}
+
+/// <summary>What a fail-closed decoy lookup found.</summary>
+public enum DecoyLookupResult
+{
+    /// <summary>The subject is not a decoy.</summary>
+    NotDecoy = 1,
+
+    /// <summary>The subject is a decoy account.</summary>
+    Decoy = 2,
+
+    /// <summary>The catalog could not confirm either answer.</summary>
+    Unavailable = 3,
+}
+
+/// <summary>A fail-closed decoy lookup; EntryId is set for a Decoy found by subject. ToString is redacted.</summary>
+public sealed record DecoyLookup(DecoyLookupResult Result, Guid? EntryId = null)
+{
+    /// <summary>Not a decoy.</summary>
+    public static readonly DecoyLookup NotDecoy = new(
+        DecoyLookupResult.NotDecoy
+    );
+
+    /// <summary>Could not be confirmed.</summary>
+    public static readonly DecoyLookup Unavailable = new(
+        DecoyLookupResult.Unavailable
+    );
+
+    /// <summary>Redacted.</summary>
+    public override string ToString() => "[decoy lookup]";
 }
 
 /// <summary>Values product queries exclude so decoys never show; UserIds are lowercase "D" text. ToString is redacted.</summary>

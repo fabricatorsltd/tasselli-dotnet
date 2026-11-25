@@ -122,6 +122,38 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
         return Task.CompletedTask;
     }
 
+    // Set to make the fail-closed lookups answer Unavailable, as a catalog
+    // whose first load or a shard failed would.
+    public bool Unavailable { get; set; }
+
+    public Task<DecoyLookup> FindAccountFreshAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        Refreshes++;
+        return Task.FromResult(
+            Unavailable ? DecoyLookup.Unavailable
+            : TryFindAccount(subject, out Guid entryId)
+                ? new DecoyLookup(DecoyLookupResult.Decoy, entryId)
+            : DecoyLookup.NotDecoy
+        );
+    }
+
+    public Task<DecoyLookup> FindAccountKeyFreshAsync(
+        string accountKey,
+        CancellationToken cancellationToken
+    )
+    {
+        Refreshes++;
+        return Task.FromResult(
+            Unavailable ? DecoyLookup.Unavailable
+            : IsDecoyAccountKey(accountKey)
+                ? new DecoyLookup(DecoyLookupResult.Decoy)
+            : DecoyLookup.NotDecoy
+        );
+    }
+
     private static DecoyExclusions Exclusions(IEnumerable<DecoyEntry> entries)
     {
         DecoyEntry[] list = [.. entries];
@@ -179,6 +211,16 @@ internal sealed class ThrowingDecoyCatalog : IDecoyCatalog
 
     public Task RefreshAsync(CancellationToken cancellationToken) =>
         throw new InvalidOperationException("Catalog failure.");
+
+    public Task<DecoyLookup> FindAccountFreshAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    ) => throw new InvalidOperationException("Catalog failure.");
+
+    public Task<DecoyLookup> FindAccountKeyFreshAsync(
+        string accountKey,
+        CancellationToken cancellationToken
+    ) => throw new InvalidOperationException("Catalog failure.");
 }
 
 internal sealed class RecordingAttemptObserver : IAuthenticationAttemptObserver

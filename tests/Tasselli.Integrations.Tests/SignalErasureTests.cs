@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -20,10 +21,12 @@ public sealed class SignalErasureTests
         Subject
     );
 
+    private static readonly ImmutableArray<string> NoActors = [];
+
     [Theory]
     [InlineData(60)]
     [InlineData(5)]
-    public async Task ErasingASubjectRemovesSourceDetailAndActorAndKeepsRuleAndTime(
+    public async Task ErasingASubjectDeletesItsSignalsAndRedactsTheirDeliveries(
         int bucketMinutes
     )
     {
@@ -50,7 +53,6 @@ public sealed class SignalErasureTests
             fixture.Signal("test.none", source: "ip:198.51.100.9")
         );
         fixture.Clock.Advance(TimeSpan.FromHours(7));
-        DateTimeOffset later = fixture.Clock.GetUtcNow();
         await fixture.WriteAsync(
             fixture.Signal(
                 "decoy.login.verified",
@@ -61,26 +63,17 @@ public sealed class SignalErasureTests
             )
         );
 
-        // Two signals and the two pending deliveries of their alerts.
-        int changed = await fixture.Eraser.EraseSubjectAsync(Subject, default);
+        // Two signals deleted and the two pending deliveries of their alerts
+        // redacted.
+        SecuritySignalErasure erased = await fixture.Eraser.EraseSubjectAsync(
+            Subject,
+            NoActors,
+            default
+        );
 
-        Assert.Equal(4, changed);
+        Assert.Equal(new SecuritySignalErasure(2, 2, 0), erased);
         List<SecuritySignal> signals = await fixture.SignalsAsync();
-        SecuritySignal first = signals.Single(s =>
-            s.Rule == "decoy.login.attempt"
-        );
-        Assert.Null(first.SourcePartition);
-        Assert.Null(first.Detail);
-        Assert.Null(first.ActorKey);
-        Assert.Equal(Key, first.SubjectKey);
-        Assert.Equal(old, first.OccurredAt);
-        Assert.Equal(SecuritySeverity.High, first.Severity);
-        SecuritySignal second = signals.Single(s =>
-            s.Rule == "decoy.login.verified"
-        );
-        Assert.Null(second.SourcePartition);
-        Assert.Null(second.Detail);
-        Assert.Equal(later, second.OccurredAt);
+        Assert.DoesNotContain(signals, s => s.SubjectKey == Key);
         SecuritySignal other = signals.Single(s => s.Rule == "test.other");
         Assert.Equal("ip:198.51.100.8", other.SourcePartition);
         Assert.Equal("other detail", other.Detail);
@@ -106,8 +99,8 @@ public sealed class SignalErasureTests
         );
 
         Assert.Equal(
-            0,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(0, 0, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
     }
 
@@ -131,8 +124,8 @@ public sealed class SignalErasureTests
 
         // Two signals and the fresh and the update delivery.
         Assert.Equal(
-            4,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(2, 2, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
 
         List<SecurityAlert> alerts = await fixture.AlertsAsync();
@@ -155,8 +148,8 @@ public sealed class SignalErasureTests
         await MarkDeliveredAsync(fixture);
 
         Assert.Equal(
-            2,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(1, 1, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
 
         SecurityAlert alert = (await fixture.AlertsAsync()).Single();
@@ -180,8 +173,8 @@ public sealed class SignalErasureTests
         // the window closes.
         await MarkDeliveredAsync(fixture);
         Assert.Equal(
-            3,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(2, 1, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
         fixture.Clock.Advance(TimeSpan.FromMinutes(61));
 
@@ -205,11 +198,12 @@ public sealed class SignalErasureTests
         await fixture.WriteAsync(
             fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
         );
-        // The delivery is cleared first, the signal second; stop between.
+        // The delivery is cleared first, the signal deleted second; stop
+        // between.
         interrupt.Arm(2);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.Eraser.EraseSubjectAsync(Subject, default)
+            fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
         Assert.Null((await fixture.AlertsAsync()).Single().SourceAddress);
         Assert.Equal(
@@ -218,15 +212,15 @@ public sealed class SignalErasureTests
         );
 
         Assert.Equal(
-            1,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(1, 0, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
 
-        Assert.Null((await fixture.SignalsAsync()).Single().SourcePartition);
+        Assert.Empty(await fixture.SignalsAsync());
         Assert.Null((await fixture.AlertsAsync()).Single().Detail);
         Assert.Equal(
-            0,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(0, 0, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
     }
 
@@ -239,13 +233,203 @@ public sealed class SignalErasureTests
         );
 
         Assert.Equal(
-            0,
-            await fixture.Eraser.EraseSubjectAsync(Subject, default)
+            new SecuritySignalErasure(0, 0, 0),
+            await fixture.Eraser.EraseSubjectAsync(Subject, NoActors, default)
         );
+        Assert.Single(await fixture.SignalsAsync());
         await Assert.ThrowsAsync<ArgumentNullException>(() =>
-            fixture.Eraser.EraseSubjectAsync(null!, default)
+            fixture.Eraser.EraseSubjectAsync(null!, NoActors, default)
         );
     }
+
+    // N-M1: erasing by a decoy's subject keeps every attempt on the decoy
+    // with its rule and time, and removes only source, detail and actor.
+    [Fact]
+    public async Task ADecoySubjectKeepsItsSignalsAndLosesSourceDetailAndActor()
+    {
+        await using var fixture = new SignalFixture();
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(Subject, "decoy@example.invalid");
+        DateTimeOffset at = fixture.Clock.GetUtcNow();
+        await fixture.WriteAsync(
+            fixture.Signal(
+                SecurityRules.DecoyLoginAttempt,
+                source: "ip:198.51.100.7",
+                subject: Key,
+                actor: "staff-1",
+                detail: "d"
+            ),
+            fixture.Signal(
+                SecurityRules.DecoyLoginVerified,
+                SecuritySeverity.Critical,
+                source: "ip:198.51.100.7",
+                subject: Key
+            )
+        );
+
+        SecuritySignalErasure erased = await Eraser(fixture, catalog)
+            .EraseSubjectAsync(Subject, NoActors, default);
+
+        Assert.Equal(new SecuritySignalErasure(0, 4, 0), erased);
+        List<SecuritySignal> signals = await fixture.SignalsAsync();
+        Assert.Equal(2, signals.Count);
+        Assert.All(signals, signal =>
+        {
+            Assert.Equal(Key, signal.SubjectKey);
+            Assert.Equal(at, signal.OccurredAt);
+            Assert.Null(signal.SourcePartition);
+            Assert.Null(signal.Detail);
+            Assert.Null(signal.ActorKey);
+        });
+        Assert.Contains(signals, s => s.Rule == SecurityRules.DecoyLoginAttempt);
+        Assert.Contains(signals, s => s.Rule == SecurityRules.DecoyLoginVerified);
+        Assert.Equal(1, catalog.Refreshes);
+    }
+
+    [Fact]
+    public async Task ACatalogThatCannotConfirmTheSubjectStopsBeforeAnyWrite()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(source: "ip:198.51.100.7", subject: Key, detail: "d")
+        );
+        List<SecuritySignalRecord> before = await fixture.SignalRowsAsync();
+
+        foreach (
+            IDecoyCatalog catalog in new IDecoyCatalog[]
+            {
+                new ThrowingDecoyCatalog(),
+                new FakeDecoyCatalog { Unavailable = true },
+            }
+        )
+        {
+            InvalidOperationException error =
+                await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+                    Eraser(fixture, catalog)
+                        .EraseSubjectAsync(Subject, NoActors, default)
+                );
+            if (catalog is FakeDecoyCatalog)
+            {
+                Assert.Equal(DetectionErrors.DecoyCheckUnavailable, error.Message);
+            }
+        }
+
+        List<SecuritySignalRecord> after = await fixture.SignalRowsAsync();
+        Assert.Equal(
+            before.Select(row => (row.Id, Convert.ToHexString(row.Sealed))),
+            after.Select(row => (row.Id, Convert.ToHexString(row.Sealed)))
+        );
+        Assert.Equal(
+            "ip:198.51.100.7",
+            (await fixture.AlertsAsync()).Single().SourceAddress
+        );
+    }
+
+    [Fact]
+    public async Task NamedActorKeysAreRemovedFromOtherSignals()
+    {
+        await using var fixture = new SignalFixture();
+        await fixture.WriteAsync(
+            fixture.Signal(
+                "test.staff",
+                source: "ip:198.51.100.8",
+                subject: "someone-else",
+                actor: "staff-1",
+                detail: "kept"
+            ),
+            fixture.Signal(
+                "test.other",
+                source: "ip:198.51.100.9",
+                subject: "someone-else",
+                actor: "staff-2"
+            )
+        );
+
+        SecuritySignalErasure erased = await fixture.Eraser.EraseSubjectAsync(
+            Subject,
+            ["staff-1"],
+            default
+        );
+
+        Assert.Equal(new SecuritySignalErasure(0, 1, 0), erased);
+        List<SecuritySignal> signals = await fixture.SignalsAsync();
+        SecuritySignal staff = signals.Single(s => s.Rule == "test.staff");
+        Assert.Null(staff.ActorKey);
+        Assert.Equal("ip:198.51.100.8", staff.SourcePartition);
+        Assert.Equal("kept", staff.Detail);
+        Assert.Equal(
+            "staff-2",
+            signals.Single(s => s.Rule == "test.other").ActorKey
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            fixture.Eraser.EraseSubjectAsync(Subject, ["bad key"], default)
+        );
+    }
+
+    // Test 13: more than one page of the subject's signals plus rows that
+    // fail to decrypt; every readable row goes in one run, the unreadable
+    // ones are counted and left, and the run ends.
+    [Fact]
+    public async Task KeysetPagingDeletesEveryReadableRowAndCountsTheUnreadable()
+    {
+        await using var fixture = new SignalFixture();
+        SecuritySignal[] batch =
+        [
+            .. Enumerable
+                .Range(0, 230)
+                .Select(i =>
+                    fixture.Signal(
+                        "test.rule" + i % 3,
+                        source: "ip:198.51.100." + i % 200,
+                        subject: Key
+                    )
+                ),
+        ];
+        foreach (SecuritySignal[] chunk in batch.Chunk(50))
+        {
+            await fixture.WriteAsync(chunk);
+        }
+        Guid[] broken =
+        [
+            .. (await fixture.SignalRowsAsync()).Take(3).Select(row => row.Id),
+        ];
+        await using (SignalTestContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<SecuritySignalRecord>()
+                .Where(row => broken.Contains(row.Id))
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Sealed, new byte[64])
+                );
+        }
+
+        SecuritySignalErasure erased = await fixture.Eraser.EraseSubjectAsync(
+            Subject,
+            NoActors,
+            default
+        );
+
+        Assert.Equal(227, erased.Deleted);
+        Assert.Equal(3, erased.Unreadable);
+        Assert.Equal(
+            broken.Order(),
+            (await fixture.SignalRowsAsync()).Select(row => row.Id).Order()
+        );
+    }
+
+    private static EfSecuritySignalEraser<SignalTestContext> Eraser(
+        SignalFixture fixture,
+        IDecoyCatalog catalog
+    ) =>
+        new(
+            fixture,
+            fixture.Crypto,
+            fixture.SignalCodec,
+            fixture.AlertCodec,
+            Microsoft.Extensions.Options.Options.Create(fixture.Options),
+            fixture.Clock,
+            catalog
+        );
 
     private static async Task MarkDeliveredAsync(SignalFixture fixture)
     {

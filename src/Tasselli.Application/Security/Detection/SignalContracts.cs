@@ -65,19 +65,30 @@ public interface ISecuritySignalWriter
     bool TryWrite(SecuritySignal signal);
 }
 
-/// <summary>Erasure for a real data subject.</summary>
+/// <summary>Erasure of a subject's detection signals.</summary>
 public interface ISecuritySignalEraser
 {
     /// <summary>
-    /// Removes source, detail and actor from every signal of the subject and
-    /// every delivery of the alerts those signals raised, in any state; keeps
-    /// rule and time. Returns the rows changed.
+    /// Real subject: deletes its signals after redacting source and detail in
+    /// the deliveries of their alerts. Decoy subject: keeps every signal with
+    /// its rule, severity and time and removes source, detail and actor only,
+    /// so intrusion evidence survives. In both cases removes the given actor
+    /// keys from other signals. Throws Detection.DecoyCheckUnavailable before
+    /// any write when the decoy catalog cannot confirm the subject.
     /// </summary>
-    Task<int> EraseSubjectAsync(
+    Task<SecuritySignalErasure> EraseSubjectAsync(
         AuthenticationSubject subject,
+        ImmutableArray<string> actorKeys,
         CancellationToken cancellationToken
     );
 }
+
+/// <summary>Rows deleted, rows redacted (signals and deliveries) and rows that failed to decrypt.</summary>
+public sealed record SecuritySignalErasure(
+    int Deleted,
+    int Redacted,
+    int Unreadable
+);
 
 /// <summary>What a sink receives: signals collapsed by deduplication key and window. ToString is redacted.</summary>
 public sealed record SecurityAlert(

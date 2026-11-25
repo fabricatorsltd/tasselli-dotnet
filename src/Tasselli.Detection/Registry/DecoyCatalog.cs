@@ -96,6 +96,36 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
     public Task RefreshAsync(CancellationToken cancellationToken) =>
         LoadAsync(strict: false, cancellationToken);
 
+    public Task<DecoyLookup> FindAccountFreshAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        return FreshAsync(
+            snapshot =>
+                snapshot.TryFindAccount(subject, out Guid entryId)
+                    ? new DecoyLookup(DecoyLookupResult.Decoy, entryId)
+                    : DecoyLookup.NotDecoy,
+            cancellationToken
+        );
+    }
+
+    public Task<DecoyLookup> FindAccountKeyFreshAsync(
+        string accountKey,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(accountKey);
+        return FreshAsync(
+            snapshot =>
+                snapshot.IsDecoyAccountKey(accountKey)
+                    ? new DecoyLookup(DecoyLookupResult.Decoy)
+                    : DecoyLookup.NotDecoy,
+            cancellationToken
+        );
+    }
+
     // Creates the 64 shard rows when missing, then loads every shard; any
     // failure throws.
     public async Task InitializeAsync(CancellationToken cancellationToken)
@@ -116,6 +146,31 @@ internal sealed class DecoyCatalog : IDecoyCatalog, IDisposable
     public void Dispose() => _refresh.Dispose();
 
     public override string ToString() => "[decoy catalog]";
+
+    // The erasure's lookup: a strict reload first, so a decoy provisioned on
+    // another node since the last refresh is found, and any shard that
+    // fails (it would keep its old entries) answers Unavailable instead of
+    // a possibly stale NotDecoy. Generation 0 is the empty snapshot before
+    // the first load.
+    private async Task<DecoyLookup> FreshAsync(
+        Func<DecoySnapshot, DecoyLookup> find,
+        CancellationToken cancellationToken
+    )
+    {
+        if (Snapshot.Generation == 0)
+        {
+            return DecoyLookup.Unavailable;
+        }
+        try
+        {
+            await LoadAsync(strict: true, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return DecoyLookup.Unavailable;
+        }
+        return find(Snapshot);
+    }
 
     private async Task LoadAsync(
         bool strict,
