@@ -682,7 +682,9 @@ public sealed class SignalAdmissionTests
         Assert.Equal(1052, row.Sealed.Length);
         Assert.Equal(64, row.SubjectTag!.Length);
         Assert.Contains(row.SubjectTag, SlotTags("acct-1", bucket));
-        Assert.Equal(
+        // The placement tag is random, not keyed by placement and bucket.
+        Assert.Equal(64, row.PlacementTag!.Length);
+        Assert.NotEqual(
             fixture.Crypto.Tag("placement", "t1", bucket),
             row.PlacementTag
         );
@@ -701,6 +703,7 @@ public sealed class SignalAdmissionTests
             return tags;
         }
         Assert.NotEqual(row.SubjectTag, later.SubjectTag);
+        Assert.NotEqual(row.PlacementTag, later.PlacementTag);
         SecuritySignalRecord[] anonymous =
         [
             .. rows.Where(r => r.Id != row.Id && r.Id != later.Id),

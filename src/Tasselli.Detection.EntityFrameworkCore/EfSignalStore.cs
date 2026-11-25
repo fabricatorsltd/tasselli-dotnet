@@ -27,8 +27,6 @@ internal sealed class EfSignalStore<TContext>(
 ) : ISignalStore
     where TContext : DbContext
 {
-    internal const string PlacementPurpose = "placement";
-
     // An update is created once the window has been over this long.
     internal static readonly TimeSpan CloseGrace = TimeSpan.FromSeconds(30);
 
@@ -211,10 +209,14 @@ internal sealed class EfSignalStore<TContext>(
         {
             Id = id,
             HourBucket = bucket,
+            // A row without a subject gets a random tag, so a null does not
+            // mark honeypot rows apart from account rows.
             SubjectTag = string.IsNullOrEmpty(signal.SubjectKey)
                 ? crypto.RandomTag()
                 : SubjectTags.Write(crypto, signal.SubjectKey, bucket),
-            PlacementTag = Tag(PlacementPurpose, signal.PlacementKey, bucket),
+            // Nothing reads the placement tag, so it is random: a keyed tag
+            // would count the signals of one placement per bucket.
+            PlacementTag = crypto.RandomTag(),
             Sealed = crypto.Seal(DetectionTableNames.Signals, id, plaintext),
             DrillRunId = signal.DrillRunId,
             // The end of the bucket that holds the retention instant, so a
@@ -224,13 +226,6 @@ internal sealed class EfSignalStore<TContext>(
                 + settings.BucketSize.Ticks,
         };
     }
-
-    // A row without the value gets a random tag, so a null does not mark
-    // honeypot rows apart from account rows.
-    private string Tag(string purpose, string? value, long bucket) =>
-        string.IsNullOrEmpty(value)
-            ? crypto.RandomTag()
-            : crypto.Tag(purpose, value, bucket);
 
     private void AddDeliveries(
         TContext context,

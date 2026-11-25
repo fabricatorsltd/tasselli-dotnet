@@ -16,8 +16,8 @@ internal sealed class DecoyRegistryShardRecord
 }
 
 // One sealed signal; insert-only except retention purge and erasure. The
-// only clear times are buckets, and SubjectTag is a per-bucket tag (random
-// for rows without a subject).
+// only clear times are buckets, SubjectTag is a per-bucket tag (SubjectTags;
+// random for rows without a subject) and PlacementTag is random.
 internal sealed class SecuritySignalRecord
 {
     public Guid Id { get; set; }

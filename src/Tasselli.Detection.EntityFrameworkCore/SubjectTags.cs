@@ -7,10 +7,12 @@ namespace Tasselli.Detection.EntityFrameworkCore;
 // signals of one subject in one bucket spread over up to Slots tags and the
 // row count of a tag no longer equals the subject's count in a dump. A
 // reader looks a subject up under every slot tag of a bucket plus the
-// slotless tag of 0.28 and earlier, which rows written before the upgrade
-// and by 0.28 nodes of a mixed fleet carry until their retention ends.
-// Readers must cover every slot any node has written: raising Slots later
-// means reading the largest value ever used.
+// slotless tag of 0.28 and earlier. The slotless read is not compatibility
+// with 0.28 nodes (a mixed fleet is unsupported): rows stored before the
+// upgrade carry that tag until retention purges them, and erasure and the
+// sweep must still find them. Readers must cover every slot ever written:
+// raising Slots needs a release whose readers cover the new value deployed
+// before any node writes it.
 internal static class SubjectTags
 {
     public const string Purpose = "subject";

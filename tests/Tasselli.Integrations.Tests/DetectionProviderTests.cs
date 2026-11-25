@@ -1673,7 +1673,7 @@ internal static class ProviderScenarios
         }
         await node.DrainAsync();
         // The oldest and the newest row carry the slotless tag of 0.28, as
-        // rows written before the upgrade or by a 0.28 node do.
+        // rows stored before the upgrade do.
         foreach (SecuritySignalRecord row in await rig.SignalRowsAsync())
         {
             var slotTags = new List<string>();
@@ -2215,7 +2215,7 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
             Clock
         ).EraseSubjectAsync(subject, default);
 
-    // Rewrites a stored row's subject tag, as a row of another version.
+    // Rewrites a stored row's subject tag, as a row stored by 0.28.
     public async Task SetSubjectTagAsync(Guid id, string tag)
     {
         await using SignalTestContext context = Database.CreateDbContext();
