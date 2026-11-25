@@ -114,7 +114,18 @@ internal sealed class SubjectEraser : ISubjectEraser
                 scope.ErasureId
             );
         }
-        scope = SubjectErasureRun.WithoutDecoyTexts(_catalog, scope);
+        if (
+            SubjectErasureRun.WithoutDecoyTexts(_catalog, scope)
+            is not { } checkedScope
+        )
+        {
+            return SubjectErasureRun.Unavailable(
+                scope.ErasureId,
+                started,
+                _clock
+            );
+        }
+        scope = checkedScope;
         scope = scope with
         {
             Probe = decoy,
@@ -493,9 +504,10 @@ internal sealed class SubjectErasureRun(
     }
 
     // A mistaken request cannot reset decoy login limits or redact decoy
-    // mail: texts the catalog knows as decoy logins are dropped, and so is
-    // a text it cannot check.
-    public static SubjectErasureScope WithoutDecoyTexts(
+    // mail: texts the catalog knows as decoy logins are dropped. Null when
+    // the catalog cannot check a text: the caller reports the run
+    // unavailable instead of dropping a real address or login silently.
+    public static SubjectErasureScope? WithoutDecoyTexts(
         IDecoyCatalog? catalog,
         SubjectErasureScope scope
     )
@@ -504,23 +516,20 @@ internal sealed class SubjectErasureRun(
         {
             return scope;
         }
-        return scope with
+        try
         {
-            Logins = [.. scope.Logins.Where(Real)],
-            MailAddresses = [.. scope.MailAddresses.Where(Real)],
-        };
-
-        bool Real(string text)
-        {
-            try
+            return scope with
             {
-                return !catalog.IsDecoyLogin(text.Trim());
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+                Logins = [.. scope.Logins.Where(Real)],
+                MailAddresses = [.. scope.MailAddresses.Where(Real)],
+            };
         }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        bool Real(string text) => !catalog.IsDecoyLogin(text.Trim());
     }
 
     public static void QueueDecoySignal(

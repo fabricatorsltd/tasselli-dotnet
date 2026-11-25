@@ -110,10 +110,21 @@ internal sealed class LegacySubjectEraser(
                 scope.ErasureId
             );
         }
-        scope = SubjectErasureRun.WithoutDecoyTexts(catalog, scope) with
+        if (
+            SubjectErasureRun.WithoutDecoyTexts(catalog, scope)
+            is not { } checkedScope
+        )
         {
-            Probe = decoy,
-        };
+            return SubjectErasureRun.Unavailable(
+                scope.ErasureId,
+                started,
+                clock
+            ) with
+            {
+                TenantVerified = binding.TenantVerified,
+            };
+        }
+        scope = checkedScope with { Probe = decoy };
         SubjectErasureReport report = await new SubjectErasureRun(
             identity,
             _stages,
