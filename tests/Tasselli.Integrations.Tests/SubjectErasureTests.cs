@@ -589,6 +589,66 @@ public sealed class SubjectErasureTests
         }
     }
 
+    // Test 16: a resolver that maps the subject key to a tenant puts the
+    // event in that tenant's chain, and both chains verify.
+    [Fact]
+    public async Task TheEventLandsInTheSubjectsPartitionedChain()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            false,
+            new AccessChainTests.SubjectPartitionResolver()
+        );
+        await h.SeedAsync();
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        string chain = "Access:p-" + h.KeyA[..8];
+        Assert.Equal(chain, (await h.F.ChainAsync(report.ErasureId)).ChainId);
+        await h.F.SealAsync(chain);
+        Assert.True((await h.F.VerifyAsync(chain)).IsValid);
+        string other = "Access:p-" + h.KeyB[..8];
+        await h.F.SealAsync(other);
+        Assert.True((await h.F.VerifyAsync(other)).IsValid);
+    }
+
+    [Fact]
+    public async Task TheRegisteredStackResolvesAndErases()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<ErasureContext>>(h.F);
+        services.AddSingleton(h.F.StateProtector);
+        services.AddSingleton<TimeProvider>(h.F.Clock);
+        services.AddStrongAuthenticationStore<ErasureContext>();
+        services.AddTasselliSubjectErasure();
+        services.AddTasselliIdentityErasure<ErasureContext>();
+        services.AddTasselliSubjectErasureParticipant<RegisteredParticipant>();
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            new ServiceProviderOptions
+            {
+                ValidateScopes = true,
+                ValidateOnBuild = true,
+            }
+        );
+        Assert.NotNull(
+            provider.GetRequiredService<IOptions<SubjectErasureOptions>>().Value
+        );
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        SubjectErasureReport report = await scope
+            .ServiceProvider.GetRequiredService<ISubjectEraser>()
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.True(report.EventWritten);
+        Assert.Contains(report.Stores, store =>
+            store.Participant == "product.registered"
+        );
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+    }
+
     private static async Task ErasesTheSubject(bool postgres)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(
@@ -862,6 +922,20 @@ public sealed class SubjectErasureTests
         }
     }
 
+    private sealed class RegisteredParticipant : ISubjectErasureParticipant
+    {
+        public string Name => "product.registered";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => ["users"];
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([]);
+    }
+
     private sealed class ReservedParticipant : ISubjectErasureParticipant
     {
         public string Name => "product.reserved";
@@ -975,19 +1049,6 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
 
 internal sealed class ErasureHarness : IAsyncDisposable
 {
-    private ErasureHarness(bool postgres, IAuditPartitionResolver? resolver)
-    {
-        F = new AccessChainFixture<ErasureContext>(
-            options => new(options),
-            postgres,
-            true,
-            null,
-            resolver
-        );
-        KeyA = AuthenticationRules.SubjectKey(A);
-        KeyB = AuthenticationRules.SubjectKey(B);
-    }
-
     public AccessChainFixture<ErasureContext> F { get; }
 
     public AuthenticationSubject A => F.Subject;
@@ -1004,6 +1065,19 @@ internal sealed class ErasureHarness : IAsyncDisposable
         {
             PartitionKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)],
         };
+
+    private ErasureHarness(bool postgres, IAuditPartitionResolver? resolver)
+    {
+        F = new AccessChainFixture<ErasureContext>(
+            options => new(options),
+            postgres,
+            true,
+            null,
+            resolver
+        );
+        KeyA = AuthenticationRules.SubjectKey(A);
+        KeyB = AuthenticationRules.SubjectKey(B);
+    }
 
     public static async Task<ErasureHarness> CreateAsync(
         bool postgres,

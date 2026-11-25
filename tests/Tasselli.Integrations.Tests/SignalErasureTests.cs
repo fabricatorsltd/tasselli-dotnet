@@ -104,6 +104,52 @@ public sealed class SignalErasureTests
         );
     }
 
+    // Test 2: an alert shared with another subject loses source and detail;
+    // the other subject's signal stays byte-identical.
+    [Fact]
+    public async Task ASharedAlertIsRedactedAndTheOtherSubjectsSignalStays()
+    {
+        await using var fixture = new SignalFixture();
+        string other = AuthenticationRules.SubjectKey(
+            new("fabricators", TestUserIds.Of("user-2"))
+        );
+        await fixture.WriteAsync(
+            fixture.Signal(
+                "test.shared",
+                source: "ip:198.51.100.7",
+                placement: "p1",
+                subject: Key,
+                detail: "a"
+            ),
+            fixture.Signal(
+                "test.shared",
+                source: "ip:198.51.100.7",
+                placement: "p1",
+                subject: other,
+                detail: "b"
+            )
+        );
+        SecuritySignalRecord kept = (await fixture.SignalRowsAsync()).Single(
+            row => Open(fixture, row).SubjectKey == other
+        );
+
+        SecuritySignalErasure erased = await fixture.Eraser.EraseSubjectAsync(
+            Subject,
+            NoActors,
+            default
+        );
+
+        Assert.Equal(1, erased.Deleted);
+        SecuritySignalRecord after = Assert.Single(
+            await fixture.SignalRowsAsync()
+        );
+        Assert.Equal(kept.Id, after.Id);
+        Assert.Equal(kept.Sealed, after.Sealed);
+        SecurityAlert alert = Assert.Single(await fixture.AlertsAsync());
+        Assert.Null(alert.SourceAddress);
+        Assert.Null(alert.Detail);
+    }
+
     [Fact]
     public async Task ErasingAlsoClearsTheUpdateAlertOfTheSameAlert()
     {
@@ -423,6 +469,18 @@ public sealed class SignalErasureTests
             (await fixture.SignalRowsAsync()).Select(row => row.Id).Order()
         );
     }
+
+    private static SecuritySignal Open(
+        SignalFixture fixture,
+        SecuritySignalRecord row
+    ) =>
+        fixture.SignalCodec.Decode(
+            fixture.Crypto.Unseal(
+                DetectionTableNames.Signals,
+                row.Id,
+                row.Sealed
+            )
+        );
 
     private static EfSecuritySignalEraser<SignalTestContext> Eraser(
         SignalFixture fixture,

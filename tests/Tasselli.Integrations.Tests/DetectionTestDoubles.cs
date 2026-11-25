@@ -30,6 +30,10 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
 
     public int Refreshes { get; private set; }
 
+    // Set to make the fail-closed lookups answer Unavailable, as a catalog
+    // whose first load or a shard failed would.
+    public bool Unavailable { get; set; }
+
     // Adds a decoy account entry and returns it.
     public DecoyEntry AddAccount(
         AuthenticationSubject subject,
@@ -121,10 +125,6 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
         Refreshes++;
         return Task.CompletedTask;
     }
-
-    // Set to make the fail-closed lookups answer Unavailable, as a catalog
-    // whose first load or a shard failed would.
-    public bool Unavailable { get; set; }
 
     public Task<DecoyLookup> FindAccountFreshAsync(
         AuthenticationSubject subject,

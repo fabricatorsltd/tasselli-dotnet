@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Detection;
 using Tasselli.Detection.Crypto;
@@ -414,6 +415,13 @@ public sealed class DecoyRegistryTests
         Assert.Equal(1, reloads.Count("failed"));
     }
 
+    // The erasure's lookup (design 2, N-1, N-2): never NotDecoy on a doubt.
+    [Fact]
+    public Task TheFreshLookupFailsClosed() => FreshLookup(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTheFreshLookupFailsClosed() => FreshLookup(true);
+
     [Fact]
     public async Task AStoreFailureKeepsTheSnapshotAndIsCounted()
     {
@@ -587,6 +595,94 @@ public sealed class DecoyRegistryTests
         }
 
         await RaceAsync(fixture, writers: 6, entriesPerWriter: 5);
+    }
+
+    private static async Task FreshLookup(bool postgres)
+    {
+        await using var fixture = new RegistryFixture(postgres: postgres);
+        using DecoyCatalog catalog = fixture.Catalog();
+        DecoyEntry entry = RegistryFixture.Account("tenant-f", "u-9");
+        var subject = new AuthenticationSubject(
+            RegistryFixture.Authority,
+            TestUserIds.Of("u-9")
+        );
+        string key = AuthenticationRules.SubjectKey(subject);
+
+        // Before the first load nothing is confirmed.
+        Assert.Equal(
+            DecoyLookupResult.Unavailable,
+            (await catalog.FindAccountFreshAsync(subject, default)).Result
+        );
+        Assert.Equal(
+            DecoyLookupResult.Unavailable,
+            (await catalog.FindAccountKeyFreshAsync(key, default)).Result
+        );
+
+        await catalog.InitializeAsync(default);
+        Assert.Equal(
+            DecoyLookupResult.NotDecoy,
+            (await catalog.FindAccountFreshAsync(subject, default)).Result
+        );
+
+        // Provisioned elsewhere after this node's load, found without an
+        // explicit refresh.
+        await fixture.AppendAsync("tenant-f", entry);
+        DecoyLookup found = await catalog.FindAccountFreshAsync(
+            subject,
+            default
+        );
+        Assert.Equal(DecoyLookupResult.Decoy, found.Result);
+        Assert.Equal(entry.Id, found.EntryId);
+        Assert.Equal(
+            DecoyLookupResult.Decoy,
+            (await catalog.FindAccountKeyFreshAsync(key, default)).Result
+        );
+
+        // A shard that no longer opens answers Unavailable, for any subject.
+        int shardId = fixture.Cipher.ShardOf("tenant-f");
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            DecoyRegistryShardRecord row = await context
+                .Set<DecoyRegistryShardRecord>()
+                .SingleAsync(row => row.ShardId == shardId);
+            byte[] tampered = [.. row.Ciphertext];
+            tampered[40] ^= 1;
+            row.Ciphertext = tampered;
+            row.Version++;
+            await context.SaveChangesAsync();
+        }
+        var other = new AuthenticationSubject(
+            RegistryFixture.Authority,
+            TestUserIds.Of("u-10")
+        );
+        Assert.Equal(
+            DecoyLookupResult.Unavailable,
+            (await catalog.FindAccountFreshAsync(other, default)).Result
+        );
+        Assert.Equal(
+            DecoyLookupResult.Unavailable,
+            (
+                await catalog.FindAccountKeyFreshAsync(
+                    AuthenticationRules.SubjectKey(other),
+                    default
+                )
+            ).Result
+        );
+
+        // A rollback to an older genuine version answers Unavailable too.
+        await using (RegistryContext context = fixture.CreateDbContext())
+        {
+            await context
+                .Set<DecoyRegistryShardRecord>()
+                .Where(row => row.ShardId == shardId)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Version, 0)
+                );
+        }
+        Assert.Equal(
+            DecoyLookupResult.Unavailable,
+            (await catalog.FindAccountFreshAsync(subject, default)).Result
+        );
     }
 
     private static async Task RaceAsync(
