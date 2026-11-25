@@ -34,6 +34,9 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
     // whose first load or a shard failed would.
     public bool Unavailable { get; set; }
 
+    // Set to make the login check throw, as a catalog mid-reload might.
+    public bool LoginCheckThrows { get; set; }
+
     // Adds a decoy account entry and returns it.
     public DecoyEntry AddAccount(
         AuthenticationSubject subject,
@@ -91,7 +94,10 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
         out Guid entryId
     ) => _accounts.TryGetValue(subject, out entryId);
 
-    public bool IsDecoyLogin(string login) => TryFindLogin(login, out _);
+    public bool IsDecoyLogin(string login) =>
+        LoginCheckThrows
+            ? throw new InvalidOperationException("Catalog failure.")
+            : TryFindLogin(login, out _);
 
     public bool TryFindLogin(string login, out Guid entryId) =>
         _logins.TryGetValue(login, out entryId);

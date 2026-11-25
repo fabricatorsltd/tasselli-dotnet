@@ -397,6 +397,31 @@ public sealed class SubjectErasureTests
         Assert.Equal(before, await h.SnapshotAsync());
     }
 
+    // L-2: a login check that throws ends the run unavailable instead of
+    // dropping the subject's address or login from the request silently.
+    [Fact]
+    public async Task ALoginCheckThatThrowsEndsTheRunWithNothingTouched()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+
+        SubjectErasureReport report = await h.Eraser(
+                catalog: new FakeDecoyCatalog { LoginCheckThrows = true }
+            )
+            .EraseAsync(
+                new(h.A, "staff-1") { MailAddresses = ["ada@example.invalid"] },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        SubjectErasureStoreReport store = Assert.Single(report.Stores);
+        Assert.Equal("tasselli.decoys", store.Participant);
+        Assert.Equal(SubjectErasureOutcome.Failed, store.Outcome);
+        Assert.False(report.EventWritten);
+        Assert.Equal(before, await h.SnapshotAsync());
+    }
+
     // Tests 22 to 27: the gate confirms only an exact committed claim, and
     // every other answer refuses before any write.
     [Fact]

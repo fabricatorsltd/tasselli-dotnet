@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Detection.EntityFrameworkCore;
 
@@ -96,6 +97,46 @@ public sealed class DetectionErasureTests
             "ip:198.51.100.7",
             Assert.Single(await signals.AlertsAsync()).SourceAddress
         );
+    }
+
+    // L-1: a decoy run makes the detection stage's fresh catalog lookup too,
+    // so it does the same reads as a real subject.
+    [Fact]
+    public async Task ADecoyRunMakesTheSameFreshLookups()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using var signals = new SignalFixture();
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(h.A, "decoy@example.invalid");
+        var eraser = new EfSecuritySignalEraser<SignalTestContext>(
+            signals,
+            signals.Crypto,
+            signals.SignalCodec,
+            signals.AlertCodec,
+            Options.Create(signals.Options),
+            signals.Clock,
+            catalog
+        );
+        ISubjectErasureStore[] stores =
+        [
+            new EfDetectionErasure<SignalTestContext>(
+                eraser,
+                Options.Create(signals.Options)
+            ),
+        ];
+
+        foreach (AuthenticationSubject subject in new[] { h.A, h.B })
+        {
+            int before = catalog.Refreshes;
+            SubjectErasureReport report = await h.Eraser(
+                    catalog: catalog,
+                    stores: stores
+                )
+                .EraseAsync(new(subject, "staff-1"), default);
+
+            Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+            Assert.Equal(2, catalog.Refreshes - before);
+        }
     }
 
     [Fact]
