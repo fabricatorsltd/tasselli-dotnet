@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.29.0 (non rilasciata)
+
+- Rinomina: il prodotto ora si chiama Tasselli, un prodotto di fabricators. Ogni
+  pacchetto, namespace, tipo, metodo di estensione, strumento, nome sul wire e
+  nome di telemetria che conteneva `Fabricators` o `Foundation` ora contiene
+  `Tasselli`. I nuovi nomi sul wire valgono subito, senza un periodo in cui
+  sono accettati entrambi. I nomi senza marchio restano: route come
+  `/auth/identity`, codici di errore, `X-Api-Key`, `X-Bff-Secret`,
+  `X-Session-CSRF` e le tabelle del database. Nessuna modifica allo schema.
+- Pacchetti: `Fabricators.<Nome>` ora è `Tasselli.<Nome>` per ogni libreria e
+  strumento. Aggiorna `PackageReference`, `using` e i pattern di
+  `packageSourceMapping` (`Tasselli.*`). Gli strumenti sono
+  `Tasselli.Authoring.Tool` (`tasselli-source-check`),
+  `Tasselli.Documentation.Tool` (`tasselli-docs`) e
+  `Tasselli.Detection.Drill.Tool` (`tasselli-drill`, variabile della chiave
+  `TASSELLI_DRILL_KEY`); l'esempio MCP per sviluppatori è `tasselli-mcp`. Il
+  pacchetto di authoring importa `buildTransitive/Tasselli.Authoring.props` e
+  `tasselli.globalconfig`. Gli id dei controlli sul sorgente sono `TAS0001` e
+  `TAS0002`.
+- API: `AddFoundation*`, `UseFoundation*`, `MapFoundation*`, `ApplyFoundation*`,
+  `RequireFoundation*`, `AcceptFoundationStepUp`, `StampFoundationTimingPhase`,
+  `WithFoundationDenials`, `AddFabricators*`, `UseFabricators*` e
+  `MapFabricators*` ora sono `AddTasselli*`, `UseTasselli*`, `MapTasselli*` e
+  così via. I tipi `Foundation<Nome>` e `IFoundation<Nome>` ora sono
+  `Tasselli<Nome>` e `ITasselli<Nome>`; `FabricatorsClaimTypes` ora è
+  `TasselliClaimTypes`.
+- Rimossi gli alias `AddFabricatorsOpenApi`, `MapFabricatorsOpenApi` e
+  `AddFabricatorsObservability`; usa `AddTasselliOpenApi`, `MapTasselliOpenApi`
+  e `AddTasselliObservability`. `UseFoundationRequestDiagnostics`, vincolato ai
+  permessi, ora è `UseTasselliRequestDiagnostics`; la variante con policy e
+  opzioni di Development `UseFabricatorsRequestDiagnostics` ora è
+  `UseTasselliRequestDiagnosticsWithPolicy`.
+- Wire: header `X-Tasselli-Step-Up`, `X-Tasselli-TraceId` e
+  `X-Tasselli-Trace-Secret`; User-Agent `Tasselli-Detection/<versione>` e
+  `Tasselli-ExternalLogin/1.0`; prefissi dei cookie `__Host-tasselli-`,
+  `__Host-tasselli.oidc.` e `__Host-tasselli.external.`; tipi di claim
+  `tasselli:*`; `typ` dell'asserzione di sessione `tasselli-session+jwt`; il
+  membro `tasselliVersion` degli export di audit e dei corpi webhook; tipo
+  webhook `tasselli.security.alert`; id di regola `tasselli.alerts.suppressed`
+  e `tasselli.drill.cap`; azioni di rifiuto dell'impersonificazione
+  `tasselli.*`. I nomi di regola sotto `tasselli.` e `fab.` restano riservati.
+- Deploy: le sessioni browser decadono al deploy perché cambia il prefisso dei
+  cookie, a meno che l'host imposti `CookiePrefix` al valore precedente;
+  `StepUpHeader` si imposta allo stesso modo. I login in corso al deploy
+  falliscono una volta e i token con i vecchi tipi di claim vengono rifiutati.
+  Una finestra di deduplicazione degli avvisi riparte. Un host che mappa tipi
+  di record Tasselli nel proprio contesto vede i nuovi nomi dei tipi nello
+  snapshot del modello EF; aggiunge una migrazione, verifica che sia vuota e
+  conserva lo snapshot.
+- Schemi e policy: `TasselliSession` e le sue policy CORS
+  `TasselliSession.Browser`, `.Native`, `.Read` e `.Identity`;
+  `TasselliCredential` e la policy di rate limiting `TasselliCredentials`; la
+  policy `TasselliDiagnosticsDisclosure`; gli schemi esterni e OIDC
+  `tasselli.external*` e `tasselli.oidc.*`.
+- Permesso: `foundation.diagnostics.read`, owner `foundation`, ora è
+  `tasselli.diagnostics.read`, owner `tasselli`. Aggiorna le assegnazioni
+  salvate.
+- Telemetria: meter e activity source `Tasselli.Authentication`,
+  `Tasselli.Auditing`, `Tasselli.Detection`, `Tasselli.Observability` e
+  `Tasselli.Mcp`; ogni strumento `fabricators.*` ora è `tasselli.*`, per
+  esempio `tasselli.audit.entries`; categorie di log `Tasselli.Http`,
+  `Tasselli.Detection.Honeypots` e le categorie dei tipi `Tasselli.*`. Aggiorna
+  dashboard, regole di allerta e chiavi dei livelli di log.
+- Invariati di proposito: le etichette di formato e i valori salvati precedenti
+  alla rinomina, come il prefisso degli hash di audit, le etichette di
+  rilevamento, decoy, escrow e token dell'esercitazione, gli scopi della
+  protezione dei segreti e dell'autenticazione forte, gli scopi degli intenti
+  monouso, le chiavi degli attori di audit e la radice delle chiavi di cache. I
+  dati esistenti, le catene di hash, i file di escrow e i link in sospeso
+  continuano a funzionare. Gli scopi dei segreti non possono iniziare né con
+  `foundation.` né con `tasselli.`.
+- Build: la soluzione è `Tasselli.slnx` e il progetto di build
+  `build/Tasselli.Build`. Le variabili dei test sono `TASSELLI_TEST_POSTGRES`,
+  `TASSELLI_TEST_TIMING` e `TASSELLI_TEST_TIMING_RUNS`.
+
 ## 0.28.0 (2026-11-24)
 
 - Licenza: Foundation è ora rilasciata con la Mozilla Public License 2.0. Il
