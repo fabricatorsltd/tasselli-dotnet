@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -974,14 +975,14 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
 
 internal sealed class ErasureHarness : IAsyncDisposable
 {
-    private ErasureHarness(bool postgres)
+    private ErasureHarness(bool postgres, IAuditPartitionResolver? resolver)
     {
         F = new AccessChainFixture<ErasureContext>(
             options => new(options),
             postgres,
             true,
             null,
-            null
+            resolver
         );
         KeyA = AuthenticationRules.SubjectKey(A);
         KeyB = AuthenticationRules.SubjectKey(B);
@@ -1004,9 +1005,12 @@ internal sealed class ErasureHarness : IAsyncDisposable
             PartitionKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)],
         };
 
-    public static async Task<ErasureHarness> CreateAsync(bool postgres)
+    public static async Task<ErasureHarness> CreateAsync(
+        bool postgres,
+        IAuditPartitionResolver? resolver = null
+    )
     {
-        var harness = new ErasureHarness(postgres);
+        var harness = new ErasureHarness(postgres, resolver);
         await harness.F.InitializeAsync();
         return harness;
     }
