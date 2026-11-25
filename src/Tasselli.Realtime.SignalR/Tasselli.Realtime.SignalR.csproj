@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><IsPackable>true</IsPackable>
-    <Description>Optional Realtime.SignalR integration for fabricators hosts.</Description>
+    <Description>Optional Realtime.SignalR integration for Tasselli hosts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />

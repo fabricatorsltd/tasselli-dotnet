@@ -14,7 +14,7 @@ internal static class Program
             )
             {
                 Console.Error.WriteLine(
-                    "Usage: fabricators-docs <root> <manifest-relative-path> <new-output-directory> [Release|Debug]"
+                    "Usage: tasselli-docs <root> <manifest-relative-path> <new-output-directory> [Release|Debug]"
                 );
                 return 2;
             }

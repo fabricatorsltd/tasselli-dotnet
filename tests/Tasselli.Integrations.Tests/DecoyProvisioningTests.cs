@@ -1194,7 +1194,7 @@ internal sealed class DecoyHost : IAsyncDisposable
             shared?.Path
                 ?? System.IO.Path.Combine(
                     System.IO.Path.GetTempPath(),
-                    "foundation-decoys-" + Guid.NewGuid().ToString("N") + ".db"
+                    "tasselli-decoys-" + Guid.NewGuid().ToString("N") + ".db"
                 ),
             shared is null,
             configure,

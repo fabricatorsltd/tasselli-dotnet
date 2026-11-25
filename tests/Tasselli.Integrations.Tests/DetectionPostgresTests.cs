@@ -372,12 +372,12 @@ internal sealed class PostgresDecoyNode : IAsyncDisposable
         DbContextOptions<DecoyHostContext> options;
         if (shared is null)
         {
-            database = "foundation_decoys_" + Guid.NewGuid().ToString("N");
+            database = "tasselli_decoys_" + Guid.NewGuid().ToString("N");
             options = new DbContextOptionsBuilder<DecoyHostContext>()
                 .UseNpgsql(
                     new NpgsqlConnectionStringBuilder(
                         Environment.GetEnvironmentVariable(
-                            "FOUNDATION_TEST_POSTGRES"
+                            "TASSELLI_TEST_POSTGRES"
                         )!
                     )
                     {

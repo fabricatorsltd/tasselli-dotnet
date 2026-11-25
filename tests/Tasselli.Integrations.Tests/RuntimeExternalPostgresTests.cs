@@ -11,10 +11,10 @@ public sealed class RuntimeExternalPostgresTests
     public async Task DurableRuntimeIntentKeepsTenantAndRevisionIsolationAcrossConcurrentConsumers()
     {
         var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")!
+            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
         )
         {
-            Database = "foundation_external_" + Guid.NewGuid().ToString("N"),
+            Database = "tasselli_external_" + Guid.NewGuid().ToString("N"),
             Pooling = false,
         };
         DbContextOptions<IntentContext> options =

@@ -330,7 +330,7 @@ public sealed class SignalStoreTests
     {
         string path = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-pipeline-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-pipeline-" + Guid.NewGuid().ToString("N") + ".db"
         );
         try
         {

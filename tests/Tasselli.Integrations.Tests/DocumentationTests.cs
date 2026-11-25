@@ -203,7 +203,7 @@ public sealed class DocumentationTests
         public string Root { get; } =
             Path.Combine(
                 Path.GetTempPath(),
-                "foundation-docs-" + Guid.NewGuid().ToString("N")
+                "tasselli-docs-" + Guid.NewGuid().ToString("N")
             );
         public DocumentationManifest Manifest { get; } =
             new(

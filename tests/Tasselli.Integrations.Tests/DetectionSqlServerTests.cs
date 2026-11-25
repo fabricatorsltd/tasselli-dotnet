@@ -299,7 +299,7 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
     {
         string sql = DdlProbe.Ddl<DetectionDdlContext>(options =>
             options.UseSqlServer(
-                "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+                "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
             )
         );
 
@@ -511,7 +511,7 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
     {
         string sql = DdlProbe.Ddl<DetectionDdlContext>(options =>
             options.UseSqlServer(
-                "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+                "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
             )
         );
 
@@ -944,7 +944,7 @@ internal sealed class SqlServerSuppressor
         IDbConnectionInterceptor
 {
     public const string Connection =
-        "Server=sqlserver.invalid;Database=foundation;Encrypt=True";
+        "Server=sqlserver.invalid;Database=tasselli;Encrypt=True";
 
     private readonly ConcurrentQueue<Statement> _statements = new();
     private readonly ConcurrentDictionary<string, int> _calls = new();

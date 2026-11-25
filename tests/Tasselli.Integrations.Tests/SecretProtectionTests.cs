@@ -379,7 +379,7 @@ public sealed class SecretProtectionTests
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest(
-            "CN=foundation-key-ring-fixture",
+            "CN=tasselli-key-ring-fixture",
             key,
             HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1
@@ -507,16 +507,13 @@ public sealed class SecretProtectionTests
             if (postgres)
             {
                 var connection = new Npgsql.NpgsqlConnectionStringBuilder(
-                    Environment.GetEnvironmentVariable(
-                        "FOUNDATION_TEST_POSTGRES"
-                    )
+                    Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
                         ?? throw new InvalidOperationException(
                             "A disposable PostgreSQL server is required."
                         )
                 )
                 {
-                    Database =
-                        "foundation_keys_" + Guid.NewGuid().ToString("N"),
+                    Database = "tasselli_keys_" + Guid.NewGuid().ToString("N"),
                     Pooling = false,
                 };
                 options.UseNpgsql(connection.ConnectionString);
@@ -525,7 +522,7 @@ public sealed class SecretProtectionTests
             {
                 string path = System.IO.Path.Combine(
                     System.IO.Path.GetTempPath(),
-                    "foundation-keys-" + Guid.NewGuid().ToString("N") + ".db"
+                    "tasselli-keys-" + Guid.NewGuid().ToString("N") + ".db"
                 );
                 options.UseSqlite("Data Source=" + path + ";Pooling=False");
             }
@@ -543,7 +540,7 @@ public sealed class SecretProtectionTests
         public ServiceCollection Services(
             X509Certificate2 certificate,
             X509Certificate2? old = null,
-            string application = "foundation-secret-fixture",
+            string application = "tasselli-secret-fixture",
             Action<SecretProtectionOptions>? configure = null
         )
         {
@@ -576,7 +573,7 @@ public sealed class SecretProtectionTests
         public ServiceProvider Provider(
             X509Certificate2 certificate,
             X509Certificate2? old = null,
-            string application = "foundation-secret-fixture"
+            string application = "tasselli-secret-fixture"
         ) => Services(certificate, old, application).BuildServiceProvider();
 
         public async ValueTask DisposeAsync()
@@ -589,7 +586,7 @@ public sealed class SecretProtectionTests
     private sealed class EnvironmentInfo(string name) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = name;
-        public string ApplicationName { get; set; } = "foundation-tests";
+        public string ApplicationName { get; set; } = "tasselli-tests";
         public string ContentRootPath { get; set; } = "";
         public IFileProvider ContentRootFileProvider { get; set; } =
             new NullFileProvider();

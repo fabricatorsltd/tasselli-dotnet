@@ -123,7 +123,7 @@ public sealed partial class DetectionProviderTests(ITestOutputHelper output)
     public void PostgresDdlWithoutAServerUsesTheDesignTypes()
     {
         string sql = DdlProbe.Ddl<DetectionDdlContext>(options =>
-            options.UseNpgsql("Host=postgres.invalid;Database=foundation")
+            options.UseNpgsql("Host=postgres.invalid;Database=tasselli")
         );
 
         string registry = DdlProbe.TableMatching(
@@ -361,7 +361,7 @@ internal enum DetectionProvider
 }
 
 // A throw-away database of one provider: a SQLite file, or a new database on
-// the server FOUNDATION_TEST_POSTGRES names (the same variable
+// the server TASSELLI_TEST_POSTGRES names (the same variable
 // PostgresFactAttribute checks).
 internal sealed class ProviderDatabase<TContext>
     : IDbContextFactory<TContext>,
@@ -373,7 +373,7 @@ internal sealed class ProviderDatabase<TContext>
     private readonly DetectionProvider _kind;
     private readonly string _path = Path.Combine(
         Path.GetTempPath(),
-        "foundation-detect-" + Guid.NewGuid().ToString("N") + ".db"
+        "tasselli-detect-" + Guid.NewGuid().ToString("N") + ".db"
     );
 
     public ProviderDatabase(
@@ -388,7 +388,7 @@ internal sealed class ProviderDatabase<TContext>
         if (kind == DetectionProvider.Postgres)
         {
             string server = Environment.GetEnvironmentVariable(
-                "FOUNDATION_TEST_POSTGRES"
+                "TASSELLI_TEST_POSTGRES"
             )
                 ?? throw new InvalidOperationException(
                     "A disposable PostgreSQL test server is required."
@@ -397,7 +397,7 @@ internal sealed class ProviderDatabase<TContext>
                 new NpgsqlConnectionStringBuilder(server)
                 {
                     Database =
-                        "foundation_detect_" + Guid.NewGuid().ToString("N"),
+                        "tasselli_detect_" + Guid.NewGuid().ToString("N"),
                     Pooling = false,
                     IncludeErrorDetail = false,
                 }.ConnectionString

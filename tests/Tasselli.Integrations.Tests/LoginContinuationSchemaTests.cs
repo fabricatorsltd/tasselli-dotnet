@@ -352,11 +352,11 @@ public sealed class LoginContinuationSchemaTests
         {
             "sqlite" => builder.UseSqlite("Data Source=:memory:").Options,
             "postgres" => builder
-                .UseNpgsql("Host=postgres.invalid;Database=foundation")
+                .UseNpgsql("Host=postgres.invalid;Database=tasselli")
                 .Options,
             _ => builder
                 .UseSqlServer(
-                    "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
                 )
                 .Options,
         };

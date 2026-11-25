@@ -203,14 +203,14 @@ public sealed class HttpTests
     public async Task DevelopmentOpenApiUsesSwashbuckleAndScalar()
     {
         WebApplicationBuilder builder = Builder(Environments.Development);
-        builder.Services.AddTasselliOpenApi("foundation-test");
+        builder.Services.AddTasselliOpenApi("tasselli-test");
         await using WebApplication app = builder.Build();
         app.MapGet("/probe", () => "ok").WithName("probe");
         app.MapTasselliOpenApi();
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         string json = await client.GetStringAsync("/openapi/v1.json");
-        Assert.Contains("foundation-test", json);
+        Assert.Contains("tasselli-test", json);
         Assert.Contains("/probe", json);
         Assert.Equal(
             HttpStatusCode.OK,
@@ -659,7 +659,7 @@ public sealed class HttpTests
         builder.WebHost.UseTestServer();
         builder.AddTasselliObservability(options =>
         {
-            options.ServiceName = "foundation-fixture";
+            options.ServiceName = "tasselli-fixture";
             options.ServiceVersion = "1.0.0";
         });
         builder.Services.AddTasselliHttpDiagnostics();

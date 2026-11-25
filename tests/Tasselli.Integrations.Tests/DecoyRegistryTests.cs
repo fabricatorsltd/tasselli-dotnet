@@ -759,7 +759,7 @@ internal sealed class RegistryFixture
     private readonly bool _postgres;
     private readonly string _path = Path.Combine(
         Path.GetTempPath(),
-        "foundation-registry-" + Guid.NewGuid().ToString("N") + ".db"
+        "tasselli-registry-" + Guid.NewGuid().ToString("N") + ".db"
     );
 
     public IOptions<DecoyOptions> Options { get; }
@@ -778,7 +778,7 @@ internal sealed class RegistryFixture
         if (postgres)
         {
             string connection = Environment.GetEnvironmentVariable(
-                "FOUNDATION_TEST_POSTGRES"
+                "TASSELLI_TEST_POSTGRES"
             )
                 ?? throw new InvalidOperationException(
                     "A disposable PostgreSQL test server is required."
@@ -787,7 +787,7 @@ internal sealed class RegistryFixture
                 new Npgsql.NpgsqlConnectionStringBuilder(connection)
                 {
                     Database =
-                        "foundation_registry_" + Guid.NewGuid().ToString("N"),
+                        "tasselli_registry_" + Guid.NewGuid().ToString("N"),
                     IncludeErrorDetail = false,
                 }.ConnectionString
             );

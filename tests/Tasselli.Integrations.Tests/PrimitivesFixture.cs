@@ -28,7 +28,7 @@ internal sealed class PrimitivesFixture
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-primitives-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-primitives-" + Guid.NewGuid().ToString("N") + ".db"
         );
 
     public PrimitivesFixture(
@@ -41,7 +41,7 @@ internal sealed class PrimitivesFixture
         if (postgres)
         {
             string connection = Environment.GetEnvironmentVariable(
-                "FOUNDATION_TEST_POSTGRES"
+                "TASSELLI_TEST_POSTGRES"
             )
                 ?? throw new InvalidOperationException(
                     "A disposable PostgreSQL test server is required."
@@ -49,7 +49,7 @@ internal sealed class PrimitivesFixture
             var builder = new Npgsql.NpgsqlConnectionStringBuilder(connection)
             {
                 Database =
-                    "foundation_primitives_" + Guid.NewGuid().ToString("N"),
+                    "tasselli_primitives_" + Guid.NewGuid().ToString("N"),
                 IncludeErrorDetail = false,
             };
             options.UseNpgsql(builder.ConnectionString);

@@ -20,7 +20,7 @@ using Tasselli.Detection.Drill;
 
 namespace Tasselli.Integrations.Tests;
 
-// fab-drill (design 9, WP-12): the built tool runs as a process against a
+// tasselli-drill (design 9, WP-12): the built tool runs as a process against a
 // loopback host that carries the real drill middleware and route over a fake
 // drill service, so the token the tool builds is verified by the server-side
 // verifier. Exit codes, the report on stdout and the rule that the key and
@@ -44,9 +44,9 @@ public sealed class DrillToolTests
         ToolResult result = await RunToolAsync(args);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("fab-drill run --url", result.Output);
+        Assert.Contains("tasselli-drill run --url", result.Output);
         Assert.Contains("--key-file", result.Output);
-        Assert.Contains("FAB_DRILL_KEY", result.Output);
+        Assert.Contains("TASSELLI_DRILL_KEY", result.Output);
         Assert.Contains("--timeout", result.Output);
         Assert.Contains("--allow-http", result.Output);
     }
@@ -92,7 +92,7 @@ public sealed class DrillToolTests
 
         Assert.Equal(2, result.ExitCode);
         Assert.Empty(host.Seen);
-        Assert.Contains("fab-drill:", result.Error);
+        Assert.Contains("tasselli-drill:", result.Error);
     }
 
     [Fact]
@@ -154,7 +154,7 @@ public sealed class DrillToolTests
         Assert.Equal(2, missing.ExitCode);
         Assert.Equal(2, garbage.ExitCode);
         Assert.Equal(2, blank.ExitCode);
-        Assert.Contains("FAB_DRILL_KEY", none.Error);
+        Assert.Contains("TASSELLI_DRILL_KEY", none.Error);
         Assert.DoesNotContain("aabbccdd", envShort.Output);
         Assert.DoesNotContain("not a key!", envText.Output);
         Assert.DoesNotContain("zz-this-is-not-a-key-zz", garbage.Output);
@@ -757,7 +757,7 @@ public sealed class DrillToolTests
         throw new InvalidOperationException("Repository root not found.");
     }
 
-    // Runs fab-drill with the key in FAB_DRILL_KEY (when given). Whatever the
+    // Runs tasselli-drill with the key in TASSELLI_DRILL_KEY (when given). Whatever the
     // scenario, the key in any encoding and every token the host saw must be
     // absent from both output streams.
     private static async Task<ToolResult> RunToolAsync(
@@ -785,10 +785,10 @@ public sealed class DrillToolTests
             // The loopback host speaks http.
             start.ArgumentList.Add("--allow-http");
         }
-        start.Environment.Remove("FAB_DRILL_KEY");
+        start.Environment.Remove("TASSELLI_DRILL_KEY");
         if (key is not null)
         {
-            start.Environment["FAB_DRILL_KEY"] = key;
+            start.Environment["TASSELLI_DRILL_KEY"] = key;
         }
         using var timeout = new CancellationTokenSource(
             TimeSpan.FromSeconds(60)

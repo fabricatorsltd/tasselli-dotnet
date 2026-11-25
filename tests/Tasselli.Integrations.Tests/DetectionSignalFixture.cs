@@ -37,7 +37,7 @@ internal sealed class SignalFixture
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-signals-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-signals-" + Guid.NewGuid().ToString("N") + ".db"
         );
 
     public DetectionOptions Options { get; }

@@ -16,10 +16,10 @@ public sealed class SignalPostgresTests
     public async Task TwoStoresFlushingTheSameKeysMakeOneAlertEachWithExactCounts()
     {
         var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")!
+            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
         )
         {
-            Database = "foundation_signals_" + Guid.NewGuid().ToString("N"),
+            Database = "tasselli_signals_" + Guid.NewGuid().ToString("N"),
             Pooling = false,
         };
         DbContextOptions<SignalTestContext> contextOptions =

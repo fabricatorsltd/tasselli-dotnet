@@ -23,9 +23,9 @@ public sealed class ModulePersistenceTests
     public async Task ModuleFactoryOwnsNewContextsAndHonorsTransactionsOnPostgres()
     {
         string admin = Environment.GetEnvironmentVariable(
-            "FOUNDATION_TEST_POSTGRES"
+            "TASSELLI_TEST_POSTGRES"
         )!;
-        string database = "foundation_modules_" + Guid.NewGuid().ToString("N");
+        string database = "tasselli_modules_" + Guid.NewGuid().ToString("N");
         var settings = new NpgsqlConnectionStringBuilder(admin)
         {
             Database = database,

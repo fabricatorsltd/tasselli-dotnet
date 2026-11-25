@@ -15,7 +15,7 @@ public sealed class DetectionAuditIsolationTests
     {
         string path = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-isolation-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-isolation-" + Guid.NewGuid().ToString("N") + ".db"
         );
         try
         {

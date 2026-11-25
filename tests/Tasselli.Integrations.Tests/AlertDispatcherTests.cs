@@ -659,7 +659,7 @@ public sealed class AlertDispatcherTests
         public string Path { get; } =
             System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
-                "foundation-alerts-" + Guid.NewGuid().ToString("N") + ".db"
+                "tasselli-alerts-" + Guid.NewGuid().ToString("N") + ".db"
             );
 
         public string SinkName { get; } =

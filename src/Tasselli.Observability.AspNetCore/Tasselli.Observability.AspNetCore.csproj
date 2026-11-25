@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Optional Observability.AspNetCore integration for fabricators hosts.</Description>
+    <Description>Optional Observability.AspNetCore integration for Tasselli hosts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />

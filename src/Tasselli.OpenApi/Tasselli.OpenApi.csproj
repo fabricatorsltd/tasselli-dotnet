@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Optional OpenApi integration for fabricators hosts.</Description>
+    <Description>Optional OpenApi integration for Tasselli hosts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Scalar.AspNetCore" />

@@ -781,7 +781,7 @@ public sealed class DecoySweepTests
         {
             string path = Path.Combine(
                 Path.GetTempPath(),
-                "foundation-sweep-" + Guid.NewGuid().ToString("N") + ".db"
+                "tasselli-sweep-" + Guid.NewGuid().ToString("N") + ".db"
             );
             _files.Add(path);
             DbContextOptionsBuilder<SweepIdentityContext> builder =

@@ -38,7 +38,7 @@ internal sealed class MailOutboxContext(
     }
 }
 
-// SQLite by default; PostgreSQL through FOUNDATION_TEST_POSTGRES.
+// SQLite by default; PostgreSQL through TASSELLI_TEST_POSTGRES.
 internal sealed class MailOutboxFixture
     : IDbContextFactory<MailOutboxContext>,
         IAsyncDisposable
@@ -68,7 +68,7 @@ internal sealed class MailOutboxFixture
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-mail-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-mail-" + Guid.NewGuid().ToString("N") + ".db"
         );
 
     public TestClock Clock { get; } = new(Start);
@@ -92,13 +92,13 @@ internal sealed class MailOutboxFixture
         if (postgres)
         {
             var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")
+                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
                     ?? throw new InvalidOperationException(
                         "A disposable PostgreSQL test server is required."
                     )
             )
             {
-                Database = "foundation_mail_" + Guid.NewGuid().ToString("N"),
+                Database = "tasselli_mail_" + Guid.NewGuid().ToString("N"),
                 IncludeErrorDetail = false,
             };
             options.UseNpgsql(builder.ConnectionString, npgsql =>

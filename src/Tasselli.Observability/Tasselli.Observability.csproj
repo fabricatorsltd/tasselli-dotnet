@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Optional Observability integration for fabricators hosts.</Description>
+    <Description>Optional Observability integration for Tasselli hosts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Serilog.Extensions.Hosting" />

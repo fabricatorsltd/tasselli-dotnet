@@ -579,7 +579,7 @@ public sealed class SecurityDrillTests
     {
         string detectionPath = Path.Combine(
             Path.GetTempPath(),
-            "foundation-drill-decoys-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-drill-decoys-" + Guid.NewGuid().ToString("N") + ".db"
         );
         var factory = new DrillDecoyContextFactory(
             new DbContextOptionsBuilder<DrillDecoyContext>()
@@ -1080,7 +1080,7 @@ public sealed class SecurityDrillTests
     {
         private readonly string _path = Path.Combine(
             Path.GetTempPath(),
-            "foundation-drill-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-drill-" + Guid.NewGuid().ToString("N") + ".db"
         );
         private readonly DrillContextFactory _factory;
 

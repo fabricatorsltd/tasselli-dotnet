@@ -312,7 +312,7 @@ internal sealed class PostgresFactAttribute : FactAttribute
     {
         if (
             string.IsNullOrWhiteSpace(
-                Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")
+                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
             )
         )
         {

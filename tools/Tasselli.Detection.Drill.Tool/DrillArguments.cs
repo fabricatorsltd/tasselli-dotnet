@@ -12,7 +12,7 @@ internal sealed record DrillArguments(
 )
 {
     public const string Usage = """
-        Usage: fab-drill run --url <base-url> [--key-file <path>] [options]
+        Usage: tasselli-drill run --url <base-url> [--key-file <path>] [options]
 
         Runs the Tasselli security drill against a test environment and
         prints the report as JSON on stdout. Exit codes:
@@ -24,7 +24,7 @@ internal sealed record DrillArguments(
         Options:
           --url <base-url>      Base address of the host, https by default.
           --key-file <path>     File with the drill key (see below). When
-                                absent the key is read from FAB_DRILL_KEY.
+                                absent the key is read from TASSELLI_DRILL_KEY.
           --run-id <guid>       Run id; a new one by default.
           --timeout <seconds>   Total time to wait, 1 to 3600, default 600. A run
                                 lasts about three times the host's
@@ -94,7 +94,7 @@ internal sealed record DrillArguments(
                 default:
                     error = name.StartsWith("--key", StringComparison.Ordinal)
                         ? "The key is never an argument: use --key-file or "
-                            + "FAB_DRILL_KEY."
+                            + "TASSELLI_DRILL_KEY."
                         : "Unknown option: " + Shown(name) + ".";
                     return false;
             }

@@ -8,7 +8,7 @@ internal static class PostgresChecks
     public static async Task VerifyAsync()
     {
         string? configured = Environment.GetEnvironmentVariable(
-            "FOUNDATION_TEST_POSTGRES"
+            "TASSELLI_TEST_POSTGRES"
         );
         if (!string.IsNullOrWhiteSpace(configured))
         {
@@ -20,7 +20,7 @@ internal static class PostgresChecks
         ).Trim();
         string root = Path.Combine(
             Path.GetTempPath(),
-            "foundation-pg-" + Guid.NewGuid().ToString("N")
+            "tasselli-pg-" + Guid.NewGuid().ToString("N")
         );
         Directory.CreateDirectory(root);
         string data = Path.Combine(root, "data");
@@ -39,7 +39,7 @@ internal static class PostgresChecks
                     "-D",
                     data,
                     "-U",
-                    "foundation_test",
+                    "tasselli_test",
                     "--auth-local=trust",
                     "--auth-host=trust",
                     "--no-locale",
@@ -60,7 +60,7 @@ internal static class PostgresChecks
             );
             started = true;
             await RunTestsAsync(
-                $"Host=127.0.0.1;Port={port};Username=foundation_test;Database=postgres"
+                $"Host=127.0.0.1;Port={port};Username=tasselli_test;Database=postgres"
             );
         }
         finally
@@ -90,7 +90,7 @@ internal static class PostgresChecks
             ],
             environment: new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["FOUNDATION_TEST_POSTGRES"] = connection,
+                ["TASSELLI_TEST_POSTGRES"] = connection,
             }
         );
 }

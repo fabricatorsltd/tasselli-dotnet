@@ -1,6 +1,6 @@
 namespace Tasselli.Detection.Drill.Tool;
 
-// The process exit codes of fab-drill.
+// The process exit codes of tasselli-drill.
 internal static class ExitCodes
 {
     // The run finished and every step passed or was skipped.

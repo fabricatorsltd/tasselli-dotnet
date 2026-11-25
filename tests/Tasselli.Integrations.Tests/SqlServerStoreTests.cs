@@ -226,7 +226,7 @@ public sealed class SqlServerStoreTests
     ) =>
         new DbContextOptionsBuilder<SqlServerContext>()
             .UseSqlServer(
-                "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+                "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
             )
             .AddInterceptors(interceptors)
             .Options;

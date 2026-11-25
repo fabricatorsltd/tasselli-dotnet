@@ -1079,7 +1079,7 @@ internal sealed class AccessContextFixture : IAsyncDisposable
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-access-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-access-" + Guid.NewGuid().ToString("N") + ".db"
         );
     public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
     public AuthenticationSubject Other { get; } = new("cloud", "user-2");
@@ -1107,14 +1107,14 @@ internal sealed class AccessContextFixture : IAsyncDisposable
         if (postgres)
         {
             string connection = Environment.GetEnvironmentVariable(
-                "FOUNDATION_TEST_POSTGRES"
+                "TASSELLI_TEST_POSTGRES"
             )
                 ?? throw new InvalidOperationException(
                     "A disposable PostgreSQL test server is required."
                 );
             var builder = new Npgsql.NpgsqlConnectionStringBuilder(connection)
             {
-                Database = "foundation_access_" + Guid.NewGuid().ToString("N"),
+                Database = "tasselli_access_" + Guid.NewGuid().ToString("N"),
                 IncludeErrorDetail = false,
             };
             options.UseNpgsql(builder.ConnectionString, provider =>

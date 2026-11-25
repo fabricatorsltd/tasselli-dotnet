@@ -3,8 +3,8 @@
     <OutputType>Exe</OutputType>
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>fabricators-source-check</ToolCommandName>
-    <Description>Roslyn source layout verification for fabricators app authors.</Description>
+    <ToolCommandName>tasselli-source-check</ToolCommandName>
+    <Description>Roslyn source layout verification for Tasselli app authors.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Microsoft.CodeAnalysis">

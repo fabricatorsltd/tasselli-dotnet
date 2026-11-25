@@ -171,7 +171,7 @@ internal sealed class TenantPartitionResolver : IAuditPartitionResolver
     ) => ValueTask.FromResult(actorContextKey);
 }
 
-// SQLite by default; PostgreSQL through FOUNDATION_TEST_POSTGRES.
+// SQLite by default; PostgreSQL through TASSELLI_TEST_POSTGRES.
 internal sealed class AuditFixture
     : IDbContextFactory<AuditTestContext>,
         IAsyncDisposable
@@ -207,7 +207,7 @@ internal sealed class AuditFixture
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-audit-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-audit-" + Guid.NewGuid().ToString("N") + ".db"
         );
 
     public TestClock Clock { get; } = new(Start);
@@ -249,13 +249,13 @@ internal sealed class AuditFixture
         if (postgres)
         {
             var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")
+                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
                     ?? throw new InvalidOperationException(
                         "A disposable PostgreSQL test server is required."
                     )
             )
             {
-                Database = "foundation_audit_" + Guid.NewGuid().ToString("N"),
+                Database = "tasselli_audit_" + Guid.NewGuid().ToString("N"),
                 IncludeErrorDetail = false,
             };
             options.UseNpgsql(builder.ConnectionString);

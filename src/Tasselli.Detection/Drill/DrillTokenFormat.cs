@@ -9,7 +9,7 @@ namespace Tasselli.Detection.Drill;
 // runId as 32 hex digits, a fresh 128-bit nonce as 32 lowercase hex
 // digits, Unix seconds, and base64 HMAC-SHA256 under DrillOptions.Key over
 // the length-prefixed label, method, path and query, SHA-256 of the body,
-// run id, nonce and timestamp. BCL only: the fab-drill tool compiles this
+// run id, nonce and timestamp. BCL only: the tasselli-drill tool compiles this
 // file too.
 internal static class DrillTokenFormat
 {

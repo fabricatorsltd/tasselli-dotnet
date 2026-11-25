@@ -10,9 +10,7 @@ internal static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine(
-                "Usage: fabricators-source-check <paths...>"
-            );
+            Console.Error.WriteLine("Usage: tasselli-source-check <paths...>");
             return 2;
         }
         int violations = 0;
@@ -52,7 +50,7 @@ internal static class Program
                                     .GetLineSpan()
                                     .StartLinePosition.Line + 1;
                             Console.Error.WriteLine(
-                                $"{path}:{line}: FAB0001: State, constructors, public "
+                                $"{path}:{line}: TAS0001: State, constructors, public "
                                     + "behavior, private helpers, then nested types."
                             );
                             violations++;

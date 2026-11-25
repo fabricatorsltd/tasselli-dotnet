@@ -39,7 +39,7 @@ jobs:
     needs: release
     if: needs.release.outputs.ready == 'true'
     concurrency:
-      group: foundation-publish-${{ needs.release.outputs.sha }}
+      group: tasselli-publish-${{ needs.release.outputs.sha }}
       cancel-in-progress: false
     permissions:
       contents: read

@@ -6,11 +6,11 @@ public sealed class PermissionAuthorizationTests
 {
     [Theory]
     [InlineData("")]
-    [InlineData("Foundation.diagnostics.read")]
-    [InlineData("foundation.*")]
-    [InlineData("foundation..read")]
-    [InlineData(" foundation.read")]
-    [InlineData("foundation.read\n")]
+    [InlineData("Tasselli.diagnostics.read")]
+    [InlineData("tasselli.*")]
+    [InlineData("tasselli..read")]
+    [InlineData(" tasselli.read")]
+    [InlineData("tasselli.read\n")]
     public void InvalidPermissionIdentifiersAreRejected(string id) =>
         Assert.ThrowsAny<ArgumentException>(() =>
             new PermissionDefinition(id, "owner", "description")
@@ -29,8 +29,8 @@ public sealed class PermissionAuthorizationTests
             catalog.Find(TasselliPermissions.DiagnosticsRead)
         );
         Assert.Null(catalog.Find("example.diagnostics.read"));
-        Assert.Null(catalog.Find("FOUNDATION.DIAGNOSTICS.READ"));
-        Assert.Null(catalog.Find("foundation.*"));
+        Assert.Null(catalog.Find("TASSELLI.DIAGNOSTICS.READ"));
+        Assert.Null(catalog.Find("tasselli.*"));
         Assert.Throws<ArgumentException>(() =>
             new PermissionCatalog([
                 original,
@@ -57,7 +57,7 @@ public sealed class PermissionAuthorizationTests
         var authority = new Authority();
         var checker = new PermissionChecker(catalog, authority);
         Assert.False(await checker.IsGrantedAsync(actor, "unknown.read"));
-        Assert.False(await checker.IsGrantedAsync(actor, "foundation.*"));
+        Assert.False(await checker.IsGrantedAsync(actor, "tasselli.*"));
         Assert.Equal(0, authority.Calls);
     }
 

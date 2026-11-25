@@ -1544,7 +1544,7 @@ internal sealed class AccessChainFixture<TContext>
     public string Path { get; } =
         System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "foundation-chain-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-chain-" + Guid.NewGuid().ToString("N") + ".db"
         );
     public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
     public StrongAuthenticationTests.TestClock Clock { get; } = new();
@@ -1578,13 +1578,13 @@ internal sealed class AccessChainFixture<TContext>
         if (postgres)
         {
             var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")
+                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
                     ?? throw new InvalidOperationException(
                         "A disposable PostgreSQL test server is required."
                     )
             )
             {
-                Database = "foundation_chain_" + Guid.NewGuid().ToString("N"),
+                Database = "tasselli_chain_" + Guid.NewGuid().ToString("N"),
                 IncludeErrorDetail = false,
             };
             options.UseNpgsql(builder.ConnectionString, provider =>

@@ -808,7 +808,7 @@ public sealed class StrongAuthenticationTests
         public string Path { get; } =
             System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
-                "foundation-auth-" + Guid.NewGuid().ToString("N") + ".db"
+                "tasselli-auth-" + Guid.NewGuid().ToString("N") + ".db"
             );
         public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
         public TestClock Clock { get; } = new();
@@ -829,7 +829,7 @@ public sealed class StrongAuthenticationTests
             if (postgres)
             {
                 string connection = Environment.GetEnvironmentVariable(
-                    "FOUNDATION_TEST_POSTGRES"
+                    "TASSELLI_TEST_POSTGRES"
                 )
                     ?? throw new InvalidOperationException(
                         "A disposable PostgreSQL test server is required."
@@ -839,7 +839,7 @@ public sealed class StrongAuthenticationTests
                 )
                 {
                     Database =
-                        "foundation_sessions_" + Guid.NewGuid().ToString("N"),
+                        "tasselli_sessions_" + Guid.NewGuid().ToString("N"),
                     IncludeErrorDetail = false,
                 };
                 options.UseNpgsql(builder.ConnectionString, provider =>

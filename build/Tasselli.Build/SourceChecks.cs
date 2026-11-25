@@ -271,7 +271,7 @@ internal static partial class SourceChecks
         ];
     }
 
-    // FAB0002: packages reach the database only through EF Core queries and
+    // TAS0002: packages reach the database only through EF Core queries and
     // ExecuteUpdate/ExecuteDelete. A DbCommand parameter is allowed because EF
     // interceptor overrides receive one; reading or building SQL is not. Model
     // APIs that take SQL text are rejected too; HasFilter(null) only removes
@@ -288,7 +288,7 @@ internal static partial class SourceChecks
             ).Count != 3
         )
         {
-            throw new InvalidOperationException("FAB0002 self-check failed.");
+            throw new InvalidOperationException("TAS0002 self-check failed.");
         }
         string[] violations =
         [
@@ -308,7 +308,7 @@ internal static partial class SourceChecks
                     RawSqlLines(File.ReadAllText(path))
                         .Select(line =>
                             $"{Path.GetRelativePath(Program.Root, path)}:{line}: "
-                            + "FAB0002: Tasselli packages must not contain hand-written SQL."
+                            + "TAS0002: Tasselli packages must not contain hand-written SQL."
                         )
                 ),
         ];

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "foundation_dotnet=dotnet"
-if defined DOTNET_HOST_PATH set "foundation_dotnet=%DOTNET_HOST_PATH%"
-"%foundation_dotnet%" run --project "%~dp0..\build\Tasselli.Build" -p:RestoreLockedMode=true -- %*
+set "tasselli_dotnet=dotnet"
+if defined DOTNET_HOST_PATH set "tasselli_dotnet=%DOTNET_HOST_PATH%"
+"%tasselli_dotnet%" run --project "%~dp0..\build\Tasselli.Build" -p:RestoreLockedMode=true -- %*
 exit /b %ERRORLEVEL%

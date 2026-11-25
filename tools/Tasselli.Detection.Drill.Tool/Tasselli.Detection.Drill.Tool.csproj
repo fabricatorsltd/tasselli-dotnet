@@ -3,8 +3,8 @@
     <OutputType>Exe</OutputType>
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>fab-drill</ToolCommandName>
-    <Description>Runs the Foundation security drill against a test environment over HTTP.</Description>
+    <ToolCommandName>tasselli-drill</ToolCommandName>
+    <Description>Runs the Tasselli security drill against a test environment over HTTP.</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Tasselli.Detection/Drill/DrillTokenFormat.cs" Link="DrillTokenFormat.cs" />

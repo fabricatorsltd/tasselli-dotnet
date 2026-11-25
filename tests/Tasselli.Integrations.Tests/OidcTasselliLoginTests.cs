@@ -555,7 +555,7 @@ public sealed class OidcTasselliLoginTests
         );
         OidcBrowser browser = await off.BrowserAsync();
         using HttpResponseMessage begin = await browser.PostAsync(
-            "/foundation/start",
+            "/tasselli/start",
             new { }
         );
         Assert.Equal(HttpStatusCode.Forbidden, begin.StatusCode);
@@ -714,7 +714,7 @@ public sealed class OidcTasselliLoginTests
         )
         {
             using HttpResponseMessage begin = await browser.PostAsync(
-                "/foundation/start",
+                "/tasselli/start",
                 new { },
                 record: false
             );
@@ -806,7 +806,7 @@ public sealed class OidcTasselliLoginTests
                     // link the account (simulated), then let Tasselli
                     // continue the login.
                     app.MapPost(
-                        "/foundation/register",
+                        "/tasselli/register",
                         async (HttpContext http, RegisterInput input) =>
                         {
                             http.Response.Headers.CacheControl = "no-store";
@@ -859,7 +859,7 @@ public sealed class OidcTasselliLoginTests
                     );
                     // The product's begin route.
                     app.MapPost(
-                        "/foundation/start",
+                        "/tasselli/start",
                         async (HttpContext http, OidcLoginBridge bridge) =>
                         {
                             OidcLoginContext context;
@@ -931,7 +931,7 @@ public sealed class OidcTasselliLoginTests
         public Task<HttpResponseMessage> RegisterAsync(
             string handle,
             bool link
-        ) => PostAsync("/foundation/register", new { handle, link });
+        ) => PostAsync("/tasselli/register", new { handle, link });
 
         public Task<HttpResponseMessage> FinishAsync(string requestId) =>
             PostAsync(

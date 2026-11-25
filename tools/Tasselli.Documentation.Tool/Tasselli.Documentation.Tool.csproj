@@ -3,7 +3,7 @@
     <OutputType>Exe</OutputType>
     <IsPackable>true</IsPackable>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>fabricators-docs</ToolCommandName>
+    <ToolCommandName>tasselli-docs</ToolCommandName>
     <Description>Versioned documentation bundle and metadata API exporter.</Description>
   </PropertyGroup>
   <ItemGroup>

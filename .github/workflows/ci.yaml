@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: foundation-documentation-${{ github.sha }}
+          name: tasselli-documentation-${{ github.sha }}
           path: artifacts/documentation/
           if-no-files-found: error
           retention-days: 14
@@ -54,7 +54,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      FOUNDATION_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Database=postgres
+      TASSELLI_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Database=postgres
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-dotnet@v6.1.0

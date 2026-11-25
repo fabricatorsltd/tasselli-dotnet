@@ -31,7 +31,7 @@ public sealed class DeveloperMcpTests
         var transport = new StdioClientTransport(
             new()
             {
-                Name = "foundation-developer-fixture",
+                Name = "tasselli-developer-fixture",
                 Command = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
                     ?? "dotnet",
                 Arguments = [server],

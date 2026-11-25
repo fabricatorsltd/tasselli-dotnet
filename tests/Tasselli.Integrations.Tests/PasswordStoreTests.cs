@@ -336,7 +336,7 @@ public sealed class PasswordStoreTests
         using var context = new SqlServerPasswordContext(
             new DbContextOptionsBuilder<SqlServerPasswordContext>()
                 .UseSqlServer(
-                    "Server=sqlserver.invalid;Database=foundation;Encrypt=True"
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
                 )
                 .Options
         );

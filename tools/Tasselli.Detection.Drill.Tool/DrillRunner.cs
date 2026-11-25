@@ -14,7 +14,7 @@ namespace Tasselli.Detection.Drill.Tool;
 internal static class DrillRunner
 {
     public const string RoutePath = "/security/drill";
-    public const string KeyVariable = "FAB_DRILL_KEY";
+    public const string KeyVariable = "TASSELLI_DRILL_KEY";
 
     private const int MinimumKeyBytes = 32;
     private const int MaximumKeyFileBytes = 4096;
@@ -44,8 +44,8 @@ internal static class DrillRunner
             )
         )
         {
-            await stderr.WriteLineAsync("fab-drill: " + error);
-            await stderr.WriteLineAsync("Try: fab-drill --help");
+            await stderr.WriteLineAsync("tasselli-drill: " + error);
+            await stderr.WriteLineAsync("Try: tasselli-drill --help");
             return ExitCodes.Usage;
         }
         if (help)
@@ -106,7 +106,7 @@ internal static class DrillRunner
                 )
                 {
                     await stderr.WriteLineAsync(
-                        "fab-drill: warning: the key file is accessible to "
+                        "tasselli-drill: warning: the key file is accessible to "
                             + "group or others; restrict it (chmod 600)."
                     );
                 }
@@ -130,7 +130,7 @@ internal static class DrillRunner
                 {
                     Array.Clear(content);
                     await stderr.WriteLineAsync(
-                        "fab-drill: the key file is too large."
+                        "tasselli-drill: the key file is too large."
                     );
                     return null;
                 }
@@ -146,7 +146,7 @@ internal static class DrillRunner
                 )
             {
                 await stderr.WriteLineAsync(
-                    "fab-drill: the key file cannot be read."
+                    "tasselli-drill: the key file cannot be read."
                 );
                 return null;
             }
@@ -157,7 +157,7 @@ internal static class DrillRunner
             if (string.IsNullOrWhiteSpace(text))
             {
                 await stderr.WriteLineAsync(
-                    "fab-drill: no key: use --key-file or set "
+                    "tasselli-drill: no key: use --key-file or set "
                         + KeyVariable
                         + "."
                 );
@@ -168,7 +168,7 @@ internal static class DrillRunner
         if (key is null)
         {
             await stderr.WriteLineAsync(
-                "fab-drill: the key must be hex or base64 text of at least "
+                "tasselli-drill: the key must be hex or base64 text of at least "
                     + MinimumKeyBytes.ToString(CultureInfo.InvariantCulture)
                     + " bytes."
             );
@@ -305,7 +305,7 @@ internal static class DrillRunner
                         )
                         + " s"
                 : "the connection failed or was cut";
-            await stderr.WriteLineAsync("fab-drill: " + reason + ".");
+            await stderr.WriteLineAsync("tasselli-drill: " + reason + ".");
             return ExitCodes.Network;
         }
     }
@@ -324,19 +324,19 @@ internal static class DrillRunner
                 break;
             case HttpStatusCode.Unauthorized:
                 await stderr.WriteLineAsync(
-                    "fab-drill: the host refused the token (401): wrong key, "
+                    "tasselli-drill: the host refused the token (401): wrong key, "
                         + "a clock more than 5 minutes off, a replay, or a proxy that rewrites the path."
                 );
                 return ExitCodes.Unauthorized;
             case HttpStatusCode.NotFound:
                 await stderr.WriteLineAsync(
-                    "fab-drill: no drill here (404): the gate is closed for "
+                    "tasselli-drill: no drill here (404): the gate is closed for "
                         + "this environment or the URL is wrong."
                 );
                 return ExitCodes.GateClosed;
             default:
                 await stderr.WriteLineAsync(
-                    "fab-drill: unexpected answer "
+                    "tasselli-drill: unexpected answer "
                         + ((int)response.StatusCode).ToString(
                             CultureInfo.InvariantCulture
                         )
@@ -348,7 +348,7 @@ internal static class DrillRunner
         if (report is null || report.RunId != runId)
         {
             await stderr.WriteLineAsync(
-                "fab-drill: the answer is not a report of this run."
+                "tasselli-drill: the answer is not a report of this run."
             );
             return ExitCodes.Unexpected;
         }
@@ -441,7 +441,7 @@ internal static class DrillRunner
             report.Steps.Count(step =>
                 string.Equals(step.Status, status, StringComparison.Ordinal)
             );
-        return "fab-drill: "
+        return "tasselli-drill: "
             + (Passed(report) ? "PASSED" : "FAILED")
             + ", "
             + report.Steps.Count.ToString(CultureInfo.InvariantCulture)

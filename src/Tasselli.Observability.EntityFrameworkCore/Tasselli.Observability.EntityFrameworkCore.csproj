@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><IsPackable>true</IsPackable>
-    <Description>Optional Observability.EntityFrameworkCore integration for fabricators hosts.</Description>
+    <Description>Optional Observability.EntityFrameworkCore integration for Tasselli hosts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Tasselli.Observability/Tasselli.Observability.csproj" />

@@ -37,8 +37,8 @@ namespace Tasselli.Integrations.Tests;
 // arm; p below 0.01 divided by the number of comparisons fails. The decoy
 // machinery is real (catalog snapshot, observer, signal writer); the writer
 // queue is drained between rounds, so the asynchronous flush is not in the
-// measured path. Opt-in through FOUNDATION_TEST_TIMING=1;
-// FOUNDATION_TEST_TIMING_RUNS overrides the 10,000 rounds per arm.
+// measured path. Opt-in through TASSELLI_TEST_TIMING=1;
+// TASSELLI_TEST_TIMING_RUNS overrides the 10,000 rounds per arm.
 [Collection(DetectionTimingCollection.Name)]
 [Trait("Category", "Timing")]
 public sealed class DetectionTimingTests(ITestOutputHelper output)
@@ -67,7 +67,7 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
 
     private static int Runs =>
         int.TryParse(
-            Environment.GetEnvironmentVariable("FOUNDATION_TEST_TIMING_RUNS"),
+            Environment.GetEnvironmentVariable("TASSELLI_TEST_TIMING_RUNS"),
             NumberStyles.None,
             CultureInfo.InvariantCulture,
             out int runs

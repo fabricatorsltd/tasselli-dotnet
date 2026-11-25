@@ -889,7 +889,7 @@ public sealed class AuditCaptureTests
         await using ServiceProvider provider = services.BuildServiceProvider();
         string path = Path.Combine(
             Path.GetTempPath(),
-            "foundation-audit-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-audit-" + Guid.NewGuid().ToString("N") + ".db"
         );
         try
         {
@@ -1227,7 +1227,7 @@ public sealed class AuditCaptureTests
     {
         string path = Path.Combine(
             Path.GetTempPath(),
-            "foundation-audit-" + Guid.NewGuid().ToString("N") + ".db"
+            "tasselli-audit-" + Guid.NewGuid().ToString("N") + ".db"
         );
         var services = new ServiceCollection();
         services.AddDbContextFactory<AuditTestContext>(options =>

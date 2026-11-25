@@ -420,7 +420,7 @@ public sealed class DetectionDumpTests
         public string Path { get; } =
             System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(),
-                "foundation-dump-" + Guid.NewGuid().ToString("N") + ".db"
+                "tasselli-dump-" + Guid.NewGuid().ToString("N") + ".db"
             );
 
         public TestClock Clock { get; }

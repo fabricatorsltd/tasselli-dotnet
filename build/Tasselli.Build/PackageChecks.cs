@@ -71,7 +71,7 @@ internal static class PackageChecks
         }
         string temporary = Path.Combine(
             Path.GetTempPath(),
-            "foundation-packages-" + Guid.NewGuid().ToString("N")
+            "tasselli-packages-" + Guid.NewGuid().ToString("N")
         );
         Directory.CreateDirectory(temporary);
         try
@@ -367,13 +367,7 @@ internal static class PackageChecks
         );
         string hostOutput = await Program.RunAsync(
             Program.Dotnet,
-            [
-                "run",
-                "-c",
-                "Release",
-                "--",
-                Tool(toolPath, "fabricators-foundation-mcp"),
-            ],
+            ["run", "-c", "Release", "--", Tool(toolPath, "tasselli-mcp")],
             host,
             environment
         );
@@ -387,7 +381,7 @@ internal static class PackageChecks
                 "The consumer console sink must emit exactly once."
             );
         }
-        string documentationTool = Tool(toolPath, "fabricators-docs");
+        string documentationTool = Tool(toolPath, "tasselli-docs");
         if (includeDocumentation)
         {
             await DocumentationChecks.VerifyAsync(
@@ -404,7 +398,7 @@ internal static class PackageChecks
                 temporary,
                 environment,
                 expectedCode: 2,
-                requiredText: "Usage: fabricators-docs"
+                requiredText: "Usage: tasselli-docs"
             );
             await Console.Out.WriteLineAsync(
                 "Full documentation export skipped; installed tool verified."
@@ -422,7 +416,7 @@ internal static class PackageChecks
             quality,
             environment
         );
-        string checker = Tool(toolPath, "fabricators-source-check");
+        string checker = Tool(toolPath, "tasselli-source-check");
         string source = Path.Combine(quality, "Program.cs");
         await Program.RunAsync(checker, [source], temporary, environment);
         CopyFixture("BadLayout.cs.txt", source);
@@ -432,7 +426,7 @@ internal static class PackageChecks
             temporary,
             environment,
             expectedCode: 1,
-            requiredText: "FAB0001"
+            requiredText: "TAS0001"
         );
         CopyFixture("BadField.cs.txt", source);
         await Program.RunAsync(

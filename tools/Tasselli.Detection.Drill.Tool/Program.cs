@@ -1,8 +1,8 @@
 namespace Tasselli.Detection.Drill.Tool;
 
-// fab-drill: runs the Tasselli security drill against a test environment
+// tasselli-drill: runs the Tasselli security drill against a test environment
 // through its drill route, with HttpClient as the only dependency. The key
-// comes from a file or FAB_DRILL_KEY, never from an argument value, and
+// comes from a file or TASSELLI_DRILL_KEY, never from an argument value, and
 // nothing derived from it is ever printed.
 internal static class Program
 {

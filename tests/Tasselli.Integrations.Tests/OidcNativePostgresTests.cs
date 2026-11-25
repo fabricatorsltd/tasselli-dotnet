@@ -12,10 +12,10 @@ public sealed class OidcNativePostgresTests
     public async Task DurableNativeIntentSurvivesContextDisposalAndIsConsumedAtomically()
     {
         var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("FOUNDATION_TEST_POSTGRES")!
+            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
         )
         {
-            Database = "foundation_oidc_" + Guid.NewGuid().ToString("N"),
+            Database = "tasselli_oidc_" + Guid.NewGuid().ToString("N"),
             Pooling = false,
         };
         DbContextOptions<IntentContext> options =
