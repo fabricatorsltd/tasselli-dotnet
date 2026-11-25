@@ -100,6 +100,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
 | `ElevationLifetime` | null | 1 to 15 minutes; null disables elevation |
 | `AllowRecoverySessions` | true | |
+| `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check (0.29.0) |
 | `FactorChangeEffect` | Preserve | Session effect of a factor change |
 | `Revocation` | null | Session revocation policy |
 | `Password` | see [passwords](doc:passwords) | Applied to `PasswordCredentialOptions` |
@@ -170,6 +171,20 @@ factor. Tightening never locks anyone out:
 | `AllowedFactors` drops TOTP and the subject has only TOTP | SetupRequired | TOTP still signs in and steps up (grandfathered); the session stays SetupRequired until an allowed factor exists |
 | `AllowRecoverySessions` becomes false | Recovery sessions run to their expiry | Recovery codes no longer sign in; a user who lost every factor needs the staff path |
 | `EnforceFrom` moves earlier | As `Required` | As `Required` |
+
+### Re-read the principal facts within a request
+
+`AuthenticationPolicyEvaluator` is scoped, one per request, and by default reads
+`GetPrincipalAsync` once per subject per request: a subject the product
+disables after the first check is still admitted until the request ends. Since
+0.29.0 `AdmissionReads.Always` reads the facts again at every session admission
+(`TasselliSessionPrincipalSource.ResolveAsync`) and every
+`TasselliAuthenticationPolicy` check, so the next check answers
+`Authentication.AccessDenied` or denies admission. A fresh read also resolves
+the MFA policy again from the new roles. Each check then costs one
+`GetPrincipalAsync` call and, with your own `IIdentityPolicyProvider`, one
+`GetMfaPolicyAsync` call. Keep the evaluator scoped: registering it as
+transient is not supported, and `Always` replaces that workaround.
 
 ## Enforce tenant MFA
 

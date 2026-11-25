@@ -694,6 +694,7 @@ public sealed class IdentityPolicyTests
                 options => options.ElevationLifetime = TimeSpan.FromMinutes(16),
                 options =>
                     options.FactorChangeEffect = (FactorChangeSessionEffect)9,
+                options => options.AdmissionReads = (AdmissionReads)2,
                 options =>
                     options.Revocation = new(
                         AuthenticationAssurance.Primary,
@@ -1156,6 +1157,113 @@ public sealed class IdentityPolicyTests
                 )
             );
         }
+    }
+
+    [Theory]
+    [InlineData(AdmissionReads.PerRequest)]
+    [InlineData(AdmissionReads.Always)]
+    public async Task AdmissionReadsDecideWhetherAMidRequestDisableIsSeen(
+        AdmissionReads reads
+    )
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts("admin");
+        var provider = new CountingProvider(new MfaPolicy());
+        AuthenticationPolicyEvaluator evaluator = Evaluator(
+            options => options.AdmissionReads = reads,
+            facts: facts,
+            policies: provider
+        );
+        var policy = new TasselliAuthenticationPolicy(evaluator);
+        var source = new TasselliSessionPrincipalSource(
+            evaluator,
+            Strong(StrongAuthenticationMethods.Primary)
+        );
+        bool always = reads == AdmissionReads.Always;
+
+        // Session admission reads the facts once per call.
+        Assert.NotNull(
+            await source.ResolveAsync(Subject, "test-product", default)
+        );
+        Assert.Equal(1, facts.PrincipalCalls);
+        Assert.NotNull(
+            await source.ResolveAsync(Subject, "test-product", default)
+        );
+        Assert.Equal(always ? 2 : 1, facts.PrincipalCalls);
+        Assert.Equal(always ? 2 : 1, provider.Contexts.Count);
+        await policy.AuthorizeAsync(
+            Actor(AuthenticationAssurance.Primary),
+            Subject,
+            AuthenticationOperation.StepUp
+        );
+        Assert.Equal(always ? 3 : 1, facts.PrincipalCalls);
+
+        // The product disables the subject in the middle of the request.
+        facts.Principals[Subject] = null;
+        if (always)
+        {
+            StrongAuthenticationException denied =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    policy.AuthorizeAsync(
+                        Actor(AuthenticationAssurance.Primary),
+                        Subject,
+                        AuthenticationOperation.StepUp
+                    )
+                );
+            Assert.Equal("Authentication.AccessDenied", denied.Code);
+            Assert.Null(
+                await source.ResolveAsync(Subject, "test-product", default)
+            );
+        }
+        else
+        {
+            await policy.AuthorizeAsync(
+                Actor(AuthenticationAssurance.Primary),
+                Subject,
+                AuthenticationOperation.StepUp
+            );
+            Assert.NotNull(
+                await source.ResolveAsync(Subject, "test-product", default)
+            );
+            Assert.Equal(1, facts.PrincipalCalls);
+        }
+    }
+
+    [Fact]
+    public async Task AFreshAdmissionReadResolvesTheMfaPolicyFromTheNewRoles()
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts();
+        AuthenticationPolicyEvaluator evaluator = Evaluator(
+            options =>
+            {
+                options.Mfa.RequiredRoles = ["admin"];
+                options.AdmissionReads = AdmissionReads.Always;
+            },
+            facts: facts
+        );
+        Assert.False(
+            (
+                await evaluator.RequirementsAsync(
+                    Subject,
+                    false,
+                    AuthenticationAssurance.Primary,
+                    default
+                )
+            )!.MfaRequired
+        );
+        facts.Principals[Subject] = Facts("admin");
+        Assert.True(
+            (
+                await evaluator.RequirementsAsync(
+                    Subject,
+                    false,
+                    AuthenticationAssurance.Primary,
+                    default
+                )
+            )!.MfaRequired
+        );
+        Assert.True((await evaluator.MfaPolicyAsync(Subject)).Required);
     }
 
     [Fact]

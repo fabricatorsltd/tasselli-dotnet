@@ -107,6 +107,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
 | `ElevationLifetime` | null | Da 1 a 15 minuti; null disattiva l'elevazione |
 | `AllowRecoverySessions` | true | |
+| `AdmissionReads` | PerRequest | `Always` rilegge i dati del principal a ogni controllo di ammissione (0.29.0) |
 | `FactorChangeEffect` | Preserve | Effetto sulle sessioni di una modifica dei fattori |
 | `Revocation` | null | Policy di revoca delle sessioni |
 | `Password` | vedi [password](doc:passwords) | Applicato a `PasswordCredentialOptions` |
@@ -186,6 +187,21 @@ policy non esclude mai nessuno:
 | `AllowedFactors` esclude TOTP e il soggetto ha solo TOTP | SetupRequired | TOTP consente ancora l'accesso e la verifica rafforzata (mantenuto); la sessione resta SetupRequired finché non esiste un fattore consentito |
 | `AllowRecoverySessions` diventa false | Le sessioni di recupero durano fino alla scadenza | I codici di recupero non consentono più l'accesso; un utente che ha perso ogni fattore ha bisogno del percorso dello staff |
 | `EnforceFrom` anticipato | Come `Required` | Come `Required` |
+
+### Rileggi i dati del principal durante una richiesta
+
+`AuthenticationPolicyEvaluator` è scoped, uno per richiesta, e per impostazione
+predefinita legge `GetPrincipalAsync` una volta per soggetto per richiesta: un
+soggetto che il prodotto disattiva dopo il primo controllo resta ammesso fino
+alla fine della richiesta. Dalla 0.29.0 `AdmissionReads.Always` rilegge i dati
+a ogni ammissione di sessione (`TasselliSessionPrincipalSource.ResolveAsync`) e
+a ogni controllo di `TasselliAuthenticationPolicy`, così il controllo
+successivo risponde `Authentication.AccessDenied` o nega l'ammissione. Una
+lettura nuova risolve di nuovo anche la policy MFA dai nuovi ruoli. Ogni
+controllo costa allora una chiamata a `GetPrincipalAsync` e, con un tuo
+`IIdentityPolicyProvider`, una chiamata a `GetMfaPolicyAsync`. Mantieni il
+valutatore scoped: registrarlo come transient non è supportato, e `Always`
+sostituisce quel ripiego.
 
 ## Applica l'MFA del tenant
 

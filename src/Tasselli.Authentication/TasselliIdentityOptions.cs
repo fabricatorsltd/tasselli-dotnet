@@ -111,6 +111,16 @@ public sealed class TasselliEmailLinkOptions
         && MinimumDuration <= TimeSpan.FromSeconds(2);
 }
 
+/// <summary>How often AuthenticationPolicyEvaluator reads the product's principal facts within one request scope.</summary>
+public enum AdmissionReads
+{
+    /// <summary>Once per subject per request scope; later checks in the same request reuse the first answer.</summary>
+    PerRequest = 0,
+
+    /// <summary>At every session admission (TasselliSessionPrincipalSource.ResolveAsync) and every TasselliAuthenticationPolicy check, so a subject the product disables mid-request is denied at the next check. Each check costs one IAuthenticationFactsSource.GetPrincipalAsync call and, with an IIdentityPolicyProvider, one policy resolution.</summary>
+    Always = 1,
+}
+
 /// <summary>
 /// The Tasselli identity policy: MFA rules evaluated over product facts,
 /// the methods offered for login, step-up and reauthentication, and the
@@ -144,6 +154,9 @@ public sealed class TasselliIdentityOptions
     public TimeSpan? ElevationLifetime { get; set; }
 
     public bool AllowRecoverySessions { get; set; } = true;
+
+    /// <summary>Principal facts read once per request (default) or at every admission check.</summary>
+    public AdmissionReads AdmissionReads { get; set; }
 
     public FactorChangeSessionEffect FactorChangeEffect { get; set; } =
         FactorChangeSessionEffect.Preserve;
@@ -228,6 +241,7 @@ public sealed class TasselliIdentityOptions
             || elevation >= TimeSpan.FromMinutes(1)
                 && elevation <= SessionPolicy.MaximumElevationLifetime
         )
+        && Enum.IsDefined(AdmissionReads)
         && Enum.IsDefined(FactorChangeEffect)
         && FactorChangeEffect != FactorChangeSessionEffect.RevokeOthers
         && (

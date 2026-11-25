@@ -44,8 +44,10 @@ public sealed record AuthenticationTenantRequirements(
 /// <summary>
 /// Evaluates TasselliIdentityOptions over product facts. Scoped, one per
 /// request: it caches the facts and factor state per subject for the
-/// request (the session principal source rereads the factor state), and is
-/// not for concurrent use inside one scope.
+/// request (the session principal source rereads the factor state;
+/// AdmissionReads.Always rereads the facts at each admission check), and is
+/// not for concurrent use inside one scope. Transient registration is not
+/// supported.
 /// </summary>
 public sealed class AuthenticationPolicyEvaluator
 {
@@ -366,7 +368,8 @@ public sealed class AuthenticationPolicyEvaluator
     {
         AuthenticationPrincipalFacts? facts = await PrincipalAsync(
             subject,
-            cancellationToken
+            cancellationToken,
+            Options.AdmissionReads == AdmissionReads.Always
         );
         return facts is null
             ? null
@@ -430,20 +433,39 @@ public sealed class AuthenticationPolicyEvaluator
         return policy;
     }
 
-    /// <summary>Product facts, validated and cached for the scope; null denies.</summary>
+    /// <summary>Product facts, validated and cached for the scope unless fresh; null denies. A fresh read replaces the cached facts and drops the subject's cached MFA policies, which were resolved from the old roles.</summary>
     internal async Task<AuthenticationPrincipalFacts?> PrincipalAsync(
         AuthenticationSubject subject,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool fresh = false
     )
     {
         if (
-            _principals.TryGetValue(
+            !fresh
+            && _principals.TryGetValue(
                 subject,
                 out AuthenticationPrincipalFacts? cached
             )
         )
         {
             return cached;
+        }
+        if (fresh)
+        {
+            // Removing while enumerating is allowed on Dictionary.
+            foreach (
+                (
+                    AuthenticationSubject Subject,
+                    string? TenantId,
+                    AuthenticationSubject? Actor
+                ) key in _mfa.Keys
+            )
+            {
+                if (key.Subject == subject)
+                {
+                    _mfa.Remove(key);
+                }
+            }
         }
         AuthenticationPrincipalFacts? facts =
             subject.Authority == _strong.Authority
@@ -723,7 +745,8 @@ public sealed class TasselliSessionPrincipalSource : ISessionPrincipalSource
         }
         AuthenticationPrincipalFacts? facts = await _evaluator.PrincipalAsync(
             subject,
-            cancellationToken
+            cancellationToken,
+            _evaluator.Options.AdmissionReads == AdmissionReads.Always
         );
         if (facts is null)
         {
