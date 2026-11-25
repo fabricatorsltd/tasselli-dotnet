@@ -1,0 +1,768 @@
+using System.Collections.Immutable;
+using System.Data.Common;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Mailing;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Authentication;
+using Tasselli.Infrastructure.Mailing;
+
+namespace Tasselli.Integrations.Tests;
+
+// The mail stage of the subject erasure (design 3.4, 10.2 to 10.4; tests 7,
+// 14, 15, 17, 18 and 21). A is the erased subject, B and C other
+// recipients. Synthetic data only.
+public sealed class MailErasureTests
+{
+    private const string AddressA = "o'ada@example.invalid";
+    private const string AddressB = "bea@example.invalid";
+    private const string AddressC = "cy@example.invalid";
+
+    [Fact]
+    public Task EveryOutboxStateIsHandledAndOtherRowsStay() => States(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresEveryOutboxStateIsHandledAndOtherRowsStay() =>
+        States(true);
+
+    [Fact]
+    public Task TheSubjectLeavesOtherRecipientsCopyLists() => Copies(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTheSubjectLeavesOtherRecipientsCopyLists() =>
+        Copies(true);
+
+    [Fact]
+    public Task ALeaseOrAPurgeBetweenReadAndWriteWins() => Races(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresALeaseOrAPurgeBetweenReadAndWriteWins() => Races(true);
+
+    // Test 14: existing previews are anonymized in place, keep their expiry
+    // and only the subject's own items are read.
+    [Fact]
+    public async Task PreviewsOfTheSubjectAreAnonymizedAndKept()
+    {
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        Guid a = await mail.EnqueueAsync(AddressA);
+        Guid b = await mail.EnqueueAsync(AddressB);
+        await mail.SetStateAsync(a, MailOutboxState.Accepted);
+        await mail.SetStateAsync(b, MailOutboxState.Accepted);
+        await mail.AddPreviewAsync(
+            a,
+            new(
+                "en",
+                null,
+                "For O'ADA@EXAMPLE.INVALID",
+                "Dear Ada Lovelace, your address o'ada@example.invalid; Adam stays.",
+                "<p>Dear Ada Lovelace, o&#39;ada@example.invalid</p>"
+            )
+        );
+        var bPreview = new LocalizedMail(
+            "en",
+            null,
+            "Ada in the subject",
+            "Ada is a common word here.",
+            "<p>Ada</p>"
+        );
+        await mail.AddPreviewAsync(b, bPreview);
+        byte[] bBefore = await mail.PreviewCiphertextAsync(b);
+        long expires = await mail.PreviewExpiryAsync(a);
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(
+                mail.Scope(AddressA) with
+                {
+                    PreviewTexts = ["Ada Lovelace", "Ada"],
+                }
+            );
+
+        Assert.Equal(1, Store(report, "mail_previews").Redacted);
+        LocalizedMail anonymized = (await mail.PreviewAsync(a))!;
+        string all =
+            anonymized.Subject + anonymized.TextBody + anonymized.HtmlBody;
+        Assert.DoesNotContain(
+            "ada@example",
+            all,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            "ada&#39;",
+            all,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain("Lovelace", all, StringComparison.Ordinal);
+        Assert.Contains(
+            "Adam stays",
+            anonymized.TextBody,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            EfMailErasure<MailOutboxContext>.Placeholder,
+            all,
+            StringComparison.Ordinal
+        );
+        Assert.Equal(expires, await mail.PreviewExpiryAsync(a));
+        Assert.Equal(bBefore, await mail.PreviewCiphertextAsync(b));
+        Assert.Equal(bPreview, await mail.PreviewAsync(b));
+
+        ImmutableArray<SubjectErasureStoreReport> again = await mail.EraseAsync(
+            mail.Scope(AddressA) with
+            {
+                PreviewTexts = ["Ada Lovelace", "Ada"],
+            }
+        );
+        Assert.All(again, store =>
+            Assert.Equal(0, store.Redacted + store.Deleted)
+        );
+    }
+
+    // Test 15: mail a product step enqueues during the run is removed by the
+    // second mail pass after the identity stage.
+    [Fact]
+    public async Task MailEnqueuedDuringTheRunIsRemovedByTheSecondPass()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        await mail.EnqueueAsync(AddressA);
+        var late = new EnqueueingParticipant(mail);
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [mail.Store],
+                participants: [late]
+            )
+            .EraseAsync(
+                new(h.A, "staff-1") { MailAddresses = [AddressA] },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Equal(
+            2,
+            report.Stores.Single(store => store.Store == "mail_outbox").Deleted
+        );
+        Assert.Equal(0, await mail.CountAsync(AddressA));
+    }
+
+    private static async Task States(bool postgres)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        Guid pending = await mail.EnqueueAsync(AddressA);
+        Guid failed = await mail.EnqueueAsync(AddressA);
+        Guid accepted = await mail.EnqueueAsync(AddressA);
+        Guid unknown = await mail.EnqueueAsync(AddressA);
+        Guid retried = await mail.EnqueueAsync(AddressA);
+        Guid leased = await mail.EnqueueAsync(AddressA);
+        Guid other = await mail.EnqueueAsync(AddressB);
+        await mail.SetStateAsync(
+            failed,
+            MailOutboxState.Failed,
+            lastError: "550 5.1.1 <o'ada@example.invalid> unknown"
+        );
+        await mail.SetStateAsync(
+            accepted,
+            MailOutboxState.Accepted,
+            lastError: "Ada Lovelace <o'ada@exam"
+        );
+        long unknownCompleted = await mail.SetStateAsync(
+            unknown,
+            MailOutboxState.UnknownOutcome,
+            keepPayload: true
+        );
+        await mail.SetStateAsync(
+            retried,
+            MailOutboxState.Pending,
+            keepPayload: true,
+            unknownAttempts: 1
+        );
+        await mail.SetStateAsync(
+            leased,
+            MailOutboxState.Leased,
+            keepPayload: true
+        );
+        await mail.SetStateAsync(
+            other,
+            MailOutboxState.Failed,
+            lastError: "550 bea"
+        );
+        await mail.AddLogAsync(
+            accepted,
+            AddressA,
+            "rejected o'ada@example.invalid",
+            "5.1.1"
+        );
+        await mail.AddLogAsync(accepted, AddressA, null, null);
+        await mail.AddLogAsync(other, AddressB, "550 bea", "5.1.1");
+        await mail.AddMarkersAsync("marker-a", "marker-b");
+        string others = await mail.RowsAsync(AddressB);
+        var erasureId = Guid.NewGuid();
+        string token = "erased:" + erasureId.ToString("D");
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(
+                mail.Scope(AddressA, erasureId) with
+                {
+                    MailMarkerKeys = ["marker-a"],
+                }
+            );
+
+        SubjectErasureStoreReport outbox = Store(report, "mail_outbox");
+        Assert.Equal(2, outbox.Deleted);
+        Assert.Equal(3, outbox.Redacted);
+        Assert.Equal(1, outbox.Pending);
+        Assert.Equal(1, Store(report, "mail_outbox_markers").Deleted);
+        Assert.Equal(2, Store(report, "mail_delivery_log").Redacted);
+        await using (MailOutboxContext context = mail.Fixture.CreateDbContext())
+        {
+            Dictionary<Guid, MailOutboxRecord> rows = await context
+                .Set<MailOutboxRecord>()
+                .AsNoTracking()
+                .ToDictionaryAsync(row => row.Id);
+            Assert.False(rows.ContainsKey(pending));
+            Assert.False(rows.ContainsKey(failed));
+            MailOutboxRecord sent = rows[accepted];
+            Assert.Equal(
+                EfMailErasure<MailOutboxContext>.Placeholder,
+                sent.Recipient
+            );
+            Assert.Equal(token, sent.LastError);
+            Assert.Equal(MailOutboxState.Accepted, sent.State);
+            MailOutboxRecord possibly = rows[unknown];
+            Assert.Equal(MailOutboxState.UnknownOutcome, possibly.State);
+            Assert.Equal(unknownCompleted, possibly.CompletedUtcTicks);
+            Assert.Null(possibly.Payload);
+            Assert.Null(possibly.RenderedPayload);
+            Assert.Null(possibly.LastError);
+            MailOutboxRecord cancelled = rows[retried];
+            Assert.Equal(MailOutboxState.Cancelled, cancelled.State);
+            Assert.NotNull(cancelled.CompletedUtcTicks);
+            Assert.Null(cancelled.Payload);
+            Assert.Equal(
+                EfMailErasure<MailOutboxContext>.Placeholder,
+                cancelled.Recipient
+            );
+            Assert.Equal(AddressA, rows[leased].Recipient);
+            Assert.NotNull(rows[leased].Payload);
+            MailDeliveryLogRecord[] log = await context
+                .Set<MailDeliveryLogRecord>()
+                .AsNoTracking()
+                .Where(row => row.OutboxItemId == accepted)
+                .ToArrayAsync();
+            Assert.All(log, row =>
+            {
+                Assert.Equal(
+                    EfMailErasure<MailOutboxContext>.Placeholder,
+                    row.Recipient
+                );
+                Assert.Equal(MailFailure.Rejected, row.Failure);
+                Assert.Equal(550, row.StatusCode);
+            });
+            Assert.Single(log, row =>
+                row.Error == token && row.ProviderErrorCode == token
+            );
+            Assert.Single(log, row =>
+                row.Error is null && row.ProviderErrorCode is null
+            );
+            Assert.Equal(
+                ["marker-b"],
+                await context
+                    .Set<MailOutboxMarkerRecord>()
+                    .Select(row => row.Key)
+                    .ToArrayAsync()
+            );
+        }
+        Assert.Equal(
+            MailRequeueResult.PayloadPurged,
+            await mail.Outbox.RequeueUnknownAsync(unknown)
+        );
+        Assert.Equal(others, await mail.RowsAsync(AddressB));
+
+        // After the lease ends a retry handles the row; then nothing is left.
+        await mail.SetStateAsync(
+            leased,
+            MailOutboxState.Pending,
+            keepPayload: true
+        );
+        ImmutableArray<SubjectErasureStoreReport> retry = await mail.EraseAsync(
+            mail.Scope(AddressA, erasureId)
+        );
+        Assert.Equal(1, Store(retry, "mail_outbox").Deleted);
+        Assert.Equal(0, Store(retry, "mail_outbox").Pending);
+        ImmutableArray<SubjectErasureStoreReport> again = await mail.EraseAsync(
+            mail.Scope(AddressA, erasureId)
+        );
+        Assert.All(again, store =>
+            Assert.Equal(0, store.Deleted + store.Redacted + store.Pending)
+        );
+        Assert.Equal(others, await mail.RowsAsync(AddressB));
+    }
+
+    private static async Task Copies(bool postgres)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        string cName = "C Name <" + AddressC + ">";
+        Guid pending = await mail.EnqueueAsync(
+            AddressB,
+            cc:
+            [
+                "A Name <" + AddressA + ">",
+                AddressA.ToUpperInvariant(),
+                cName,
+            ],
+            bcc: [AddressA],
+            replyTo: [AddressA]
+        );
+        Guid unknown = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+        Guid leased = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+        await mail.SetStateAsync(
+            unknown,
+            MailOutboxState.UnknownOutcome,
+            keepPayload: true
+        );
+        await mail.SetStateAsync(
+            leased,
+            MailOutboxState.Leased,
+            keepPayload: true
+        );
+        MailOutboxRecord before = await mail.RowAsync(pending);
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(AddressA));
+
+        Assert.Equal(2, Store(report, "mail_outbox").Redacted);
+        Assert.Equal(1, Store(report, "mail_outbox").Pending);
+        MailOutboxRecord after = await mail.RowAsync(pending);
+        Assert.Equal(before.State, after.State);
+        Assert.Equal(before.DueUtcTicks, after.DueUtcTicks);
+        Assert.Equal(before.Recipient, after.Recipient);
+        Assert.Equal(before.RenderedPayload, after.RenderedPayload);
+        MailOutboxEnvelope.ModelContent model = mail.Model(after);
+        Assert.Equal(new[] { cName }, model.Cc.ToArray());
+        Assert.Empty(model.Bcc);
+        Assert.Empty(model.ReplyTo);
+        // The model of another person's mail is not cleaned (R-14); the
+        // copy lists are.
+        string lists = string.Join(
+            ",",
+            [.. model.Cc, .. model.Bcc, .. model.ReplyTo]
+        );
+        Assert.DoesNotContain(
+            "ada@",
+            lists,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain("A Name", lists, StringComparison.Ordinal);
+        Assert.NotNull((await mail.RowAsync(leased)).Payload);
+        Assert.Contains(AddressA, mail.Model(await mail.RowAsync(leased)).Cc);
+
+        // The remaining recipients still get the mail.
+        await mail.SetStateAsync(leased, MailOutboxState.Cancelled);
+        Assert.Equal(1, await mail.DispatchAsync());
+        OutgoingMail sent = Assert.Single(mail.Transport.Sent);
+        Assert.Equal(new[] { AddressB }, sent.To.ToArray());
+        Assert.Equal(new[] { cName }, sent.Cc.ToArray());
+        Assert.Empty(sent.Bcc);
+        Assert.Equal(
+            MailRequeueResult.Requeued,
+            await mail.Outbox.RequeueUnknownAsync(unknown)
+        );
+        Assert.Equal(1, await mail.DispatchAsync());
+        Assert.Empty(mail.Transport.Sent.Last().Cc);
+    }
+
+    private static async Task Races(bool postgres)
+    {
+        var race = new RacingUpdate();
+        await using var mail = new MailHarness(postgres, race);
+        await mail.InitializeAsync();
+        Guid pending = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+        Guid unknown = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+        await mail.SetStateAsync(
+            unknown,
+            MailOutboxState.UnknownOutcome,
+            keepPayload: true
+        );
+        MailOutboxRecord original = await mail.RowAsync(pending);
+
+        // A dispatcher leases the row between the read and the write.
+        race.Before = async () =>
+        {
+            await using MailOutboxContext context =
+                mail.Fixture.CreateDbContext();
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == pending)
+                .ExecuteUpdateAsync(update =>
+                    update
+                        .SetProperty(row => row.State, MailOutboxState.Leased)
+                        .SetProperty(
+                            row => row.Attempts,
+                            row => row.Attempts + 1
+                        )
+                );
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == unknown)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Payload, (byte[]?)null)
+                );
+        };
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(AddressA));
+
+        Assert.True(race.Fired);
+        Assert.Equal(0, Store(report, "mail_outbox").Redacted);
+        Assert.Equal(2, Store(report, "mail_outbox").Pending);
+        Assert.Equal(original.Payload, (await mail.RowAsync(pending)).Payload);
+        Assert.Null((await mail.RowAsync(unknown)).Payload);
+        Assert.Equal(
+            MailRequeueResult.PayloadPurged,
+            await mail.Outbox.RequeueUnknownAsync(unknown)
+        );
+    }
+
+    private static SubjectErasureStoreReport Store(
+        ImmutableArray<SubjectErasureStoreReport> report,
+        string store
+    ) => report.Single(item => item.Store == store);
+
+    // Runs the racing write once, just before the first payload rewrite.
+    private sealed class RacingUpdate : DbCommandInterceptor
+    {
+        public Func<Task>? Before { get; set; }
+
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                !Fired
+                && Before is { } before
+                && command.CommandText.Contains(
+                    "UPDATE",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && command.CommandText.Contains(
+                    "Payload",
+                    StringComparison.Ordinal
+                )
+            )
+            {
+                Fired = true;
+                await before();
+            }
+            return result;
+        }
+    }
+
+    private sealed class EnqueueingParticipant(MailHarness mail)
+        : ISubjectErasureParticipant
+    {
+        public string Name => "product.late";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => ["notifications"];
+
+        public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            await mail.EnqueueAsync(AddressA);
+            return [];
+        }
+    }
+}
+
+internal sealed class MailHarness : IAsyncDisposable
+{
+    private readonly ServiceProvider _provider;
+
+    public MailHarness(bool postgres, params IInterceptor[] interceptors)
+    {
+        Fixture = new MailOutboxFixture(postgres, interceptors: interceptors);
+        _provider = Fixture.Services(Transport);
+        Settings = _provider.GetRequiredService<IOptions<MailOutboxOptions>>();
+        Protector = _provider.GetRequiredService<IBinarySecretProtector>();
+        Store = new EfMailErasure<MailOutboxContext>(
+            Fixture,
+            Settings,
+            Protector,
+            Fixture.Clock
+        );
+    }
+
+    public MailOutboxFixture Fixture { get; }
+
+    public RecordingTransport Transport { get; } = new();
+
+    public IOptions<MailOutboxOptions> Settings { get; }
+
+    public IBinarySecretProtector Protector { get; }
+
+    public EfMailErasure<MailOutboxContext> Store { get; }
+
+    public IMailOutbox Outbox => _provider.GetRequiredService<IMailOutbox>();
+
+    public async Task InitializeAsync()
+    {
+        await Fixture.InitializeAsync();
+        await Fixture.SeedTemplatesAsync();
+    }
+
+    public SubjectErasureScope Scope(string address, Guid? erasureId = null) =>
+        new(
+            erasureId ?? Guid.NewGuid(),
+            "cloud",
+            TestUserIds.Of("user-1").ToString("D"),
+            AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("user-1"))
+            ),
+            Fixture.Clock.GetUtcNow()
+        )
+        {
+            MailAddresses = [address],
+        };
+
+    public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+        SubjectErasureScope scope
+    ) => Store.EraseAsync(scope, default);
+
+    public async Task<Guid> EnqueueAsync(
+        string recipient,
+        ImmutableArray<string> cc = default,
+        ImmutableArray<string> bcc = default,
+        ImmutableArray<string> replyTo = default
+    ) =>
+        (
+            await Outbox.EnqueueAndSaveAsync(
+                MailOutboxFixture.Item(recipient) with
+                {
+                    Cc = cc.IsDefault ? [] : cc,
+                    Bcc = bcc.IsDefault ? [] : bcc,
+                    ReplyTo = replyTo.IsDefault ? [] : replyTo,
+                }
+            )
+        ).ItemId;
+
+    public Task<int> DispatchAsync() =>
+        _provider
+            .GetRequiredService<MailOutboxDispatcher<MailOutboxContext>>()
+            .DispatchOnceAsync();
+
+    // Moves a row as the dispatcher would; terminal states drop the
+    // payloads unless keepPayload. Returns CompletedUtcTicks.
+    public async Task<long> SetStateAsync(
+        Guid id,
+        MailOutboxState state,
+        string? lastError = null,
+        bool keepPayload = false,
+        int unknownAttempts = 0
+    )
+    {
+        long completed = Fixture.Clock.GetUtcNow().AddMinutes(-5).UtcTicks;
+        bool terminal =
+            state is not (MailOutboxState.Pending or MailOutboxState.Leased);
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        MailOutboxRecord row = await context
+            .Set<MailOutboxRecord>()
+            .SingleAsync(item => item.Id == id);
+        row.State = state;
+        row.LastError = lastError;
+        row.LastFailure = lastError is null ? null : MailFailure.Rejected;
+        row.LastStatusCode = lastError is null ? null : 550;
+        row.UnknownAttempts = unknownAttempts;
+        row.CompletedUtcTicks = terminal ? completed : null;
+        if (state == MailOutboxState.Leased)
+        {
+            row.LeaseToken = Guid.NewGuid();
+            row.LeaseExpiresUtcTicks = Fixture
+                .Clock.GetUtcNow()
+                .AddMinutes(5)
+                .UtcTicks;
+        }
+        if (terminal && !keepPayload)
+        {
+            row.Payload = null;
+            row.RenderedPayload = null;
+        }
+        await context.SaveChangesAsync();
+        return completed;
+    }
+
+    public async Task AddLogAsync(
+        Guid item,
+        string recipient,
+        string? error,
+        string? provider
+    )
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        context.Add(
+            new MailDeliveryLogRecord
+            {
+                Id = Guid.NewGuid(),
+                Recipient = recipient,
+                TemplateKey = "welcome",
+                Locale = "en",
+                Subject = "Welcome",
+                Status = MailDeliveryStatus.Failed,
+                Error = error,
+                ProviderErrorCode = provider,
+                Failure = MailFailure.Rejected,
+                StatusCode = 550,
+                AttemptedUtcTicks = Fixture.Clock.GetUtcNow().UtcTicks,
+                OutboxItemId = item,
+            }
+        );
+        await context.SaveChangesAsync();
+    }
+
+    public async Task AddMarkersAsync(params string[] keys)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        foreach (string key in keys)
+        {
+            context.Add(new MailOutboxMarkerRecord { Key = key });
+        }
+        await context.SaveChangesAsync();
+    }
+
+    public async Task AddPreviewAsync(Guid item, LocalizedMail preview)
+    {
+        MailOutboxOptions settings = Settings.Value;
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        long now = Fixture.Clock.GetUtcNow().UtcTicks;
+        context.Add(
+            new MailPreviewRecord
+            {
+                ItemId = item,
+                TemplateKey = "welcome",
+                Locale = "en",
+                CreatedUtcTicks = now,
+                ExpiresUtcTicks = now + TimeSpan.FromDays(30).Ticks,
+                Ciphertext = Protector.Protect(
+                    MailOutboxEnvelope.PreviewScope(settings),
+                    MailOutboxEnvelope.Rendered(item, new(preview, [])),
+                    settings.MaximumPayloadBytes
+                ),
+            }
+        );
+        await context.SaveChangesAsync();
+    }
+
+    public async Task<LocalizedMail?> PreviewAsync(Guid item)
+    {
+        MailOutboxOptions settings = Settings.Value;
+        byte[] ciphertext = await PreviewCiphertextAsync(item);
+        return MailOutboxEnvelope
+            .ReadRendered(
+                item,
+                Protector.Unprotect(
+                    MailOutboxEnvelope.PreviewScope(settings),
+                    ciphertext,
+                    settings.MaximumPayloadBytes
+                )
+            )
+            .Mail;
+    }
+
+    public async Task<byte[]> PreviewCiphertextAsync(Guid item)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        return await context
+            .Set<MailPreviewRecord>()
+            .Where(row => row.ItemId == item)
+            .Select(row => row.Ciphertext)
+            .SingleAsync();
+    }
+
+    public async Task<long> PreviewExpiryAsync(Guid item)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        return await context
+            .Set<MailPreviewRecord>()
+            .Where(row => row.ItemId == item)
+            .Select(row => row.ExpiresUtcTicks)
+            .SingleAsync();
+    }
+
+    public async Task<MailOutboxRecord> RowAsync(Guid id)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        return await context
+            .Set<MailOutboxRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == id);
+    }
+
+    public async Task<int> CountAsync(string recipient)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        return await context
+            .Set<MailOutboxRecord>()
+            .CountAsync(row => row.Recipient == recipient);
+    }
+
+    // Every outbox and log row of a recipient, serialized.
+    public async Task<string> RowsAsync(string recipient)
+    {
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        return JsonSerializer.Serialize(
+            new object[]
+            {
+                await context
+                    .Set<MailOutboxRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.Recipient == recipient)
+                    .OrderBy(row => row.Id)
+                    .ToListAsync(),
+                await context
+                    .Set<MailDeliveryLogRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.Recipient == recipient)
+                    .OrderBy(row => row.Id)
+                    .ToListAsync(),
+            }
+        );
+    }
+
+    public MailOutboxEnvelope.ModelContent Model(MailOutboxRecord row)
+    {
+        MailOutboxOptions settings = Settings.Value;
+        return MailOutboxEnvelope.ReadModel(
+            row.Id,
+            Protector.Unprotect(
+                MailOutboxEnvelope.ModelScope(settings),
+                row.Payload!,
+                settings.MaximumPayloadBytes
+            ),
+            row.Recipient,
+            row.FromAddress,
+            row.Sender
+        );
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _provider.DisposeAsync();
+        await Fixture.DisposeAsync();
+    }
+}

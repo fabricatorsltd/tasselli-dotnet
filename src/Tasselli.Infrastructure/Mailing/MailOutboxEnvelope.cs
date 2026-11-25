@@ -27,33 +27,39 @@ internal static class MailOutboxEnvelope
     ) => new(options.ProtectionAuthority, ["preview", "v1"]);
 
     public static byte[] Model(Guid id, MailOutboxItem item) =>
-        Write(
+        Model(
             id,
-            writer =>
-            {
-                // Routing columns are bound here, so a writer with table
-                // access cannot redirect the mail.
-                writer.WriteString("recipient", item.Recipient);
-                writer.WriteString("from", item.From);
-                writer.WriteString("sender", item.Sender);
-                writer.WritePropertyName("model");
-                item.Model.WriteTo(writer);
-                Strings(writer, "cc", item.Cc);
-                Strings(writer, "bcc", item.Bcc);
-                Strings(writer, "replyTo", item.ReplyTo);
-                if (item.ListUnsubscribe is { } unsubscribe)
-                {
-                    writer.WriteStartObject("unsubscribe");
-                    writer.WriteString("url", unsubscribe.Url.OriginalString);
-                    if (unsubscribe.MailTo is not null)
-                    {
-                        writer.WriteString("mailTo", unsubscribe.MailTo);
-                    }
-                    writer.WriteBoolean("oneClick", unsubscribe.OneClick);
-                    writer.WriteEndObject();
-                }
-            },
+            item.Recipient,
+            item.From,
+            item.Sender,
+            item.Model,
+            item.Cc,
+            item.Bcc,
+            item.ReplyTo,
+            item.ListUnsubscribe,
             item.Images
+        );
+
+    // The same envelope with other copy lists: the erasure removes a
+    // subject from another recipient's queued mail.
+    public static byte[] Model(
+        Guid id,
+        string recipient,
+        string? from,
+        string? sender,
+        ModelContent content
+    ) =>
+        Model(
+            id,
+            recipient,
+            from,
+            sender,
+            content.Model,
+            content.Cc,
+            content.Bcc,
+            content.ReplyTo,
+            content.ListUnsubscribe,
+            content.Images
         );
 
     public static ModelContent ReadModel(
@@ -132,6 +138,47 @@ internal static class MailOutboxEnvelope
                 },
                 images
             )
+        );
+
+    private static byte[] Model(
+        Guid id,
+        string recipient,
+        string? from,
+        string? sender,
+        JsonElement model,
+        ImmutableArray<string> cc,
+        ImmutableArray<string> bcc,
+        ImmutableArray<string> replyTo,
+        MailListUnsubscribe? listUnsubscribe,
+        ImmutableArray<MailInlineImage> images
+    ) =>
+        Write(
+            id,
+            writer =>
+            {
+                // Routing columns are bound here, so a writer with table
+                // access cannot redirect the mail.
+                writer.WriteString("recipient", recipient);
+                writer.WriteString("from", from);
+                writer.WriteString("sender", sender);
+                writer.WritePropertyName("model");
+                model.WriteTo(writer);
+                Strings(writer, "cc", cc);
+                Strings(writer, "bcc", bcc);
+                Strings(writer, "replyTo", replyTo);
+                if (listUnsubscribe is { } unsubscribe)
+                {
+                    writer.WriteStartObject("unsubscribe");
+                    writer.WriteString("url", unsubscribe.Url.OriginalString);
+                    if (unsubscribe.MailTo is not null)
+                    {
+                        writer.WriteString("mailTo", unsubscribe.MailTo);
+                    }
+                    writer.WriteBoolean("oneClick", unsubscribe.OneClick);
+                    writer.WriteEndObject();
+                }
+            },
+            images
         );
 
     private static byte[] Write(
