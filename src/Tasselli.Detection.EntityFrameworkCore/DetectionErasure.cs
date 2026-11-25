@@ -59,9 +59,11 @@ internal sealed class EfDetectionErasure<TContext>(
         SignalErasureCounts counts;
         try
         {
+            // A legacy scope (no request) touches only the old key's own
+            // signals: the lane U contract names no other signal.
             counts = await eraser.EraseAccountKeyAsync(
                 scope.AccountKey,
-                scope.ActorKeys,
+                scope.Request is null ? [] : scope.ActorKeys,
                 scope.Probe,
                 cancellationToken
             );
