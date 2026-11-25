@@ -169,7 +169,7 @@ public sealed class DetectionContractTests
                 .Where(field => field.IsLiteral)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(20, rules.Length);
+        Assert.Equal(21, rules.Length);
         Assert.Equal(rules.Length, rules.Distinct().Count());
         foreach (string rule in rules)
         {
@@ -196,7 +196,7 @@ public sealed class DetectionContractTests
                 .GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Select(field => (string)field.GetRawConstantValue()!),
         ];
-        Assert.Equal(11, codes.Length);
+        Assert.Equal(12, codes.Length);
         Assert.All(codes, code =>
             Assert.StartsWith("Detection.", code, StringComparison.Ordinal)
         );

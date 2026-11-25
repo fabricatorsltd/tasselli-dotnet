@@ -178,6 +178,227 @@ salva l'indirizzo di chi ha fatto la richiesta sotto il soggetto. Gli eventi
 restano, e la chiamata restituisce il numero di righe eliminate. `actorKey` è
 il membro dello staff che l'ha richiesta, oppure `null`.
 
+## Cancellare un interessato
+
+`EraseAccessContextAsync` copre una sola tabella. Per cancellare o oscurare
+tutto ciò che Tasselli conserva su una persona, chiama `ISubjectEraser`. È una
+chiamata di libreria: Tasselli non mappa alcuna route. Disponibile dalla
+**0.29.0**.
+
+Registralo con un partecipante per ogni pacchetto che usi. La fase di identità
+è obbligatoria, perché scrive l'evento di cancellazione:
+
+```csharp
+builder.Services.AddTasselliSubjectErasure();
+builder.Services.AddTasselliIdentityErasure<AppDbContext>();
+builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure
+builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
+builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // sessioni di refresh legacy
+builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>(); // i tuoi store
+```
+
+`AddTasselliIdentityErasure` usa lo store di autenticazione forte che hai
+registrato con `AddStrongAuthenticationStore` sullo stesso contesto, così
+l'evento riceve le sue righe della catena di accesso e la sua partizione come
+ogni altro evento. L'avvio fallisce senza di esso, e fallisce quando uno dei
+tuoi partecipanti dichiara la fase riservata `Identity`.
+
+### Prima di chiamarlo
+
+Il tuo codice ha tre doveri che Tasselli non può verificare:
+
+- **Autorizza chi chiama.** Richiedi un permesso dedicato alla cancellazione e
+  uno step-up recente. In self-service prendi il soggetto dal principal
+  autenticato, mai dal corpo della richiesta. Passa la chiave attore della
+  persona presente; durante un'impersonificazione è il membro dello staff.
+- **Rendi prima il soggetto sconosciuto.** Il tuo resolver e la tua sorgente
+  di principal devono rispondere null per il soggetto prima della chiamata.
+  `Blocked` non basta: a un soggetto bloccato vengono ancora inviati link email
+  e vengono scritte righe di audit. Un login di un soggetto che risolvi ancora
+  ricrea l'account; il report allora imposta `AccountRecreated`.
+- **Prendi ogni campo della richiesta dai tuoi dati.** `Logins`,
+  `MailAddresses`, `MailMarkerKeys`, `ActorKeys`, `LegacyTokenUserId` e
+  `PreviewTexts` decidono cosa viene eliminato. Un valore sbagliato azzera i
+  limiti di tentativi di un'altra persona o oscura la posta di un'altra
+  persona.
+
+```csharp
+SubjectErasureReport report = await eraser.EraseAsync(
+    new SubjectErasureRequest(subject, actorKey)
+    {
+        ErasureId = request.ErasureId,                // riusalo per completare un'esecuzione incompleta
+        Logins = ["ada@example.com", "ada"],          // al massimo 16
+        MailAddresses = ["ada@example.com"],          // grafie esatte usate per scrivere, al massimo 16
+        MailMarkerKeys = ["welcome:" + userId],       // al massimo 64
+        ActorKeys = ["staff-ada"],                    // chiavi usate come staff, al massimo 16
+        PreviewTexts = ["Ada Lovelace"],              // nomi da sostituire nelle anteprime, al massimo 8
+        LegacyTokenUserId = userId,                   // solo se mappi RefreshSessions
+    },
+    cancellationToken
+);
+```
+
+Una richiesta non valida risponde `Refused` con `Erasure.InvalidRequest`
+prima di leggere qualsiasi store. Lo stesso vale per un `ErasureId` che
+identifica già un altro evento di audit.
+
+### Cosa succede a ogni tabella
+
+| Dati | Azione |
+| --- | --- |
+| Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati |
+| Sessioni e token del soggetto, e sessioni di impersonificazione che aveva su altri account | Eliminati |
+| Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
+| Intent monouso, consumati o no | Eliminati |
+| Limiti di tentativi con chiave sul soggetto o su un login indicato | Eliminati per ogni finestra configurata ora |
+| Limiti di tentativi con chiave su login o soggetto e rete (`*.pair`) | Conservati fino alla scadenza: la rete non è nota |
+| Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento |
+| Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
+| Altri segnali che nominano una delle `ActorKeys` | Attore tolto |
+| Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Eliminata |
+| Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload rimossi |
+| Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
+| Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
+| Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata |
+| `RefreshSessions` e `UserSessionCounters` legacy | Eliminati per `LegacyTokenUserId` |
+| `authentication_audit`, catena di accesso, audit trail | Conservati; viene aggiunto un evento `Authentication.SubjectErased` |
+
+Il token `erased:<ErasureId>` rimanda all'evento di cancellazione, il cui `Id`
+è l'`ErasureId`. Chi può leggere `authentication_audit` e conosce l'id utente
+può collegarlo al soggetto, quindi è una pseudonimizzazione, non
+un'anonimizzazione.
+
+L'evento contiene la chiave del soggetto solo quando righe di audit precedenti
+la contengono già, e la chiave attore; nessun indirizzo, login o conteggio. Per
+una cancellazione in self-service di un soggetto senza righe di audit, passa
+una chiave attore fissa come `self-service`.
+
+### Ordine, ripetizioni e report
+
+La posta viene eseguita per prima, così la posta in attesa non parte mentre
+girano le fasi più lente; poi detection, sessioni legacy e i tuoi partecipanti;
+poi la fase di identità elimina le sue righe e scrive l'evento in una sola
+transazione; infine la posta viene eseguita di nuovo per ciò che è stato
+accodato nel frattempo. Ogni fase viene eseguita anche se una precedente è
+fallita, e ogni fase è idempotente.
+
+Il report contiene conteggi per partecipante e store, mai chiavi, indirizzi o
+testi. `Status` è `Completed`, `Incomplete` o `Refused`. Esegui di nuovo una
+cancellazione `Incomplete` con lo stesso `ErasureId`: completa il resto e non
+scrive un secondo evento (`EventWritten` è false). Un nuovo `ErasureId` è una
+nuova cancellazione con il suo evento. Un'esecuzione è `Incomplete` quando uno
+store è fallito, quando c'era posta in volo (`Pending`) o quando delle righe
+non si decifrano (`Unreadable`).
+
+I segnali ancora in coda in memoria su qualsiasi nodo vengono scritti dopo la
+fase di detection. Lo store di detection riporta `RerunAfter`: esegui di nuovo
+la cancellazione con lo stesso `ErasureId` dopo quel ritardo più il massimo
+scarto di orologio tra i tuoi nodi.
+
+### I tuoi partecipanti
+
+Implementa `ISubjectErasureParticipant` per ogni store che possiedi (la tua
+tabella utenti, la tua posta, limiti di tentativi del prodotto, tutto ciò che
+ha come chiave il tuo id utente):
+
+- dichiara in `Stores` gli store che riporti; il report contiene una voce per
+  ogni store dichiarato a ogni esecuzione;
+- sii idempotente per `ErasureId` e non lanciare eccezioni per "niente
+  trovato";
+- lancia un'eccezione in caso di errore: l'esecuzione registra `Failed` e
+  prosegue, e non copia mai il messaggio dell'eccezione;
+- non scrivere mai righe in `authentication_audit`;
+- elimina con `ExecuteDelete` e registra una tua bozza di audit senza i valori
+  personali, oppure marca quei campi `Protected`: una cancellazione tracciata
+  tramite un contesto con l'interceptor di audit copia i valori della riga
+  nell'audit trail;
+- se il tuo resolver di partizione ricava un tenant dalla chiave del soggetto
+  tramite i tuoi dati, conserva quella corrispondenza finché `EraseAsync` non
+  restituisce `Completed`, così l'evento finisce nella catena del tenant del
+  soggetto;
+- con un database per tenant, registra un partecipante di posta e uno di
+  prodotto per ogni contesto di tenant, oppure uno che scorre i tuoi tenant;
+- oscura le colonne shadow che hai aggiunto all'outbox o al log delle
+  consegne.
+
+Il [partecipante di scrittura della password](doc:passwords) non viene
+chiamato: eliminare la password non è una scrittura della password. Chiudi i
+token API personali anche nel tuo partecipante alla cancellazione.
+
+### Decoy
+
+Un decoy non viene mai cancellato. La cancellazione cerca il soggetto nel
+catalogo dei decoy dopo averlo ricaricato su questo nodo; quando il catalogo
+non può confermare la risposta, l'esecuzione termina `Incomplete` con un solo
+store `tasselli.decoys` `Failed` e nulla toccato. Per un decoy l'esecuzione
+risponde esattamente come per un soggetto senza nulla da cancellare, non
+modifica alcuna riga, non chiama mai i tuoi partecipanti, scrive l'evento di
+cancellazione e accoda un segnale `decoy.erasure.attempt` il cui dettaglio è
+l'`ErasureId`.
+
+### Cosa resta
+
+| Residuo | Limite |
+| --- | --- |
+| Righe pair dei limiti di tentativi | La tua finestra pair più lunga, al massimo 366 giorni; indicala nel registro dei trattamenti |
+| Limiti di tentativi sotto una finestra cambiata o una chiave di partizione ruotata | La loro scadenza |
+| Grafie di destinatario, chiavi marker o testi che non hai indicato | Il tuo partecipante |
+| Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |
+| Anteprime di posta altrui che citano il soggetto, nomi che non hai passato | Retention delle anteprime, al massimo 365 giorni |
+| Segnali sotto una chiave di detection ruotata | Contati come `Unreadable`; eliminali come indica la guida di detection |
+| Un'asserzione BFF emessa prima della fase di identità | `AccessLifetime`, al massimo 15 minuti |
+| Challenge | Nessuna pulizia automatica per ora: ogni cancellazione decifra l'intera tabella |
+
+Tieni disattivato il logging dei dati sensibili di EF in produzione: la
+cancellazione passa indirizzi e login come parametri delle query.
+
+## Pianificare una cancellazione reversibile
+
+Un prodotto che mette in coda le cancellazioni (una richiesta con un periodo di
+grazia, annullabile finché non viene presa in carico) registra un gate, così
+che la cancellazione si rifiuti di distruggere alcunché finché il prodotto non
+ha confermato la presa in carico che chiude il recupero:
+
+```csharp
+builder.Services.AddTasselliSubjectErasureGate<DeletionRequestGate>();
+```
+
+La riga della richiesta, i suoi stati, il periodo di grazia, lo scheduler, chi
+può annullare e l'istantanea degli indirizzi restano nel tuo prodotto. Prendi
+in carico con un solo aggiornamento condizionale `Pending -> Erasing` che salva
+un nuovo `ErasureId` ed esegue il commit; annulla con lo stesso tipo di
+aggiornamento `Pending -> Cancelled`, così ne vince esattamente uno. Quando
+confermi la presa in carico, rendi anche il soggetto sconosciuto al tuo
+resolver.
+
+`ISubjectErasureGate.FindClaimAsync` legge dati confermati con una sua lettura
+breve e restituisce la presa in carico, oppure null. La cancellazione conferma
+solo una presa in carico la cui autorità, id utente ed `ErasureId` sono uguali
+a quelli della richiesta e il cui stato è `Erasing` o `Erased`. Qualsiasi altra
+risposta, compresa un'eccezione o una chiamata che supera
+`SubjectErasureOptions.GateTimeout` (10 secondi predefiniti), risponde
+`Refused` con `Erasure.NotConfirmed` prima di qualsiasi scrittura. Il gate
+viene chiamato a ogni esecuzione, ripetizioni comprese; `Erased` lascia
+procedere la ripetizione per la detection. Il gate protegge solo gli host che
+lo registrano.
+
+## Cancellare righe lasciate con un id utente precedente alla 0.29
+
+Un soggetto registrato di nuovo con un Guid può aver lasciato righe con il suo
+vecchio id utente testuale. Il codice di migrazione del prodotto le cancella
+con `ILegacySubjectEraser`, registrato da
+`AddTasselliLegacySubjectErasure<TContext>()`. L'avvio fallisce senza il tuo
+`ILegacySubjectErasureAuthorizer`, che conferma esattamente autorità, testo
+legacy, id utente sostitutivo, partizione del tenant ed `ErasureId` dal tuo
+record di nuova registrazione confermato. Il testo legacy viene usato
+esattamente come salvato: mai ripulito dagli spazi, convertito di maiuscole o
+analizzato, e un testo Guid canonico risponde `Erasure.NotLegacy`. Una riga di
+account con la vecchia chiave deve nominare esattamente quel testo, e la catena
+di accesso e il tuo resolver di partizione devono concordare con il tenant che
+indichi; altrimenti la chiamata viene rifiutata senza scrivere nulla. Vengono
+toccate solo le righe che risultano appartenere alla vecchia chiave o alla
+coppia esatta; nulla con la chiave di un id utente attuale.
+
 ## Leggere lo storico
 
 `IAccessHistory.ListAsync` restituisce gli eventi di autenticazione di un

@@ -157,7 +157,10 @@ factors again (passkeys hold the old key as their user handle and cannot be
 moved). The rows under the old key stay until they are erased; the audit chains
 under it still verify. `ProbeKeyRingAsync` counts such an account row as failed,
 and `BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on a
-batch that holds one, on every run, until the old rows are erased.
+batch that holds one, on every run, until the old rows are erased. Erase them
+from your migration job with `ILegacySubjectEraser`, which checks that the old
+key belongs to exactly that text before it deletes anything; see
+[erase rows left under a pre-0.29 user id](doc:access-context).
 
 A row stored before 0.29 whose `UserId` is not exactly the lowercase `"D"` text of
 a Guid is refused rather than trusted, because revocation looks only for that

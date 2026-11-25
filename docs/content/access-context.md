@@ -168,6 +168,208 @@ The erasure event carries no client data, so it does not store your requester's
 address under the subject. The events stay, and the call returns the number of
 rows deleted. `actorKey` is the staff member who asked, or `null`.
 
+## Erase a data subject
+
+`EraseAccessContextAsync` covers one table. To erase or redact everything
+Tasselli stores about one person, call `ISubjectEraser`. It is a library call:
+Tasselli maps no route for it. Available since **0.29.0**.
+
+Register it with one participant per package you use. The identity stage is
+required, because it writes the erasure event:
+
+```csharp
+builder.Services.AddTasselliSubjectErasure();
+builder.Services.AddTasselliIdentityErasure<AppDbContext>();
+builder.Services.AddTasselliMailErasure<AppDbContext>();              // Tasselli.Infrastructure
+builder.Services.AddTasselliDetectionErasure<DetectionDbContext>();   // Tasselli.Detection.EntityFrameworkCore
+builder.Services.AddTasselliLegacySessionErasure<AppDbContext>();     // legacy refresh sessions
+builder.Services.AddTasselliSubjectErasureParticipant<UserErasure>(); // your own stores
+```
+
+`AddTasselliIdentityErasure` uses the strong authentication store you
+registered with `AddStrongAuthenticationStore` over the same context, so the
+event gets its access chain rows and partition like any other event. Startup
+fails without it, and fails when one of your participants declares the
+reserved `Identity` stage.
+
+### Before you call it
+
+Your code owns three duties Tasselli cannot check:
+
+- **Authorize the caller.** Require a permission named for erasure and a fresh
+  step-up. For self-service, take the subject from the authenticated principal,
+  never from the request body. Pass the actor key of the person present; under
+  impersonation that is the staff member.
+- **Make the subject unknown first.** Your resolver and principal source must
+  answer null for the subject before the call. `Blocked` is not enough: a
+  blocked subject is still mailed email links and gets audit rows. A login
+  for a subject you still resolve creates the account again; the report then
+  sets `AccountRecreated`.
+- **Take every request field from your own records.** `Logins`,
+  `MailAddresses`, `MailMarkerKeys`, `ActorKeys`, `LegacyTokenUserId` and
+  `PreviewTexts` decide what is deleted. A wrong value resets another
+  person's attempt limits or redacts another person's mail.
+
+```csharp
+SubjectErasureReport report = await eraser.EraseAsync(
+    new SubjectErasureRequest(subject, actorKey)
+    {
+        ErasureId = request.ErasureId,                // reuse it to finish an incomplete run
+        Logins = ["ada@example.com", "ada"],          // at most 16
+        MailAddresses = ["ada@example.com"],          // exact spellings you mailed, at most 16
+        MailMarkerKeys = ["welcome:" + userId],       // at most 64
+        ActorKeys = ["staff-ada"],                    // keys the subject used as staff, at most 16
+        PreviewTexts = ["Ada Lovelace"],              // names to replace in existing previews, at most 8
+        LegacyTokenUserId = userId,                   // only when you map RefreshSessions
+    },
+    cancellationToken
+);
+```
+
+An invalid request answers `Refused` with `Erasure.InvalidRequest` before any
+store is read. So does an `ErasureId` that already names another audit event.
+
+### What happens to each table
+
+| Data | Action |
+| --- | --- |
+| Account, factors, password, passkey credential ids, continuations | Deleted |
+| Sessions and tokens of the subject, and impersonation sessions it held on other accounts | Deleted |
+| Challenges | Each payload decrypted and matched; the subject's deleted |
+| One-time intents, consumed or not | Deleted |
+| Attempt limits keyed by the subject or by a named login | Deleted for every window configured now |
+| Attempt limits keyed by login or subject and network (`*.pair`) | Kept until they expire: the network is not known |
+| Access context rows of the subject and of its actor keys | Deleted, without a second event |
+| Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
+| Other signals naming one of `ActorKeys` | Actor removed |
+| Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Deleted |
+| Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads removed |
+| Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>` |
+| Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
+| The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent |
+| Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
+| `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
+
+The `erased:<ErasureId>` token resolves to the erasure event, whose `Id` is the
+`ErasureId`. Anyone who can read `authentication_audit` and knows the user id
+can link it to the subject, so it is pseudonymization, not anonymization.
+
+The event holds the subject key only when earlier audit rows already hold it,
+and the actor key; no address, login or count. For a self-service erasure of
+a subject without audit rows, pass a fixed actor key such as `self-service`.
+
+### Order, retries and the report
+
+Mail runs first, so pending mail is not sent while slower stages run; then
+detection, legacy sessions and your participants; then the identity stage
+deletes its rows and writes the event in one transaction; then mail runs again
+for anything enqueued meanwhile. Every stage runs even when an earlier one
+failed, and every stage is idempotent.
+
+The report carries counts per participant and store, never keys, addresses or
+texts. `Status` is `Completed`, `Incomplete` or `Refused`. Run an
+`Incomplete` erasure again with the same `ErasureId`: it finishes the rest and
+writes no second event (`EventWritten` is false). A new `ErasureId` is a new
+erasure with its own event. A run is `Incomplete` when a store failed, when
+mail was in flight (`Pending`) or when rows failed to decrypt (`Unreadable`).
+
+Signals still queued in memory on any node are written after the detection
+stage. The detection store reports `RerunAfter`: run the erasure again with
+the same `ErasureId` after that delay plus your longest node clock skew.
+
+### Your participants
+
+Implement `ISubjectErasureParticipant` for each store you own (your user
+table, your own mail, product attempt limits, anything keyed by your user id):
+
+- declare the stores you report in `Stores`; the report holds one entry per
+  declared store on every run;
+- be idempotent per `ErasureId` and do not throw for "nothing found";
+- throw on failure: the run records `Failed` and goes on, and never copies the
+  exception message;
+- never write `authentication_audit` rows;
+- delete with `ExecuteDelete` and record your own audit draft without the
+  personal values, or mark those fields `Protected`: a tracked delete through
+  a context with the audit interceptor copies the row's values into the audit
+  trail;
+- when your partition resolver derives a tenant from the subject key through
+  your data, keep that mapping until `EraseAsync` returns `Completed`, so the
+  event lands in the subject's tenant chain;
+- with a database per tenant, register one mail and one product participant
+  per tenant context, or one that iterates your tenants;
+- redact any shadow columns you added to the outbox or the delivery log.
+
+The [password write participant](doc:passwords) is not called: deleting the
+password is not a password write. End personal API tokens in your erasure
+participant too.
+
+### Decoys
+
+A decoy is never erased. The erasure looks the subject up in the decoy
+catalog after reloading it on this node; when the catalog cannot confirm the
+answer the run ends `Incomplete` with one `tasselli.decoys` store `Failed` and
+nothing touched. For a decoy, the run answers exactly as for a subject with
+nothing to erase, changes no row, never calls your participants, writes the
+erasure event and queues one `decoy.erasure.attempt` signal whose detail is the
+`ErasureId`.
+
+### What remains
+
+| Residual | Bound |
+| --- | --- |
+| Attempt limit pair rows | Your longest pair window, at most 366 days; state it in your records of processing |
+| Attempt limits under a changed window or a rotated partition key | Their expiry |
+| Recipient spellings, marker keys or texts you did not name | Your participant |
+| Personal data in mail models, subjects, contexts or keys of other people's mail | Until sent or purged |
+| Previews of other people's mail that mention the subject, names you did not pass | Preview retention, at most 365 days |
+| Signals under a rotated detection key | Counted `Unreadable`; delete them as the detection guide says |
+| A BFF assertion issued before the identity stage | `AccessLifetime`, at most 15 minutes |
+| Challenges | No pruner yet: every erasure decrypts the whole table |
+
+Keep EF sensitive data logging off in production: the erasure passes addresses
+and logins as query parameters.
+
+## Schedule a reversible deletion
+
+A product that queues deletion (a request with a grace period, cancellable
+until it is claimed) registers a gate, so that the erasure refuses to destroy
+anything until the product has committed the claim that ends recovery:
+
+```csharp
+builder.Services.AddTasselliSubjectErasureGate<DeletionRequestGate>();
+```
+
+The request row, its states, the grace period, the scheduler, who may cancel
+and the address snapshot stay in your product. Claim with one conditional
+update `Pending -> Erasing` that stores a fresh `ErasureId` and commits;
+cancel with the same kind of update `Pending -> Cancelled`, so exactly one of
+them wins. When you commit the claim, also make the subject unknown to your
+resolver.
+
+`ISubjectErasureGate.FindClaimAsync` reads committed data in its own short
+read and returns the claim, or null. The erasure confirms only a claim whose
+authority, user id and `ErasureId` equal the request's and whose state is
+`Erasing` or `Erased`. Anything else, including an exception or a call that
+exceeds `SubjectErasureOptions.GateTimeout` (10 seconds by default), answers
+`Refused` with `Erasure.NotConfirmed` before any write. The gate runs on every
+call, retries included; `Erased` lets the detection rerun go ahead. The gate
+protects only hosts that register it.
+
+## Erase rows left under a pre-0.29 user id
+
+A subject re-enrolled under a Guid may have left rows under its old user id
+text. Product migration code erases them with `ILegacySubjectEraser`,
+registered by `AddTasselliLegacySubjectErasure<TContext>()`. Startup fails
+without your `ILegacySubjectErasureAuthorizer`, which confirms the exact
+authority, legacy text, replacement user id, tenant partition and `ErasureId`
+from your committed re-enrolment record. The legacy text is used exactly as
+stored: never trimmed, case-folded or parsed, and a canonical Guid text answers
+`Erasure.NotLegacy`. An account row under the old key must name exactly that
+text, and the access chain and your partition resolver must agree with the
+tenant you assert; otherwise the call is refused with nothing written. Only
+rows proven to belong to the old key or the exact pair are touched; nothing
+keyed by a current user id is.
+
 ## Read the history
 
 `IAccessHistory.ListAsync` returns a subject's authentication events, newest

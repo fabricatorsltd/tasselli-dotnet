@@ -281,6 +281,38 @@ value derived from a secret, such as a substring, is not detected. Name such
 members accordingly, or add their names to `SecretNameParts`. The `pin` part
 also matches names such as `Shipping`; remove it if that masks too much.
 
+Personal data is masked too, by default since 0.29.0. With
+`MaskPersonalData` (true unless you set it false), every value under a
+property whose name contains one of `PersonalNameParts` (`name`, `email`,
+`phone`, `address`, `recipient`, `user`) becomes the masked text, and so does
+each such value and each of the item's own addresses (recipient, sender, Cc,
+Bcc, Reply-To, with their display names) wherever it still appears after
+rendering. Personal values never refuse a preview: names often occur in the
+template text too, so they are replaced, not searched for. Names typed into the
+template, values under a property that matches no part, and values derived
+from one (a first name split from a full name) are not masked. Narrow or extend
+`PersonalNameParts` instead of switching the feature off. A host that sets
+`MaskPersonalData = false` stores the addresses and personal values encrypted
+in new previews, as before 0.29.0; a [subject erasure](doc:access-context)
+then has to anonymize them, with the gaps it lists, so state the choice in your
+records of processing. Previews written before the upgrade stay as stored until
+they expire. Retention is unchanged.
+
+### Erase a subject's mail
+
+`AddTasselliMailErasure<TContext>()` adds the outbox, the delivery log, the
+markers and the previews to the [subject erasure](doc:access-context). Rows are
+found by the exact recipient spellings the request names. Unsent rows are
+deleted. Sent and possibly sent rows keep their retention: the recipient
+becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row
+can never be sent again, and `RequeueUnknownAsync` answers `PayloadPurged`),
+and every non-null `LastError`, `Error` and `ProviderErrorCode` becomes
+`erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
+retention deadline does not move. Rows in flight are left for a retry after
+the lease. Queued mail of other recipients loses the subject's Cc, Bcc and
+Reply-To entries and is still sent. An observer redelivery of a redacted row
+sees the placeholder as recipient.
+
 ### Options
 
 | Option | Default | Rule |
@@ -297,7 +329,7 @@ also matches names such as `Shipping`; remove it if that masks too much.
 | `MarkerRetention`, `DeliveryLogRetention` | null (never purge) | 1-3650 d when set |
 | `MaximumModelBytes`, `MaximumPayloadBytes` | 1 MiB, 12 MiB | payload 6-16 MiB |
 | `ProtectionAuthority` | `mail` | |
-| `MaintenanceInterval`, `PurgeBatchSize` | 5 min, 500 | |
+| `MaintenanceInterval`, `PurgeBatchSize` | 5 min, 500 | `PurgeBatchSize` also sizes the erasure batches |
 | `MaxObserverAttempts` | 10 | 1-100 |
 
 An `UnknownOutcome` item keeps its payload for `UnknownPayloadRetention`, so it

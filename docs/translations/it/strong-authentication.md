@@ -180,7 +180,10 @@ vecchia chiave restano finché non vengono cancellate; le catene di audit sotto 
 essa continuano a verificarsi. `ProbeKeyRingAsync` conta una riga di account così
 come fallita, e `BackfillFactorSummariesAsync` e `ClearFactorSummariesAsync`
 generano un'eccezione sul batch che la contiene, a ogni esecuzione, finché le
-vecchie righe non vengono cancellate.
+vecchie righe non vengono cancellate. Cancellale dal tuo job di migrazione con
+`ILegacySubjectEraser`, che verifica che la vecchia chiave appartenga
+esattamente a quel testo prima di eliminare qualsiasi cosa; vedi
+[cancellare righe lasciate con un id utente precedente alla 0.29](doc:access-context).
 
 Una riga salvata prima della 0.29 il cui `UserId` non è esattamente il testo `"D"`
 minuscolo di un Guid viene rifiutata invece che considerata attendibile, perché la

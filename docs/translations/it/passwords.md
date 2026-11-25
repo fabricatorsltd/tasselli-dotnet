@@ -957,6 +957,10 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
   riceve i partecipanti tramite il parametro facoltativo del costruttore
   `passwordWriteParticipants`, che la dependency injection valorizza; uno store
   costruito a mano senza di esso non ne esegue nessuno.
+- Una [cancellazione dell'interessato](doc:access-context) non lo chiama:
+  eliminare la password non è una scrittura della password. Un prodotto che
+  qui chiude i token API personali li chiude anche nel suo partecipante alla
+  cancellazione.
 
 ## Audit e telemetria
 

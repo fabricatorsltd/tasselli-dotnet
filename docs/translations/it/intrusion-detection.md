@@ -733,6 +733,7 @@ stessi limiti.
 | Avvio di sessione con una prova valida | `Authentication.InvalidSession`; la sessione viene revocata subito | `decoy.session.refused` | Critical |
 | Avvio di sessione con una prova non valida | Il rifiuto proprio dello store | `decoy.session.probe` | High |
 | Hook di collisione del prodotto | La tua risposta normale | `decoy.collision` | High |
+| Cancellazione dell'interessato di un decoy | Come per un soggetto senza nulla da cancellare; nessuna riga del decoy cambia | `decoy.erasure.attempt` (dettaglio: l'`ErasureId`) | High |
 | Percorso honeypot | La risposta propria del tuo host | `honeypot.hits` | Low |
 
 Note:
@@ -1079,29 +1080,48 @@ dai limiti e da `MaxDeliveryAge`.
 
 L'indirizzo di un attaccante è un dato personale. Anche una persona reale può
 essere il soggetto di un segnale: i segnali che il tuo host scrive tramite
-`ISecuritySignalWriter` per quella persona. Per cancellare su richiesta:
+`ISecuritySignalWriter` per quella persona. La
+[cancellazione dell'interessato](doc:access-context) esegue questo passo per
+te; per chiamarlo da solo:
 
 ```csharp
-int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
+SecuritySignalErasure erased = await eraser.EraseSubjectAsync(
+    subject,
+    actorKeys: ["staff-ada"],
+    cancellationToken
+);
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` calcola i tag del soggetto per ogni
 bucket dentro la conservazione (gli otto tag di slot e il tag unico che scrivono
 la 0.28 e le versioni precedenti), legge i segnali corrispondenti in blocchi di
-al massimo 1.000 tag e riscrive ogni corpo sigillato senza origine, dettaglio e attore.
-Riscrive anche ogni consegna degli alert che quei segnali hanno generato, in
-qualsiasi stato. La regola e l'orario restano. Restituisce il numero di righe
-modificate. Un decoy non è un interessato. Una persona reale che ha fatto
-scattare un decoy lo è, ma i segnali riportano come soggetto il decoy, quindi
-l'indirizzo di origine e la chiave dell'attore di quella persona si trovano in
-segnali associati al decoy. Sono limitati da `SignalRetention`, oppure puoi
-rimuoverli cancellando i dati del soggetto del decoy, il che cancella anche
-ogni altro tentativo su quel decoy.
+al massimo 1.000 tag, paginando per chiave, e prima toglie origine e dettaglio
+da ogni consegna degli alert che quei segnali hanno generato, in qualsiasi
+stato. Poi **elimina** i segnali del soggetto. I segnali che non si decifrano
+vengono contati come `Unreadable` e lasciati. Le chiavi attore indicate vengono
+tolte da ogni altro segnale dentro la conservazione, decifrandoli tutti. Il
+risultato conta le righe eliminate, quelle oscurate (consegne e attori) e
+quelle illeggibili; una seconda chiamata non trova altro.
 
-`EraseSubjectAsync` cerca i segnali solo tramite il tag del soggetto. Le chiavi
-dell'attore e gli indirizzi di origine dentro i corpi sigillati di altri segnali
-non sono cancellabili per soggetto; sono limitati da `SignalRetention` e, se lo
-imposti, `SourcePrecision = Truncated`.
+La chiamata chiede prima al catalogo dei decoy, dopo averlo ricaricato su
+questo nodo, se il soggetto è un decoy. Quando il catalogo non può rispondere
+(il primo caricamento non è finito, il ricaricamento lancia un'eccezione o uno
+shard fallisce) la chiamata lancia `Detection.DecoyCheckUnavailable` prima di
+qualsiasi scrittura. Per il soggetto di un **decoy** i segnali sono prove di
+intrusione, quindi restano con regola, severità e orario, e vengono tolti solo
+origine, dettaglio e attore. Una persona reale che ha fatto scattare un decoy è
+un interessato, ma i segnali riportano come soggetto il decoy, quindi
+l'indirizzo di origine e la chiave attore di quella persona si trovano in
+segnali associati al decoy: cancella per il soggetto del decoy per toglierli,
+il che ripulisce anche ogni altro tentativo su quel decoy, oppure lascia che
+li limiti `SignalRetention`.
+
+Gli indirizzi di origine dentro altri segnali non sono cancellabili per
+soggetto; sono limitati da `SignalRetention` e, se lo imposti,
+`SourcePrecision = Truncated`. I segnali ancora in coda in memoria su qualsiasi
+nodo vengono scritti dopo la chiamata: eseguila di nuovo dopo `FlushInterval`
+più il massimo scarto di orologio tra i tuoi nodi. Aggiorna ogni nodo prima di
+cancellare: una flotta mista 0.28 e 0.29 non è supportata.
 
 ### Eseguire più nodi
 
@@ -1293,6 +1313,7 @@ Errori del rilevamento:
 | `Detection.PaddingRequired` | Il login con link per email o il reset della password girano con una durata minima pari a zero |
 | `Detection.DrillRefused` | L'esercitazione è disabilitata o l'ambiente non è ammesso |
 | `Detection.DrillFailed` | Un'esecuzione dell'esercitazione non ha visto consegnato ogni avviso atteso |
+| `Detection.DecoyCheckUnavailable` | L'eraser dei segnali non ha potuto confermare se il soggetto è un decoy; nulla è stato cancellato |
 
 Il meter `Tasselli.Detection` pubblica:
 

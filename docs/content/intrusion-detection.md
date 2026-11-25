@@ -699,6 +699,7 @@ status, body and limits.
 | Session start with a valid proof | `Authentication.InvalidSession`; the session is revoked at once | `decoy.session.refused` | Critical |
 | Session start with an invalid proof | The store's own refusal | `decoy.session.probe` | High |
 | Product collision hook | Your ordinary answer | `decoy.collision` | High |
+| Subject erasure of a decoy | As for a subject with nothing to erase; no decoy row changes | `decoy.erasure.attempt` (detail: the `ErasureId`) | High |
 | Honeypot path | Your host's own answer | `honeypot.hits` | Low |
 
 Notes:
@@ -1012,27 +1013,43 @@ deliveries are bounded by the caps and by `MaxDeliveryAge`.
 
 An attacker's address is personal data. A real person can also be the subject of
 a signal: the signals your host writes through `ISecuritySignalWriter` for that
-person. To erase on request:
+person. The [subject erasure](doc:access-context) runs this step for you; to
+call it alone:
 
 ```csharp
-int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
+SecuritySignalErasure erased = await eraser.EraseSubjectAsync(
+    subject,
+    actorKeys: ["staff-ada"],
+    cancellationToken
+);
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` computes the subject's tags for every
 bucket inside the retention (the eight slot tags and the single tag that 0.28
-and earlier write), reads the matching signals in chunks of at most 1,000 tags and
-rewrites each sealed body without source, detail and actor. It also rewrites
-every delivery of the alerts those signals raised, in any state. The rule and
-the time stay. It returns the number of rows changed. A decoy is not a data
-subject. A real person who tripped a decoy is, but the signals carry the decoy
-as their subject, so that person's source address and actor key sit in signals
-keyed to the decoy. They are bounded by `SignalRetention`, or you can remove
-them by erasing by the decoy's subject, which also clears every other attempt
-on that decoy.
+and earlier write), reads the matching signals in chunks of at most 1,000 tags,
+paged by key, and first removes source and detail from every delivery of the
+alerts those signals raised, in any state. Then it **deletes** the subject's
+signals. Signals that fail to decrypt are counted `Unreadable` and left. The
+named actor keys are removed from every other signal inside the retention,
+which decrypts each of them. The result counts rows deleted, rows redacted
+(deliveries and actors) and unreadable rows; a second call finds nothing more.
 
-`EraseSubjectAsync` matches the subject tag only. Actor keys and source addresses
-inside sealed bodies of other signals are not erasable by subject; they are
+The call first asks the decoy catalog, after reloading it on this node, whether
+the subject is a decoy. When the catalog cannot answer (the first load has not
+finished, the reload throws, or a shard fails) the call throws
+`Detection.DecoyCheckUnavailable` before any write. For a **decoy's** subject the
+signals are intrusion evidence, so they are kept with their rule, severity and
+time, and only source, detail and actor are removed. A real person who tripped a
+decoy is a data subject, but the signals carry the decoy as their subject, so
+that person's source address and actor key sit in signals keyed to the decoy:
+erase by the decoy's subject to remove them, which also clears every other
+attempt on that decoy, or let `SignalRetention` bound them.
+
+Source addresses inside other signals are not erasable by subject; they are
 bounded by `SignalRetention` and, when you set it, `SourcePrecision = Truncated`.
+Signals still queued in memory on any node are written after the call: run it
+again after `FlushInterval` plus your longest node clock skew. Upgrade every
+node before you erase: a mixed 0.28 and 0.29 fleet is not supported.
 
 ### Run several nodes
 
@@ -1211,6 +1228,7 @@ Detection errors:
 | `Detection.PaddingRequired` | Email-link login or password reset runs with a zero minimum duration |
 | `Detection.DrillRefused` | The drill is disabled or the environment is not allowed |
 | `Detection.DrillFailed` | A drill run did not see every expected alert delivered |
+| `Detection.DecoyCheckUnavailable` | The signal eraser could not confirm whether the subject is a decoy; nothing was erased |
 
 The meter `Tasselli.Detection` publishes:
 

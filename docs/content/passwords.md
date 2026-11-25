@@ -883,6 +883,9 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
   participants through the optional `passwordWriteParticipants` constructor
   parameter, which dependency injection fills; a store built by hand without
   it runs none.
+- A [subject erasure](doc:access-context) does not call it: deleting the
+  password is not a password write. A product that ends personal API tokens
+  here ends them in its erasure participant too.
 
 ## Audit and telemetry
 
