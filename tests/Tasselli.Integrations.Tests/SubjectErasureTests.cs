@@ -5,11 +5,14 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
+using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -165,6 +168,57 @@ public sealed class SubjectErasureTests
         Assert.Equal(1, merged.Pending);
         Assert.Equal(1, merged.Unreadable);
         Assert.Equal(3, merged.Redacted);
+    }
+
+    // M-2: a registered intent store or action limiter whose rows live
+    // outside the identity context fails its table, so the run is not
+    // reported Completed; stores over the identity context are erased.
+    [Fact]
+    public async Task StoresTheIdentityStageCannotReachKeepTheRunIncomplete()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var id = Guid.NewGuid();
+        await using ServiceProvider elsewhere = new ServiceCollection()
+            .AddSingleton<IOneTimeIntentStore>(
+                new EfOneTimeIntentStore<DbContext>(null!)
+            )
+            .AddSingleton<IActionLimiter>(new OtherLimiter())
+            .AddSingleton<IAccessContextStore>(h.F.Store)
+            .BuildServiceProvider();
+
+        SubjectErasureReport report = await h.Eraser(services: elsewhere)
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        foreach (string store in new[] { "one_time_intents", "action_limits" })
+        {
+            SubjectErasureStoreReport failed = report.Stores.Single(item =>
+                item.Store == store
+            );
+            Assert.Equal(SubjectErasureOutcome.Failed, failed.Outcome);
+            Assert.Equal(
+                SubjectErasureErrors.StoreUnreachable,
+                failed.ErrorCode
+            );
+        }
+        Assert.Equal(
+            SubjectErasureOutcome.Done,
+            report
+                .Stores.Single(item =>
+                    item.Store == "authentication_access_context"
+                )
+                .Outcome
+        );
+
+        await using ServiceProvider own = new ServiceCollection()
+            .AddSingleton<IOneTimeIntentStore>(
+                new EfOneTimeIntentStore<ErasureContext>(null!)
+            )
+            .BuildServiceProvider();
+        SubjectErasureReport retry = await h.Eraser(services: own)
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
     }
 
     [Fact]
@@ -837,6 +891,15 @@ public sealed class SubjectErasureTests
             ),
         ];
 
+    private sealed class OtherLimiter : IActionLimiter
+    {
+        public Task<Result> TryAcquireAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken = default
+        ) => Task.FromResult(Result.Success());
+    }
+
     private sealed class TwoPassMailStore : ISubjectErasureStore
     {
         public int Calls { get; private set; }
@@ -1150,14 +1213,16 @@ internal sealed class ErasureHarness : IAsyncDisposable
         ISecuritySignalWriter? signals = null,
         ISubjectErasureStore[]? stores = null,
         ISubjectErasureParticipant[]? participants = null,
-        SubjectErasureOptions? options = null
+        SubjectErasureOptions? options = null,
+        IServiceProvider? services = null
     ) =>
         new(
             new EfIdentityErasure<ErasureContext>(
                 F.Store,
                 Options.Create(Limits),
                 Options.Create(new PasswordCredentialOptions()),
-                Options.Create(new TasselliIdentityOptions())
+                Options.Create(new TasselliIdentityOptions()),
+                services ?? new ServiceCollection().BuildServiceProvider()
             ),
             stores ?? [],
             participants ?? [],

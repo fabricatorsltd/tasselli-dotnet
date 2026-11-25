@@ -348,7 +348,8 @@ public sealed class LegacySubjectErasureTests
                 h.F.Store,
                 Options.Create(h.Limits),
                 Options.Create(new PasswordCredentialOptions()),
-                Options.Create(new TasselliIdentityOptions())
+                Options.Create(new TasselliIdentityOptions()),
+                new ServiceCollection().BuildServiceProvider()
             ),
             [],
             authorizer,
