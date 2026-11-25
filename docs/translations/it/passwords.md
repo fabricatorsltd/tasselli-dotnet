@@ -696,7 +696,9 @@ nessun link e nessuna email, e `tasselli.password_reset.account_limited` (o
 chiave come uno reale. La chiave costa una scrittura in più del limitatore sul
 percorso del login noto, dentro il riempimento di `ResetMinimumDuration`; con
 il riempimento a zero la scrittura in più si vede nei tempi, come già l'intento
-e l'email.
+e l'email. Una [cancellazione dell'interessato](doc:access-context#cancellare-un-interessato)
+elimina le righe della chiave dell'account per le finestre configurate in quel
+momento.
 
 Cambialo con altri valori, o disattivalo con un array vuoto:
 
@@ -957,7 +959,7 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
   riceve i partecipanti tramite il parametro facoltativo del costruttore
   `passwordWriteParticipants`, che la dependency injection valorizza; uno store
   costruito a mano senza di esso non ne esegue nessuno.
-- Una [cancellazione dell'interessato](doc:access-context) non lo chiama:
+- Una [cancellazione dell'interessato](doc:access-context#cancellare-un-interessato) non lo chiama:
   eliminare la password non è una scrittura della password. Un prodotto che
   qui chiude i token API personali li chiude anche nel suo partecipante alla
   cancellazione.

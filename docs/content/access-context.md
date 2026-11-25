@@ -384,7 +384,8 @@ protects only hosts that register it.
 ## Erase rows left under a pre-0.29 user id
 
 A subject re-enrolled under a Guid may have left rows under its old user id
-text. Product migration code erases them with `ILegacySubjectEraser`,
+text ([upgrade from 0.28](doc:strong-authentication#upgrade-from-028) says
+which users get a new key). Product migration code erases them with `ILegacySubjectEraser`,
 registered by `AddTasselliLegacySubjectErasure<TContext>()`. Startup fails
 without your `ILegacySubjectErasureAuthorizer`, which confirms the exact
 authority, legacy text, replacement user id, tenant partition and `ErasureId`

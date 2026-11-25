@@ -414,7 +414,9 @@ lo registrano.
 ## Cancellare righe lasciate con un id utente precedente alla 0.29
 
 Un soggetto registrato di nuovo con un Guid può aver lasciato righe con il suo
-vecchio id utente testuale. Il codice di migrazione del prodotto le cancella
+vecchio id utente testuale ([aggiornamento dalla
+0.28](doc:strong-authentication#aggiornamento-dalla-028) indica quali utenti
+ricevono una chiave nuova). Il codice di migrazione del prodotto le cancella
 con `ILegacySubjectEraser`, registrato da
 `AddTasselliLegacySubjectErasure<TContext>()`. L'avvio fallisce senza il tuo
 `ILegacySubjectErasureAuthorizer`, che conferma esattamente autorità, testo

@@ -160,7 +160,7 @@ and `BackfillFactorSummariesAsync` and `ClearFactorSummariesAsync` throw on a
 batch that holds one, on every run, until the old rows are erased. Erase them
 from your migration job with `ILegacySubjectEraser`, which checks that the old
 key belongs to exactly that text before it deletes anything; see
-[erase rows left under a pre-0.29 user id](doc:access-context).
+[erase rows left under a pre-0.29 user id](doc:access-context#erase-rows-left-under-a-pre-029-user-id).
 
 A row stored before 0.29 whose `UserId` is not exactly the lowercase `"D"` text of
 a Guid is refused rather than trusted, because revocation looks only for that

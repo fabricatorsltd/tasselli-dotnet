@@ -293,7 +293,7 @@ template, values under a property that matches no part, and values derived
 from one (a first name split from a full name) are not masked. Narrow or extend
 `PersonalNameParts` instead of switching the feature off. A host that sets
 `MaskPersonalData = false` stores the addresses and personal values encrypted
-in new previews, as before 0.29.0; a [subject erasure](doc:access-context)
+in new previews, as before 0.29.0; a [subject erasure](doc:access-context#erase-a-data-subject)
 then has to anonymize them, with the gaps it lists, so state the choice in your
 records of processing. Previews written before the upgrade stay as stored until
 they expire. Retention is unchanged.
@@ -301,7 +301,7 @@ they expire. Retention is unchanged.
 ### Erase a subject's mail
 
 `AddTasselliMailErasure<TContext>()` adds the outbox, the delivery log, the
-markers and the previews to the [subject erasure](doc:access-context). Rows are
+markers and the previews to the [subject erasure](doc:access-context#erase-a-data-subject). Rows are
 found by the exact recipient spellings the request names. Unsent rows are
 deleted. Sent and possibly sent rows keep their retention: the recipient
 becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row

@@ -1013,7 +1013,7 @@ deliveries are bounded by the caps and by `MaxDeliveryAge`.
 
 An attacker's address is personal data. A real person can also be the subject of
 a signal: the signals your host writes through `ISecuritySignalWriter` for that
-person. The [subject erasure](doc:access-context) runs this step for you; to
+person. The [subject erasure](doc:access-context#erase-a-data-subject) runs this step for you; to
 call it alone:
 
 ```csharp
