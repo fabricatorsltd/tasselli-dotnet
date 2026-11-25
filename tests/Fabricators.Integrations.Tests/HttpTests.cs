@@ -43,7 +43,7 @@ public sealed class HttpTests
         using var spans = new CaptureSpans();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.AddFabricatorsObservability(options =>
+        builder.AddFoundationObservability(options =>
             options.ServiceName = "span-fixture"
         );
         builder.Services.AddFabricatorsHttpDiagnostics();
@@ -78,13 +78,13 @@ public sealed class HttpTests
         var sink = new CaptureSink();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.AddFabricatorsObservability(
+        builder.AddFoundationObservability(
             options => options.ServiceName = "logging-fixture",
             logger => logger.WriteTo.Sink(sink)
         );
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics();
+        app.UseFoundationRequestDiagnosticsWithPolicy();
         app.MapGet("/probe/{id}", (string id, ILoggerFactory factory) =>
         {
             ILogger database = factory.CreateLogger(
@@ -134,7 +134,7 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/probe/{id}", async (string id) =>
@@ -180,11 +180,11 @@ public sealed class HttpTests
     public async Task ProductionTimingAndOpenApiRequireExplicitDisclosure()
     {
         WebApplicationBuilder builder = Builder(Environments.Production);
-        builder.Services.AddFabricatorsOpenApi("fixture");
+        builder.Services.AddFoundationOpenApi("fixture");
         await using WebApplication app = builder.Build();
-        app.UseFabricatorsRequestDiagnostics();
+        app.UseFoundationRequestDiagnosticsWithPolicy();
         app.MapGet("/probe", () => Results.Ok());
-        app.MapFabricatorsOpenApi();
+        app.MapFoundationOpenApi();
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         using HttpResponseMessage response = await client.GetAsync("/probe");
@@ -203,10 +203,10 @@ public sealed class HttpTests
     public async Task DevelopmentOpenApiUsesSwashbuckleAndScalar()
     {
         WebApplicationBuilder builder = Builder(Environments.Development);
-        builder.Services.AddFabricatorsOpenApi("foundation-test");
+        builder.Services.AddFoundationOpenApi("foundation-test");
         await using WebApplication app = builder.Build();
         app.MapGet("/probe", () => "ok").WithName("probe");
-        app.MapFabricatorsOpenApi();
+        app.MapFoundationOpenApi();
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();
         string json = await client.GetStringAsync("/openapi/v1.json");
@@ -424,7 +424,7 @@ public sealed class HttpTests
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
             options.DisclosurePolicy = "trusted"
         );
         app.MapGet("/probe", () => "ok");
@@ -488,7 +488,7 @@ public sealed class HttpTests
         Authenticate(builder);
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
         {
             options.DisclosurePolicy = "trusted";
             options.JsonHeaderName = "x-qa-timing";
@@ -573,11 +573,11 @@ public sealed class HttpTests
         WebApplicationBuilder builder = Builder(Environments.Development);
         await using WebApplication app = builder.Build();
         Assert.Throws<ArgumentException>(() =>
-            app.UseFabricatorsRequestDiagnostics(options =>
+            app.UseFoundationRequestDiagnosticsWithPolicy(options =>
                 options.JsonHeaderName = "X-Timing\r\nInjected"
             )
         );
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
         {
             options.ExposeInDevelopment = true;
             options.JsonHeaderName = "X-Timing";
@@ -614,7 +614,7 @@ public sealed class HttpTests
                 ));
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
         {
             options.DisclosurePolicy = "slow-disclosure";
             options.JsonHeaderName = "X-Timing";
@@ -657,7 +657,7 @@ public sealed class HttpTests
             new WebApplicationOptions { EnvironmentName = environment }
         );
         builder.WebHost.UseTestServer();
-        builder.AddFabricatorsObservability(options =>
+        builder.AddFoundationObservability(options =>
         {
             options.ServiceName = "foundation-fixture";
             options.ServiceVersion = "1.0.0";

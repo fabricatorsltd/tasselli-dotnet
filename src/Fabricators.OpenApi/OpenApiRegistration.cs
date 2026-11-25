@@ -9,12 +9,6 @@ namespace Fabricators.OpenApi;
 
 public static class OpenApiRegistration
 {
-    public static IServiceCollection AddFabricatorsOpenApi(
-        this IServiceCollection services,
-        string title,
-        string version = "v1"
-    ) => services.AddFoundationOpenApi(title, version);
-
     public static IServiceCollection AddFoundationOpenApi(
         this IServiceCollection services,
         string title,
@@ -36,14 +30,6 @@ public static class OpenApiRegistration
         });
         return services;
     }
-
-    public static WebApplication MapFabricatorsOpenApi(
-        this WebApplication app,
-        string? authorizationPolicy = null
-    ) =>
-        app.MapFoundationOpenApi(options =>
-            options.AuthorizationPolicy = authorizationPolicy
-        );
 
     public static WebApplication MapFoundationOpenApi(
         this WebApplication app,

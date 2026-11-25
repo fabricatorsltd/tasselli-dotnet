@@ -298,7 +298,7 @@ i normali log di autorizzazione. Cache esplicita e validatori impediscono
 l'esposizione della diagnostica mantenendo la policy di cache. Consulta
 [l'osservabilità](doc:observability).
 
-Il precedente `UseFabricatorsRequestDiagnostics` resta un'API di compatibilità
+Il precedente `UseFoundationRequestDiagnosticsWithPolicy` resta un'API di compatibilità
 di basso livello per le policy esistenti gestite dal prodotto. L'esposizione
 predefinita in Development è **disattivata dalla 0.14.0**. Impostare
 `ExposeInDevelopment = true` mantiene la vecchia deroga locale. Il controllo

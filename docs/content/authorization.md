@@ -268,7 +268,7 @@ endpoint denials retain normal authorization logging. Explicit caching and
 validators suppress diagnostic disclosure without changing the cache policy;
 see [observability](doc:observability).
 
-The older `UseFabricatorsRequestDiagnostics` remains a low-level compatibility
+The older `UseFoundationRequestDiagnosticsWithPolicy` remains a low-level compatibility
 API for existing product-owned policies. Its default Development exposure is
 **off starting in 0.14.0**. Explicit `ExposeInDevelopment = true` retains the old local bypass;
 it must not be used as the public permission gate. A custom `DisclosurePolicy`

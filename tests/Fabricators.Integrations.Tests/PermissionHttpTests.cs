@@ -235,7 +235,7 @@ public sealed class PermissionHttpTests
         );
         builder.WebHost.UseTestServer();
         await using WebApplication app = builder.Build();
-        app.UseFabricatorsRequestDiagnostics();
+        app.UseFoundationRequestDiagnosticsWithPolicy();
         app.MapGet("/", () => "ok");
         await app.StartAsync();
         using HttpClient client = app.GetTestClient();

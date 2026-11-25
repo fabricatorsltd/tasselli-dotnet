@@ -62,7 +62,7 @@ using Fabricators.OpenApi;
 using Fabricators.Scheduling.Cronos;
 using Fabricators.Templating.Scriban;
 
-builder.AddFabricatorsObservability(options =>
+builder.AddFoundationObservability(options =>
 {
     options.ServiceName = "product-api";
     options.ServiceVersion = "1.0.0";
@@ -77,14 +77,14 @@ builder.Services.AddFabricatorsMail(options =>
     options.Host = "smtp.example.test";
     // Bind username/password from the product's runtime secret provider.
 });
-builder.Services.AddFabricatorsOpenApi("Product API");
+builder.Services.AddFoundationOpenApi("Product API");
 
 var app = builder.Build();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseFabricatorsRequestDiagnostics();
-app.MapFabricatorsOpenApi(); // Development only unless a policy is supplied.
+app.UseFoundationRequestDiagnosticsWithPolicy();
+app.MapFoundationOpenApi(); // Development only unless a policy is supplied.
 ```
 
 Register authentication/authorization and their policies in the product before
@@ -236,7 +236,7 @@ assembly-keyed immutable metadata; see [default caches](content/caching.md).
 
 ## Observability and the future load-time widget
 
-`UseFabricatorsRequestDiagnostics` records backend time up to response start.
+`UseFoundationRequestDiagnosticsWithPolicy` records backend time up to response start.
 Starting in 0.14.0, default response disclosure is off, including in
 Development. Prefer the [public authorization gate](content/authorization.md):
 `UseFoundationRequestDiagnostics` requires both explicit environment enablement

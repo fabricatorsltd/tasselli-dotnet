@@ -6,13 +6,13 @@ input sensibili.
 
 ## Configurare l'host
 
-AddFabricatorsObservability configura il formato JSON compatto di Serilog,
+AddFoundationObservability configura il formato JSON compatto di Serilog,
 la correlazione delle tracce e le risorse OpenTelemetry. Fornisci ServiceName
 e ServiceVersion. Gli exporter OTLP si attivano solo quando configuri
 esplicitamente OtlpEndpoint. Un worker che produce log può usare questo
 pacchetto indipendentemente dagli adattatori ASP.NET o EF.
 
-AddFabricatorsHttpDiagnostics e UseFabricatorsRequestDiagnostics aggiungono
+AddFabricatorsHttpDiagnostics e UseFoundationRequestDiagnosticsWithPolicy aggiungono
 misurazioni delle richieste. L'interceptor EF facoltativo misura la durata
 dei comandi senza raccogliere testo SQL o parametri. Aggiungi span di dominio
 per le operazioni di prodotto significative ed escludi dai nomi degli span
@@ -22,7 +22,7 @@ il contenuto dei documenti, le credenziali e gli identificatori dei clienti.
 
 Disponibile dalla **0.22.0**. Ogni risposta di un host che chiama
 AddFabricatorsHttpDiagnostics o AddFoundationRequestCorrelation contiene
-`X-Fabricators-TraceId`; anche `UseFabricatorsRequestDiagnostics` la imposta
+`X-Fabricators-TraceId`; anche `UseFoundationRequestDiagnosticsWithPolicy` la imposta
 sulle risposte che gestisce. Ogni corpo di errore di Foundation contiene lo stesso
 valore nel membro di primo livello `traceId`. Il valore è il trace id W3C di 32
 caratteri esadecimali dell'activity corrente. Se la richiesta non ha una traccia
@@ -80,7 +80,7 @@ Nel percorso dopo l'avvio della risposta, un abort del client, cioè una
 `OperationCanceledException` o una `IOException` dopo l'attivazione di
 `RequestAborted`, arriva comunque ad ASP.NET Core, che lo registra a livello
 Debug senza l'eccezione. Il log delle richieste di
-`UseFabricatorsRequestDiagnostics` continua a registrare il nome del tipo
+`UseFoundationRequestDiagnosticsWithPolicy` continua a registrare il nome del tipo
 dell'eccezione. A parte quelle intestazioni di cache, la risposta è la stessa in
 ogni modalità.
 
@@ -90,10 +90,10 @@ posto prima di `UseFoundationExceptionHandler`, le callback
 sé come evento 13 con l'eccezione completa, e gli eventi di eccezione che il tracing OpenTelemetry
 registra quando abiliti `RecordException`. Se uno di questi può contenere dati
 personali, scarta quelle voci nella pipeline di logging, per esempio nella
-callback Serilog di `AddFabricatorsObservability`:
+callback Serilog di `AddFoundationObservability`:
 
 ```csharp
-builder.AddFabricatorsObservability(
+builder.AddFoundationObservability(
     options => options.ServiceName = "orders",
     logger => logger.Filter.ByExcluding(entry =>
         entry.Exception is not null

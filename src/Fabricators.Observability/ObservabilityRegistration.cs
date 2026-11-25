@@ -32,12 +32,6 @@ public static class ObservabilityRegistration
 {
     public const string SourceName = "Fabricators.Observability";
 
-    public static IHostApplicationBuilder AddFabricatorsObservability(
-        this IHostApplicationBuilder builder,
-        Action<ObservabilityOptions> configure,
-        Action<LoggerConfiguration>? configureLogger = null
-    ) => builder.AddFoundationObservability(configure, configureLogger);
-
     public static IHostApplicationBuilder AddFoundationObservability(
         this IHostApplicationBuilder builder,
         Action<ObservabilityOptions> configure,

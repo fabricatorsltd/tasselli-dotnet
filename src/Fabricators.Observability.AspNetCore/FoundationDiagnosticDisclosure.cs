@@ -89,7 +89,7 @@ public static class FoundationDiagnosticDisclosure
         this IApplicationBuilder app,
         Action<RequestDiagnosticsOptions>? configure = null
     ) =>
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
         {
             configure?.Invoke(options);
             options.ExposeInDevelopment = false;

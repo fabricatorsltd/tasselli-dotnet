@@ -143,7 +143,7 @@ builder.Services.AddFoundationHandlers(
     HandlerDecorators.Validation | HandlerDecorators.Logging,
     typeof(PayloadHandler).Assembly);
 builder.Services.AddFabricatorsHttpDiagnostics();
-builder.Services.AddFabricatorsOpenApi("consumer");
+builder.Services.AddFoundationOpenApi("consumer");
 builder.Services.AddFabricatorsRealtime<ConsumerHub>();
 builder.Services.AddAuthorization();
 builder.Services.AddFoundationAuthorization();
@@ -200,7 +200,7 @@ app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("consumer")
 app.UseFoundationRequestDiagnostics();
 _ = app.Services.GetRequiredService<ISecuritySignalWriter>();
 _ = app.Services.GetRequiredService<IDecoyCatalog>();
-app.MapFabricatorsOpenApi();
+app.MapFoundationOpenApi();
 _ = new RequestTimingDbInterceptor();
 _ = app.Services.GetRequiredService<IMailTransport>();
 var renderer = app.Services.GetRequiredService<ITemplateRenderer>();

@@ -23,7 +23,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
         {
             options.ExposeInDevelopment = true;
             options.JsonHeaderName = "X-Test-Timing";
@@ -74,7 +74,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/asset", (HttpContext http) =>
@@ -95,7 +95,7 @@ public sealed class DiagnosticCachingTests
         WebApplicationBuilder builder = Builder();
         await using WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseFabricatorsRequestDiagnostics(options =>
+        app.UseFoundationRequestDiagnosticsWithPolicy(options =>
             options.ExposeInDevelopment = true
         );
         app.MapGet("/private", (HttpContext http) =>

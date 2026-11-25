@@ -735,7 +735,7 @@ public sealed class RequestCorrelationTests
             }
         );
         builder.WebHost.UseTestServer();
-        builder.AddFabricatorsObservability(
+        builder.AddFoundationObservability(
             options =>
             {
                 options.ServiceName = "correlation-fixture";
@@ -806,7 +806,7 @@ public sealed class RequestCorrelationTests
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseFabricatorsRequestDiagnostics();
+        app.UseFoundationRequestDiagnosticsWithPolicy();
         app.MapGet(
             "/trace",
             (HttpContext http, ILogger<RequestCorrelationTests> logger) =>

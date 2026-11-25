@@ -5,12 +5,12 @@ to a future page-performance panel without disclosing SQL or sensitive input.
 
 ## Configure the host
 
-AddFabricatorsObservability configures compact Serilog JSON, trace correlation and
+AddFoundationObservability configures compact Serilog JSON, trace correlation and
 OpenTelemetry resources. Supply ServiceName and ServiceVersion. OTLP exporters
 are enabled only when OtlpEndpoint is explicitly configured. A logging worker can
 use this package without ASP.NET or EF adapters.
 
-AddFabricatorsHttpDiagnostics and UseFabricatorsRequestDiagnostics add request
+AddFabricatorsHttpDiagnostics and UseFoundationRequestDiagnosticsWithPolicy add request
 measurements. The optional EF interceptor measures command duration without
 collecting SQL text or parameters. Add domain spans for meaningful product work;
 do not put document bodies, credentials or customer identifiers into span names.
@@ -19,7 +19,7 @@ do not put document bodies, credentials or customer identifiers into span names.
 
 Available since **0.22.0**. Every response from a host that calls
 AddFabricatorsHttpDiagnostics or AddFoundationRequestCorrelation carries
-`X-Fabricators-TraceId`; `UseFabricatorsRequestDiagnostics` also sets it on the
+`X-Fabricators-TraceId`; `UseFoundationRequestDiagnosticsWithPolicy` also sets it on the
 responses it sees. Every Foundation error body carries the same value in a
 top-level `traceId` member. The value is the 32-hex W3C trace id of the current
 activity. When the request has no W3C trace, it falls back to
@@ -69,7 +69,7 @@ event 13 `ApplicationError`, as of ASP.NET Core 10):
 On the path after the response started, a client abort, an
 `OperationCanceledException` or `IOException` once `RequestAborted` fired, still
 reaches ASP.NET Core, which logs it at Debug without the exception. The request
-log of `UseFabricatorsRequestDiagnostics` keeps recording the exception type
+log of `UseFoundationRequestDiagnosticsWithPolicy` keeps recording the exception type
 name. Apart from those cache headers, the response is the same in every mode.
 
 Not covered: an `IExceptionHandler` service you register yourself, middleware
@@ -78,10 +78,10 @@ placed before `UseFoundationExceptionHandler`, `Response.OnStarting` and
 with the full exception, and the exception events OpenTelemetry tracing records when you enable
 `RecordException`. If one of them can carry personal data, drop those entries
 in the logging pipeline, for example in the Serilog callback of
-`AddFabricatorsObservability`:
+`AddFoundationObservability`:
 
 ```csharp
-builder.AddFabricatorsObservability(
+builder.AddFoundationObservability(
     options => options.ServiceName = "orders",
     logger => logger.Filter.ByExcluding(entry =>
         entry.Exception is not null

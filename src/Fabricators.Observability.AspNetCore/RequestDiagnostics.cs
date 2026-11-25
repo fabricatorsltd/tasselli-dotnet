@@ -58,7 +58,7 @@ public static class RequestDiagnostics
             "ms"
         );
 
-    public static IApplicationBuilder UseFabricatorsRequestDiagnostics(
+    public static IApplicationBuilder UseFoundationRequestDiagnosticsWithPolicy(
         this IApplicationBuilder app,
         Action<RequestDiagnosticsOptions>? configure = null
     )

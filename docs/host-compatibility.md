@@ -97,7 +97,7 @@ entry. The endpoint measurement is the time since the last checkpoint until
 response start:
 
 ```csharp
-app.UseFabricatorsRequestDiagnostics(options =>
+app.UseFoundationRequestDiagnosticsWithPolicy(options =>
 {
     options.DisclosurePolicy = "diagnostics.read";
     options.ExposeInDevelopment = false;
@@ -164,9 +164,8 @@ to the selected Swashbuckle 11 API. Foundation does not import them.
 ## Logging in APIs and classic workers
 
 `AddFoundationObservability` supports both `IHostApplicationBuilder` and classic
-`IHostBuilder`. Existing `AddFabricatorsObservability` calls remain supported.
-The selected baseline already includes Serilog.Extensions.Hosting 10 and
-OpenTelemetry 1.21; no additional dependency downgrade is needed.
+`IHostBuilder`. The selected baseline already includes Serilog.Extensions.Hosting
+10 and OpenTelemetry 1.21; no additional dependency downgrade is needed.
 
 ```csharp
 new HostBuilder().AddFoundationObservability(
