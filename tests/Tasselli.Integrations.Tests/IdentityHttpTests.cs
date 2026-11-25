@@ -2126,6 +2126,154 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task IdentityRouteOptionsSetTheRestrictionKindsEachRouteAdmits()
+    {
+        const string Custom = "/custom/identity";
+        await using (var host = new HttpFixture())
+        {
+            var facts = new IdentityFactsSource();
+            facts.Principals[host.State.Base.Subject] = new(
+                host.State.Base.Subject,
+                []
+            )
+            {
+                Restriction = new(
+                    SessionRestrictionKind.EnrollmentOnly,
+                    TimeSpan.FromHours(1)
+                ),
+            };
+            await StartIdentityAsync(host, facts, map: app =>
+            {
+                app.MapTasselliIdentity(
+                    routes =>
+                    {
+                        routes.RepairKinds =
+                        [
+                            SessionRestrictionKind.PasswordChangeRequired,
+                            SessionRestrictionKind.SetupRequired,
+                        ];
+                        routes.SetupKinds = [];
+                    },
+                    Custom
+                );
+                app.MapTasselliPasswordRoutes(
+                    routes =>
+                        routes.RepairKinds = [
+                            SessionRestrictionKind.PasswordChangeRequired,
+                        ],
+                    Custom
+                );
+            });
+            RouteEndpoint[] routes =
+            [
+                .. host
+                    .App.Services.GetRequiredService<EndpointDataSource>()
+                    .Endpoints.OfType<RouteEndpoint>()
+                    .Where(route =>
+                        route.RoutePattern.RawText?.StartsWith(
+                            Custom,
+                            StringComparison.Ordinal
+                        ) == true
+                    ),
+            ];
+            IReadOnlyList<SessionRestrictionKind>? Kinds(string path) =>
+                routes
+                    .Single(route =>
+                        route.RoutePattern.RawText == Custom + path
+                    )
+                    .Metadata.GetMetadata<IAllowRestrictedSessionMetadata>()
+                    ?.Kinds;
+            Assert.Empty(Kinds("/state")!);
+            foreach (
+                string path in new[]
+                {
+                    "/reauthentication/password",
+                    "/factors",
+                    "/factors/totp/enrollment",
+                    "/factors/recovery-codes",
+                }
+            )
+            {
+                Assert.Equal(
+                    [
+                        SessionRestrictionKind.PasswordChangeRequired,
+                        SessionRestrictionKind.SetupRequired,
+                    ],
+                    Kinds(path)
+                );
+            }
+            // An empty set admits no restricted session, unlike
+            // AllowRestrictedSession() with no kinds.
+            Assert.Null(Kinds("/step-up/totp"));
+            Assert.Null(Kinds("/step-up/passkey/complete"));
+            Assert.Equal(
+                [SessionRestrictionKind.PasswordChangeRequired],
+                Kinds("/password")
+            );
+
+            Caller caller = await Caller.LoginAsync(
+                host,
+                SessionProfile.Native
+            );
+            await ValueAsync(await caller.SendAsync(Identity + "/factors"));
+            await ValueAsync(await caller.SendAsync(Custom + "/state"));
+            foreach (
+                (string path, object? body) in new (string, object?)[]
+                {
+                    ("/factors", null),
+                    ("/step-up/totp", new { }),
+                }
+            )
+            {
+                using HttpResponseMessage refused = await caller.SendAsync(
+                    Custom + path,
+                    body
+                );
+                Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+                Assert.Contains(
+                    "Authentication.SessionRestricted",
+                    await refused.Content.ReadAsStringAsync(),
+                    StringComparison.Ordinal
+                );
+            }
+        }
+
+        foreach (
+            Action<TasselliIdentityRouteOptions> configure in new Action<TasselliIdentityRouteOptions>[]
+            {
+                routes => routes.RepairKinds = [(SessionRestrictionKind)99],
+                routes => routes.SetupKinds = [0],
+            }
+        )
+        {
+            await using var host = new HttpFixture();
+            ArgumentOutOfRangeException error =
+                await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                    StartIdentityAsync(host, Admitted(host), map: app =>
+                        app.MapTasselliIdentity(configure, Custom)
+                    )
+                );
+            Assert.Contains(
+                "TasselliIdentityRouteOptions.",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        await using (var host = new HttpFixture())
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                StartIdentityAsync(host, Admitted(host), map: app =>
+                    app.MapTasselliPasswordRoutes(
+                        routes => routes.RepairKinds = null!,
+                        Custom
+                    )
+                )
+            );
+        }
+    }
+
+    [Fact]
     public async Task IdentityCorsAllowsTheStepUpHeaderPerOriginKind()
     {
         await using var host = new HttpFixture();
