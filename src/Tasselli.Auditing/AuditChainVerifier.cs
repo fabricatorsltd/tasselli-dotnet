@@ -490,10 +490,14 @@ public sealed class AuditChainVerifier
             // removed. Only anchors count: a checkpoint read from the source
             // may have been signed after the head was read. Signatures are
             // checked only here, so the cost stays bounded by the anchors.
+            // Anchors inside the range were checked above.
             long end = Math.Max(last, headSequence ?? last);
             foreach (
                 AuditCheckpoint checkpoint in options.TrustedCheckpoints.Where(
-                    item => item.ChainId == chainId && item.Sequence > end
+                    item =>
+                        item.ChainId == chainId
+                        && item.Sequence > to
+                        && item.Sequence > end
                 )
             )
             {

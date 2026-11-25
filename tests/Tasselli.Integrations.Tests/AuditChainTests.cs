@@ -622,6 +622,20 @@ public sealed class AuditChainTests
             ).Issues
         );
 
+        // A bad anchor inside the range, past the last entry, is reported
+        // once.
+        AuditVerificationReport forged = await VerifyTextAsync(
+            AuditFixture.CutBundle(bundle, 3, 6),
+            keys,
+            anchor with
+            {
+                Sequence = 5,
+            }
+        );
+        Assert.Single(forged.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.CheckpointSignatureInvalid
+        );
+
         // No entries is never valid, with or without trusted keys.
         foreach ((long from, long to) in new[] { (5L, 9L), (1L, 6L), (1L, 0L) })
         {
@@ -679,7 +693,8 @@ public sealed class AuditChainTests
             issue.Kind == AuditVerificationIssueKind.Truncated
         );
 
-        // The same checkpoint handed in as an anchor is evidence.
+        // An anchor still counts beyond the range. Live, an anchor implies a
+        // head at least as far; the stale head only isolates the rule.
         AuditVerificationReport anchored =
             await new AuditChainVerifier([]).VerifySourceAsync(
                 f.Source,
