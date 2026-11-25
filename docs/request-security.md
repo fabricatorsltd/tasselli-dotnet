@@ -1,6 +1,6 @@
 # Browser request security integration
 
-The Tasselli provides backend primitives, not an application host. Each product owns its
+Tasselli provides backend primitives, not an application host. Each product owns its
 routes, authorization policies, cookie names, Data Protection key persistence, BFF and deployment.
 
 ## Middleware order
@@ -133,7 +133,7 @@ Use `context.GetClientIp()` for audit/login-abuse records. Use
 `context.GetClientIpPartition()` for per-IP limits: IPv4-mapped IPv6 normalizes to IPv4 and native
 IPv6 partitions by /64. API consumers use `ApiKeyRateLimitPartition.ResolveClientKey(context)`,
 which prefers authenticated consumer identity and otherwise uses the same resolved IP partition.
-Choose product-owned login failure counters and ban policy; the Tasselli does not implement bans.
+Choose product-owned login failure counters and ban policy; Tasselli does not implement bans.
 
 The retained boolean `ResolveClientKey(context, behindCloudflare)` overload ignores the flag.
 Its old trust behavior is intentionally removed. Recompile consumers against 0.4.0 and adopt

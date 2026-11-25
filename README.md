@@ -366,7 +366,7 @@ validation and revocation. See [browser and Capacitor sessions](docs/mobile-auth
 for composition, routes and product acceptance. The storage API below is the
 separate legacy stack; its sessions/counter are not automatically migrated.
 
-Beside the machine-consumer path, the Tasselli ships the storage side of a
+Beside the machine-consumer path, Tasselli ships the storage side of a
 human login: Argon2id password hashing, opaque rotating refresh-token families,
 and the session counter that makes revocation bite inside an access token's TTL.
 
