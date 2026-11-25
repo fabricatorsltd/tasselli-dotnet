@@ -478,9 +478,12 @@ public sealed class MailErasureTests
             MailOutboxState.UnknownOutcome,
             keepPayload: true
         );
+        Guid rewritten = await mail.EnqueueAsync(AddressB, cc: [AddressA]);
+        byte[] replacement = [1, 2, 3];
         MailOutboxRecord original = await mail.RowAsync(pending);
 
-        // A dispatcher leases the row between the read and the write.
+        // A dispatcher leases the row between the read and the write, a
+        // purge drops a payload and another writer replaces one.
         race.Before = async () =>
         {
             await using MailOutboxContext context =
@@ -502,6 +505,12 @@ public sealed class MailErasureTests
                 .ExecuteUpdateAsync(update =>
                     update.SetProperty(row => row.Payload, (byte[]?)null)
                 );
+            await context
+                .Set<MailOutboxRecord>()
+                .Where(row => row.Id == rewritten)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.Payload, replacement)
+                );
         };
 
         ImmutableArray<SubjectErasureStoreReport> report =
@@ -509,8 +518,9 @@ public sealed class MailErasureTests
 
         Assert.True(race.Fired);
         Assert.Equal(0, Store(report, "mail_outbox").Redacted);
-        Assert.Equal(2, Store(report, "mail_outbox").Pending);
+        Assert.Equal(3, Store(report, "mail_outbox").Pending);
         Assert.Equal(original.Payload, (await mail.RowAsync(pending)).Payload);
+        Assert.Equal(replacement, (await mail.RowAsync(rewritten)).Payload);
         Assert.Null((await mail.RowAsync(unknown)).Payload);
         Assert.Equal(
             MailRequeueResult.PayloadPurged,

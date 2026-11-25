@@ -757,6 +757,10 @@ public sealed class SubjectErasureTests
             postgres
         );
         ErasureSeed seed = await h.SeedAsync();
+        // L-4: the chain is sealed over the seeded rows first, so the run
+        // deletes rows a sealed chain already covers.
+        await h.F.SealAsync();
+        Assert.True((await h.F.VerifyAsync()).IsValid);
         string other = await h.OtherSubjectSnapshotAsync();
 
         SubjectErasureReport report = await h.Eraser()
@@ -812,8 +816,10 @@ public sealed class SubjectErasureTests
             );
         }
 
-        // Test 3: the chain keeps verifying with the event in it.
+        // Test 3: the chain keeps verifying with the event in it. The head is
+        // signed so the tail after the earlier checkpoint is covered too.
         await h.F.SealAsync();
+        Assert.NotNull(await h.F.SignHeadAsync());
         Assert.True((await h.F.VerifyAsync()).IsValid);
         Assert.Equal(
             "Access:default",
