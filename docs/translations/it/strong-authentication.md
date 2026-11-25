@@ -140,9 +140,12 @@ true.
 - Con `FactorChangeEffect` RevokeAll la registrazione chiude ogni sessione del
   soggetto, compresa questa, quindi il fattore perso si rimuove dopo un nuovo
   login con il nuovo fattore.
-- La rimozione scrive la riga di audit `Authentication.RecoveryFactorRemoved` al
-  posto di `Authentication.FactorRemoved`, e il `SecurityEvent` della
-  registrazione e della rimozione ha `RecoveryReplacement` impostato. Tasselli
+- Le righe di audit indicano il livello Recovery:
+  `Authentication.RecoveryTotpEnrolled`, `Authentication.RecoveryPasskeyEnrolled`
+  e `Authentication.RecoveryFactorRemoved` sostituiscono
+  `Authentication.TotpEnrolled`, `Authentication.PasskeyEnrolled` e
+  `Authentication.FactorRemoved`, e il `SecurityEvent` della registrazione e
+  della rimozione ha `RecoveryReplacement` impostato. Tasselli
   non impone un cambio di password e non invia mail; osserva l'evento per
   avvisare l'utente.
 

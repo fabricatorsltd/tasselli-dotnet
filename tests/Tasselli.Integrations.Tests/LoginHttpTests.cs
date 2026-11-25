@@ -504,6 +504,14 @@ public sealed class LoginHttpTests
             await host.F.AuditCountAsync("Authentication.FactorRemoved")
         );
         Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.RecoveryTotpEnrolled")
+        );
+        Assert.Equal(
+            0,
+            await host.F.AuditCountAsync("Authentication.TotpEnrolled")
+        );
+        Assert.Equal(
             [
                 (SecurityEventKind.FactorEnrolled, true),
                 (SecurityEventKind.FactorRemoved, true),

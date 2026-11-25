@@ -115,9 +115,11 @@ It applies only while `AllowRecoverySessions` is also true.
 - With `FactorChangeEffect` RevokeAll the enrollment ends every session of the
   subject, this one included, so the lost factor is removed after a new login
   with the new factor.
-- The removal writes the audit row `Authentication.RecoveryFactorRemoved`
-  instead of `Authentication.FactorRemoved`, and the `SecurityEvent` of the
-  enrollment and of the removal has `RecoveryReplacement` set. Tasselli forces
+- The audit rows mark the Recovery level: `Authentication.RecoveryTotpEnrolled`,
+  `Authentication.RecoveryPasskeyEnrolled` and `Authentication.RecoveryFactorRemoved`
+  replace `Authentication.TotpEnrolled`, `Authentication.PasskeyEnrolled` and
+  `Authentication.FactorRemoved`, and the `SecurityEvent` of the enrollment and
+  of the removal has `RecoveryReplacement` set. Tasselli forces
   no password change and sends no mail; observe the event to notify the user.
 
 Turn it on only when recovery codes are handled as a full second factor: a

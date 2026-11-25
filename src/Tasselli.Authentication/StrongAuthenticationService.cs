@@ -233,7 +233,9 @@ public sealed partial class StrongAuthenticationService(
         await CommitRetryingAsync(
             context.Account,
             challenge,
-            "Authentication.TotpEnrolled",
+            Replacing(context)
+                ? "Authentication.RecoveryTotpEnrolled"
+                : "Authentication.TotpEnrolled",
             fresh =>
                 fresh.Totp is not null
                     ? throw Error("Authentication.FactorAlreadyExists")
@@ -344,7 +346,9 @@ public sealed partial class StrongAuthenticationService(
         await CommitRetryingAsync(
             context.Account,
             challenge,
-            "Authentication.PasskeyEnrolled",
+            Replacing(context)
+                ? "Authentication.RecoveryPasskeyEnrolled"
+                : "Authentication.PasskeyEnrolled",
             fresh =>
                 fresh.Passkeys.Length >= _options.MaximumPasskeys
                     ? throw Error("Authentication.FactorLimit")
