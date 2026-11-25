@@ -63,6 +63,7 @@ public static class StrongAuthenticationRegistration
             )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(TasselliUserIds.Random);
         services.TryAddScoped<AuthenticationActorScope>();
         services.TryAddScoped<StrongAuthenticationService>();
         // Store, authority and optional passkey verifier are host registrations.
