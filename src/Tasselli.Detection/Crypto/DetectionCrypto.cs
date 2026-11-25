@@ -15,6 +15,7 @@ namespace Tasselli.Detection.Crypto;
 //   dedup "fab-detect/1/dedup"  HMAC-SHA256 dedup and cap marker keys
 // MAC inputs and associated data are Fields (below):
 //   Tag       = hex(HMAC(tag, purpose, value, int64 bucket))
+//   SlotTag   = hex(HMAC(tag, purpose, value, int64 bucket, int32 slot))
 //   MarkerKey = hex(HMAC(dedup, purpose, int32 count, part..., int64 bucket))
 //   sealed    = nonce(12) || AES-GCM(seal, nonce, plaintext, AAD) || tag(16)
 //   AAD       = Fields(table, id)
@@ -75,6 +76,27 @@ internal sealed class DetectionCrypto : IDetectionCrypto, IDisposable
         {
             var fields = new CryptoFields();
             fields.Add(purpose).Add(value).Add(bucket);
+            return Convert.ToHexStringLower(
+                HMACSHA256.HashData(_tag, fields.Written)
+            );
+        }
+        finally
+        {
+            _lease.Exit();
+        }
+    }
+
+    // One field more than Tag, so a slot tag never equals a slotless one.
+    public string SlotTag(string purpose, string value, long bucket, int slot)
+    {
+        ArgumentNullException.ThrowIfNull(purpose);
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentOutOfRangeException.ThrowIfNegative(slot);
+        _lease.Enter(this);
+        try
+        {
+            var fields = new CryptoFields();
+            fields.Add(purpose).Add(value).Add(bucket).Add(slot);
             return Convert.ToHexStringLower(
                 HMACSHA256.HashData(_tag, fields.Written)
             );

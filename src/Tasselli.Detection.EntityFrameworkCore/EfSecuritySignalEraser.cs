@@ -9,8 +9,9 @@ using Tasselli.Detection.Signals;
 namespace Tasselli.Detection.EntityFrameworkCore;
 
 // Erasure for a real data subject (design 14). Tags change per bucket, so
-// the subject's tag is computed for every bucket inside the retention
-// (4,320 for 180 days of hourly buckets), looked up in chunks of 1,000, and
+// the subject's tags (every slot and the legacy one, SubjectTags) are
+// computed for every bucket inside the retention (4,320 buckets for 180 days
+// of hourly buckets), looked up in chunks of at most 1,000 tags, and
 // each signal found is re-sealed without its source, detail and actor; the
 // rule, severity and time stay. Delivery rows have no link to a signal, so
 // the alert of each erased signal is found through its dedup marker (the key
@@ -64,14 +65,11 @@ internal sealed class EfSecuritySignalEraser<TContext>(
         List<string> tags = new(TagChunk);
         for (long bucket = first; bucket <= last; bucket += step)
         {
-            tags.Add(
-                crypto.Tag(
-                    EfSignalStore<TContext>.SubjectPurpose,
-                    subjectKey,
-                    bucket
-                )
-            );
-            if (tags.Count == TagChunk || bucket + step > last)
+            SubjectTags.AddAll(tags, crypto, subjectKey, bucket);
+            if (
+                tags.Count + SubjectTags.PerBucket > TagChunk
+                || bucket + step > last
+            )
             {
                 changed += await EraseSignalsAsync(
                     context,

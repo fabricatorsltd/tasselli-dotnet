@@ -341,6 +341,12 @@ public sealed partial class DetectionProviderTests(ITestOutputHelper output)
         await ProviderScenarios.SweepChunksAsync(DetectionProvider.Sqlite);
     }
 
+    [Fact]
+    public async Task SqliteSweepMatchesSlotAndLegacySubjectTags()
+    {
+        await ProviderScenarios.SweepTagsAsync(DetectionProvider.Sqlite);
+    }
+
     [System.Text.RegularExpressions.GeneratedRegex(
         "CREATE (?:UNIQUE )?INDEX [^\\r\\n;]+"
     )]
@@ -1666,6 +1672,18 @@ internal static class ProviderScenarios
             );
         }
         await node.DrainAsync();
+        // The oldest and the newest row carry the slotless tag of 0.28, as
+        // rows written before the upgrade or by a 0.28 node do.
+        foreach (SecuritySignalRecord row in await rig.SignalRowsAsync())
+        {
+            var slotTags = new List<string>();
+            SubjectTags.AddAll(slotTags, node.Crypto, key, row.HourBucket);
+            Assert.Contains(row.SubjectTag!, slotTags[..^1]);
+            if (row.HourBucket != node.Crypto.Bucket(times[1]))
+            {
+                await rig.SetSubjectTagAsync(row.Id, slotTags[^1]);
+            }
+        }
 
         int changed = await rig.EraseAsync(subject);
 
@@ -1861,6 +1879,90 @@ internal static class ProviderScenarios
         SecuritySignal signal = Assert.Single(await rig.SignalsAsync());
         Assert.Equal(SecurityRules.DecoyLoginAttempt, signal.Rule);
         Assert.Equal(at, signal.OccurredAt);
+    }
+
+    // Decoy attempts whose signals carry a slot tag or the slotless tag of
+    // 0.28 are covered; only the attempt without a signal is recovered.
+    public static async Task SweepTagsAsync(DetectionProvider kind)
+    {
+        await using var identity =
+            new ProviderDatabase<ProviderIdentityContext>(
+                kind,
+                options => new ProviderIdentityContext(options)
+            );
+        await using var rig = new ProviderSignalRig(kind);
+        SignalNode node = rig.AddNode();
+        string[] names = ["d0", "d1", "d2"];
+        DecoySnapshot snapshot = SweepSnapshot(names);
+        DateTimeOffset at = rig.Clock.GetUtcNow() - TimeSpan.FromMinutes(10);
+        string[] keys =
+        [
+            .. names.Select(name =>
+                AuthenticationRules.SubjectKey(
+                    new(ExclusionProbe.Authority, name)
+                )
+            ),
+        ];
+        await using (
+            ProviderIdentityContext context = identity.CreateDbContext()
+        )
+        {
+            foreach (string key in keys)
+            {
+                context.Add(
+                    new AuthenticationAuditRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        AuthorityHash = "hash",
+                        AccountKey = key,
+                        EventCode = "Authentication.PasswordRejected",
+                        OccurredUtcTicks = at.UtcTicks,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        foreach (string key in keys[..2])
+        {
+            Assert.True(
+                node.Writer.TryWrite(
+                    rig.Signal(
+                        SecurityRules.DecoyLoginAttempt,
+                        SecuritySeverity.High,
+                        "ip:198.51.100.7",
+                        "tenant.one",
+                        subject: key,
+                        at: at
+                    )
+                )
+            );
+        }
+        await node.DrainAsync();
+        long bucket = node.Crypto.Bucket(at);
+        var tags = new List<string>();
+        SubjectTags.AddAll(tags, node.Crypto, keys[1], bucket);
+        SecuritySignalRecord legacy = (await rig.SignalRowsAsync()).Single(
+            row => tags.Contains(row.SubjectTag!)
+        );
+        await rig.SetSubjectTagAsync(legacy.Id, tags[^1]);
+        using var sweep = new DecoySweep<SignalTestContext>(
+            new SingleIdentity(identity),
+            () => snapshot,
+            node.Crypto,
+            node.SignalCodec,
+            node.Writer,
+            rig.Database,
+            Options.Create(rig.Options),
+            rig.Clock,
+            NullLogger<DecoySweep<SignalTestContext>>.Instance
+        );
+
+        Assert.Equal(1, await sweep.RunOnceAsync());
+
+        await node.DrainAsync();
+        List<SecuritySignal> signals = await rig.SignalsAsync();
+        Assert.Equal(3, signals.Count);
+        Assert.Single(signals, signal => signal.SubjectKey == keys[2]);
     }
 
     public static DecoySnapshot SweepSnapshot(string[] names) =>
@@ -2112,6 +2214,18 @@ internal sealed class ProviderSignalRig : IAsyncDisposable
             Microsoft.Extensions.Options.Options.Create(Options),
             Clock
         ).EraseSubjectAsync(subject, default);
+
+    // Rewrites a stored row's subject tag, as a row of another version.
+    public async Task SetSubjectTagAsync(Guid id, string tag)
+    {
+        await using SignalTestContext context = Database.CreateDbContext();
+        await context
+            .Set<SecuritySignalRecord>()
+            .Where(row => row.Id == id)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.SubjectTag, tag)
+            );
+    }
 
     public async Task<List<SecuritySignalRecord>> SignalRowsAsync()
     {

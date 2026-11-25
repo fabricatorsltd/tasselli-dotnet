@@ -131,6 +131,12 @@ public sealed class DetectionPostgresTests(ITestOutputHelper output)
         await ProviderScenarios.SweepChunksAsync(DetectionProvider.Postgres);
     }
 
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresSweepMatchesSlotAndLegacySubjectTags()
+    {
+        await ProviderScenarios.SweepTagsAsync(DetectionProvider.Postgres);
+    }
+
     // Two nodes of one registry database provision the same placement at the
     // same moment: the shard CAS lets each decoy be claimed once, so the
     // placement holds exactly what was asked and every product row and

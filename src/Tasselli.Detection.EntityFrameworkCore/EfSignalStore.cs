@@ -27,7 +27,6 @@ internal sealed class EfSignalStore<TContext>(
 ) : ISignalStore
     where TContext : DbContext
 {
-    internal const string SubjectPurpose = "subject";
     internal const string PlacementPurpose = "placement";
 
     // An update is created once the window has been over this long.
@@ -212,7 +211,9 @@ internal sealed class EfSignalStore<TContext>(
         {
             Id = id,
             HourBucket = bucket,
-            SubjectTag = Tag(SubjectPurpose, signal.SubjectKey, bucket),
+            SubjectTag = string.IsNullOrEmpty(signal.SubjectKey)
+                ? crypto.RandomTag()
+                : SubjectTags.Write(crypto, signal.SubjectKey, bucket),
             PlacementTag = Tag(PlacementPurpose, signal.PlacementKey, bucket),
             Sealed = crypto.Seal(DetectionTableNames.Signals, id, plaintext),
             DrillRunId = signal.DrillRunId,

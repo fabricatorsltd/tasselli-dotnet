@@ -681,10 +681,7 @@ public sealed class SignalAdmissionTests
         );
         Assert.Equal(1052, row.Sealed.Length);
         Assert.Equal(64, row.SubjectTag!.Length);
-        Assert.Equal(
-            fixture.Crypto.Tag("subject", "acct-1", bucket),
-            row.SubjectTag
-        );
+        Assert.Contains(row.SubjectTag, SlotTags("acct-1", bucket));
         Assert.Equal(
             fixture.Crypto.Tag("placement", "t1", bucket),
             row.PlacementTag
@@ -693,9 +690,16 @@ public sealed class SignalAdmissionTests
         // without a subject get random tags that differ from each other.
         SecuritySignalRecord later = rows.Single(r =>
             r.HourBucket != bucket
-            && r.SubjectTag
-                == fixture.Crypto.Tag("subject", "acct-1", r.HourBucket)
+            && SlotTags("acct-1", r.HourBucket).Contains(r.SubjectTag!)
         );
+        // The written tag is one of the slot tags, never the slotless one.
+        List<string> SlotTags(string subject, long at)
+        {
+            var tags = new List<string>();
+            SubjectTags.AddAll(tags, fixture.Crypto, subject, at);
+            tags.RemoveAt(tags.Count - 1);
+            return tags;
+        }
         Assert.NotEqual(row.SubjectTag, later.SubjectTag);
         SecuritySignalRecord[] anonymous =
         [

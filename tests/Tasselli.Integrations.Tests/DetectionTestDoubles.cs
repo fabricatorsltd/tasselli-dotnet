@@ -248,6 +248,21 @@ internal sealed class PlainDetectionCrypto(TimeSpan? bucketSize = null)
             )
         );
 
+    public string SlotTag(
+        string purpose,
+        string value,
+        long bucket,
+        int slot
+    ) =>
+        Convert.ToHexStringLower(
+            HMACSHA256.HashData(
+                Key,
+                Encoding.UTF8.GetBytes(
+                    purpose + "\0" + value + "\0" + bucket + "\0" + slot
+                )
+            )
+        );
+
     public string RandomTag() =>
         Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 

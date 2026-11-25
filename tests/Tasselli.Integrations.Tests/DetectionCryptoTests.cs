@@ -11,6 +11,7 @@ using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Detection;
 using Tasselli.Detection.Crypto;
+using Tasselli.Detection.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -119,6 +120,66 @@ public sealed class DetectionCryptoTests
                 bucket
             )
         );
+    }
+
+    // Computed outside .NET from the documented layout: HKDF-SHA256 of the
+    // key with an empty salt and the frozen tag label, then HMAC-SHA256 of
+    // Fields("subject", "acct-1", int64 bucket, int32 slot).
+    [Theory]
+    [InlineData(
+        0,
+        "8f2d311d71f6211ba135abdefc65692c7336d78e27fcbfaecb50ad808f6b2044"
+    )]
+    [InlineData(
+        7,
+        "3a8e46d8f1132987f2fafd62733871c239121fb10c3b745709510b2599b08620"
+    )]
+    public void SlotTagsMatchKnownAnswers(int slot, string hex)
+    {
+        using DetectionCrypto crypto = Crypto();
+
+        Assert.Equal(
+            hex,
+            crypto.SlotTag("subject", "acct-1", crypto.Bucket(Instant), slot)
+        );
+    }
+
+    [Fact]
+    public void SlotTagsDifferPerSlotAndFromTheSlotlessTag()
+    {
+        using DetectionCrypto crypto = Crypto();
+        long bucket = crypto.Bucket(Instant);
+        var tags = new List<string>();
+
+        SubjectTags.AddAll(tags, crypto, "acct-1", bucket);
+
+        Assert.Equal(SubjectTags.PerBucket, tags.Count);
+        Assert.Equal(tags.Count, tags.Distinct().Count());
+        Assert.Equal(crypto.Tag("subject", "acct-1", bucket), tags[^1]);
+        Assert.All(tags, tag => Assert.Equal(64, tag.Length));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            crypto.SlotTag("subject", "acct-1", bucket, -1)
+        );
+    }
+
+    [Fact]
+    public void WrittenSubjectTagsCoverEverySlotOfTheBucket()
+    {
+        using DetectionCrypto crypto = Crypto();
+        long bucket = crypto.Bucket(Instant);
+        var all = new List<string>();
+        SubjectTags.AddAll(all, crypto, "acct-1", bucket);
+
+        // 8 * (7/8)^400 is below 1e-22: every slot is drawn.
+        string[] written =
+        [
+            .. Enumerable
+                .Range(0, 400)
+                .Select(_ => SubjectTags.Write(crypto, "acct-1", bucket)),
+        ];
+
+        Assert.Equal(SubjectTags.Slots, written.Distinct().Count());
+        Assert.All(written, tag => Assert.Contains(tag, all[..^1]));
     }
 
     [Fact]

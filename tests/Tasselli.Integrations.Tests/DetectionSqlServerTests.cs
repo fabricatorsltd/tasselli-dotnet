@@ -760,19 +760,25 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
         output.WriteLine(
             $"SqlServer: erasure sends {reads.Length} tag reads of at most {reads.Max(read => read.Parameters)} parameters."
         );
-        // 180 days of hourly buckets, a bucket either side: 4,322 tags.
-        Assert.Equal(5, reads.Length);
+        // 180 days of hourly buckets, a bucket either side: 4,322 buckets
+        // of 9 tags (8 slots and the slotless one), 111 buckets per read.
+        Assert.Equal(39, reads.Length);
         Assert.All(reads, read =>
         {
             Assert.InRange(read.Parameters, 1, 1_000 + 10);
             Assert.True(read.Parameters < StatementLimit);
         });
-        Assert.InRange(reads.Max(read => read.Parameters), 1_000, 1_010);
+        Assert.InRange(
+            reads.Max(read => read.Parameters),
+            SubjectTags.PerBucket * 111,
+            SubjectTags.PerBucket * 111 + 10
+        );
     }
 
     // 2,500 keys are read in three chunks of at most 1,000; the page that
-    // returns 250 rows near hour boundaries makes the signal lookup carry
-    // 500 tags and 500 buckets, the widest statement the sweep sends.
+    // returns 250 rows near hour boundaries is matched in groups of 55 rows,
+    // each lookup carrying 2 buckets of 9 tags per row (990 tags) and 110
+    // buckets, the widest statement the sweep sends.
     [Fact]
     public async Task SqlServerSweepKeepsEveryStatementBelowTheLimit()
     {
@@ -847,16 +853,26 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
             1_000,
             1_010
         );
-        Statement lookup = Assert.Single(signals.Statements);
+        // 250 rows in groups of 55: four full groups and one of 30.
+        Assert.Equal(5, signals.Statements.Count);
+        Statement lookup = signals.Statements.MaxBy(statement =>
+            statement.Parameters
+        )!;
         output.WriteLine(
             $"SqlServer: sweep audit reads send at most {audit.Statements.Max(statement => statement.Parameters)} parameters, the signal lookup {lookup.Parameters}."
         );
-        Assert.Contains(
-            "[security_signals]",
-            lookup.Text,
-            StringComparison.Ordinal
+        Assert.All(signals.Statements, statement =>
+            Assert.Contains(
+                "[security_signals]",
+                statement.Text,
+                StringComparison.Ordinal
+            )
         );
-        Assert.Equal(2 * rows * 2, lookup.Parameters);
+        Assert.InRange(
+            lookup.Parameters,
+            55 * 2 * SubjectTags.PerBucket + 55 * 2,
+            55 * 2 * SubjectTags.PerBucket + 55 * 2 + 10
+        );
         Assert.True(lookup.Parameters + 500 <= StatementLimit);
     }
 

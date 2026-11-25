@@ -237,22 +237,24 @@ public sealed class DetectionDumpTests
         }
     }
 
-#pragma warning disable xUnit1004
-    [Fact(
-        Skip = "Accepted residual, documented in the intrusion-detection threat model and planned for a later release: every signal of one subject in a bucket carries the same SubjectTag (the sweep and the eraser look signals up by it), so the number of rows per tag matches the number of PasswordRejected rows per AccountKey in that hour and, when that count is unique in the bucket, names the decoy account."
-    )]
-#pragma warning restore xUnit1004
+    // Each signal draws one of SubjectTags.Slots slot tags, so the signals
+    // of one subject in a bucket spread over several tags and no tag count
+    // repeats the subject's failed logins. All twelve land on one tag with
+    // probability 8^-11 (about 1e-10).
+    [Fact]
     public async Task TheSignalCountOfATagDoesNotNameTheAccount()
     {
+        const int Failures = 12;
         await using DumpHost host = await DumpHost.StartAsync();
         Accounts accounts = await host.SeedAsync();
         long bucket = host.EnterNextBucket();
-        await host.FailAsync(accounts.DecoyA);
         await host.FailAsync(accounts.RealA);
-        await host.FailAsync(accounts.DecoyA);
         await host.FailAsync(accounts.RealB);
-        await host.FailAsync(accounts.DecoyA);
         await host.FailAsync(accounts.DecoyB);
+        for (int i = 0; i < Failures; i++)
+        {
+            await host.FailAsync(accounts.DecoyA);
+        }
         await host.DeliverAsync();
 
         // Only clear columns: signals of the bucket grouped by tag, failed
@@ -271,13 +273,12 @@ public sealed class DetectionDumpTests
             )
             .GroupBy(row => row.AccountKey ?? "")
             .ToDictionary(group => group.Key, group => group.Count());
-        Assert.Equal([3, 1], perTag.OrderDescending());
+        Assert.Equal(Failures, perAccount[accounts.DecoyAKey]);
+        Assert.Equal(Failures + 1, perTag.Sum());
 
-        // A tag with three signals has one account with three failures.
-        Assert.True(
-            perAccount.Count(pair => pair.Value == 3) != 1,
-            "the dump names " + accounts.DecoyAKey
-        );
+        // No tag holds the decoy's twelve signals.
+        Assert.True(perTag.Length > 2, string.Join(", ", perTag));
+        Assert.DoesNotContain(Failures, perTag);
     }
 
     private static HashSet<string> Clear(

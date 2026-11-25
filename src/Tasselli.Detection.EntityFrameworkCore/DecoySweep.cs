@@ -123,9 +123,10 @@ internal sealed class DecoySweep<TContext>(
     // Account keys per audit query, and rows per audit page.
     internal const int ChunkSize = 1_000;
 
-    // Audit rows whose tags go into one signal query (at most two tags
-    // each), so a Contains list stays at 500 values.
-    private const int RowGroup = 250;
+    // Audit rows whose tags go into one signal query (at most two buckets
+    // of SubjectTags.PerBucket tags each), so a Contains list stays within
+    // ChunkSize values.
+    private const int RowGroup = ChunkSize / (2 * SubjectTags.PerBucket);
 
     // The only code that is a decoy attempt: LoginBlocked is also written by
     // paths that have their own rules (and only matters under option B).
@@ -388,13 +389,7 @@ internal sealed class DecoySweep<TContext>(
             foreach (long bucket in Buckets(row.Ticks, bucketTicks))
             {
                 buckets.Add(bucket);
-                tags.Add(
-                    crypto.Tag(
-                        EfSignalStore<TContext>.SubjectPurpose,
-                        row.AccountKey,
-                        bucket
-                    )
-                );
+                SubjectTags.AddAll(tags, crypto, row.AccountKey, bucket);
             }
         }
         string[] tagList = [.. tags];

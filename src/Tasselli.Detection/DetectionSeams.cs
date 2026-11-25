@@ -12,6 +12,9 @@ internal interface IDetectionCrypto
     // 64 lowercase hex characters.
     string Tag(string purpose, string value, long bucket);
 
+    // Tag with a slot field; never equal to the slotless Tag.
+    string SlotTag(string purpose, string value, long bucket, int slot);
+
     // For rows without a subject; same format as Tag.
     string RandomTag();
 
