@@ -144,6 +144,29 @@ public sealed class SubjectErasureTests
         Assert.Equal(1, await h.ErasureEventsAsync());
     }
 
+    // M-1: the second mail pass keeps what the first pass left: rows pending
+    // or unreadable there and its worse outcome stay in the merged report.
+    [Fact]
+    public async Task TheSecondMailPassKeepsTheFirstPassLeftovers()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var mail = new TwoPassMailStore();
+
+        SubjectErasureReport report = await h.Eraser(stores: [mail])
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(2, mail.Calls);
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        SubjectErasureStoreReport merged = Assert.Single(report.Stores, store =>
+            store.Store == "test_mail"
+        );
+        Assert.Equal(SubjectErasureOutcome.Partial, merged.Outcome);
+        Assert.Equal(1, merged.Pending);
+        Assert.Equal(1, merged.Unreadable);
+        Assert.Equal(3, merged.Redacted);
+    }
+
     [Fact]
     public async Task ACancelledRunBeforeTheIdentityStageWritesNothingThere()
     {
@@ -813,6 +836,38 @@ public sealed class SubjectErasureTests
                 )
             ),
         ];
+
+    private sealed class TwoPassMailStore : ISubjectErasureStore
+    {
+        public int Calls { get; private set; }
+
+        public string Name => "test.mail";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Mail;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            SubjectErasureStoreReport report =
+                Calls == 1
+                    ? new(Name, "test_mail", SubjectErasureOutcome.Partial)
+                    {
+                        Redacted = 2,
+                        Pending = 1,
+                        Unreadable = 1,
+                    }
+                    : new(Name, "test_mail", SubjectErasureOutcome.Done)
+                    {
+                        Redacted = 1,
+                    };
+            return Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                report,
+            ]);
+        }
+    }
 
     private sealed class ThrowingStore : ISubjectErasureStore
     {

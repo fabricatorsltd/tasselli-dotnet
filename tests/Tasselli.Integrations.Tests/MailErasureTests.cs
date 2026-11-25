@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Data.Common;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -150,6 +151,17 @@ public sealed class MailErasureTests
         );
         Assert.Equal(0, await mail.CountAsync(AddressA));
     }
+
+    // M-1: a preview that cannot be read keeps its outbox row and markers
+    // findable by recipient, so the run is incomplete and a retry (and the
+    // second mail pass) finds the preview again.
+    [Fact]
+    public Task AnUnreadablePreviewKeepsTheRunIncomplete() =>
+        UnreadablePreview(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnUnreadablePreviewKeepsTheRunIncomplete() =>
+        UnreadablePreview(true);
 
     // Two tenant contexts report the same store names; each keeps its own
     // entry and in-flight rows in one tenant leave the run incomplete.
@@ -532,6 +544,40 @@ public sealed class MailErasureTests
         Assert.Equal(others, Assert.Single(mail.Transport.Sent).Cc.ToArray());
     }
 
+    private static async Task UnreadablePreview(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        Guid item = await mail.EnqueueAsync(AddressA);
+        await mail.SetStateAsync(item, MailOutboxState.Accepted);
+        await mail.AddPreviewAsync(
+            item,
+            new("en", null, "For Ada", "Dear Ada", null)
+        );
+        await mail.CorruptPreviewAsync(item);
+        await mail.AddItemMarkerAsync("dedupe-a", item);
+
+        foreach (int run in new[] { 1, 2 })
+        {
+            SubjectErasureReport report = await h.Eraser(stores: [mail.Store])
+                .EraseAsync(
+                    new(h.A, "staff-" + run) { MailAddresses = [AddressA] },
+                    default
+                );
+
+            Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+            SubjectErasureStoreReport previews = report.Stores.Single(store =>
+                store.Store == "mail_previews"
+            );
+            Assert.Equal(1, previews.Unreadable);
+            Assert.Equal(1, await mail.CountAsync(AddressA));
+            Assert.Equal(AddressA, (await mail.RowAsync(item)).Recipient);
+        }
+    }
+
     private static SubjectErasureStoreReport Store(
         ImmutableArray<SubjectErasureStoreReport> report,
         string store
@@ -775,6 +821,18 @@ internal sealed class MailHarness : IAsyncDisposable
             }
         );
         await context.SaveChangesAsync();
+    }
+
+    public async Task CorruptPreviewAsync(Guid item)
+    {
+        byte[] garbage = RandomNumberGenerator.GetBytes(64);
+        await using MailOutboxContext context = Fixture.CreateDbContext();
+        await context
+            .Set<MailPreviewRecord>()
+            .Where(row => row.ItemId == item)
+            .ExecuteUpdateAsync(update =>
+                update.SetProperty(row => row.Ciphertext, garbage)
+            );
     }
 
     public async Task<LocalizedMail?> PreviewAsync(Guid item)
