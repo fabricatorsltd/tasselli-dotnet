@@ -283,6 +283,7 @@
         "hash chain",
         "checkpoint",
         "export",
+        "tasselli-audit",
         "GMP"
       ]
     },

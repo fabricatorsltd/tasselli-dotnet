@@ -704,6 +704,58 @@ app.MapTasselliAuditExport(options =>
   (`Request.Query["partition"]`) e decide per partizione prima che venga
   eseguito l'handler: scrivi tu quella decisione.
 
+## Verificare un'esportazione
+
+`tasselli-audit` verifica un export JSON Lines su qualsiasi macchina, senza
+l'applicazione, il suo database o la rete. Serve a un ispettore che ha ricevuto
+il file. Esegue lo stesso `AuditChainVerifier` di `VerifyBundleAsync`:
+
+```sh
+dotnet tool install --global Tasselli.Auditing.Tool
+tasselli-audit verify records-default.jsonl --keys keys.json
+```
+
+`keys.json` contiene le chiavi pubbliche di cui ti fidi, pubblicate dal sistema
+che ha prodotto l'export, come array JSON. `validFrom` e `validUntil` sono
+facoltativi:
+
+```json
+[
+  {
+    "keyId": "audit-2026",
+    "algorithm": "ES256",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+  }
+]
+```
+
+`--checkpoints anchors.jsonl` aggiunge i checkpoint che conservi fuori dal
+database: un oggetto JSON per riga, nel formato scritto da un export. Una riga
+che non è un checkpoint viene ignorata, quindi come file va bene un export
+precedente. Un checkpoint così rileva la coda rimossa. `--json` stampa il
+risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`
+o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
+problema con `kind`, `sequence` ed `entryId`.
+
+| Codice di uscita | Significato |
+| --- | --- |
+| 0 | L'export è coerente e un checkpoint firmato da una chiave fidata copre la sua ultima voce. |
+| 1 | Il verificatore ha segnalato almeno un problema, compreso `Unauthenticated`. |
+| 2 | Argomenti errati, oppure il file manca, non è leggibile o è malformato. Non è stato verificato nulla. |
+
+Leggi il codice di uscita 1 dallo stato. `unauthenticated` non è una
+manomissione: l'export è coerente, ma nessuna chiave fidata ha firmato un
+checkpoint sulla sua ultima voce, quindi la sua origine non è dimostrata. Succede
+quando non passi `--keys` (le chiavi dentro il file non provano nulla, e
+l'output lo dice) oppure quando ci sono voci dopo l'ultimo checkpoint. `broken`
+indica un problema diverso da `Unauthenticated`: una voce alterata, un buco,
+un legame rotto, una firma errata o una coda rimossa.
+
+Lo strumento verifica gli stream `Records` e `Access`. L'export di uno stream di
+audit definito dal tuo prodotto richiede un hasher proprio, quindi lo strumento
+lo rifiuta con codice di uscita 2; verificalo con `VerifyBundleAsync` e il tuo
+hasher. Lo strumento legge solo gli export e non ha una modalità database.
+
 ## Distribuirlo in sicurezza
 
 La chain dimostra l'integrità dopo il sigillo. I permessi del database qui

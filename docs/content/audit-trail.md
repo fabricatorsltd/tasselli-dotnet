@@ -659,6 +659,57 @@ app.MapTasselliAuditExport(options =>
   binder reads it from the `HttpContext` it receives (`Request.Query["partition"]`)
   and decides per partition before the handler runs; write that decision.
 
+## Verify an export
+
+`tasselli-audit` verifies a JSON Lines export on any machine, without the
+application, its database or the network. It is for an inspector who received
+the file. It runs the same `AuditChainVerifier` as `VerifyBundleAsync`:
+
+```sh
+dotnet tool install --global Tasselli.Auditing.Tool
+tasselli-audit verify records-default.jsonl --keys keys.json
+```
+
+`keys.json` holds the public keys you trust, published by the system that
+produced the export, as a JSON array. `validFrom` and `validUntil` are
+optional:
+
+```json
+[
+  {
+    "keyId": "audit-2026",
+    "algorithm": "ES256",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+  }
+]
+```
+
+`--checkpoints anchors.jsonl` adds checkpoints you kept outside the database:
+one JSON object per line, in the format an export writes. A line that is not a
+checkpoint is ignored, so an earlier export works as the file. Such a
+checkpoint detects a removed tail. `--json` prints the result as one JSON
+document with `status` (`valid`, `unauthenticated` or `broken`), the chain, the
+range, the counts, the first break and every issue with its `kind`, `sequence`
+and `entryId`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The export is consistent and a checkpoint signed by a trusted key covers its last entry. |
+| 1 | The verifier reported at least one issue, including `Unauthenticated`. |
+| 2 | Bad arguments, or the file is missing, unreadable or malformed. Nothing was verified. |
+
+Read exit code 1 by its status. `unauthenticated` is not tampering: the export
+is consistent, but no trusted key signed a checkpoint over its last entry, so
+its origin is unproven. This happens when you give no `--keys` (the keys inside
+the file prove nothing, and the output says so) or when entries follow the last
+checkpoint. `broken` means an issue other than `Unauthenticated`: an altered
+entry, a gap, a broken link, a bad signature or a removed tail.
+
+The tool verifies the `Records` and `Access` streams. An export of an audit
+stream your product defined needs its own hasher, so the tool refuses it with
+exit code 2; verify it with `VerifyBundleAsync` and your hasher. The tool reads
+exports only and has no database mode.
+
 ## Deploy it safely
 
 The chain proves integrity after sealing. The database permissions below keep

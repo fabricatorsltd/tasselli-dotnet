@@ -26,6 +26,7 @@ only in the integration layer that actually needs it.
 | Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
+| Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |
 | Protected persisted secrets | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](doc:secret-protection) |
 | Cache without EF | `Tasselli.Caching.FusionCache` | [Scope and invalidation](doc:caching) |
 | Structured logs and OTLP | `Tasselli.Observability` | [Observability](doc:observability) |

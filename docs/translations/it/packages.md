@@ -27,6 +27,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Audit trail delle operazioni (dalla 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
 | Rilevamento delle intrusioni (dalla 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
+| CLI di verifica offline degli export di audit (dalla 0.29.0) | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verificare-unesportazione) |
 | Protezione dei segreti persistiti | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Portachiavi e segreti di runtime](doc:secret-protection) |
 | Cache senza EF | `Tasselli.Caching.FusionCache` | [Ambiti e invalidazione](doc:caching) |
 | Log strutturati e OTLP | `Tasselli.Observability` | [Osservabilità](doc:observability) |
