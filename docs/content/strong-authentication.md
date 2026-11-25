@@ -110,7 +110,9 @@ public sealed class AppUsers(AppDbContext db, IUserIdGenerator ids, TimeProvider
   assertion, the authentication state.
 - Decoy accounts draw their ids from the same registered generator, with the
   planned creation time, so a decoy id has the version and form of yours. Use one
-  generator for every account you create.
+  generator for every account you create: `TasselliUserIds.New()` always returns
+  version 4, so with another generator registered create users through
+  `IUserIdGenerator`, not through `New()`.
 - `TasselliUserIds.Format` and `TryParse` give the canonical text and the parse
   rule above.
 
@@ -153,10 +155,12 @@ Any other text (an email, a username, a number, an uppercase or braced Guid) giv
 a new key. There is no remap tool: such a user signs in again and enrolls their
 factors again (passkeys hold the old key as their user handle and cannot be
 moved). The rows under the old key stay until they are erased; the audit chains
-under it still verify. Before upgrading, delete the rows of the legacy
-`RefreshSessions` and `UserSessionCounters` tables whose `UserId` is no Guid, and
-any open `one_time_intents` row of such a user: a legacy session row with a
-non-Guid id fails to load, and such an intent reads as gone.
+under it still verify, and `ProbeKeyRingAsync` and `BackfillFactorSummariesAsync`
+count their account rows as failed. Before upgrading, delete the rows of the
+legacy `RefreshSessions` and `UserSessionCounters` tables, and the open
+`one_time_intents` rows, whose `UserId` is not exactly the lowercase `"D"` text of
+a Guid: a row with a non-Guid id fails to load, and an uppercase or braced one is
+missed by revocation, which looks for the lowercase text.
 
 The authentication state is now version 2 (`GET /state`): `userId` and
 `actor.userId` are lowercase `"D"` Guid text. The legacy `UserIdentity`,

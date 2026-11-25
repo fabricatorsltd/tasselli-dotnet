@@ -51,7 +51,7 @@
   "A module-facing view of a host-owned shared context factory.": "Interfaccia per i moduli della factory dei contesti condivisi gestita dall'host.",
   "A named alert destination. Each sink is registered as one singleton ISecurityAlertSink; the dispatcher and the default router read every registered sink and match Name ordinally.": "Una destinazione di avvisi con nome. Ogni sink viene registrato come un singleton ISecurityAlertSink; il dispatcher e il router predefinito leggono ogni sink registrato e confrontano Name in modo ordinale.",
   "A new identity context for the tenant; the caller disposes it.": "Un nuovo contesto di identità per il tenant; il chiamante lo rilascia con Dispose.",
-  "A new random version 4 user id.": "Un nuovo id utente casuale di versione 4.",
+  "A new random version 4 user id, whatever generator is registered: a product that registers another one creates its users through it.": "Un nuovo id utente casuale di versione 4, qualunque generatore sia registrato: un prodotto che ne registra un altro crea i propri utenti tramite quello.",
   "A new session and how its login was made, for IPostLoginHook.": "Una nuova sessione e il modo in cui è stato eseguito il login, per IPostLoginHook.",
   "A new user id for an account created at createdAt; never Guid.Empty.": "Un nuovo id utente per un account creato in createdAt; mai Guid.Empty.",
   "A newer item with the same key replaces this one until it is submitted.": "Un elemento più recente con la stessa chiave sostituisce questo finché non viene inviato.",

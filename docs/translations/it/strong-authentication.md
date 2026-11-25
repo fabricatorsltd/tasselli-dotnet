@@ -129,7 +129,10 @@ public sealed class AppUsers(AppDbContext db, IUserIdGenerator ids, TimeProvider
   `sub` di un'asserzione di sessione, lo stato di autenticazione.
 - Gli account decoy prendono gli id dallo stesso generatore registrato, con il
   momento di creazione pianificato, quindi un id decoy ha la versione e la forma
-  dei tuoi. Usa un solo generatore per ogni account che crei.
+  dei tuoi. Usa un solo generatore per ogni account che crei:
+  `TasselliUserIds.New()` restituisce sempre la versione 4, quindi con un altro
+  generatore registrato crea gli utenti tramite `IUserIdGenerator`, non tramite
+  `New()`.
 - `TasselliUserIds.Format` e `TryParse` danno il testo canonico e la regola di
   parsing descritta sopra.
 
@@ -174,11 +177,13 @@ graffe) dà una chiave nuova. Non esiste uno strumento di rimappatura: un utente
 così accede di nuovo e registra di nuovo i suoi fattori (le passkey conservano la
 vecchia chiave come user handle e non possono essere spostate). Le righe sotto la
 vecchia chiave restano finché non vengono cancellate; le catene di audit sotto di
-essa continuano a verificarsi. Prima dell'aggiornamento elimina le righe delle
-tabelle legacy `RefreshSessions` e `UserSessionCounters` il cui `UserId` non è un
-Guid, e ogni riga aperta di `one_time_intents` di un utente così: una riga di
-sessione legacy con un id non Guid non si carica, e un intento così risulta
-scomparso.
+essa continuano a verificarsi, e `ProbeKeyRingAsync` e
+`BackfillFactorSummariesAsync` contano le sue righe di account come fallite. Prima
+dell'aggiornamento elimina le righe delle tabelle legacy `RefreshSessions` e
+`UserSessionCounters`, e le righe aperte di `one_time_intents`, il cui `UserId` non
+è esattamente il testo `"D"` minuscolo di un Guid: una riga con un id non Guid non
+si carica, e una maiuscola o tra graffe sfugge alla revoca, che cerca il testo
+minuscolo.
 
 Lo stato di autenticazione è ora la versione 2 (`GET /state`): `userId` e
 `actor.userId` sono testo Guid `"D"` minuscolo. I tipi legacy `UserIdentity`,

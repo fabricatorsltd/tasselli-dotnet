@@ -51,7 +51,7 @@
   "A module-facing view of a host-owned shared context factory.",
   "A named alert destination. Each sink is registered as one singleton ISecurityAlertSink; the dispatcher and the default router read every registered sink and match Name ordinally.",
   "A new identity context for the tenant; the caller disposes it.",
-  "A new random version 4 user id.",
+  "A new random version 4 user id, whatever generator is registered: a product that registers another one creates its users through it.",
   "A new session and how its login was made, for IPostLoginHook.",
   "A new user id for an account created at createdAt; never Guid.Empty.",
   "A newer item with the same key replaces this one until it is submitted.",

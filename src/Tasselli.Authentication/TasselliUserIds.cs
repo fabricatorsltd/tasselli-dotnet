@@ -32,7 +32,10 @@ public static class TasselliUserIds
     public static IUserIdGenerator TimeOrdered { get; } =
         new TimeOrderedGenerator();
 
-    /// <summary>A new random version 4 user id.</summary>
+    /// <summary>
+    /// A new random version 4 user id, whatever generator is registered: a
+    /// product that registers another one creates its users through it.
+    /// </summary>
     public static Guid New() => Random.New(DateTimeOffset.UtcNow);
 
     /// <summary>The canonical text: lowercase "D". Throws ArgumentException for Guid.Empty.</summary>
