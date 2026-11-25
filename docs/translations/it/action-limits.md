@@ -134,7 +134,9 @@ il login con password lo usa per restituire il tentativo di
 prodotto. La versione 0.26.0 aggiunge `mfa.login.pair` e `mfa.login.subject` per
 il secondo fattore di un login (un fattore corretto restituisce i tentativi del
 soggetto e della coppia tramite `ReleaseAsync`) e `email-link.pair`,
-`email-link.login` e `email-link.network` per i link di login via email.
+`email-link.login` e `email-link.network` per i link di login via email. La
+versione 0.29.0 aggiunge `password.reset.account` e `email-link.account`, i
+limiti facoltativi delle email per account.
 
 ## Provider supportati
 

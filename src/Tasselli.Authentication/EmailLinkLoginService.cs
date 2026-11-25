@@ -38,6 +38,12 @@ public sealed class EmailLinkLoginService
             description: "Email link requests whose link could not be issued or handed to the mailer."
         );
 
+    private static readonly Counter<long> AccountLimited =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_link.account_limited",
+            description: "Email link requests that ended silently on a full EmailLink.AccountLimits key."
+        );
+
     private static readonly Histogram<double> Overruns =
         Telemetry.CreateHistogram<double>(
             "tasselli.email_link.overruns",
@@ -409,6 +415,22 @@ public sealed class EmailLinkLoginService
                 {
                     ReportRequest(null, unresolved, network);
                 }
+                return;
+            }
+            // Before the decoy check, so a decoy subject spends its budget
+            // as a real one does.
+            if (
+                !await PasswordResetService.AccountAdmittedAsync(
+                    _limiter,
+                    "email-link.account",
+                    _identity.EmailLink.AccountLimits,
+                    subject,
+                    _clock.GetUtcNow(),
+                    ct
+                )
+            )
+            {
+                AccountLimited.Add(1);
                 return;
             }
             long version = (

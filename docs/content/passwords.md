@@ -319,6 +319,7 @@ name budget; nothing else is reset on a success:
 | `password.reauth` | session subject | 10 per minute and 200 per day | `ReauthSubjectLimits` |
 | `password.reset.pair` | login plus network | 3 per hour | `ResetPairLimit` |
 | `password.reset.login` | login, from any network | 10 per hour and 30 per day | `ResetLoginLimits` |
+| `password.reset.account` | the account the login resolves to | none (since 0.29.0) | `ResetAccountLimits` |
 | `password.reset.network` | network | 20 per hour | `ResetNetworkLimit` |
 
 The pair key stops one address from guessing one login without letting a
@@ -627,7 +628,25 @@ exists or not. Only the network limit is reported, as
 login limit, an unknown login and a delivery failure end silently. Because
 `password.reset.login` counts from any network, a third party who sends 30
 requests for a login in a day fills it and suppresses that account's reset mail
-for up to a day, silently for both of them. For a known
+for up to a day, silently for both of them.
+
+Since 0.29.0 `ResetAccountLimits` (and `TasselliEmailLinkOptions.AccountLimits`
+for email login links) also limits mail by the account a login resolves to, so
+a username and an email address of one account share one budget. It is empty by
+default: an upgrade sends the same mail as before until you set it, for example
+`[new(TimeSpan.FromHours(1), 3)]`. It applies in addition to the login limits,
+after the resolver found the account, and a full key ends the request silently
+like an unknown login: no link and no mail, and
+`tasselli.password_reset.account_limited` (or
+`tasselli.email_link.account_limited`) counts it. A decoy account spends the
+key as a real one does. The key costs one more limiter write on the known-login
+path, inside the `ResetMinimumDuration` padding; with the padding set to zero
+the extra write shows in the timing, as the intent and the mail already do. A
+third party who knows one login of an account can fill the account key and
+suppress that account's reset mail for the window, for every login of it, so
+keep the window short.
+
+For a known
 login it issues a link that lasts `ResetLifetime` (30 minutes by default,
 5 minutes to 24 hours) and calls the mailer.
 
@@ -786,7 +805,9 @@ Version 0.26.0 adds, on the same meter,
 and `tasselli.security_events.failures` (see
 [strong authentication](doc:strong-authentication#react-to-logins-and-security-events))
 and `tasselli.email_link.delivery_failures` and
-`tasselli.email_link.overruns`.
+`tasselli.email_link.overruns`. Version 0.29.0 adds
+`tasselli.password_reset.account_limited` and
+`tasselli.email_link.account_limited`.
 
 A product that wants to notify users observes these writes through
 `ISecurityEventObserver`, which reports `PasswordSet`, `PasswordReset`,

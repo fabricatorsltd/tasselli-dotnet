@@ -570,6 +570,26 @@ public sealed class EmailLinkLoginTests
         );
     }
 
+    [Fact]
+    public async Task TwoLoginsOfOneAccountShareTheAccountLimitAndAFullKeyEndsSilently()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer, options =>
+            options.EmailLink.AccountLimits = [new(TimeSpan.FromHours(1), 1)]
+        );
+        host.Resolver.Add("alice.alias", host.F.Subject);
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+
+        await RequestAsync(client, mailer);
+        using HttpResponseMessage silent = await client.PostAsync(
+            client.Path("/email-link"),
+            new { login = "alice.alias" }
+        );
+
+        Assert.Equal(HttpStatusCode.Accepted, silent.StatusCode);
+        Assert.Single(mailer.Links);
+    }
+
     [Theory]
     [MemberData(nameof(Profiles))]
     public async Task RejectedClientsAndADisabledMethodSendNothing(

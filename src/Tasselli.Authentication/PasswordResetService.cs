@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
@@ -70,6 +71,12 @@ public sealed class PasswordResetService
         Telemetry.CreateCounter<long>(
             "tasselli.password_reset.delivery_failures",
             description: "Reset requests whose link could not be issued or handed to the mailer."
+        );
+
+    private static readonly Counter<long> AccountLimited =
+        Telemetry.CreateCounter<long>(
+            "tasselli.password_reset.account_limited",
+            description: "Reset requests that ended silently on a full ResetAccountLimits key."
         );
 
     private static readonly Histogram<double> Overruns =
@@ -621,6 +628,33 @@ public sealed class PasswordResetService
     internal static string StaffPurpose(string actorKey) =>
         StaffPurposePrefix + AuthenticationRules.Hash(actorKey)[..32];
 
+    // The per-account mail limits; true without limits, with no limiter call.
+    internal static async Task<bool> AccountAdmittedAsync(
+        IAuthenticationAttemptLimiter limiter,
+        string name,
+        ImmutableArray<AttemptLimit> limits,
+        AuthenticationSubject subject,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (limits.IsDefaultOrEmpty)
+        {
+            return true;
+        }
+        string key = AuthenticationRules.SubjectKey(subject);
+        Result admitted = await limiter.TryAcquireAsync(
+            [
+                .. limits.Select(limit =>
+                    PasswordCredentialService.Key(name, key, limit)
+                ),
+            ],
+            now,
+            cancellationToken
+        );
+        return admitted.IsSuccess;
+    }
+
     // A store without the lookup still completes, under the staff path.
     private async Task<string> IssuerAsync(
         OneTimeIntent intent,
@@ -664,6 +698,22 @@ public sealed class PasswordResetService
                 {
                     ReportRequest(null, unresolved, network);
                 }
+                return;
+            }
+            // Before the decoy check, so a decoy subject spends its budget
+            // as a real one does.
+            if (
+                !await AccountAdmittedAsync(
+                    _limiter,
+                    "password.reset.account",
+                    _options.ResetAccountLimits,
+                    subject,
+                    _clock.GetUtcNow(),
+                    cancellationToken
+                )
+            )
+            {
+                AccountLimited.Add(1);
                 return;
             }
             long version = await CredentialVersionAsync(

@@ -81,6 +81,14 @@ public sealed class PasswordCredentialOptions
     public ImmutableArray<AttemptLimit> ResetLoginLimits { get; set; } =
     [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
 
+    /// <summary>
+    /// Key: the account the login resolves to, so every login of one account
+    /// shares it; empty (the default) applies none. A full key ends the
+    /// request silently, like an unknown login: no link, no mail. At most 4
+    /// limits with distinct windows.
+    /// </summary>
+    public ImmutableArray<AttemptLimit> ResetAccountLimits { get; set; } = [];
+
     /// <summary>Key: network only. A full key answers Authentication.AttemptsExceeded.</summary>
     public AttemptLimit ResetNetworkLimit { get; set; } =
         new(TimeSpan.FromHours(1), 20);
@@ -111,6 +119,7 @@ public sealed class PasswordCredentialOptions
         && ResetLifetime <= TimeSpan.FromHours(24)
         && ValidLimit(ResetPairLimit)
         && ValidLimits(ResetLoginLimits)
+        && ValidOptionalLimits(ResetAccountLimits)
         && ValidLimit(ResetNetworkLimit)
         && ResetMinimumDuration >= TimeSpan.Zero
         && ResetMinimumDuration <= TimeSpan.FromSeconds(2)
@@ -135,6 +144,7 @@ public sealed class PasswordCredentialOptions
         target.ResetLifetime = ResetLifetime;
         target.ResetPairLimit = ResetPairLimit;
         target.ResetLoginLimits = ResetLoginLimits;
+        target.ResetAccountLimits = ResetAccountLimits;
         target.ResetNetworkLimit = ResetNetworkLimit;
         target.ResetMinimumDuration = ResetMinimumDuration;
         target.ResetSessionEffect = ResetSessionEffect;
@@ -147,8 +157,14 @@ public sealed class PasswordCredentialOptions
         && limit.Max is >= 1 and <= ActionLimits.MaximumPerWindow;
 
     internal static bool ValidLimits(ImmutableArray<AttemptLimit> limits) =>
+        !limits.IsDefault && limits.Length >= 1 && ValidOptionalLimits(limits);
+
+    // As ValidLimits, and empty applies no limit.
+    internal static bool ValidOptionalLimits(
+        ImmutableArray<AttemptLimit> limits
+    ) =>
         !limits.IsDefault
-        && limits.Length is >= 1 and <= 4
+        && limits.Length <= 4
         && limits.All(ValidLimit)
         && limits.Select(limit => limit.Window).Distinct().Count()
             == limits.Length;

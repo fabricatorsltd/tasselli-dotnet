@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -329,6 +331,114 @@ public sealed class PasswordResetTests
             await r.Reset.RequestAsync("nobody@example.com", "anonymous");
             await r.Reset.RequestAsync("nobody@example.com", null);
         }
+    }
+
+    [Fact]
+    public async Task TwoLoginsOfOneAccountShareTheAccountLimitAndADecoySpendsItAlike()
+    {
+        var resolver = new LoginResolver();
+        var catalog = new FakeDecoyCatalog();
+        var attempts = new RecordingAttemptObserver();
+        AuthenticationSubject decoy = new("cloud", "decoy-1");
+        await using var r = new ResetFixture(
+            options =>
+                options.ResetAccountLimits = [new(TimeSpan.FromHours(1), 1)],
+            services =>
+            {
+                services.AddSingleton<IAuthenticationAccountResolver>(resolver);
+                services.AddSingleton<IDecoyCatalog>(catalog);
+                services.AddSingleton<IAuthenticationAttemptObserver>(attempts);
+            }
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        resolver.Add("alice@example.com", r.F.Subject);
+        resolver.Add("alice.alias", r.F.Subject);
+        resolver.Add("decoy@example.test", decoy);
+        resolver.Add("decoy.alias", decoy);
+        catalog.AddAccount(decoy, "decoy@example.test");
+
+        // Every request answers alike; the second login of each account
+        // finds its account key full and ends silently.
+        await r.Reset.RequestAsync(
+            "alice@example.com",
+            PasswordFixture.Network
+        );
+        await r.Reset.RequestAsync("alice.alias", "203.0.113.9");
+        await r.Reset.RequestAsync(
+            "decoy@example.test",
+            PasswordFixture.Network
+        );
+        await r.Reset.RequestAsync("decoy.alias", "203.0.113.9");
+
+        Assert.Equal(r.F.Subject, Assert.Single(r.Mailer.Links).Subject);
+        // Only the first decoy request got past the account key, as only
+        // the first real request was mailed.
+        Assert.Equal(decoy, Assert.Single(attempts.Attempts).Subject);
+
+        // The default applies no account limit.
+        Assert.Empty(new PasswordCredentialOptions().ResetAccountLimits);
+        Assert.Empty(new TasselliEmailLinkOptions().AccountLimits);
+    }
+
+    [Fact]
+    public void AccountLimitsAreOptionalAndBoundedLikeTheOtherLimits()
+    {
+        AttemptLimit hour = new(TimeSpan.FromHours(1), 3);
+        ImmutableArray<AttemptLimit>[] valid =
+        [
+            [],
+            [hour],
+            [hour, new(TimeSpan.FromDays(1), 10)],
+        ];
+        ImmutableArray<AttemptLimit>[] invalid =
+        [
+            default,
+            [hour, hour],
+            [new(TimeSpan.FromHours(1), 0)],
+            [
+                hour,
+                new(TimeSpan.FromHours(2), 3),
+                new(TimeSpan.FromHours(3), 3),
+                new(TimeSpan.FromHours(4), 3),
+                new(TimeSpan.FromHours(5), 3),
+            ],
+        ];
+        foreach (ImmutableArray<AttemptLimit> limits in valid)
+        {
+            Assert.True(
+                new PasswordCredentialOptions
+                {
+                    ResetAccountLimits = limits,
+                }.IsValid()
+            );
+            Assert.True(
+                new TasselliIdentityOptions
+                {
+                    EmailLink = new() { AccountLimits = limits },
+                }.IsValid()
+            );
+        }
+        foreach (ImmutableArray<AttemptLimit> limits in invalid)
+        {
+            Assert.False(
+                new PasswordCredentialOptions
+                {
+                    ResetAccountLimits = limits,
+                }.IsValid()
+            );
+            Assert.False(
+                new TasselliIdentityOptions
+                {
+                    EmailLink = new() { AccountLimits = limits },
+                }.IsValid()
+            );
+        }
+        var copy = new PasswordCredentialOptions();
+        new PasswordCredentialOptions { ResetAccountLimits = [hour] }.CopyTo(
+            copy
+        );
+        Assert.Equal(hour, Assert.Single(copy.ResetAccountLimits));
     }
 
     [Fact]

@@ -566,6 +566,7 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `SameClient` | true | Solo il contesto del client che ha richiesto un link può riscattarlo |
 | `PairLimit` | 5 all'ora | Login più rete, chiave `email-link.pair`; una chiave piena termina in silenzio |
 | `LoginLimits` | 10 all'ora e 30 al giorno | Login da qualsiasi rete, chiave `email-link.login`; termina in silenzio |
+| `AccountLimits` | nessuno (dalla 0.29.0) | L'account a cui risolve il login, chiave `email-link.account`, quindi tutti i login di un account lo condividono; termina in silenzio |
 | `NetworkLimit` | 20 all'ora | Rete, chiave `email-link.network`; l'unica segnalata |
 | `MinimumDuration` | 400 ms | Da 0 a 2 secondi |
 

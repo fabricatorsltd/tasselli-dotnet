@@ -343,6 +343,7 @@ consumano il budget del nome; un successo non azzera nient'altro:
 | `password.reauth` | soggetto della sessione | 10 al minuto e 200 al giorno | `ReauthSubjectLimits` |
 | `password.reset.pair` | login più rete | 3 all'ora | `ResetPairLimit` |
 | `password.reset.login` | login, da qualsiasi rete | 10 all'ora e 30 al giorno | `ResetLoginLimits` |
+| `password.reset.account` | l'account a cui risolve il login | nessuno (dalla 0.29.0) | `ResetAccountLimits` |
 | `password.reset.network` | rete | 20 all'ora | `ResetNetworkLimit` |
 
 La chiave della coppia impedisce a un indirizzo di indovinare un login senza
@@ -680,7 +681,26 @@ un limite della coppia o del login pieno, un login sconosciuto e un errore di
 recapito terminano in silenzio. Poiché `password.reset.login` conta da qualsiasi
 rete, una terza parte che invia 30 richieste per un login in un giorno lo
 riempie e sopprime le email di reset di quell'account fino a un giorno, in
-silenzio per entrambi. Per un login noto emette un link che dura
+silenzio per entrambi.
+
+Dalla 0.29.0 `ResetAccountLimits` (e `TasselliEmailLinkOptions.AccountLimits`
+per i link di login via email) limita anche le email per l'account a cui
+risolve un login, quindi un nome utente e un indirizzo email dello stesso
+account condividono un solo budget. Per impostazione predefinita è vuoto: dopo
+l'aggiornamento parte la stessa posta di prima finché non lo imposti, per
+esempio `[new(TimeSpan.FromHours(1), 3)]`. Si applica in aggiunta ai limiti per
+login, dopo che il resolver ha trovato l'account, e una chiave piena termina la
+richiesta in silenzio come un login sconosciuto: nessun link e nessuna email, e
+`tasselli.password_reset.account_limited` (o
+`tasselli.email_link.account_limited`) la conta. Un account decoy consuma la
+chiave come uno reale. La chiave costa una scrittura in più del limitatore sul
+percorso del login noto, dentro il riempimento di `ResetMinimumDuration`; con
+il riempimento a zero la scrittura in più si vede nei tempi, come già l'intento
+e l'email. Una terza parte che conosce un login di un account può riempire la
+chiave dell'account e sopprimere le email di reset di quell'account per la
+finestra, per tutti i suoi login, quindi tieni la finestra breve.
+
+Per un login noto emette un link che dura
 `ResetLifetime` (30 minuti per impostazione predefinita, da 5 minuti a 24 ore)
 e chiama il mailer.
 
@@ -855,7 +875,9 @@ La versione 0.26.0 aggiunge, sullo stesso meter,
 `tasselli.security_events.failures` (consulta
 [autenticazione forte](doc:strong-authentication#react-to-logins-and-security-events))
 e `tasselli.email_link.delivery_failures` e
-`tasselli.email_link.overruns`.
+`tasselli.email_link.overruns`. La versione 0.29.0 aggiunge
+`tasselli.password_reset.account_limited` e
+`tasselli.email_link.account_limited`.
 
 Un prodotto che vuole notificare gli utenti osserva queste scritture tramite
 `ISecurityEventObserver`, che riporta `PasswordSet`, `PasswordReset`,
