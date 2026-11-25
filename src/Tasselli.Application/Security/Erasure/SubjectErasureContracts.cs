@@ -17,6 +17,9 @@ public static class SubjectErasureErrors
 
     /// <summary>A legacy erasure named a canonical user id; current subjects are erased through ISubjectEraser.</summary>
     public const string NotLegacy = "Erasure.NotLegacy";
+
+    /// <summary>A registered store keeps its rows where the identity stage cannot reach them (another context, or not an EF store); the run stays Incomplete until the identity erasure context maps that table.</summary>
+    public const string StoreUnreachable = "Erasure.StoreUnreachable";
 }
 
 /// <summary>

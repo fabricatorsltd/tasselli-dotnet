@@ -4,9 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
@@ -812,11 +815,15 @@ internal static class ActionLimitDigest
 
 // The registered identity stage: the host's own store instance, so the
 // event gets the host's partition resolver, chain options and observers.
+// A registered intent store, action limiter or access context store whose
+// rows live outside TContext fails its table (fail closed): the run stays
+// Incomplete instead of reporting rows it never reached as handled.
 internal sealed class EfIdentityErasure<TContext>(
     IStrongAuthenticationStore store,
     IOptions<ActionLimiterOptions> limits,
     IOptions<PasswordCredentialOptions> passwords,
-    IOptions<TasselliIdentityOptions> identity
+    IOptions<TasselliIdentityOptions> identity,
+    IServiceProvider services
 ) : ISubjectErasureIdentity
     where TContext : DbContext
 {
@@ -831,7 +838,7 @@ internal sealed class EfIdentityErasure<TContext>(
         CancellationToken cancellationToken
     ) => _store.ErasurePreflightAsync(scope, cancellationToken);
 
-    public Task<SubjectErasureIdentityResult> EraseAsync(
+    public async Task<SubjectErasureIdentityResult> EraseAsync(
         SubjectErasureScope scope,
         string actorKey,
         SubjectErasurePreflight preflight,
@@ -848,13 +855,14 @@ internal sealed class EfIdentityErasure<TContext>(
                 identity.Value
             )
             : default;
-        return _store.EraseIdentityAsync(
+        SubjectErasureIdentityResult result = await _store.EraseIdentityAsync(
             scope,
             actorKey,
             preflight,
             digests,
             cancellationToken
         );
+        return result with { Stores = [.. result.Stores.Select(Reached)] };
     }
 
     public Task<bool> AccountExistsAsync(
@@ -878,4 +886,42 @@ internal sealed class EfIdentityErasure<TContext>(
         );
 
     public override string ToString() => "[identity erasure]";
+
+    private SubjectErasureStoreReport Reached(SubjectErasureStoreReport report)
+    {
+        bool registered;
+        bool own;
+        switch (report.Store)
+        {
+            case "one_time_intents":
+                IOneTimeIntentStore? intents =
+                    services.GetService<IOneTimeIntentStore>();
+                registered = intents is not null;
+                own = intents is EfOneTimeIntentStore<TContext>;
+                break;
+            case "action_limits":
+                IActionLimiter? limiter = services.GetService<IActionLimiter>();
+                registered = limiter is not null;
+                own = limiter is EfActionLimiter<TContext>;
+                break;
+            case "authentication_access_context":
+                IAccessContextStore? access =
+                    services.GetService<IAccessContextStore>();
+                registered = access is not null;
+                own = access is EfStrongAuthenticationStore<TContext>;
+                break;
+            default:
+                return report;
+        }
+        bool reached = own && report.Outcome != SubjectErasureOutcome.Skipped;
+        if (!registered || reached)
+        {
+            return report;
+        }
+        return report with
+        {
+            Outcome = SubjectErasureOutcome.Failed,
+            ErrorCode = SubjectErasureErrors.StoreUnreachable,
+        };
+    }
 }

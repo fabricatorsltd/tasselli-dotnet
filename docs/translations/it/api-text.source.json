@@ -1339,6 +1339,7 @@
   "A participant failed; the run is Incomplete and can be retried with the same ErasureId.",
   "The registered gate did not confirm a committed claim for this exact subject and ErasureId.",
   "A legacy erasure named a canonical user id; current subjects are erased through ISubjectEraser.",
+  "A registered store keeps its rows where the identity stage cannot reach them (another context, or not an EF store); the run stays Incomplete until the identity erasure context maps that table.",
   "Erases or redacts what Tasselli stores about one data subject. A library call with no route: the product authorizes the caller, takes the subject from its own records and makes the subject unknown to its resolver and principal source before it calls.",
   "Runs every registered participant and the identity stage; never throws for a participant failure.",
   "What to erase. Every field comes from the product's own records of the subject, never from the request body of the person asking. ToString is redacted.",
