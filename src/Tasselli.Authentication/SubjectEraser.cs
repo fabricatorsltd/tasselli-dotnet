@@ -709,8 +709,9 @@ internal sealed class SubjectErasureRun(
     }
 
     // The second mail pass adds its rows to the first pass's report of the
-    // same registered instance (two tenant contexts report the same names)
-    // and states the rows still pending or unreadable now.
+    // same registered instance (two tenant contexts report the same names).
+    // Rows pending or unreadable in either pass stay reported, and the worse
+    // outcome wins, so the merge never turns an incomplete pass into Done.
     private void Add(
         object owner,
         ImmutableArray<SubjectErasureStoreReport> reports,
@@ -740,14 +741,34 @@ internal sealed class SubjectErasureRun(
             int index = indexes[slot];
             _merged.Add(index);
             SubjectErasureStoreReport first = _reports[index];
+            SubjectErasureStoreReport worse =
+                Severity(first.Outcome) > Severity(report.Outcome)
+                    ? first
+                    : report;
             _reports[index] = report with
             {
+                Outcome = worse.Outcome,
+                ErrorCode = worse.ErrorCode,
                 Deleted = first.Deleted + report.Deleted,
                 Redacted = first.Redacted + report.Redacted,
                 Kept = Math.Max(first.Kept, report.Kept),
+                Pending = Math.Max(first.Pending, report.Pending),
+                Unreadable = Math.Max(first.Unreadable, report.Unreadable),
+                RerunAfter =
+                    first.RerunAfter > report.RerunAfter
+                        ? first.RerunAfter
+                        : report.RerunAfter ?? first.RerunAfter,
             };
         }
     }
+
+    private static int Severity(SubjectErasureOutcome outcome) =>
+        outcome switch
+        {
+            SubjectErasureOutcome.Failed => 2,
+            SubjectErasureOutcome.Partial => 1,
+            _ => 0,
+        };
 }
 
 // The Authentication packages have no logging dependency; operators read

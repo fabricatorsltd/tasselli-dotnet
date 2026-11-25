@@ -246,20 +246,25 @@ internal sealed partial class EfMailErasure<TContext>(
                         .Take(settings.PurgeBatchSize)
                         .ToArrayAsync(cancellationToken);
                     Counts batch = new();
-                    if (previews)
-                    {
-                        await PreviewsAsync(
+                    // A row whose preview cannot be read keeps its recipient,
+                    // so a retry finds the preview again.
+                    HashSet<Guid> unreadable = previews
+                        ? await PreviewsAsync(
                             context,
                             scope,
                             [.. rows.Select(row => row.Id)],
                             settings,
                             batch,
                             cancellationToken
-                        );
-                    }
+                        )
+                        : [];
+                    OwnRow[] own =
+                    [
+                        .. rows.Where(row => !unreadable.Contains(row.Id)),
+                    ];
                     if (
                         !scope.Probe
-                        && rows.Length > 0
+                        && own.Length > 0
                         && MailStoreParts.Maps<MailOutboxMarkerRecord>(
                             context,
                             nameof(MailOutboxMarkerRecord.ItemId)
@@ -269,13 +274,13 @@ internal sealed partial class EfMailErasure<TContext>(
                         // Markers keyed by the batch's items go with them:
                         // after the redaction nothing finds those items by
                         // recipient again.
-                        Guid?[] items = [.. rows.Select(row => (Guid?)row.Id)];
+                        Guid?[] items = [.. own.Select(row => (Guid?)row.Id)];
                         batch.Markers += await context
                             .Set<MailOutboxMarkerRecord>()
                             .Where(marker => items.Contains(marker.ItemId))
                             .ExecuteDeleteAsync(cancellationToken);
                     }
-                    foreach (OwnRow row in rows)
+                    foreach (OwnRow row in own)
                     {
                         await OwnRowAsync(
                             context,
@@ -455,7 +460,7 @@ internal sealed partial class EfMailErasure<TContext>(
     // form and in any case, becomes the placeholder; each preview text,
     // as a whole word, becomes the masked text. Only Ciphertext changes, so
     // the preview keeps its expiry.
-    private async Task PreviewsAsync(
+    private async Task<HashSet<Guid>> PreviewsAsync(
         TContext context,
         SubjectErasureScope scope,
         Guid[] items,
@@ -464,9 +469,10 @@ internal sealed partial class EfMailErasure<TContext>(
         CancellationToken cancellationToken
     )
     {
+        HashSet<Guid> unreadable = [];
         if (items.Length == 0)
         {
-            return;
+            return unreadable;
         }
         var rows = await context
             .Set<MailPreviewRecord>()
@@ -494,6 +500,7 @@ internal sealed partial class EfMailErasure<TContext>(
                 when (error is CryptographicException or ArgumentException)
             {
                 counts.UnreadablePreviews++;
+                unreadable.Add(row.ItemId);
                 continue;
             }
             LocalizedMail anonymized = mail with
@@ -526,6 +533,7 @@ internal sealed partial class EfMailErasure<TContext>(
                     cancellationToken
                 );
         }
+        return unreadable;
     }
 
     private static string Anonymize(
