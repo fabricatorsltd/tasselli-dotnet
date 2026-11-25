@@ -93,6 +93,17 @@ public sealed class EfUserSessionStore<TContext>(
             {
                 DbSet<RefreshSessionRecord> sessions = sessionSetSelector(context);
 
+                // A row whose stored user id is not the lowercase "D" text reads
+                // as Guid.Empty (UserIdText): revocation cannot reach it, so it
+                // is rejected before anything is consumed.
+                RefreshSessionRecord? stored = await sessions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(candidate => candidate.TokenHash == tokenHash, cancellationToken);
+                if (stored is not null && stored.UserId == Guid.Empty)
+                {
+                    return new RefreshRedemption(RefreshRedemptionOutcome.Rejected, null);
+                }
+
                 // The compare-and-set is over the whole redeemable condition and
                 // not over the used flag alone, so a row revoked or expired
                 // between resolution and update is never rotated. The clock
