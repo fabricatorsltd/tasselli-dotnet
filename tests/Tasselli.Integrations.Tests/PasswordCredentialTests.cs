@@ -1355,12 +1355,22 @@ public sealed class PasswordCredentialTests
             ? new LoginOnlyResolver()
             : new SubjectOnlyResolver();
 
-        // The fixture resolves PasswordCredentialService, which fails before
-        // any sign-in can take the other default as Active.
+        // Registered by instance (or type), start fails (since 0.29.0).
+        OptionsValidationException start =
+            Assert.Throws<OptionsValidationException>(() =>
+                new PasswordFixture(more: services =>
+                    services.AddSingleton(partial)
+                )
+            );
+        Assert.Contains("overrides only one of", start.Message);
+
+        // A factory hides the type: the fixture resolves
+        // PasswordCredentialService, which fails before any sign-in can take
+        // the other default as Active.
         InvalidOperationException error =
             Assert.Throws<InvalidOperationException>(() =>
                 new PasswordFixture(more: services =>
-                    services.AddSingleton(partial)
+                    services.AddSingleton(_ => partial)
                 )
             );
         Assert.Contains(partial.GetType().FullName!, error.Message);

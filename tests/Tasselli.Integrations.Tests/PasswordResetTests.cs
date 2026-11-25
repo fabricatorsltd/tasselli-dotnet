@@ -652,6 +652,82 @@ public sealed class PasswordResetTests
     }
 
     [Fact]
+    public void AResolverThatOverridesOnlyOneMethodFailsStartNotTheFirstRequest()
+    {
+        static void Fails(Action<IServiceCollection> register)
+        {
+            ServiceCollection services = new();
+            services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
+            register(services);
+            using ServiceProvider provider = services.BuildServiceProvider();
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                {
+                    _ = provider
+                        .GetRequiredService<
+                            IOptions<PasswordCredentialOptions>
+                        >()
+                        .Value;
+                    _ = provider
+                        .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+                        .Value;
+                });
+            Assert.Contains(
+                "overrides only one of",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        // A reset-only host that overrides only ResolveLoginAsync.
+        Fails(services =>
+            services
+                .AddTasselliPasswords(options => options.ResetEnabled = true)
+                .AddScoped<
+                    IAuthenticationAccountResolver,
+                    ResetLoginOnlyResolver
+                >()
+        );
+        Fails(services =>
+            services
+                .AddSingleton<IAuthenticationAccountResolver>(
+                    new ResetLoginOnlyResolver()
+                )
+                .AddTasselliIdentityPolicy(_ => { })
+        );
+
+        // Both or neither overridden starts.
+        foreach (
+            Type resolver in new[]
+            {
+                typeof(LoginResolver),
+                typeof(FindOnlyResolver),
+            }
+        )
+        {
+            ServiceCollection services = new();
+            services.AddSingleton<IPasswordHasher, Argon2idPasswordHasher>();
+            services.AddTasselliPasswords();
+            services.AddTasselliIdentityPolicy(_ => { });
+            services.AddScoped(
+                typeof(IAuthenticationAccountResolver),
+                resolver
+            );
+            using ServiceProvider provider = services.BuildServiceProvider();
+            Assert.NotNull(
+                provider
+                    .GetRequiredService<IOptions<PasswordCredentialOptions>>()
+                    .Value
+            );
+            Assert.NotNull(
+                provider
+                    .GetRequiredService<IOptions<TasselliIdentityOptions>>()
+                    .Value
+            );
+        }
+    }
+
+    [Fact]
     public async Task IdentityOptionsReachTheResetServiceAndFactsDecideEligibility()
     {
         var facts = new IdentityFactsSource();
@@ -779,14 +855,12 @@ public sealed class PasswordResetTests
                 );
                 Assert.Equal(
                     ("password", (AuthenticationSubject?)subject),
-                    Assert.Single(
-                        provider.Calls,
-                        call => call.Kind == "password"
+                    Assert.Single(provider.Calls, call =>
+                        call.Kind == "password"
                     )
                 );
-                Assert.DoesNotContain(
-                    provider.Calls,
-                    call => call.Subject is null
+                Assert.DoesNotContain(provider.Calls, call =>
+                    call.Subject is null
                 );
             }
         }
@@ -1035,10 +1109,31 @@ internal sealed class FailingSubjectResolver : IAuthenticationAccountResolver
             : Logins.ResolveSubjectAsync(subject, cancellationToken);
 }
 
+internal class FindOnlyResolver : IAuthenticationAccountResolver
+{
+    public Task<AuthenticationSubject?> FindByLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<AuthenticationSubject?>(null);
+}
+
+// Overrides ResolveLoginAsync and keeps the default ResolveSubjectAsync.
+internal sealed class ResetLoginOnlyResolver
+    : FindOnlyResolver,
+        IAuthenticationAccountResolver
+{
+    public Task<AccountResolution?> ResolveLoginAsync(
+        string login,
+        CancellationToken cancellationToken
+    ) => Task.FromResult<AccountResolution?>(null);
+}
+
 internal sealed class CountingPolicyProvider : IIdentityPolicyProvider
 {
-    public ConcurrentQueue<(string Kind, AuthenticationSubject? Subject)> Calls { get; } =
-        new();
+    public ConcurrentQueue<(
+        string Kind,
+        AuthenticationSubject? Subject
+    )> Calls { get; } = new();
 
     public ValueTask<PasswordPolicy> GetPasswordPolicyAsync(
         IdentityPolicyContext context,

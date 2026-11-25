@@ -249,12 +249,17 @@ private static AccountResolution? Resolve(ProductUser? user) =>
         };
 ```
 
-Sovrascrivili entrambi o nessuno. Un resolver che ne sovrascrive solo uno genera
-`InvalidOperationException` alla prima risoluzione di Tasselli, non
-all'avvio dell'app: `<Type> overrides only one of
-IAuthenticationAccountResolver.ResolveLoginAsync and
-IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a blocked
-account is blocked for every sign-in method, or neither.` Con una sola
+Sovrascrivili entrambi o nessuno. Dalla 0.29.0 un resolver registrato per tipo
+o per istanza che ne sovrascrive solo uno fa fallire l'avvio con una
+`OptionsValidationException` (da `AddTasselliPasswords` e
+`AddTasselliIdentityPolicy`): `The registered IAuthenticationAccountResolver
+overrides only one of IAuthenticationAccountResolver.ResolveLoginAsync and
+IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a
+blocked account is blocked for every sign-in method, or neither.` Un resolver
+registrato tramite factory nasconde il suo tipo finché non viene costruito,
+quindi genera ancora `InvalidOperationException` alla prima risoluzione di
+Tasselli, con il nome del tipo al posto di `The registered
+IAuthenticationAccountResolver`. Con una sola
 sovrascrittura un account bloccato sarebbe bloccato per alcuni metodi di
 accesso e attivo per gli altri.
 

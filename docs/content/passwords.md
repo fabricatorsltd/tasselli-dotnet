@@ -233,13 +233,17 @@ private static AccountResolution? Resolve(ProductUser? user) =>
         };
 ```
 
-Override both or neither. A resolver that overrides only one throws
-`InvalidOperationException` when Tasselli first resolves it, not at app boot:
-`<Type> overrides only one of IAuthenticationAccountResolver.ResolveLoginAsync
-and IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a
-blocked account is blocked for every sign-in method, or neither.` With one
-override, a blocked account would be blocked for some sign-in methods and
-active for the others.
+Override both or neither. Since 0.29.0 a resolver registered by type or
+instance that overrides only one fails start with an
+`OptionsValidationException` (from `AddTasselliPasswords` and
+`AddTasselliIdentityPolicy`): `The registered IAuthenticationAccountResolver
+overrides only one of IAuthenticationAccountResolver.ResolveLoginAsync and
+IAuthenticationAccountResolver.ResolveSubjectAsync. Override both, so a
+blocked account is blocked for every sign-in method, or neither.` A resolver
+registered through a factory hides its type until it is built, so it still
+throws `InvalidOperationException` when Tasselli first resolves it, with its
+type name in place of `The registered IAuthenticationAccountResolver`. With one override, a blocked account
+would be blocked for some sign-in methods and active for the others.
 
 `ResolveSubjectAsync` must answer for the subject it was asked about. An
 answer that names another subject is a host fault: Tasselli throws

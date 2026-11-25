@@ -272,6 +272,10 @@ public static class TasselliIdentityRegistration
                 options => options.IsValid(),
                 "Invalid Tasselli identity configuration."
             )
+            .Validate(
+                _ => AccountResolverCheck.Registered(services),
+                AccountResolverCheck.StartMessage
+            )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();

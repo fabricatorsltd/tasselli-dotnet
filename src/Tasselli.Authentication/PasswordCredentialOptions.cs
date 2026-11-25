@@ -198,6 +198,10 @@ public static class PasswordCredentialRegistration
                     !options.ResetEnabled || ResetReady(registered),
                 "Password reset needs an IAuthenticationAccountResolver, AddTasselliOneTimeIntents with an IOneTimeIntentStore, an IPasswordResetMailer and AddInteractiveSessions with an ISessionPrincipalSource."
             )
+            .Validate(
+                _ => AccountResolverCheck.Registered(services),
+                AccountResolverCheck.StartMessage
+            )
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<AuthenticationActorScope>();

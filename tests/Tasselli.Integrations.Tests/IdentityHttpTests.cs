@@ -1075,8 +1075,10 @@ public sealed partial class SessionHttpTests
         var hook = new EmailLinkLoginTests.RecordingHook();
         await StartIdentityAsync(host, Admitted(host), more: services =>
         {
+            // A factory hides the type from the start check (0.29.0), so
+            // the first use still refuses it.
             services.AddSingleton<IAuthenticationAccountResolver>(
-                new LoginOnlyResolver()
+                _ => new LoginOnlyResolver()
             );
             services.AddSingleton<IPostLoginHook>(hook);
         });
