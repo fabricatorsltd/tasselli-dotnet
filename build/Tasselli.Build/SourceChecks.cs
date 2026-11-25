@@ -36,6 +36,7 @@ internal static partial class SourceChecks
         "Security/OneTimeIntents",
         "Security/ActionLimits",
         "Security/Detection",
+        "Security/Erasure",
     ];
     private static readonly string[] CompatibilitySources =
     [

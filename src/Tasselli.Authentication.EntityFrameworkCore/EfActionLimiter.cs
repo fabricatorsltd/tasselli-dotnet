@@ -315,19 +315,11 @@ public sealed class EfActionLimiter<TContext>(
     }
 
     private string KeyHash(ActionLimitKey key) =>
-        Convert.ToHexStringLower(
-            HMACSHA256.HashData(
-                _key,
-                Encoding.UTF8.GetBytes(
-                    string.Join(
-                        '\0',
-                        "action-limit",
-                        key.Name,
-                        key.Window.Ticks.ToString(CultureInfo.InvariantCulture),
-                        key.Partition
-                    )
-                )
-            )
+        ActionLimitDigest.KeyHash(
+            _key,
+            key.Name,
+            key.Window.Ticks,
+            key.Partition
         );
 
     private static IEnumerable<long> Parse(string events) =>

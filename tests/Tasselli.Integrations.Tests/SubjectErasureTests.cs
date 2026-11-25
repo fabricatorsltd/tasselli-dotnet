@@ -1,0 +1,1575 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// Subject erasure, identity stage and orchestration (design 12, tests 1
+// to 12 and 20 to 27). Subjects A and B share an authority; A also acted
+// as staff on B's account. Synthetic data only.
+public sealed class SubjectErasureTests
+{
+    [Fact]
+    public Task ErasingASubjectRemovesItsIdentityRowsAndKeepsEverythingElse() =>
+        ErasesTheSubject(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresErasingASubjectRemovesItsIdentityRowsAndKeepsEverythingElse() =>
+        ErasesTheSubject(true);
+
+    [Fact]
+    public Task ASecondRunChangesNothingAndANewIdWritesANewEvent() =>
+        Idempotent(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresASecondRunChangesNothingAndANewIdWritesANewEvent() =>
+        Idempotent(true);
+
+    [Fact]
+    public Task TwoConcurrentRunsWithOneIdWriteOneEvent() => Concurrent(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTwoConcurrentRunsWithOneIdWriteOneEvent() =>
+        Concurrent(true);
+
+    [Fact]
+    public Task AnIdOfAnotherEventIsRefusedBeforeAnyWrite() => ReusedId(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAnIdOfAnotherEventIsRefusedBeforeAnyWrite() =>
+        ReusedId(true);
+
+    [Fact]
+    public async Task ASubjectWithoutAuditRowsGetsAnEventWithoutItsKey()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var subject = new AuthenticationSubject("cloud", TestUserIds.Of("c"));
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(new(subject, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        AuthenticationAuditRecord erased = await h.EventAsync(report.ErasureId);
+        Assert.Null(erased.AccountKey);
+        Assert.Equal("staff-1", erased.ActorKey);
+    }
+
+    [Fact]
+    public async Task InvalidRequestsAreRefusedBeforeAnyRead()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+        SubjectErasureRequest valid = new(h.A, "staff-1");
+        SubjectErasureRequest[] invalid =
+        [
+            valid with
+            {
+                ActorKey = "bad key",
+            },
+            valid with
+            {
+                ErasureId = Guid.Empty,
+            },
+            valid with
+            {
+                Subject = new("cloud", Guid.Empty),
+            },
+            valid with
+            {
+                Logins = [.. Enumerable.Repeat("x", 17)],
+            },
+            valid with
+            {
+                MailAddresses = [new string('a', 321)],
+            },
+            valid with
+            {
+                ActorKeys = ["bad key"],
+            },
+            valid with
+            {
+                PreviewTexts = ["ab"],
+            },
+            valid with
+            {
+                LegacyTokenUserId = Guid.Empty,
+            },
+        ];
+        foreach (SubjectErasureRequest request in invalid)
+        {
+            SubjectErasureReport report = await h.Eraser()
+                .EraseAsync(request, default);
+            Assert.Equal(SubjectErasureStatus.Refused, report.Status);
+            Assert.Equal(SubjectErasureErrors.InvalidRequest, report.ErrorCode);
+            Assert.Empty(report.Stores);
+            Assert.False(report.EventWritten);
+        }
+        Assert.Equal(before, await h.SnapshotAsync());
+    }
+
+    [Fact]
+    public async Task AFailedStageLeavesTheRunIncompleteAndARetryFinishesIt()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var failing = new ThrowingStore { Throw = true };
+        var id = Guid.NewGuid();
+
+        SubjectErasureReport first = await h.Eraser(stores: [failing])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, first.Status);
+        Assert.True(first.EventWritten);
+        SubjectErasureStoreReport failed = Assert.Single(first.Stores, store =>
+            store.Outcome == SubjectErasureOutcome.Failed
+        );
+        Assert.Equal(SubjectErasureErrors.ParticipantFailed, failed.ErrorCode);
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+
+        failing.Throw = false;
+        SubjectErasureReport retry = await h.Eraser(stores: [failing])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.False(retry.EventWritten);
+        Assert.Equal(1, await h.ErasureEventsAsync());
+    }
+
+    [Fact]
+    public async Task ACancelledRunBeforeTheIdentityStageWritesNothingThere()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        using var cancel = new CancellationTokenSource();
+        var participant = new CancellingParticipant(cancel);
+        var id = Guid.NewGuid();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            h.Eraser(participants: [participant])
+                .EraseAsync(
+                    new(h.A, "staff-1") { ErasureId = id },
+                    cancel.Token
+                )
+        );
+
+        Assert.Equal(1, await h.AccountRowsAsync(h.KeyA));
+        Assert.Equal(0, await h.ErasureEventsAsync());
+
+        SubjectErasureReport retry = await h.Eraser(
+                participants: [new CancellingParticipant(null)]
+            )
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.True(retry.EventWritten);
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+    }
+
+    [Fact]
+    public async Task AnAccountWrittenAgainDuringTheRunIsReported()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var recreate = new RecreatingStore(h);
+
+        SubjectErasureReport report = await h.Eraser(stores: [recreate])
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.True(recreate.Recreated);
+        Assert.True(report.AccountRecreated);
+    }
+
+    [Fact]
+    public async Task AProductParticipantReportsOnlyItsDeclaredStores()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var honest = new ProductParticipant(["users", "orders"], "users");
+        var liar = new ProductParticipant(["users"], "elsewhere");
+
+        SubjectErasureReport report = await h.Eraser(
+                participants: [honest, liar]
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(
+            ["users", "orders"],
+            report
+                .Stores.Where(store => store.Participant == "product.honest")
+                .Select(store => store.Store)
+        );
+        Assert.Equal(
+            1,
+            report
+                .Stores.Single(store =>
+                    store.Participant == "product.honest"
+                    && store.Store == "users"
+                )
+                .Deleted
+        );
+        Assert.Equal(
+            SubjectErasureOutcome.Failed,
+            report
+                .Stores.Single(store => store.Participant == "product.liar")
+                .Outcome
+        );
+        SubjectErasureRequest seen = Assert.Single(honest.Requests);
+        Assert.Equal("staff-1", seen.ActorKey);
+        Assert.Equal(h.A, seen.Subject);
+    }
+
+    // Test 9: a decoy answers exactly as a subject with nothing to erase,
+    // keeps every row, writes the event and queues one signal.
+    [Fact]
+    public async Task ADecoyRunAnswersAsASubjectWithNothingToErase()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var catalog = new FakeDecoyCatalog();
+        Guid entry = catalog.AddAccount(h.A, "decoy-a@example.invalid").Id;
+        var signals = new RecordingSignalWriter();
+        var product = new ProductParticipant(["users"], "users");
+        string before = await h.SnapshotAsync(withAudit: false);
+
+        SubjectErasureReport decoy = await h.Eraser(
+                catalog: catalog,
+                signals: signals,
+                participants: [product]
+            )
+            .EraseAsync(
+                new(h.A, "staff-1") { Logins = ["decoy-a@example.invalid"] },
+                default
+            );
+
+        Assert.Equal(before, await h.SnapshotAsync(withAudit: false));
+        Assert.Empty(product.Requests);
+        Assert.True(decoy.EventWritten);
+        Assert.False(decoy.AccountRecreated);
+        SecuritySignal signal = Assert.Single(signals.Signals);
+        Assert.Equal(SecurityRules.DecoyErasureAttempt, signal.Rule);
+        Assert.Equal(SecuritySeverity.High, signal.Severity);
+        Assert.Equal(entry, signal.DecoyEntryId);
+        Assert.Equal(decoy.ErasureId.ToString("D"), signal.Detail);
+        Assert.Null(signal.ActorKey);
+        Assert.Null(signal.SourcePartition);
+        Assert.Null(signal.SubjectKey);
+
+        // A subject with nothing to erase and as many audit rows.
+        var empty = new AuthenticationSubject("cloud", TestUserIds.Of("empty"));
+        int kept = decoy
+            .Stores.Single(store => store.Store == "authentication_audit")
+            .Kept;
+        for (int i = 0; i < kept; i++)
+        {
+            await h.F.Store.RecordLoginFailureAsync(
+                "cloud",
+                empty,
+                "Authentication.EmailLinkRejected",
+                h.F.Clock.GetUtcNow(),
+                default
+            );
+        }
+        SubjectErasureReport real = await h.Eraser(
+                catalog: catalog,
+                signals: signals,
+                participants: [new ProductParticipant(["users"], null)]
+            )
+            .EraseAsync(new(empty, "staff-1"), default);
+
+        Assert.Equal(real.Status, decoy.Status);
+        Assert.Equal(Shape(real), Shape(decoy));
+        Assert.Equal(SubjectErasureStatus.Completed, decoy.Status);
+        Assert.Single(signals.Signals);
+    }
+
+    [Fact]
+    public async Task ACatalogThatCannotConfirmEndsTheRunWithNothingTouched()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+        foreach (
+            IDecoyCatalog catalog in new IDecoyCatalog[]
+            {
+                new FakeDecoyCatalog { Unavailable = true },
+                new ThrowingDecoyCatalog(),
+            }
+        )
+        {
+            SubjectErasureReport report = await h.Eraser(catalog: catalog)
+                .EraseAsync(new(h.A, "staff-1"), default);
+
+            Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+            SubjectErasureStoreReport store = Assert.Single(report.Stores);
+            Assert.Equal("tasselli.decoys", store.Participant);
+            Assert.Equal(SubjectErasureOutcome.Failed, store.Outcome);
+            Assert.Equal(
+                SubjectErasureErrors.ParticipantFailed,
+                store.ErrorCode
+            );
+            Assert.False(report.EventWritten);
+        }
+        Assert.Equal(before, await h.SnapshotAsync());
+    }
+
+    // Tests 22 to 27: the gate confirms only an exact committed claim, and
+    // every other answer refuses before any write.
+    [Fact]
+    public async Task TheGateConfirmsOnlyAnExactCommittedClaim()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+        var id = Guid.NewGuid();
+        Func<SubjectErasureClaim?>[] refused =
+        [
+            () => null,
+            () =>
+                new("cloud", h.B.UserId, id, SubjectErasureClaimState.Erasing),
+            () =>
+                new("other", h.A.UserId, id, SubjectErasureClaimState.Erasing),
+            () =>
+                new(
+                    "cloud",
+                    h.A.UserId,
+                    Guid.NewGuid(),
+                    SubjectErasureClaimState.Erasing
+                ),
+            () => new("cloud", h.A.UserId, id, (SubjectErasureClaimState)0),
+            () => throw new InvalidOperationException("secret gate text"),
+        ];
+        foreach (Func<SubjectErasureClaim?> answer in refused)
+        {
+            var gate = new TestGate(answer);
+            SubjectErasureReport report = await h.Eraser(gate: gate)
+                .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+            Assert.Equal(SubjectErasureStatus.Refused, report.Status);
+            Assert.Equal(SubjectErasureErrors.NotConfirmed, report.ErrorCode);
+            Assert.Empty(report.Stores);
+            Assert.DoesNotContain("secret", JsonSerializer.Serialize(report));
+            Assert.Equal((h.A, id), Assert.Single(gate.Calls));
+        }
+        Assert.Equal(before, await h.SnapshotAsync());
+
+        SubjectErasureReport erasing = await h.Eraser(
+                gate: new TestGate(() =>
+                    new(
+                        "cloud",
+                        h.A.UserId,
+                        id,
+                        SubjectErasureClaimState.Erasing
+                    )
+                )
+            )
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        Assert.Equal(SubjectErasureStatus.Completed, erasing.Status);
+        Assert.True(erasing.EventWritten);
+
+        // The detection rerun after the product marked the request Erased.
+        SubjectErasureReport erased = await h.Eraser(
+                gate: new TestGate(() =>
+                    new(
+                        "cloud",
+                        h.A.UserId,
+                        id,
+                        SubjectErasureClaimState.Erased
+                    )
+                )
+            )
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        Assert.Equal(SubjectErasureStatus.Completed, erased.Status);
+        Assert.False(erased.EventWritten);
+        Assert.Equal(1, await h.ErasureEventsAsync());
+    }
+
+    [Fact]
+    public async Task AGateThatTimesOutOrIsCancelledRefusesOrCancels()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+        var slow = new TestGate(
+            () =>
+                new(
+                    "cloud",
+                    h.A.UserId,
+                    Guid.Empty,
+                    SubjectErasureClaimState.Erasing
+                ),
+            TimeSpan.FromSeconds(30)
+        );
+
+        SubjectErasureReport report = await h.Eraser(
+                gate: slow,
+                options: new() { GateTimeout = TimeSpan.FromSeconds(1) }
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+        Assert.Equal(SubjectErasureErrors.NotConfirmed, report.ErrorCode);
+
+        using var cancel = new CancellationTokenSource(
+            TimeSpan.FromMilliseconds(200)
+        );
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            h.Eraser(gate: slow).EraseAsync(new(h.A, "staff-1"), cancel.Token)
+        );
+        Assert.Equal(before, await h.SnapshotAsync());
+    }
+
+    // Uniform with Q-E3: a decoy without a claim answers as a real subject
+    // without a claim, and no signal is queued.
+    [Fact]
+    public async Task ADecoyWithAGateAndNoClaimIsRefusedAsAnySubject()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var catalog = new FakeDecoyCatalog();
+        catalog.AddAccount(h.A, "decoy-a@example.invalid");
+        var signals = new RecordingSignalWriter();
+
+        SubjectErasureReport report = await h.Eraser(
+                gate: new TestGate(() => null),
+                catalog: catalog,
+                signals: signals
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureErrors.NotConfirmed, report.ErrorCode);
+        Assert.Empty(signals.Signals);
+        Assert.Equal(0, catalog.Refreshes);
+    }
+
+    [Fact]
+    public async Task UnreadableChallengesAreCountedAndLeaveTheRunIncomplete()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            context.Add(
+                new AuthenticationChallengeRecord
+                {
+                    Key = new string('c', 64),
+                    CreatedUtcTicks = h.F.Clock.GetUtcNow().UtcTicks,
+                    ExpiresUtcTicks = h
+                        .F.Clock.GetUtcNow()
+                        .AddMinutes(5)
+                        .UtcTicks,
+                    ProtectedPayload = "not a payload",
+                }
+            );
+            await context.SaveChangesAsync();
+        }
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(
+            1,
+            report
+                .Stores.Single(store =>
+                    store.Store == "authentication_challenges"
+                )
+                .Unreadable
+        );
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+    }
+
+    [Fact]
+    public void TheReportAndTheRequestAreRedacted()
+    {
+        var request = new SubjectErasureRequest(
+            new("cloud", TestUserIds.Of("user-1")),
+            "staff-1"
+        )
+        {
+            Logins = ["a@example.invalid"],
+            MailAddresses = ["a@example.invalid"],
+        };
+        var store = new SubjectErasureStoreReport(
+            "tasselli.mail",
+            "mail_outbox",
+            SubjectErasureOutcome.Done
+        );
+        var report = new SubjectErasureReport(
+            request.ErasureId,
+            SubjectErasureStatus.Completed,
+            DateTimeOffset.UnixEpoch,
+            DateTimeOffset.UnixEpoch,
+            [store]
+        );
+        Assert.Equal("[subject erasure request]", request.ToString());
+        Assert.Equal("[subject erasure report]", report.ToString());
+        Assert.Equal("[subject erasure store report]", store.ToString());
+        Assert.DoesNotContain("example", JsonSerializer.Serialize(report));
+    }
+
+    [Fact]
+    public async Task TheDigestHelperFindsTheRowsTheLimiterWrites()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await using ErasureContext context = h.F.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await context.Database.BeginTransactionAsync();
+        var limiter = new EfActionLimiter<ErasureContext>(context, h.Limits);
+        var key = new Tasselli.Application.Security.ActionLimits.ActionLimitKey(
+            "password.reauth",
+            h.KeyA,
+            TimeSpan.FromMinutes(15),
+            5
+        );
+        Assert.True(
+            (
+                await limiter.TryAcquireAsync([key], h.F.Clock.GetUtcNow())
+            ).IsSuccess
+        );
+        await transaction.CommitAsync();
+
+        string digest = ActionLimitDigest.KeyHash(
+            [.. h.Limits.PartitionKey],
+            key.Name,
+            key.Window.Ticks,
+            key.Partition
+        );
+        Assert.True(
+            await context
+                .Set<ActionLimitRecord>()
+                .AnyAsync(row => row.KeyHash == digest)
+        );
+    }
+
+    [Fact]
+    public void RegistrationRequiresTheIdentityStageAndRefusesTheReservedStage()
+    {
+        var missing = new ServiceCollection();
+        missing.AddTasselliSubjectErasure();
+        using (ServiceProvider provider = missing.BuildServiceProvider())
+        {
+            Assert.Throws<OptionsValidationException>(() =>
+                provider
+                    .GetRequiredService<IOptions<SubjectErasureOptions>>()
+                    .Value
+            );
+        }
+
+        var reserved = new ServiceCollection();
+        reserved.AddTasselliSubjectErasure();
+        reserved.AddScoped<ISubjectErasureIdentity, NoIdentity>();
+        reserved.AddTasselliSubjectErasureParticipant<ReservedParticipant>();
+        using (ServiceProvider provider = reserved.BuildServiceProvider())
+        {
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                    provider
+                        .GetRequiredService<IOptions<SubjectErasureOptions>>()
+                        .Value
+                );
+            Assert.Contains("reserved Identity stage", error.Message);
+        }
+
+        var valid = new ServiceCollection();
+        valid.AddTasselliSubjectErasure();
+        valid.AddScoped<ISubjectErasureIdentity, NoIdentity>();
+        using (ServiceProvider provider = valid.BuildServiceProvider())
+        {
+            Assert.NotNull(
+                provider
+                    .GetRequiredService<IOptions<SubjectErasureOptions>>()
+                    .Value
+            );
+        }
+    }
+
+    private static async Task ErasesTheSubject(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        ErasureSeed seed = await h.SeedAsync();
+        string other = await h.OtherSubjectSnapshotAsync();
+
+        SubjectErasureReport report = await h.Eraser()
+            .EraseAsync(
+                new(h.A, "staff-1")
+                {
+                    ActorKeys = ["staff-a"],
+                    Logins = [" A@Example.invalid "],
+                },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.True(report.EventWritten);
+        Assert.False(report.AccountRecreated);
+        int Deleted(string store) =>
+            report.Stores.Single(item => item.Store == store).Deleted;
+        Assert.Equal(seed.Sessions, Deleted("interactive_sessions"));
+        Assert.Equal(seed.Tokens, Deleted("interactive_session_tokens"));
+        Assert.Equal(1, Deleted("authentication_login_continuations"));
+        Assert.Equal(1, Deleted("authentication_passwords"));
+        Assert.Equal(1, Deleted("authentication_credentials"));
+        Assert.Equal(seed.Challenges, Deleted("authentication_challenges"));
+        Assert.Equal(2, Deleted("one_time_intents"));
+        Assert.Equal(seed.Limits, Deleted("action_limits"));
+        Assert.Equal(
+            seed.AccessContext,
+            Deleted("authentication_access_context")
+        );
+        Assert.Equal(1, Deleted("authentication_accounts"));
+        Assert.Equal(
+            seed.AuditRows,
+            report
+                .Stores.Single(item => item.Store == "authentication_audit")
+                .Kept
+        );
+
+        await h.AssertNothingOfAAsync();
+        Assert.Equal(other, await h.OtherSubjectSnapshotAsync());
+        Assert.True(await h.PairRowExistsAsync());
+
+        AuthenticationAuditRecord erased = await h.EventAsync(report.ErasureId);
+        Assert.Equal("Authentication.SubjectErased", erased.EventCode);
+        Assert.Equal(h.KeyA, erased.AccountKey);
+        Assert.Equal("staff-1", erased.ActorKey);
+        Assert.Equal(seed.AuditRows + 1, await h.AuditRowsAsync(h.KeyA));
+        await using (ErasureContext context = h.F.CreateDbContext())
+        {
+            Assert.False(
+                await context
+                    .Set<AuthenticationAccessContextRecord>()
+                    .AnyAsync(row => row.AuditId == report.ErasureId)
+            );
+        }
+
+        // Test 3: the chain keeps verifying with the event in it.
+        await h.F.SealAsync();
+        Assert.True((await h.F.VerifyAsync()).IsValid);
+        Assert.Equal(
+            "Access:default",
+            (await h.F.ChainAsync(report.ErasureId)).ChainId
+        );
+    }
+
+    private static async Task Idempotent(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        await h.SeedAsync();
+        var id = Guid.NewGuid();
+        await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+        string after = await h.SnapshotAsync();
+
+        SubjectErasureReport again = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, again.Status);
+        Assert.False(again.EventWritten);
+        Assert.All(again.Stores, store =>
+        {
+            Assert.Equal(0, store.Deleted);
+            Assert.Equal(0, store.Redacted);
+        });
+        Assert.Equal(after, await h.SnapshotAsync());
+
+        SubjectErasureReport third = await h.Eraser()
+            .EraseAsync(new(h.A, "staff-1"), default);
+        Assert.True(third.EventWritten);
+        Assert.All(third.Stores, store => Assert.Equal(0, store.Deleted));
+        Assert.Equal(2, await h.ErasureEventsAsync());
+        await h.F.SealAsync();
+        Assert.True((await h.F.VerifyAsync()).IsValid);
+    }
+
+    private static async Task Concurrent(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        await h.SeedAsync();
+        var id = Guid.NewGuid();
+
+        SubjectErasureRequest request = new(h.A, "staff-1")
+        {
+            ErasureId = id,
+            ActorKeys = ["staff-a"],
+            Logins = ["a@example.invalid"],
+        };
+        SubjectErasureReport[] reports = await Task.WhenAll(
+            Task.Run(() => h.Eraser().EraseAsync(request, default)),
+            Task.Run(() => h.Eraser().EraseAsync(request, default))
+        );
+
+        Assert.All(reports, report =>
+            Assert.NotEqual(SubjectErasureStatus.Refused, report.Status)
+        );
+        Assert.Single(reports, report => report.EventWritten);
+        Assert.Equal(1, await h.ErasureEventsAsync());
+        await h.AssertNothingOfAAsync();
+    }
+
+    private static async Task ReusedId(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        await h.SeedAsync();
+        Guid created = (await h.F.AuditsAsync())
+            .First(row => row.EventCode == "Authentication.SessionCreated")
+            .Id;
+        string before = await h.SnapshotAsync();
+        var probe = new ThrowingStore();
+
+        SubjectErasureReport report = await h.Eraser(stores: [probe])
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = created }, default);
+
+        Assert.Equal(SubjectErasureStatus.Refused, report.Status);
+        Assert.Equal(SubjectErasureErrors.InvalidRequest, report.ErrorCode);
+        Assert.Equal(0, probe.Calls);
+        Assert.Equal(before, await h.SnapshotAsync());
+    }
+
+    private static string[] Shape(SubjectErasureReport report) =>
+        [
+            .. report.Stores.Select(store =>
+                JsonSerializer.Serialize(
+                    store with
+                    {
+                        Kept =
+                            store.Store == "authentication_audit"
+                                ? 0
+                                : store.Kept,
+                    }
+                )
+            ),
+        ];
+
+    private sealed class ThrowingStore : ISubjectErasureStore
+    {
+        public bool Throw { get; set; }
+
+        public int Calls { get; private set; }
+
+        public string Name => "test.failing";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Detection;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            return Throw
+                ? throw new InvalidOperationException("secret failure")
+                : Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                    new(Name, "test", SubjectErasureOutcome.Done),
+                ]);
+        }
+    }
+
+    // Writes the account row again in the second mail pass, after the
+    // identity stage, as a login by a subject still resolved would.
+    private sealed class RecreatingStore(ErasureHarness harness)
+        : ISubjectErasureStore
+    {
+        private int _calls;
+
+        public bool Recreated { get; private set; }
+
+        public string Name => "test.recreate";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Mail;
+
+        public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        )
+        {
+            if (++_calls == 2)
+            {
+                await harness.AddAccountAsync(scope.AccountKey);
+                Recreated = true;
+            }
+            return [new(Name, "test", SubjectErasureOutcome.Done)];
+        }
+    }
+
+    private sealed class CancellingParticipant(CancellationTokenSource? cancel)
+        : ISubjectErasureParticipant
+    {
+        public string Name => "product.cancel";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => ["users"];
+
+        public async Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            if (cancel is not null)
+            {
+                await cancel.CancelAsync();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return [];
+        }
+    }
+
+    private sealed class ProductParticipant(
+        ImmutableArray<string> stores,
+        string? reports
+    ) : ISubjectErasureParticipant
+    {
+        public List<SubjectErasureRequest> Requests { get; } = [];
+
+        public string Name =>
+            reports == "elsewhere" ? "product.liar" : "product.honest";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Product;
+
+        public ImmutableArray<string> Stores => stores;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Requests.Add(context.Request);
+            return Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>(
+                reports is null
+                    ? []
+                    :
+                    [
+                        new("any", reports, SubjectErasureOutcome.Done)
+                        {
+                            Deleted = 1,
+                        },
+                    ]
+            );
+        }
+    }
+
+    private sealed class ReservedParticipant : ISubjectErasureParticipant
+    {
+        public string Name => "product.reserved";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Identity;
+
+        public ImmutableArray<string> Stores => ["users"];
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class NoIdentity : ISubjectErasureIdentity
+    {
+        public Task<SubjectErasurePreflight> PreflightAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<SubjectErasureIdentityResult> EraseAsync(
+            SubjectErasureScope scope,
+            string actorKey,
+            SubjectErasurePreflight preflight,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> AccountExistsAsync(
+            string accountKey,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<LegacySubjectBinding> BindLegacyAsync(
+            string authority,
+            string legacyUserId,
+            string accountKey,
+            string? tenantPartition,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+}
+
+internal sealed class TestGate(
+    Func<SubjectErasureClaim?> answer,
+    TimeSpan? delay = null
+) : ISubjectErasureGate
+{
+    public List<(AuthenticationSubject, Guid)> Calls { get; } = [];
+
+    public async Task<SubjectErasureClaim?> FindClaimAsync(
+        AuthenticationSubject subject,
+        Guid erasureId,
+        CancellationToken cancellationToken
+    )
+    {
+        Calls.Add((subject, erasureId));
+        if (delay is { } wait)
+        {
+            await Task.Delay(wait, CancellationToken.None);
+        }
+        return answer();
+    }
+}
+
+internal sealed record ErasureSeed(
+    int Sessions,
+    int Tokens,
+    int Challenges,
+    int Limits,
+    int AccessContext,
+    int AuditRows
+);
+
+// Every identity table the erasure touches, the access chain and the
+// tables it must keep.
+internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
+    : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAccountConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationCredentialConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationChallengeConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationPasswordConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(new InteractiveSessionConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new InteractiveSessionTokenConfiguration()
+        );
+        modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
+        modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
+        modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAccessContextConfiguration()
+        );
+        modelBuilder.ApplyTasselliAccessChainTables();
+        modelBuilder.ApplyConfiguration(
+            new AuthenticationAuditInspectionConfiguration()
+        );
+    }
+}
+
+internal sealed class ErasureHarness : IAsyncDisposable
+{
+    private ErasureHarness(bool postgres)
+    {
+        F = new AccessChainFixture<ErasureContext>(
+            options => new(options),
+            postgres,
+            true,
+            null,
+            null
+        );
+        KeyA = AuthenticationRules.SubjectKey(A);
+        KeyB = AuthenticationRules.SubjectKey(B);
+    }
+
+    public AccessChainFixture<ErasureContext> F { get; }
+
+    public AuthenticationSubject A => F.Subject;
+
+    public AuthenticationSubject B { get; } =
+        new("cloud", TestUserIds.Of("user-2"));
+
+    public string KeyA { get; }
+
+    public string KeyB { get; }
+
+    public ActionLimiterOptions Limits { get; } =
+        new()
+        {
+            PartitionKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)],
+        };
+
+    public static async Task<ErasureHarness> CreateAsync(bool postgres)
+    {
+        var harness = new ErasureHarness(postgres);
+        await harness.F.InitializeAsync();
+        return harness;
+    }
+
+    public SubjectEraser Eraser(
+        ISubjectErasureGate? gate = null,
+        IDecoyCatalog? catalog = null,
+        ISecuritySignalWriter? signals = null,
+        ISubjectErasureStore[]? stores = null,
+        ISubjectErasureParticipant[]? participants = null,
+        SubjectErasureOptions? options = null
+    ) =>
+        new(
+            new EfIdentityErasure<ErasureContext>(
+                F.Store,
+                Options.Create(Limits),
+                Options.Create(new PasswordCredentialOptions()),
+                Options.Create(new TasselliIdentityOptions())
+            ),
+            stores ?? [],
+            participants ?? [],
+            Options.Create(options ?? new SubjectErasureOptions()),
+            F.Clock,
+            gate,
+            catalog,
+            signals
+        );
+
+    // A logs in (account, session, tokens, audit rows with access context
+    // and chain rows) and is seeded in every other table; B is seeded in
+    // the same tables and A holds an impersonation session on B's account.
+    public async Task<ErasureSeed> SeedAsync()
+    {
+        using (F.BeginRequest("198.51.100.7", "agent"))
+        {
+            await F.LoginAsync();
+        }
+        await F.Store.RecordLoginFailureAsync(
+            "cloud",
+            B,
+            "Authentication.EmailLinkRejected",
+            F.Clock.GetUtcNow(),
+            default
+        );
+        long now = F.Clock.GetUtcNow().UtcTicks;
+        long later = F.Clock.GetUtcNow().AddMinutes(10).UtcTicks;
+        await AddAccountAsync(KeyB);
+        await using (ErasureContext context = F.CreateDbContext())
+        {
+            foreach (string key in new[] { KeyA, KeyB })
+            {
+                context.Add(
+                    new AuthenticationPasswordRecord
+                    {
+                        AccountKey = key,
+                        ProtectedHash = "hash-" + key[..8],
+                        UpdatedUtcTicks = now,
+                    }
+                );
+                context.Add(
+                    new AuthenticationCredentialRecord
+                    {
+                        AuthorityHash = AuthenticationRules.Hash("cloud"),
+                        CredentialHash = AuthenticationRules.Hash(
+                            "cred-" + key
+                        ),
+                        AccountKey = key,
+                    }
+                );
+                context.Add(
+                    new LoginContinuationRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        TokenHash = AuthenticationRules.Hash("cont-" + key),
+                        AccountKey = key,
+                        BindingHash = AuthenticationRules.Hash("binding"),
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = later,
+                        ProtectedPayload = "payload",
+                    }
+                );
+            }
+            var bSession = Guid.NewGuid();
+            var impersonation = Guid.NewGuid();
+            context.AddRange(
+                Session(bSession, KeyB, null, now, later),
+                Session(impersonation, KeyB, KeyA, now, later),
+                Token(bSession, "b-refresh", later),
+                Token(impersonation, "imp-refresh", later)
+            );
+            foreach (
+                (AuthenticationSubject subject, bool consumed) in new[]
+                {
+                    (A, false),
+                    (A, true),
+                    (B, false),
+                }
+            )
+            {
+                context.Add(
+                    new OneTimeIntentRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        Purpose = "password-reset",
+                        Authority = subject.Authority,
+                        UserId = subject.UserId.ToString("D"),
+                        TokenHash = AuthenticationRules.Hash(
+                            Guid.NewGuid().ToString()
+                        ),
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = later,
+                        ConsumedUtcTicks = consumed ? now : null,
+                    }
+                );
+            }
+            foreach (string digest in Digests(KeyA, "a@example.invalid"))
+            {
+                context.Add(Limit(digest, later));
+            }
+            foreach (string digest in Digests(KeyB, "b@example.invalid"))
+            {
+                context.Add(Limit(digest, later));
+            }
+            context.Add(Limit(PairDigest(), later));
+            foreach (string owner in new[] { "staff-a", "staff-b" })
+            {
+                context.Add(
+                    new AuthenticationAccessContextRecord
+                    {
+                        AuditId = Guid.NewGuid(),
+                        AccountKey = owner,
+                        OccurredUtcTicks = now,
+                        ProtectedContext = "context",
+                        Commitment = new string('0', 64),
+                        ExpiresUtcTicks = later,
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        foreach (AuthenticationSubject subject in new[] { A, B, A })
+        {
+            await F.Store.CreateChallengeAsync(Challenge(subject), default);
+        }
+        await F.Store.CreateChallengeAsync(Challenge(null), default);
+        await using ErasureContext count = F.CreateDbContext();
+        Guid[] sessions = await count
+            .Set<InteractiveSessionRecord>()
+            .Where(row => row.AccountKey == KeyA || row.ActorAccountKey == KeyA)
+            .Select(row => row.Id)
+            .ToArrayAsync();
+        return new(
+            sessions.Length,
+            await count
+                .Set<InteractiveSessionTokenRecord>()
+                .CountAsync(row => sessions.Contains(row.SessionId)),
+            await ChallengesOfAsync(A),
+            Digests(KeyA, "a@example.invalid").Length,
+            await count
+                .Set<AuthenticationAccessContextRecord>()
+                .CountAsync(row =>
+                    row.AccountKey == KeyA || row.AccountKey == "staff-a"
+                ),
+            await AuditRowsAsync(KeyA)
+        );
+    }
+
+    public async Task AddAccountAsync(string key)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        context.Add(
+            new AuthenticationAccountRecord
+            {
+                Key = key,
+                ProtectedPayload = "payload-" + key[..8],
+            }
+        );
+        await context.SaveChangesAsync();
+    }
+
+    public async Task AssertNothingOfAAsync()
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        Assert.False(
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .AnyAsync(row => row.Key == KeyA)
+        );
+        Assert.False(
+            await context
+                .Set<InteractiveSessionRecord>()
+                .AnyAsync(row =>
+                    row.AccountKey == KeyA || row.ActorAccountKey == KeyA
+                )
+        );
+        Assert.False(
+            await context
+                .Set<AuthenticationPasswordRecord>()
+                .AnyAsync(row => row.AccountKey == KeyA)
+        );
+        Assert.False(
+            await context
+                .Set<AuthenticationCredentialRecord>()
+                .AnyAsync(row => row.AccountKey == KeyA)
+        );
+        Assert.False(
+            await context
+                .Set<LoginContinuationRecord>()
+                .AnyAsync(row => row.AccountKey == KeyA)
+        );
+        string userId = A.UserId.ToString("D");
+        Assert.False(
+            await context
+                .Set<OneTimeIntentRecord>()
+                .AnyAsync(row => row.UserId == userId)
+        );
+        string[] digests = Digests(KeyA, "a@example.invalid");
+        Assert.False(
+            await context
+                .Set<ActionLimitRecord>()
+                .AnyAsync(row => digests.Contains(row.KeyHash))
+        );
+        Assert.False(
+            await context
+                .Set<AuthenticationAccessContextRecord>()
+                .AnyAsync(row =>
+                    row.AccountKey == KeyA || row.AccountKey == "staff-a"
+                )
+        );
+        Assert.Equal(0, await ChallengesOfAsync(A));
+    }
+
+    // Every row that belongs to B, serialized, so the test can assert it is
+    // byte-identical after A's erasure.
+    public async Task<string> OtherSubjectSnapshotAsync()
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        string userId = B.UserId.ToString("D");
+        string[] digests = Digests(KeyB, "b@example.invalid");
+        object[] rows =
+        [
+            await context
+                .Set<AuthenticationAccountRecord>()
+                .AsNoTracking()
+                .Where(row => row.Key == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<InteractiveSessionRecord>()
+                .AsNoTracking()
+                .Where(row =>
+                    row.AccountKey == KeyB && row.ActorAccountKey == null
+                )
+                .OrderBy(row => row.Id)
+                .ToListAsync(),
+            await context
+                .Set<AuthenticationPasswordRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<AuthenticationCredentialRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<LoginContinuationRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<OneTimeIntentRecord>()
+                .AsNoTracking()
+                .Where(row => row.UserId == userId)
+                .ToListAsync(),
+            await context
+                .Set<ActionLimitRecord>()
+                .AsNoTracking()
+                .Where(row => digests.Contains(row.KeyHash))
+                .OrderBy(row => row.KeyHash)
+                .ToListAsync(),
+            await context
+                .Set<AuthenticationAccessContextRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == "staff-b")
+                .ToListAsync(),
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .OrderBy(row => row.Id)
+                .ToListAsync(),
+            await ChallengesOfAsync(B),
+        ];
+        return JsonSerializer.Serialize(rows);
+    }
+
+    // Every row of every table, serialized.
+    public async Task<string> SnapshotAsync(bool withAudit = true)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        List<object> rows =
+        [
+            await All<AuthenticationAccountRecord>(context, row => row.Key),
+            await All<AuthenticationCredentialRecord>(context, row =>
+                row.CredentialHash
+            ),
+            await All<AuthenticationChallengeRecord>(context, row => row.Key),
+            await All<AuthenticationPasswordRecord>(context, row =>
+                row.AccountKey
+            ),
+            await All<InteractiveSessionRecord>(context, row => row.Id),
+            await All<InteractiveSessionTokenRecord>(context, row => row.Hash),
+            await All<LoginContinuationRecord>(context, row => row.Id),
+            await All<OneTimeIntentRecord>(context, row => row.Id),
+            await All<ActionLimitRecord>(context, row => row.KeyHash),
+            await All<AuthenticationAccessContextRecord>(context, row =>
+                row.AuditId
+            ),
+        ];
+        if (withAudit)
+        {
+            rows.Add(
+                await All<AuthenticationAuditRecord>(context, row => row.Id)
+            );
+            rows.Add(
+                await All<AuthenticationAuditChainRecord>(context, row =>
+                    row.AuditId
+                )
+            );
+        }
+        return JsonSerializer.Serialize(rows);
+    }
+
+    public async Task<int> AccountRowsAsync(string key)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<AuthenticationAccountRecord>()
+            .CountAsync(row => row.Key == key);
+    }
+
+    public async Task<int> AuditRowsAsync(string key)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .CountAsync(row => row.AccountKey == key);
+    }
+
+    public async Task<int> ErasureEventsAsync()
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .CountAsync(row => row.EventCode == "Authentication.SubjectErased");
+    }
+
+    public async Task<AuthenticationAuditRecord> EventAsync(Guid id)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        return await context
+            .Set<AuthenticationAuditRecord>()
+            .AsNoTracking()
+            .SingleAsync(row => row.Id == id);
+    }
+
+    public async Task<bool> PairRowExistsAsync()
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        string pair = PairDigest();
+        return await context
+            .Set<ActionLimitRecord>()
+            .AnyAsync(row => row.KeyHash == pair);
+    }
+
+    // Challenges whose decrypted subject is the given one.
+    public async Task<int> ChallengesOfAsync(AuthenticationSubject subject)
+    {
+        await using ErasureContext context = F.CreateDbContext();
+        int count = 0;
+        foreach (
+            AuthenticationChallengeRecord row in await context
+                .Set<AuthenticationChallengeRecord>()
+                .AsNoTracking()
+                .ToListAsync()
+        )
+        {
+            try
+            {
+                AuthenticationChallenge? challenge =
+                    JsonSerializer.Deserialize<AuthenticationChallenge>(
+                        F.StateProtector.Unprotect(
+                            "challenge:" + row.Key,
+                            row.ProtectedPayload
+                        )
+                    );
+                if (challenge?.Subject == subject)
+                {
+                    count++;
+                }
+            }
+            catch (Exception error)
+                when (error
+                        is System.Security.Cryptography.CryptographicException
+                            or JsonException
+                )
+            {
+                // Unreadable rows belong to no subject.
+            }
+        }
+        return count;
+    }
+
+    public async ValueTask DisposeAsync() => await F.DisposeAsync();
+
+    private string[] Digests(string key, string login)
+    {
+        string partition = AuthenticationRules.Hash(login.ToUpperInvariant());
+        var passwords = new PasswordCredentialOptions();
+        var identity = new TasselliIdentityOptions();
+        byte[] secret = [.. Limits.PartitionKey];
+        return
+        [
+            .. passwords.ReauthSubjectLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "password.reauth",
+                    l.Window.Ticks,
+                    key
+                )
+            ),
+            .. identity.SecondFactorSubjectLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "mfa.login.subject",
+                    l.Window.Ticks,
+                    key
+                )
+            ),
+            .. passwords.ResetAccountLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "password.reset.account",
+                    l.Window.Ticks,
+                    key
+                )
+            ),
+            .. identity.EmailLink.AccountLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "email-link.account",
+                    l.Window.Ticks,
+                    key
+                )
+            ),
+            .. passwords.LoginNameLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "password.login.name",
+                    l.Window.Ticks,
+                    partition
+                )
+            ),
+            .. passwords.ResetLoginLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "password.reset.login",
+                    l.Window.Ticks,
+                    partition
+                )
+            ),
+            .. identity.EmailLink.LoginLimits.Select(l =>
+                ActionLimitDigest.KeyHash(
+                    secret,
+                    "email-link.login",
+                    l.Window.Ticks,
+                    partition
+                )
+            ),
+        ];
+    }
+
+    private string PairDigest() =>
+        ActionLimitDigest.KeyHash(
+            [.. Limits.PartitionKey],
+            "password.login.pair",
+            new PasswordCredentialOptions().LoginPairLimit.Window.Ticks,
+            AuthenticationRules.Hash(
+                AuthenticationRules.Hash("A@EXAMPLE.INVALID")
+                    + "\0"
+                    + "ip:198.51.100.7"
+            )
+        );
+
+    private AuthenticationChallenge Challenge(AuthenticationSubject? subject)
+    {
+        DateTimeOffset now = F.Clock.GetUtcNow();
+        return new(
+            AuthenticationRules.Token(),
+            "cloud",
+            subject,
+            "test-product",
+            "binding",
+            AuthenticationPurpose.Login,
+            StrongAuthenticationMethods.Totp,
+            AuthenticationAssurance.MultiFactor,
+            null,
+            "state",
+            now,
+            now.AddMinutes(5),
+            0,
+            0
+        );
+    }
+
+    private static InteractiveSessionRecord Session(
+        Guid id,
+        string account,
+        string? actor,
+        long now,
+        long later
+    ) =>
+        new()
+        {
+            Id = id,
+            AccountKey = account,
+            ApplicationId = "test-product",
+            ClientId = "client",
+            BindingHash = AuthenticationRules.Hash("binding"),
+            CreatedUtcTicks = now,
+            AbsoluteExpiresUtcTicks = later,
+            RefreshExpiresUtcTicks = later,
+            ProtectedAuthentication = "sealed",
+            ActorAccountKey = actor,
+        };
+
+    private static InteractiveSessionTokenRecord Token(
+        Guid session,
+        string name,
+        long later
+    ) =>
+        new()
+        {
+            Hash = AuthenticationRules.Hash(name),
+            SessionId = session,
+            Kind = 1,
+            ExpiresUtcTicks = later,
+        };
+
+    private static ActionLimitRecord Limit(string digest, long later) =>
+        new()
+        {
+            KeyHash = digest,
+            Name = "test",
+            WindowTicks = 1,
+            Events = "1",
+            ExpiresUtcTicks = later,
+        };
+
+    private static async Task<object> All<T>(
+        ErasureContext context,
+        System.Linq.Expressions.Expression<Func<T, object>> order
+    )
+        where T : class =>
+        await context.Set<T>().AsNoTracking().OrderBy(order).ToListAsync();
+}

@@ -1,0 +1,740 @@
+using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Erasure;
+using Tasselli.Application.Security.StrongAuthentication;
+
+namespace Tasselli.Authentication;
+
+// The subject erasure (design 2 to 7). Step 1 only reads: request
+// validation, the ErasureId conflict check, the optional gate and the
+// fail-closed decoy check; any refusal there touches nothing. Then the
+// stages run in order (mail, detection, legacy, product), the identity
+// stage writes the one event in its transaction, mail runs again and the
+// recreation check reads the account row. A stage that throws is reported
+// Failed and the next stage still runs; every stage is idempotent, so a
+// retry with the same ErasureId finishes the rest. A decoy subject is
+// never erased: the run performs the same lookups without writing,
+// reports what a subject with nothing to erase reports, writes the event
+// and queues one decoy.erasure.attempt signal.
+internal sealed class SubjectEraser : ISubjectEraser
+{
+    private readonly ISubjectErasureIdentity _identity;
+    private readonly SubjectErasureStages _stages;
+    private readonly ISubjectErasureGate? _gate;
+    private readonly IDecoyCatalog? _catalog;
+    private readonly ISecuritySignalWriter? _signals;
+    private readonly SubjectErasureOptions _options;
+    private readonly TimeProvider _clock;
+
+    public SubjectEraser(
+        ISubjectErasureIdentity identity,
+        IEnumerable<ISubjectErasureStore> stores,
+        IEnumerable<ISubjectErasureParticipant> participants,
+        IOptions<SubjectErasureOptions> options,
+        TimeProvider clock,
+        ISubjectErasureGate? gate = null,
+        IDecoyCatalog? catalog = null,
+        ISecuritySignalWriter? signals = null
+    )
+    {
+        _identity = identity;
+        _stages = new(stores, participants);
+        _options = options.Value;
+        _clock = clock;
+        _gate = gate;
+        _catalog = catalog;
+        _signals = signals;
+    }
+
+    public async Task<SubjectErasureReport> EraseAsync(
+        SubjectErasureRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        DateTimeOffset started = _clock.GetUtcNow();
+        if (SubjectErasureInput.Scope(request, started) is not { } scope)
+        {
+            return SubjectErasureRun.Refused(
+                request.ErasureId,
+                started,
+                _clock,
+                SubjectErasureErrors.InvalidRequest
+            );
+        }
+        SubjectErasurePreflight preflight = await _identity.PreflightAsync(
+            scope,
+            cancellationToken
+        );
+        if (preflight.Conflict)
+        {
+            return SubjectErasureRun.Refused(
+                scope.ErasureId,
+                started,
+                _clock,
+                SubjectErasureErrors.InvalidRequest
+            );
+        }
+        if (
+            _gate is not null
+            && !await ConfirmedAsync(request, scope, cancellationToken)
+        )
+        {
+            return SubjectErasureRun.Refused(
+                scope.ErasureId,
+                started,
+                _clock,
+                SubjectErasureErrors.NotConfirmed
+            );
+        }
+        DecoyLookup lookup = await SubjectErasureRun.DecoyAsync(
+            _catalog,
+            c => c.FindAccountFreshAsync(request.Subject, cancellationToken),
+            cancellationToken
+        );
+        if (lookup.Result == DecoyLookupResult.Unavailable)
+        {
+            return SubjectErasureRun.Unavailable(
+                scope.ErasureId,
+                started,
+                _clock
+            );
+        }
+        bool decoy = lookup.Result == DecoyLookupResult.Decoy;
+        if (decoy)
+        {
+            // No actor, source or request field: the security team links the
+            // signal to the event through the ErasureId.
+            SubjectErasureRun.QueueDecoySignal(
+                _signals,
+                _clock,
+                lookup.EntryId,
+                scope.ErasureId
+            );
+        }
+        scope = SubjectErasureRun.WithoutDecoyTexts(_catalog, scope);
+        scope = scope with
+        {
+            Probe = decoy,
+            Request = request with
+            {
+                ErasureId = scope.ErasureId,
+                Logins = scope.Logins,
+                MailAddresses = scope.MailAddresses,
+                MailMarkerKeys = scope.MailMarkerKeys,
+                ActorKeys = scope.ActorKeys,
+                PreviewTexts = scope.PreviewTexts,
+            },
+        };
+        return await new SubjectErasureRun(_identity, _stages, _clock).RunAsync(
+            scope,
+            request.ActorKey,
+            preflight,
+            started,
+            products: true,
+            cancellationToken
+        );
+    }
+
+    public override string ToString() => "[subject eraser]";
+
+    // Fail closed: only an exact, committed, post-claim match confirms. The
+    // gate's own exception is never copied anywhere.
+    private async Task<bool> ConfirmedAsync(
+        SubjectErasureRequest request,
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken
+        );
+        timeout.CancelAfter(_options.GateTimeout);
+        SubjectErasureClaim? claim;
+        try
+        {
+            claim = await _gate!
+                .FindClaimAsync(request.Subject, scope.ErasureId, timeout.Token)
+                .WaitAsync(timeout.Token);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            SubjectErasureRun.GateFailures.Add(1);
+            return false;
+        }
+        return claim is not null
+            && string.Equals(
+                claim.Authority,
+                request.Subject.Authority,
+                StringComparison.Ordinal
+            )
+            && claim.UserId == request.Subject.UserId
+            && claim.ErasureId == scope.ErasureId
+            && claim.State
+                is SubjectErasureClaimState.Erasing
+                    or SubjectErasureClaimState.Erased;
+    }
+}
+
+// Request limits (design 2): any violation refuses the whole request before
+// a store is touched.
+internal static class SubjectErasureInput
+{
+    public static SubjectErasureScope? Scope(
+        SubjectErasureRequest request,
+        DateTimeOffset now
+    )
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request.Subject);
+            string key = AuthenticationRules.SubjectKey(request.Subject);
+            AuthenticationRules.ActorKey(request.ActorKey);
+            if (
+                request.ErasureId == Guid.Empty
+                || request.LegacyTokenUserId == Guid.Empty
+            )
+            {
+                return null;
+            }
+            return Texts(
+                new SubjectErasureScope(
+                    request.ErasureId,
+                    request.Subject.Authority,
+                    AuthenticationRules.UserId(request.Subject.UserId),
+                    key,
+                    now
+                )
+                {
+                    LegacyTokenUserId = request.LegacyTokenUserId,
+                },
+                request.Logins,
+                request.MailAddresses,
+                request.MailMarkerKeys,
+                request.ActorKeys,
+                request.PreviewTexts
+            );
+        }
+        catch (Exception error)
+            when (error
+                    is StrongAuthenticationException
+                        or ArgumentException
+            )
+        {
+            return null;
+        }
+    }
+
+    // Validates and deduplicates the subject texts; throws on a violation.
+    public static SubjectErasureScope Texts(
+        SubjectErasureScope scope,
+        ImmutableArray<string> logins,
+        ImmutableArray<string> addresses,
+        ImmutableArray<string> markerKeys,
+        ImmutableArray<string> actorKeys,
+        ImmutableArray<string> previewTexts
+    ) =>
+        scope with
+        {
+            Logins = List(logins, 16, value => AuthenticationRules.Text(value, 256)),
+            MailAddresses = List(
+                addresses,
+                16,
+                value => AuthenticationRules.Text(value, 320)
+            ),
+            MailMarkerKeys = List(
+                markerKeys,
+                64,
+                value => AuthenticationRules.Text(value, 100)
+            ),
+            ActorKeys = List(actorKeys, 16, AuthenticationRules.ActorKey),
+            PreviewTexts = List(previewTexts, 8, PreviewText),
+        };
+
+    private static ImmutableArray<string> List(
+        ImmutableArray<string> values,
+        int maximum,
+        Func<string, string> check
+    )
+    {
+        if (values.IsDefaultOrEmpty)
+        {
+            return [];
+        }
+        if (values.Length > maximum)
+        {
+            throw new ArgumentException("Too many values.");
+        }
+        return
+        [
+            .. values
+                .Select(value =>
+                    check(value ?? throw new ArgumentException("Null value."))
+                )
+                .Distinct(StringComparer.Ordinal),
+        ];
+    }
+
+    private static string PreviewText(string value) =>
+        value.Length is < 3 or > 200
+        || string.IsNullOrWhiteSpace(value)
+        || value.Any(char.IsControl)
+            ? throw new ArgumentException("Invalid preview text.")
+            : value;
+}
+
+// The registered stores and participants by stage, in registration order.
+internal sealed class SubjectErasureStages(
+    IEnumerable<ISubjectErasureStore> stores,
+    IEnumerable<ISubjectErasureParticipant> participants
+)
+{
+    public ImmutableArray<ISubjectErasureStore> Stores { get; } =
+        [.. stores];
+
+    public ImmutableArray<ISubjectErasureParticipant> Participants { get; } =
+        [.. participants];
+
+    public override string ToString() => "[subject erasure stages]";
+}
+
+// One run over a validated scope; shared by the subject and the legacy
+// erasure.
+internal sealed class SubjectErasureRun(
+    ISubjectErasureIdentity identity,
+    SubjectErasureStages stages,
+    TimeProvider clock
+)
+{
+    internal static readonly Counter<long> GateFailures =
+        SubjectErasureTelemetry.Meter.CreateCounter<long>(
+            "tasselli.erasure.gate_failures",
+            description: "Erasure gate or authorizer calls that threw or timed out; the run was refused."
+        );
+
+    private static readonly Counter<long> Runs =
+        SubjectErasureTelemetry.Meter.CreateCounter<long>(
+        "tasselli.erasure.runs",
+        description: "Subject erasure runs by outcome: completed, incomplete or refused."
+    );
+
+    private static readonly Counter<long> StageFailures =
+        SubjectErasureTelemetry.Meter.CreateCounter<long>(
+            "tasselli.erasure.stage_failures",
+            description: "Erasure participants that threw; the run went on and ended incomplete."
+        );
+
+    private static readonly SubjectErasureStage[] Ordered =
+    [
+        SubjectErasureStage.Mail,
+        SubjectErasureStage.Detection,
+        SubjectErasureStage.Legacy,
+        SubjectErasureStage.Product,
+    ];
+
+    private readonly List<SubjectErasureStoreReport> _reports = [];
+
+    public async Task<SubjectErasureReport> RunAsync(
+        SubjectErasureScope scope,
+        string actorKey,
+        SubjectErasurePreflight preflight,
+        DateTimeOffset started,
+        bool products,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (SubjectErasureStage stage in Ordered)
+        {
+            if (stage == SubjectErasureStage.Legacy && !products)
+            {
+                continue;
+            }
+            await StageAsync(scope, stage, products, second: false, cancellationToken);
+        }
+        bool eventWritten = false;
+        try
+        {
+            SubjectErasureIdentityResult result = await identity.EraseAsync(
+                scope,
+                actorKey,
+                preflight,
+                cancellationToken
+            );
+            _reports.AddRange(result.Stores);
+            eventWritten = result.EventWritten;
+        }
+        catch (Exception error) when (!Cancelled(error, cancellationToken))
+        {
+            StageFailures.Add(1);
+            _reports.Add(
+                new(
+                    SubjectErasureNames.Identity,
+                    "authentication_accounts",
+                    SubjectErasureOutcome.Failed
+                )
+                {
+                    ErrorCode =
+                        error is StrongAuthenticationException
+                        {
+                            Code: SubjectErasureErrors.InvalidRequest,
+                        }
+                            ? SubjectErasureErrors.InvalidRequest
+                            : SubjectErasureErrors.ParticipantFailed,
+                }
+            );
+        }
+        await StageAsync(
+            scope,
+            SubjectErasureStage.Mail,
+            products,
+            second: true,
+            cancellationToken
+        );
+        bool recreated =
+            !scope.Probe
+            && await identity.AccountExistsAsync(
+                scope.AccountKey,
+                cancellationToken
+            );
+        SubjectErasureStatus status = _reports.Any(report =>
+            report.Outcome
+                is SubjectErasureOutcome.Failed
+                    or SubjectErasureOutcome.Partial
+            || report.Pending > 0
+            || report.Unreadable > 0
+        )
+            ? SubjectErasureStatus.Incomplete
+            : SubjectErasureStatus.Completed;
+        Count(status);
+        return new(
+            scope.ErasureId,
+            status,
+            started,
+            clock.GetUtcNow(),
+            [.. _reports]
+        )
+        {
+            EventWritten = eventWritten,
+            AccountRecreated = recreated,
+        };
+    }
+
+    public static SubjectErasureReport Refused(
+        Guid erasureId,
+        DateTimeOffset started,
+        TimeProvider clock,
+        string code
+    )
+    {
+        Count(SubjectErasureStatus.Refused);
+        return new(
+            erasureId,
+            SubjectErasureStatus.Refused,
+            started,
+            clock.GetUtcNow(),
+            []
+        )
+        {
+            ErrorCode = code,
+        };
+    }
+
+    public static SubjectErasureReport Unavailable(
+        Guid erasureId,
+        DateTimeOffset started,
+        TimeProvider clock
+    )
+    {
+        Count(SubjectErasureStatus.Incomplete);
+        return new(
+            erasureId,
+            SubjectErasureStatus.Incomplete,
+            started,
+            clock.GetUtcNow(),
+            [
+                new(
+                    SubjectErasureNames.Decoys,
+                    "security_decoy_registry",
+                    SubjectErasureOutcome.Failed
+                )
+                {
+                    ErrorCode = SubjectErasureErrors.ParticipantFailed,
+                },
+            ]
+        );
+    }
+
+    // NotDecoy without a catalog (a host without decoys has none);
+    // Unavailable for any doubt.
+    public static async Task<DecoyLookup> DecoyAsync(
+        IDecoyCatalog? catalog,
+        Func<IDecoyCatalog, Task<DecoyLookup>> find,
+        CancellationToken cancellationToken
+    )
+    {
+        if (catalog is null)
+        {
+            return DecoyLookup.NotDecoy;
+        }
+        try
+        {
+            return await find(catalog) ?? DecoyLookup.Unavailable;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return DecoyLookup.Unavailable;
+        }
+    }
+
+    // A mistaken request cannot reset decoy login limits or redact decoy
+    // mail: texts the catalog knows as decoy logins are dropped, and so is
+    // a text it cannot check.
+    public static SubjectErasureScope WithoutDecoyTexts(
+        IDecoyCatalog? catalog,
+        SubjectErasureScope scope
+    )
+    {
+        if (catalog is null)
+        {
+            return scope;
+        }
+        return scope with
+        {
+            Logins = [.. scope.Logins.Where(Real)],
+            MailAddresses = [.. scope.MailAddresses.Where(Real)],
+        };
+
+        bool Real(string text)
+        {
+            try
+            {
+                return !catalog.IsDecoyLogin(text.Trim());
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+    }
+
+    public static void QueueDecoySignal(
+        ISecuritySignalWriter? signals,
+        TimeProvider clock,
+        Guid? entryId,
+        Guid erasureId
+    )
+    {
+        try
+        {
+            signals?.TryWrite(
+                new SecuritySignal(
+                    Guid.NewGuid(),
+                    SecurityRules.DecoyErasureAttempt,
+                    SecuritySeverity.High,
+                    clock.GetUtcNow()
+                )
+                {
+                    DecoyEntryId = entryId,
+                    Detail = erasureId.ToString("D"),
+                }
+            );
+        }
+        catch (Exception)
+        {
+            // A broken writer never changes the outward result of a decoy
+            // run; the writer counts what it refuses.
+        }
+    }
+
+    public override string ToString() => "[subject erasure run]";
+
+    private static void Count(SubjectErasureStatus status) =>
+        Runs.Add(
+            1,
+            new KeyValuePair<string, object?>(
+                "outcome",
+                status switch
+                {
+                    SubjectErasureStatus.Completed => "completed",
+                    SubjectErasureStatus.Incomplete => "incomplete",
+                    _ => "refused",
+                }
+            )
+        );
+
+    private static bool Cancelled(
+        Exception error,
+        CancellationToken cancellationToken
+    ) =>
+        error is OperationCanceledException
+        && cancellationToken.IsCancellationRequested;
+
+    private async Task StageAsync(
+        SubjectErasureScope scope,
+        SubjectErasureStage stage,
+        bool products,
+        bool second,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (
+            ISubjectErasureStore store in stages.Stores.Where(item =>
+                item.Stage == stage
+            )
+        )
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ImmutableArray<SubjectErasureStoreReport> reports;
+            try
+            {
+                reports = await store.EraseAsync(scope, cancellationToken);
+            }
+            catch (Exception error) when (!Cancelled(error, cancellationToken))
+            {
+                StageFailures.Add(1);
+                reports =
+                [
+                    new(store.Name, store.Name, SubjectErasureOutcome.Failed)
+                    {
+                        ErrorCode = SubjectErasureErrors.ParticipantFailed,
+                    },
+                ];
+            }
+            Add(reports, second);
+        }
+        if (!products)
+        {
+            return;
+        }
+        foreach (
+            ISubjectErasureParticipant participant in stages.Participants.Where(
+                item => item.Stage == stage
+            )
+        )
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Add(
+                await ParticipantAsync(participant, scope, cancellationToken),
+                second
+            );
+        }
+    }
+
+    // One report per declared store, in declared order, on every run. A
+    // decoy run never calls a product participant: decoys have real product
+    // rows. A report for an undeclared store breaks the contract, so the
+    // participant's result is not trusted.
+    private static async Task<
+        ImmutableArray<SubjectErasureStoreReport>
+    > ParticipantAsync(
+        ISubjectErasureParticipant participant,
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        ImmutableArray<string> declared = participant.Stores.IsDefault
+            ? []
+            : participant.Stores;
+        if (scope.Probe || scope.Request is null)
+        {
+            return
+            [
+                .. declared.Select(store => new SubjectErasureStoreReport(
+                    participant.Name,
+                    store,
+                    SubjectErasureOutcome.Done
+                )),
+            ];
+        }
+        ImmutableArray<SubjectErasureStoreReport> returned;
+        try
+        {
+            returned = await participant.EraseAsync(
+                new(scope.Request, scope.Now),
+                cancellationToken
+            );
+            if (
+                returned.IsDefault
+                || returned.Any(report =>
+                    report is null
+                    || !declared.Contains(report.Store, StringComparer.Ordinal)
+                )
+            )
+            {
+                throw new InvalidOperationException(
+                    "The participant reported an undeclared store."
+                );
+            }
+        }
+        catch (Exception error) when (!Cancelled(error, cancellationToken))
+        {
+            StageFailures.Add(1);
+            return
+            [
+                .. declared.Select(store => new SubjectErasureStoreReport(
+                    participant.Name,
+                    store,
+                    SubjectErasureOutcome.Failed
+                )
+                {
+                    ErrorCode = SubjectErasureErrors.ParticipantFailed,
+                }),
+            ];
+        }
+        return
+        [
+            .. declared.Select(store =>
+                (
+                    returned.FirstOrDefault(report =>
+                        string.Equals(report.Store, store, StringComparison.Ordinal)
+                    ) ?? new(participant.Name, store, SubjectErasureOutcome.Done)
+                ) with
+                {
+                    Participant = participant.Name,
+                }
+            ),
+        ];
+    }
+
+    // The second mail pass adds its rows to the first pass's report and
+    // states the rows still pending or unreadable now.
+    private void Add(
+        ImmutableArray<SubjectErasureStoreReport> reports,
+        bool second
+    )
+    {
+        foreach (SubjectErasureStoreReport report in reports)
+        {
+            int index = second
+                ? _reports.FindIndex(item =>
+                    item.Participant == report.Participant
+                    && item.Store == report.Store
+                )
+                : -1;
+            if (index < 0)
+            {
+                _reports.Add(report);
+                continue;
+            }
+            SubjectErasureStoreReport first = _reports[index];
+            _reports[index] = report with
+            {
+                Deleted = first.Deleted + report.Deleted,
+                Redacted = first.Redacted + report.Redacted,
+                Kept = Math.Max(first.Kept, report.Kept),
+            };
+        }
+    }
+}
+
+// The Authentication packages have no logging dependency; operators read
+// these through the "Tasselli.Authentication" meter. No subject, actor or
+// participant text is ever a tag.
+internal static class SubjectErasureTelemetry
+{
+    public static readonly Meter Meter = new("Tasselli.Authentication");
+}
