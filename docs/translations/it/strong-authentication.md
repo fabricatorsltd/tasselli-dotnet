@@ -76,6 +76,117 @@ che è idempotente. Il prodotto pianifica una pulizia limitata, conservando
 le prove di replay fino alla scadenza e gli ID di audit degli eventi di sicurezza
 per il periodo richiesto.
 
+## Id utente
+
+Dalla **0.29.0** un utente è `AuthenticationSubject(Authority, Guid UserId)`: un
+Guid immutabile sotto un'autorità. Ogni riferimento a un utente passa da quell'id;
+un nome, uno username o un indirizzo email è un attributo di ricerca o di
+presentazione della tua directory, mai il riferimento. Una rinomina non sposta mai
+un riferimento salvato.
+
+- `Guid.Empty` viene rifiutato ovunque (`Authentication.InvalidInput`).
+- Ovunque Tasselli calcola un hash, salva o invia l'id, scrive il testo `"D"` in
+  minuscolo: la chiave dell'account `K = SHA-256(autorità 0x00 id)`, il `sub` e
+  l'`act.sub` di un'asserzione di sessione, il claim `tasselli:user_id`, lo stato
+  di autenticazione e la colonna `one_time_intents.UserId`.
+- I corpi delle richieste che nominano un utente (`userId` di un login di sessione
+  o dell'avvio di un'impersonificazione) accettano il testo `"D"`, `"N"`, `"B"`,
+  `"P"` e `"X"` di un Guid, in maiuscolo o minuscolo, senza spazi attorno, e da lì
+  in poi usano la forma canonica. Qualsiasi altro valore risponde
+  `Authentication.InvalidInput`.
+- Tasselli non verifica la versione del Guid: un id emesso prima di usare il
+  generatore, o da una funzione del database, viene accettato.
+
+### Emettere gli id utente
+
+Il tuo prodotto possiede il record dell'utente, il suo ciclo di vita e l'id.
+Tasselli fornisce il generatore, non tiene alcun record utente e non emette mai id
+di sua iniziativa:
+
+```csharp
+// Predefinito: versione 4 casuale. Registra TasselliUserIds.TimeOrdered per la versione 7.
+builder.Services.AddSingleton(TasselliUserIds.TimeOrdered);
+
+public sealed class AppUsers(AppDbContext db, IUserIdGenerator ids, TimeProvider clock)
+{
+    public async Task<AppUser> CreateAsync(string email, CancellationToken ct)
+    {
+        var user = new AppUser { Id = ids.New(clock.GetUtcNow()), Email = email };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+        return user;
+    }
+}
+```
+
+- Assegna l'id una sola volta, lato server, all'inserimento; non prenderlo mai da
+  un input del client, da un file di import o da un claim di un identity provider,
+  e non cambiarlo mai.
+- `TasselliUserIds.Random` (il predefinito) emette id casuali di versione 4, che
+  non dicono nulla dell'account. `TasselliUserIds.TimeOrdered` emette id di
+  versione 7, che mantengono ordinati gli inserimenti in un B-tree ma portano il
+  momento della creazione al millisecondo in ogni copia dell'id: URL, export, il
+  `sub` di un'asserzione di sessione, lo stato di autenticazione.
+- Gli account decoy prendono gli id dallo stesso generatore registrato, con il
+  momento di creazione pianificato, quindi un id decoy ha la versione e la forma
+  dei tuoi. Usa un solo generatore per ogni account che crei.
+- `TasselliUserIds.Format` e `TryParse` danno il testo canonico e la regola di
+  parsing descritta sopra.
+
+### Il non riutilizzo è compito del prodotto
+
+Tasselli non rileva un id riutilizzato e non conserva tombstone. Il tuo prodotto:
+
+- non inserisce mai di nuovo un id cancellato o eliminato (un id casuale rende
+  trascurabile una collisione accidentale, quindi un riutilizzo è un difetto);
+- riapplica le cancellazioni dal proprio log dopo il ripristino di un backup, e non
+  copia le righe degli utenti tra ambienti insieme ai loro id.
+
+### Autorità, identity provider e cosa salvare
+
+L'identità di Tasselli è la coppia (autorità, id): la chiave dell'account include
+l'autorità, ogni servizio accetta solo l'autorità configurata e l'impersonificazione
+resta dentro una sola autorità. L'id è unico all'interno del suo emittente, la tua
+tabella degli utenti.
+
+- Un'applicazione che conserva riferimenti a utenti (proprietari, assegnatari,
+  menzioni, voci di ACL) salva l'id. Salva l'autorità accanto all'id solo quando
+  accetta utenti di più emittenti, per esempio due prodotti con tabelle utenti
+  separate che condividono un'applicazione.
+- Risolvi un handle o un indirizzo email nell'id quando il riferimento viene
+  creato, e mostra il nome corrente a partire dall'id quando viene letto.
+- Il soggetto di un identity provider esterno (il `sub` OIDC, un `oid` Entra) non
+  è mai l'id utente. Conservalo come collegamento `(provider, emittente, soggetto)
+  -> id` letto da `ILoginProviderLinks.ResolveAsync`; alla registrazione crea
+  l'utente con un id nuovo dal generatore. Più collegamenti possono puntare a un
+  id, e scollegarne uno non lo cambia mai.
+
+### Aggiornamento dalla 0.28
+
+La chiave dell'account di un utente il cui testo `UserId` nella 0.28 era già la
+forma `"D"` minuscola di un Guid non cambia: sessioni, fattori, passkey, catene di
+audit e righe di detection continuano a funzionare senza modifiche ai dati. Per
+verificarlo, calcola `AuthenticationRules.SubjectKey(new(authority, id))` per ogni
+utente e cercala in `authentication_accounts.Key`.
+
+Qualsiasi altro testo (un'email, uno username, un numero, un Guid maiuscolo o tra
+graffe) dà una chiave nuova. Non esiste uno strumento di rimappatura: un utente
+così accede di nuovo e registra di nuovo i suoi fattori (le passkey conservano la
+vecchia chiave come user handle e non possono essere spostate). Le righe sotto la
+vecchia chiave restano finché non vengono cancellate; le catene di audit sotto di
+essa continuano a verificarsi. Prima dell'aggiornamento elimina le righe delle
+tabelle legacy `RefreshSessions` e `UserSessionCounters` il cui `UserId` non è un
+Guid, e ogni riga aperta di `one_time_intents` di un utente così: una riga di
+sessione legacy con un id non Guid non si carica, e un intento così risulta
+scomparso.
+
+Lo stato di autenticazione è ora la versione 2 (`GET /state`): `userId` e
+`actor.userId` sono testo Guid `"D"` minuscolo. I tipi legacy `UserIdentity`,
+`IUserSessionStore`, `RefreshSessionRecord` e `UserSessionCounter` accettano un
+Guid, salvato come lo stesso testo nelle colonne esistenti, quindi per loro non
+serve alcuna migrazione. `IDecoyAccountWriter.FormatUserId` non esiste più:
+registra invece il tuo `IUserIdGenerator`.
+
 ## Identità nativa e collaudo
 
 Configura le origini HTTPS esatte dei browser, gli ID team e bundle Apple, gli

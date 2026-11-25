@@ -47,8 +47,9 @@ string link = $"https://app.example/recover?token={issued.Token}";
 - The lifetime is between one minute and 30 days.
 - The credential version is the product's own counter, for example the epoch
   your password or factor changes bump. Pass the current value.
-- The subject should be an opaque user ID. Do not use an email address: the
-  authority and user ID are stored in clear text.
+- The subject's user ID is the immutable Guid of the
+  [user](doc:strong-authentication#user-ids); the authority and the lowercase
+  `"D"` text of the ID are stored in clear text.
 - Put the token only in the mail. `IssuedOneTimeIntent.ToString()` is redacted
   so it does not reach logs by accident.
 

@@ -689,12 +689,13 @@ l'[impersonificazione dello staff](doc:strong-authentication#impersonate-a-user-
 
 ## Leggi lo stato di autenticazione
 
-`GET /state` restituisce la versione 1 dello stato di autenticazione:
+`GET /state` restituisce la versione 2 dello stato di autenticazione (0.29.0; la
+versione 1 portava `userId` come testo libero):
 
 ```json
 {
-  "version": 1,
-  "userId": "u1",
+  "version": 2,
+  "userId": "0f8fad5b-d9cb-469f-a165-70867728950e",
   "authority": "app",
   "session": {
     "id": "8f0c1e2a-0000-4000-8000-000000000001",
@@ -729,8 +730,10 @@ soggetto ha collegato, da `IReauthenticationProviderCatalog` (registrato da
 entrambi; dalla 0.26.0 i provider collegati provengono da
 `ILoginProviderLinks` quando è registrato e dall'obsoleto
 `IExternalAccountLinks` altrimenti. Con `?tenantId=`, `tenants` contiene solo
-quel tenant, letto tramite `GetTenantAsync`. Alla versione 1 possono essere
-aggiunti nuovi membri; una modifica incompatibile diventa la versione 2.
+quel tenant, letto tramite `GetTenantAsync`. `userId` e `actor.userId` sono il
+testo `"D"` minuscolo dell'[id utente](doc:strong-authentication#user-ids). Alla
+versione 2 possono essere aggiunti nuovi membri; una modifica incompatibile
+diventa la versione 3.
 
 La versione 0.26.0 aggiunge tre membri. `password` compare solo quando i servizi
 per le password sono registrati: `changeRequired` è true finché il marcatore di

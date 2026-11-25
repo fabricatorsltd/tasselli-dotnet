@@ -403,22 +403,21 @@ decoys registered. Setting it wrongly re-opens that gap.
 ### Implement the account writer
 
 `IDecoyAccountWriter` creates and deletes the product rows of a decoy. The
-provisioner asks your own `FormatUserId` for a user id when it plans a decoy, so
-the id looks like any other id your product creates. A time-ordered id carries
-the planned time, and the provisioner calls `CreateAsync` at that time. It stores
-the id, so `FormatUserId` runs once per decoy and may use random bits.
+provisioner takes the user id of a planned decoy from the `IUserIdGenerator` you
+register for your own users (see [User ids](doc:strong-authentication#user-ids)),
+passing the planned creation time, so the id has the same version and form as any
+other id your product creates. A time-ordered generator puts the planned time in
+the id, and the provisioner calls `CreateAsync` at that time. It stores the id, so
+the generator runs once per decoy.
 
 ```csharp
 public sealed class AppDecoyAccountWriter(AppDbContext db) : IDecoyAccountWriter
 {
-    public string FormatUserId(ReadOnlySpan<byte> seed, DateTimeOffset createdAt) =>
-        Guid.CreateVersion7(createdAt).ToString("D");
-
     public async Task CreateAsync(DecoyAccountSpec spec, CancellationToken cancellationToken)
     {
         db.Users.Add(new AppUser
         {
-            Id = Guid.Parse(spec.Subject.UserId),
+            Id = spec.Subject.UserId,
             TenantId = TenantOf(spec.PlacementKey),
             Email = spec.Login,
             DisplayName = spec.DisplayName,
@@ -428,7 +427,7 @@ public sealed class AppDecoyAccountWriter(AppDbContext db) : IDecoyAccountWriter
 
     public async Task DeleteAsync(DecoyAccountSpec spec, CancellationToken cancellationToken)
     {
-        Guid id = Guid.Parse(spec.Subject.UserId);
+        Guid id = spec.Subject.UserId;
         await db.Users.Where(user => user.Id == id).ExecuteDeleteAsync(cancellationToken);
     }
 }

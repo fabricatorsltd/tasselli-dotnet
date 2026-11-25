@@ -48,8 +48,8 @@ string link = $"https://app.example/recover?token={issued.Token}";
 - La durata è compresa tra un minuto e 30 giorni.
 - La versione delle credenziali è il contatore del prodotto, per esempio l'epoca
   che aumenta a ogni cambio di password o di fattore. Passa il valore corrente.
-- Il soggetto dovrebbe essere un ID utente opaco. Non usare un indirizzo email:
-  authority e ID utente sono salvati in chiaro.
+- L'ID utente del soggetto è il Guid immutabile dell'[utente](doc:strong-authentication#user-ids);
+  l'autorità e il testo `"D"` minuscolo dell'ID vengono salvati in chiaro.
 - Inserisci il token solo nella mail. `IssuedOneTimeIntent.ToString()` è
   oscurato, così il token non finisce nei log per errore.
 

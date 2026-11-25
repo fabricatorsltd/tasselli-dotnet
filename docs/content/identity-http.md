@@ -636,12 +636,13 @@ Two more calls map routes. `MapTasselliSessionContext()` maps `POST
 
 ## Read the authentication state
 
-`GET /state` returns version 1 of the authentication state:
+`GET /state` returns version 2 of the authentication state (0.29.0; version 1
+carried `userId` as free text):
 
 ```json
 {
-  "version": 1,
-  "userId": "u1",
+  "version": 2,
+  "userId": "0f8fad5b-d9cb-469f-a165-70867728950e",
   "authority": "app",
   "session": {
     "id": "8f0c1e2a-0000-4000-8000-000000000001",
@@ -675,8 +676,9 @@ providers the subject has linked, from `IReauthenticationProviderCatalog`
 it is empty without both; since 0.26.0 the linked providers come from
 `ILoginProviderLinks` when it is registered and from the obsolete
 `IExternalAccountLinks` otherwise. With `?tenantId=`, `tenants` holds that tenant only,
-read through `GetTenantAsync`. New members may be added to version 1; a
-breaking change becomes version 2.
+read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
+`"D"` text of the [user id](doc:strong-authentication#user-ids). New members may
+be added to version 2; a breaking change becomes version 3.
 
 Version 0.26.0 adds three members. `password` appears only when the password
 services are registered: `changeRequired` is true while the

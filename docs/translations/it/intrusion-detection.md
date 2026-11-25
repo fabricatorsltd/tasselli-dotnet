@@ -418,24 +418,22 @@ i decoy registrati. Impostarlo a torto riapre quella falla.
 
 ### Implementare lo scrittore degli account
 
-`IDecoyAccountWriter` crea e cancella le righe di prodotto di un decoy. Il
-provisioner chiede al tuo `FormatUserId` un id utente quando pianifica un decoy,
-così l'id somiglia a ogni altro id che il tuo prodotto crea. Un id ordinato nel
-tempo porta il momento pianificato, e il provisioner chiama `CreateAsync` a quel
-momento. Salva l'id, quindi `FormatUserId` gira una sola volta per decoy e può
-usare bit casuali.
+`IDecoyAccountWriter` crea ed elimina le righe del prodotto di un decoy. Il
+provisioner prende l'id utente di un decoy pianificato dall'`IUserIdGenerator` che
+registri per i tuoi utenti (vedi [Id utente](doc:strong-authentication#user-ids)),
+passando il momento di creazione pianificato, così l'id ha la stessa versione e la
+stessa forma di ogni altro id che il tuo prodotto crea. Un generatore ordinato nel
+tempo mette il momento pianificato nell'id, e il provisioner chiama `CreateAsync` a
+quel momento. Salva l'id, quindi il generatore gira una sola volta per decoy.
 
 ```csharp
 public sealed class AppDecoyAccountWriter(AppDbContext db) : IDecoyAccountWriter
 {
-    public string FormatUserId(ReadOnlySpan<byte> seed, DateTimeOffset createdAt) =>
-        Guid.CreateVersion7(createdAt).ToString("D");
-
     public async Task CreateAsync(DecoyAccountSpec spec, CancellationToken cancellationToken)
     {
         db.Users.Add(new AppUser
         {
-            Id = Guid.Parse(spec.Subject.UserId),
+            Id = spec.Subject.UserId,
             TenantId = TenantOf(spec.PlacementKey),
             Email = spec.Login,
             DisplayName = spec.DisplayName,
@@ -445,7 +443,7 @@ public sealed class AppDecoyAccountWriter(AppDbContext db) : IDecoyAccountWriter
 
     public async Task DeleteAsync(DecoyAccountSpec spec, CancellationToken cancellationToken)
     {
-        Guid id = Guid.Parse(spec.Subject.UserId);
+        Guid id = spec.Subject.UserId;
         await db.Users.Where(user => user.Id == id).ExecuteDeleteAsync(cancellationToken);
     }
 }

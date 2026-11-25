@@ -61,6 +61,110 @@ automatic migration to this opaque-token adapter. Trusted directory/security
 events use idempotent InvalidateSubjectAsync; products schedule bounded pruning
 without deleting unexpired replay evidence or security-event audit IDs too soon.
 
+## User ids
+
+Since **0.29.0** a user is `AuthenticationSubject(Authority, Guid UserId)`: an
+immutable Guid under one authority. Every reference to a user goes through that
+id; a name, a username or an email address is a lookup or presentation attribute
+of your directory, never the reference. A rename never moves a stored reference.
+
+- `Guid.Empty` is refused everywhere (`Authentication.InvalidInput`).
+- Wherever Tasselli hashes, stores or sends the id it writes the lowercase `"D"`
+  text: the account key `K = SHA-256(authority 0x00 id)`, the `sub` and `act.sub`
+  of a session assertion, the `tasselli:user_id` claim, the authentication state
+  and the `one_time_intents.UserId` column.
+- Request bodies that name a user (`userId` of a session login or an
+  impersonation start) accept the `"D"`, `"N"`, `"B"`, `"P"` and `"X"` text of a
+  Guid in any letter case, without surrounding whitespace, and use the canonical
+  form from there on. Anything else answers `Authentication.InvalidInput`.
+- Tasselli checks no Guid version: an id issued before you used the generator, or
+  by a database function, is accepted.
+
+### Issue user ids
+
+Your product owns the user record, its lifecycle and the id. Tasselli supplies
+the generator, keeps no user record and never issues ids on its own:
+
+```csharp
+// Default: random version 4. Register TasselliUserIds.TimeOrdered for version 7.
+builder.Services.AddSingleton(TasselliUserIds.TimeOrdered);
+
+public sealed class AppUsers(AppDbContext db, IUserIdGenerator ids, TimeProvider clock)
+{
+    public async Task<AppUser> CreateAsync(string email, CancellationToken ct)
+    {
+        var user = new AppUser { Id = ids.New(clock.GetUtcNow()), Email = email };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+        return user;
+    }
+}
+```
+
+- Assign the id once, server side, at insert; never take it from client input, an
+  import file or an identity provider claim, and never change it.
+- `TasselliUserIds.Random` (the default) issues random version 4 ids, which say
+  nothing about the account. `TasselliUserIds.TimeOrdered` issues version 7 ids,
+  which keep B-tree inserts in order but carry the creation time to the
+  millisecond in every copy of the id: URLs, exports, the `sub` of a session
+  assertion, the authentication state.
+- Decoy accounts draw their ids from the same registered generator, with the
+  planned creation time, so a decoy id has the version and form of yours. Use one
+  generator for every account you create.
+- `TasselliUserIds.Format` and `TryParse` give the canonical text and the parse
+  rule above.
+
+### Non-reuse is your product's duty
+
+Tasselli does not detect a reused id and keeps no tombstone. Your product:
+
+- never inserts an erased or deleted id again (a random id makes an accidental
+  collision negligible, so a reuse is a defect);
+- re-applies erasures from its own log after restoring a backup, and does not copy
+  user rows between environments with their ids.
+
+### Authority, identity providers and what to store
+
+Tasselli's identity is the pair (authority, id): the account key includes the
+authority, each service accepts only its configured authority, and impersonation
+stays inside one authority. The id is unique within its issuer, your user table.
+
+- An application that keeps references to users (owners, assignees, mentions, ACL
+  entries) stores the id. It stores the authority beside it only when it accepts
+  users of more than one issuer, for example two products with separate user
+  tables sharing one application.
+- Resolve a handle or an email address to the id when the reference is created,
+  and render the current name from the id when it is read.
+- An external identity provider subject (OIDC `sub`, an Entra `oid`) is never the
+  user id. Keep it as a link `(provider, issuer, subject) -> id` that
+  `ILoginProviderLinks.ResolveAsync` reads; on registration create the user with a
+  fresh id from the generator. Several links may point to one id, and unlinking
+  never changes it.
+
+### Upgrade from 0.28
+
+The account key of a user whose 0.28 `UserId` text was already the lowercase
+`"D"` form of a Guid is unchanged: sessions, factors, passkeys, audit chains and
+detection rows keep working with no data change. To check, compute
+`AuthenticationRules.SubjectKey(new(authority, id))` for each user and look it up
+in `authentication_accounts.Key`.
+
+Any other text (an email, a username, a number, an uppercase or braced Guid) gives
+a new key. There is no remap tool: such a user signs in again and enrolls their
+factors again (passkeys hold the old key as their user handle and cannot be
+moved). The rows under the old key stay until they are erased; the audit chains
+under it still verify. Before upgrading, delete the rows of the legacy
+`RefreshSessions` and `UserSessionCounters` tables whose `UserId` is no Guid, and
+any open `one_time_intents` row of such a user: a legacy session row with a
+non-Guid id fails to load, and such an intent reads as gone.
+
+The authentication state is now version 2 (`GET /state`): `userId` and
+`actor.userId` are lowercase `"D"` Guid text. The legacy `UserIdentity`,
+`IUserSessionStore`, `RefreshSessionRecord` and `UserSessionCounter` take a Guid,
+stored as the same text in the existing columns, so no migration is needed for
+them. `IDecoyAccountWriter.FormatUserId` is gone: register your `IUserIdGenerator`
+instead.
+
 ## Native identity and acceptance
 
 Configure exact HTTPS browser origins, Apple team/bundle IDs, Android package
