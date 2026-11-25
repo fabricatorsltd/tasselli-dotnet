@@ -312,6 +312,7 @@ internal static class PackageChecks
                 "Tasselli.DeveloperMcp",
                 "Tasselli.Authoring.Tool",
                 "Tasselli.Documentation.Tool",
+                "Tasselli.Auditing.Tool",
                 "Tasselli.Detection.Drill.Tool",
             }
         )
@@ -404,6 +405,13 @@ internal static class PackageChecks
                 "Full documentation export skipped; installed tool verified."
             );
         }
+        await Program.RunAsync(
+            Tool(toolPath, "tasselli-audit"),
+            ["--help"],
+            temporary,
+            environment,
+            requiredText: "Usage: tasselli-audit"
+        );
         string quality = CreateProject(
             temporary,
             "quality",
