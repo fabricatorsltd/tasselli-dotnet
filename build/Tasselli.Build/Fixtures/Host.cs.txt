@@ -274,8 +274,6 @@ public sealed class ConsumerDetectionContext(DbContextOptions<ConsumerDetectionC
 }
 public sealed class ConsumerDecoyWriter : IDecoyAccountWriter
 {
-    public string FormatUserId(ReadOnlySpan<byte> seed, DateTimeOffset createdAt) =>
-        "decoy-" + Convert.ToHexString(seed[..8]);
     public Task CreateAsync(DecoyAccountSpec spec, CancellationToken cancellationToken) =>
         Task.CompletedTask;
     public Task DeleteAsync(DecoyAccountSpec spec, CancellationToken cancellationToken) =>
