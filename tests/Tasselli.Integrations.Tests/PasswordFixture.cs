@@ -64,7 +64,8 @@ internal sealed class PasswordFixture : IAsyncDisposable
             "tasselli-passwords-" + Guid.NewGuid().ToString("N") + ".db"
         );
 
-    public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
+    public AuthenticationSubject Subject { get; } =
+        new("cloud", TestUserIds.Of("user-1"));
     public StrongAuthenticationTests.TestClock Clock { get; } = new();
     public IAuthenticationStateProtector StateProtector { get; } =
         new DataProtectionAuthenticationStateProtector(

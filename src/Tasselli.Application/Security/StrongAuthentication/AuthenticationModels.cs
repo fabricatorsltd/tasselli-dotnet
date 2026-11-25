@@ -49,7 +49,12 @@ public enum FactorChangeSessionEffect
     RevokeOthers,
 }
 
-public sealed record AuthenticationSubject(string Authority, string UserId);
+/// <summary>
+/// A user under one authority. UserId is the product's immutable user id,
+/// never Guid.Empty; Tasselli keys every row by a hash of the authority and
+/// its lowercase "D" text, so a rename never moves a reference.
+/// </summary>
+public sealed record AuthenticationSubject(string Authority, Guid UserId);
 
 [Flags]
 public enum FactorResetScope
@@ -312,7 +317,7 @@ public sealed record AuthenticationFactor(
 
 /// <summary>Non-secret factor state for directory views, read from summary columns rather than the protected account payload.</summary>
 public sealed record AuthenticationFactorSummary(
-    string UserId,
+    Guid UserId,
     bool HasTotp,
     int PasskeyCount,
     bool HasRecovery,

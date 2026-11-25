@@ -201,7 +201,7 @@ public sealed class StrongAuthenticationTests
         );
         fixture.Authority.Actor = original with
         {
-            Subject = new("another-authority", "user"),
+            Subject = new("another-authority", TestUserIds.Of("user")),
         };
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             fixture.Service.ListFactorsAsync()
@@ -516,7 +516,7 @@ public sealed class StrongAuthenticationTests
         );
         var other = new AuthenticationSubject(
             fixture.Subject.Authority,
-            "other-user"
+            TestUserIds.Of("other-user")
         );
         AuthenticationAccount second = AuthenticationRules.Empty(other) with
         {
@@ -901,7 +901,8 @@ public sealed class StrongAuthenticationTests
                 System.IO.Path.GetTempPath(),
                 "tasselli-auth-" + Guid.NewGuid().ToString("N") + ".db"
             );
-        public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
+        public AuthenticationSubject Subject { get; } =
+            new("cloud", TestUserIds.Of("user-1"));
         public TestClock Clock { get; } = new();
         public AuditFailure Failure { get; } = new();
         public AuthenticationFactory Factory { get; }

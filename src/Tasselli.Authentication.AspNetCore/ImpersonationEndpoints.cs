@@ -125,7 +125,7 @@ public static partial class IdentityEndpoints
         AuthenticationSubject staff = session.Authentication.Subject;
         var target = new AuthenticationSubject(
             staff.Authority,
-            AuthenticationRules.Text(input.UserId, 256)
+            AuthenticationRules.ParseUserId(input.UserId)
         );
         if (
             target == staff

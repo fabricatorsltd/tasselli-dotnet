@@ -67,7 +67,10 @@ public sealed partial class SessionHttpTests
         JsonElement payload = Part(login, 1);
         Assert.Equal("Test", payload.GetProperty("iss").GetString());
         Assert.Equal("test-product", payload.GetProperty("aud").GetString());
-        Assert.Equal("user-1", payload.GetProperty("sub").GetString());
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            payload.GetProperty("sub").GetString()
+        );
         Assert.Equal("cloud", payload.GetProperty("auth").GetString());
         Assert.False(payload.TryGetProperty("ath", out _));
         Assert.Equal(
@@ -106,7 +109,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/browser/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = await browser.PrimaryProofAsync(),
                     requestId = InteractiveSessionService.NewRequestId(),
                 }
@@ -170,7 +173,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
                 persistent = false,
@@ -288,7 +291,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -441,9 +444,12 @@ public sealed partial class SessionHttpTests
             caller.Login.GetProperty("context").GetString()!,
             1
         );
-        Assert.Equal("user-2", payload.GetProperty("sub").GetString());
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-2"),
+            payload.GetProperty("sub").GetString()
+        );
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
             payload.GetProperty("act").GetProperty("sub").GetString()
         );
     }
@@ -463,7 +469,7 @@ public sealed partial class SessionHttpTests
         await host.StartAsync();
         bool browser = profile == SessionProfile.Browser;
         const string session =
-            "{\"id\":\"*\",\"userId\":\"user-1\",\"authority\":\"cloud\","
+            "{\"id\":\"*\",\"userId\":\"c6c289e4-9e9c-45b2-9458-60387b73bcb1\",\"authority\":\"cloud\","
             + "\"assurance\":1,\"authenticatedAt\":\"*\",\"absoluteExpiresAt\":\"*\","
             + "\"loginInformation\":null,\"restriction\":null,"
             + "\"elevatedUntil\":null,\"elevatedAssurance\":null}";
@@ -493,7 +499,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/browser/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = await jar.PrimaryProofAsync(),
                     requestId = InteractiveSessionService.NewRequestId(),
                 }
@@ -511,7 +517,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/native/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = proof.GetProperty("token").GetString(),
                     requestId = InteractiveSessionService.NewRequestId(),
                 },

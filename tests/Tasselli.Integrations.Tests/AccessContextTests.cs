@@ -1081,8 +1081,10 @@ internal sealed class AccessContextFixture : IAsyncDisposable
             System.IO.Path.GetTempPath(),
             "tasselli-access-" + Guid.NewGuid().ToString("N") + ".db"
         );
-    public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
-    public AuthenticationSubject Other { get; } = new("cloud", "user-2");
+    public AuthenticationSubject Subject { get; } =
+        new("cloud", TestUserIds.Of("user-1"));
+    public AuthenticationSubject Other { get; } =
+        new("cloud", TestUserIds.Of("user-2"));
     public StrongAuthenticationTests.TestClock Clock { get; } = new();
     public AccessContextFailure Failure { get; } = new();
     public AccessContextFactory Factory { get; }

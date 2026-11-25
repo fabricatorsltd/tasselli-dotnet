@@ -484,12 +484,12 @@ public sealed class DetectionCryptoTests
             + "{\"createdAt\":639311122200001234,\"generation\":1,"
             + "\"id\":\"9d4e2a7b-1c3f-4e58-8b6a-0f2e4d6c8a1b\",\"kind\":1,"
             + "\"label\":\"vault\",\"login\":\"river42.stone@example.test\","
-            + "\"placementKey\":\"tenant-a\",\"userId\":\"u-1\"}]";
+            + "\"placementKey\":\"tenant-a\",\"userId\":\"a24a7f55-f278-4d49-bb1f-99c5507800cb\"}]";
         DecoyEntry[] entries =
         [
             Entries()[0] with
             {
-                UserId = "u-1",
+                UserId = new Guid("a24a7f55-f278-4d49-bb1f-99c5507800cb"),
                 Login = "river42.stone@example.test",
                 Label = "vault",
             },
@@ -1423,7 +1423,7 @@ public sealed class DetectionCryptoTests
         [
             new DecoyEntry(DecoyId, DecoyKind.Account, "tenant-a", 1, Instant)
             {
-                UserId = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+                UserId = TestUserIds.Of("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"),
                 Login = "river.stone42@example.test",
                 Label = "plus\"quoted\"+é",
             },

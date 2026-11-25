@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -464,7 +465,7 @@ public sealed class DecoyProvisioningTests
             new CredentialOwner(
                 CredentialOwnerKind.User,
                 "cloud",
-                owner.UserId!
+                owner.UserId!.Value.ToString("D")
             ),
             row.Owner
         );
@@ -610,6 +611,59 @@ public sealed class DecoyProvisioningTests
         );
     }
 
+    // The host registers a version 7 generator for its users, not the
+    // version 4 default: every decoy id comes from it, so neither version,
+    // variant nor text form tells a decoy from a real account.
+    [Fact]
+    public async Task DecoyUserIdsComeFromTheProductsOwnGenerator()
+    {
+        await using DecoyHost host = await DecoyHost.StartAsync();
+        IUserIdGenerator users =
+            host.Services.GetRequiredService<IUserIdGenerator>();
+        Guid regular = users.New(host.Clock.GetUtcNow());
+
+        ImmutableArray<DecoyEntry> planned =
+            await host.Provisioner.EnsureAccountsAsync(Placement, 3, default);
+        await host.RunAllDueAsync();
+
+        Assert.Equal(7, regular.Version);
+        Assert.Equal(3, planned.Length);
+        Assert.All(planned, entry =>
+        {
+            Guid id = entry.UserId!.Value;
+            Assert.True(host.Writer.Formatted.ContainsKey(id));
+            Assert.Equal(regular.Version, id.Version);
+            Assert.Equal(regular.Variant >> 2, id.Variant >> 2);
+        });
+        Assert.All(host.Writer.Created, spec =>
+            Assert.Equal(
+                TasselliUserIds.Format(spec.Subject.UserId),
+                AuthenticationRules.UserId(spec.Subject.UserId)
+            )
+        );
+        Assert.Equal(
+            planned.Select(entry => entry.UserId!.Value.ToString("D")).Order(),
+            host.Catalog.Snapshot.GetExclusions(Placement).UserIds.Order()
+        );
+    }
+
+    [Fact]
+    public void WithoutAProductGeneratorDecoysUseTheRandomDefault()
+    {
+        var services = new ServiceCollection();
+        Assert.Same(
+            TasselliUserIds.Random,
+            DecoyProvisioner.UserIds(services.BuildServiceProvider())
+        );
+        var custom = new RecordingDecoyWriter([], TimeProvider.System);
+        services.AddSingleton<IUserIdGenerator>(custom);
+        services.TryAddSingleton(TasselliUserIds.Random);
+        Assert.Same(
+            custom,
+            DecoyProvisioner.UserIds(services.BuildServiceProvider())
+        );
+    }
+
     [Fact]
     public async Task AnEarlyClaimWaitsForThePlannedTimeBeforeWritingRows()
     {
@@ -671,12 +725,12 @@ public sealed class DecoyProvisioningTests
         Assert.NotEqual(planned.UserId, next.UserId);
         Assert.Equal(DecoyGeneration.Planned, next.Generation);
         Assert.True(next.CreatedAt >= late + host.Options.RefreshInterval);
-        Assert.Equal(next.CreatedAt, host.Writer.Formatted[next.UserId!]);
+        Assert.Equal(next.CreatedAt, host.Writer.Formatted[next.UserId!.Value]);
 
         await host.RunAllDueAsync();
         DecoyAccountSpec created = Assert.Single(host.Writer.Created);
         Assert.Equal(next.UserId, created.Subject.UserId);
-        Assert.Equal(next.CreatedAt, host.Writer.RowTimes[next.UserId!]);
+        Assert.Equal(next.CreatedAt, host.Writer.RowTimes[next.UserId!.Value]);
     }
 
     [Fact]
@@ -1113,7 +1167,7 @@ internal sealed class DecoyHost : IAsyncDisposable
         services.AddSingleton<IStrongAuthenticationAuthority>(
             new PasswordAuthority(
                 new(
-                    new("cloud", "staff-1"),
+                    new("cloud", TestUserIds.Of("staff-1")),
                     "session-binding",
                     Clock.GetUtcNow(),
                     AuthenticationAssurance.Primary,
@@ -1139,6 +1193,7 @@ internal sealed class DecoyHost : IAsyncDisposable
         services.AddTasselliOneTimeIntents();
         services.AddSingleton<IOneTimeIntentStore>(Intents);
         services.AddSingleton<IDecoyAccountWriter>(Writer);
+        services.AddSingleton<IUserIdGenerator>(Writer);
         services.AddSingleton<IDecoyPersonaSource>(Persona);
         services.AddSingleton<ISecuritySignalWriter>(Signals);
         more?.Invoke(services);
@@ -1435,7 +1490,8 @@ internal sealed class DecoyHostContextFactory(
 
 // Records what the product port is asked to do, in order.
 internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
-    : IDecoyAccountWriter
+    : IDecoyAccountWriter,
+        IUserIdGenerator
 {
     public ConcurrentQueue<DecoyAccountSpec> Created { get; } = new();
     public ConcurrentQueue<DecoyAccountSpec> Deleted { get; } = new();
@@ -1447,19 +1503,16 @@ internal sealed class RecordingDecoyWriter(List<string> log, TimeProvider clock)
     public bool FailCreate { get; set; }
     public Action? OnCreate { get; set; }
 
-    // The time each user id was formatted for, and when its row was
+    // The time each user id was generated for, and when its row was
     // created.
-    public ConcurrentDictionary<string, DateTimeOffset> Formatted { get; } =
-        new(StringComparer.Ordinal);
-    public ConcurrentDictionary<string, DateTimeOffset> RowTimes { get; } =
-        new(StringComparer.Ordinal);
+    public ConcurrentDictionary<Guid, DateTimeOffset> Formatted { get; } =
+        new();
+    public ConcurrentDictionary<Guid, DateTimeOffset> RowTimes { get; } = new();
 
-    public string FormatUserId(
-        ReadOnlySpan<byte> seed,
-        DateTimeOffset createdAt
-    )
+    // Also the product's user id generator, as a host registers one.
+    public Guid New(DateTimeOffset createdAt)
     {
-        string id = new Guid(seed[..16]).ToString("N");
+        var id = Guid.CreateVersion7(createdAt);
         Formatted[id] = createdAt;
         return id;
     }

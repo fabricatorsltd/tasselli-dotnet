@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -22,21 +21,40 @@ public sealed class DecoyCatalogTests
         DecoySnapshot snapshot = Snapshot((3, [entry]));
 
         Assert.True(
-            snapshot.TryFindAccount(new(Authority, "u-1"), out Guid id)
+            snapshot.TryFindAccount(
+                new(Authority, TestUserIds.Of("u-1")),
+                out Guid id
+            )
         );
         Assert.Equal(entry.Id, id);
-        Assert.False(snapshot.TryFindAccount(new("other", "u-1"), out id));
+        Assert.False(
+            snapshot.TryFindAccount(new("other", TestUserIds.Of("u-1")), out id)
+        );
         Assert.Equal(Guid.Empty, id);
-        Assert.False(snapshot.TryFindAccount(new(Authority, "U-1"), out _));
-        Assert.False(snapshot.TryFindAccount(new(Authority, "u-2"), out _));
+        Assert.False(
+            snapshot.TryFindAccount(
+                new(Authority, TestUserIds.Of("U-1")),
+                out _
+            )
+        );
+        Assert.False(
+            snapshot.TryFindAccount(
+                new(Authority, TestUserIds.Of("u-2")),
+                out _
+            )
+        );
         Assert.True(
             snapshot.IsDecoyAccountKey(
-                AuthenticationRules.SubjectKey(new(Authority, "u-1"))
+                AuthenticationRules.SubjectKey(
+                    new(Authority, TestUserIds.Of("u-1"))
+                )
             )
         );
         Assert.False(
             snapshot.IsDecoyAccountKey(
-                AuthenticationRules.SubjectKey(new("other", "u-1"))
+                AuthenticationRules.SubjectKey(
+                    new("other", TestUserIds.Of("u-1"))
+                )
             )
         );
     }
@@ -61,12 +79,23 @@ public sealed class DecoyCatalogTests
             1
         );
 
-        Assert.True(snapshot.TryFindAccount(new("strong", "u-1"), out _));
-        Assert.True(snapshot.TryFindAccount(new("sessions", "u-1"), out _));
-        Assert.False(snapshot.TryFindAccount(new("", "u-1"), out _));
+        Assert.True(
+            snapshot.TryFindAccount(new("strong", TestUserIds.Of("u-1")), out _)
+        );
+        Assert.True(
+            snapshot.TryFindAccount(
+                new("sessions", TestUserIds.Of("u-1")),
+                out _
+            )
+        );
+        Assert.False(
+            snapshot.TryFindAccount(new("", TestUserIds.Of("u-1")), out _)
+        );
         Assert.True(
             snapshot.IsDecoyAccountKey(
-                AuthenticationRules.SubjectKey(new("sessions", "u-1"))
+                AuthenticationRules.SubjectKey(
+                    new("sessions", TestUserIds.Of("u-1"))
+                )
             )
         );
     }
@@ -115,7 +144,7 @@ public sealed class DecoyCatalogTests
         Assert.True(snapshot.TryFindLogin(account.Login!, out _));
         Assert.Same(credential, snapshot.FindCredential("fpat_x"));
         Assert.Equal<string>(
-            ["u-1"],
+            [TestUserIds.Text("u-1")],
             snapshot.GetExclusions("tenant-a").UserIds
         );
     }
@@ -134,7 +163,12 @@ public sealed class DecoyCatalogTests
 
         Assert.Equal(2, snapshot.Entries.Length);
         Assert.Equal(2, snapshot.Count(DecoyKind.Account, null));
-        Assert.True(snapshot.TryFindAccount(new(Authority, "u-1"), out _));
+        Assert.True(
+            snapshot.TryFindAccount(
+                new(Authority, TestUserIds.Of("u-1")),
+                out _
+            )
+        );
     }
 
     [Fact]
@@ -152,8 +186,11 @@ public sealed class DecoyCatalogTests
         using DecoyCatalog catalog = fixture.Catalog();
         await catalog.InitializeAsync(default);
         Assert.True(catalog.IsDecoyLogin(account.Login!));
-        var miss = new AuthenticationSubject(Authority, "u-404");
-        var hit = new AuthenticationSubject(Authority, "u-1");
+        var miss = new AuthenticationSubject(
+            Authority,
+            TestUserIds.Of("u-404")
+        );
+        var hit = new AuthenticationSubject(Authority, TestUserIds.Of("u-1"));
         string missKey = AuthenticationRules.SubjectKey(miss);
         string hitKey = AuthenticationRules.SubjectKey(hit);
         for (int i = 0; i < 1000; i++)
@@ -195,8 +232,12 @@ public sealed class DecoyCatalogTests
         );
 
         Assert.False(snapshot.TryFindAccount(null, out _));
-        Assert.False(snapshot.TryFindAccount(new(null!, "u-1"), out _));
-        Assert.False(snapshot.TryFindAccount(new(Authority, null!), out _));
+        Assert.False(
+            snapshot.TryFindAccount(new(null!, TestUserIds.Of("u-1")), out _)
+        );
+        Assert.False(
+            snapshot.TryFindAccount(new(Authority, Guid.Empty), out _)
+        );
         Assert.False(snapshot.TryFindLogin(null, out _));
         Assert.False(snapshot.IsDecoyAccountKey(null));
         Assert.Null(snapshot.FindCredential(null));
@@ -221,13 +262,13 @@ public sealed class DecoyCatalogTests
         Assert.Equal(4, exclusions.Logins.Length);
         Assert.Same(exclusions, snapshot.GetExclusions("tenant-a"));
         Assert.Empty(snapshot.GetExclusions("tenant-z").UserIds);
-        ImmutableArray<long> parsed = exclusions.UserIdsAs(Parse);
+        ImmutableArray<Guid> parsed = exclusions.UserIdsAs(Parse);
         Assert.Equal(4, parsed.Length);
         Assert.Equal(
             parsed,
             snapshot
                 .GetExclusions("tenant-a")
-                .UserIdsAs<long>(_ =>
+                .UserIdsAs<Guid>(_ =>
                     throw new InvalidOperationException("Parsed twice.")
                 )
         );
@@ -401,19 +442,28 @@ public sealed class DecoyCatalogTests
         await fixture.AppendAsync("tenant-a", entry);
         await catalog.InitializeAsync(default);
 
-        Assert.True(catalog.IsDecoySubject(new(Authority, "41")));
-        Assert.True(catalog.TryFindAccount(new(Authority, "41"), out Guid id));
+        Assert.True(
+            catalog.IsDecoySubject(new(Authority, TestUserIds.Of("41")))
+        );
+        Assert.True(
+            catalog.TryFindAccount(
+                new(Authority, TestUserIds.Of("41")),
+                out Guid id
+            )
+        );
         Assert.Equal(entry.Id, id);
         Assert.True(catalog.TryFindLogin("a@example.test", out id));
         Assert.Equal(entry.Id, id);
         Assert.True(
             catalog.IsDecoyAccountKey(
-                AuthenticationRules.SubjectKey(new(Authority, "41"))
+                AuthenticationRules.SubjectKey(
+                    new(Authority, TestUserIds.Of("41"))
+                )
             )
         );
         Assert.Equal(1, catalog.Count(DecoyKind.Account));
-        Assert.Equal<long>(
-            [41L],
+        Assert.Equal<Guid>(
+            [TestUserIds.Of("41")],
             catalog.GetExclusions("tenant-a").UserIdsAs(Parse)
         );
         Assert.Equal("[decoy catalog]", catalog.ToString());
@@ -425,14 +475,14 @@ public sealed class DecoyCatalogTests
             RegistryFixture.Account("tenant-a", "42")
         );
         await catalog.RefreshAsync(default);
-        Assert.Equal<long>(
-            [41L, 42L],
+        Assert.Equal<Guid>(
+            new[] { TestUserIds.Of("41"), TestUserIds.Of("42") }.Order(),
             catalog
                 .GetExclusions("tenant-a")
                 .UserIdsAs(value =>
                 {
                     parses++;
-                    return long.Parse(value, CultureInfo.InvariantCulture);
+                    return Guid.ParseExact(value, "D");
                 })
                 .Order()
         );
@@ -462,8 +512,7 @@ public sealed class DecoyCatalogTests
         _ = catalog.GetExclusions("tenant-z");
     }
 
-    private static long Parse(string value) =>
-        long.Parse(value, CultureInfo.InvariantCulture);
+    private static Guid Parse(string value) => Guid.ParseExact(value, "D");
 
     private static DecoySnapshot Snapshot(
         params (int Shard, DecoyEntry[] Entries)[] shards

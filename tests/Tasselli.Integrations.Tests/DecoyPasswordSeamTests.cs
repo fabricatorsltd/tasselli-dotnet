@@ -21,9 +21,12 @@ public sealed class DecoyPasswordSeamTests
     private const string RealLogin = "real@example.com";
     private static readonly AuthenticationSubject Decoy = new(
         "cloud",
-        "user-2"
+        TestUserIds.Of("user-2")
     );
-    private static readonly AuthenticationSubject Real = new("cloud", "user-3");
+    private static readonly AuthenticationSubject Real = new(
+        "cloud",
+        TestUserIds.Of("user-3")
+    );
 
     [Fact]
     public async Task WrongAndCorrectDecoyPasswordsAnswerAsAWrongPassword()
@@ -124,7 +127,7 @@ public sealed class DecoyPasswordSeamTests
     {
         var catalog = new FakeDecoyCatalog();
         DecoyEntry entry = catalog.AddAccount(
-            new("cloud", "user-9"),
+            new("cloud", TestUserIds.Of("user-9")),
             "ghost@example.com"
         );
         var observer = new RecordingAttemptObserver();
@@ -161,7 +164,7 @@ public sealed class DecoyPasswordSeamTests
     {
         var catalog = new FakeDecoyCatalog();
         DecoyEntry entry = catalog.AddAccount(
-            new("cloud", "user-1"),
+            new("cloud", TestUserIds.Of("user-1")),
             "alice@example.com"
         );
         var observer = new RecordingAttemptObserver();

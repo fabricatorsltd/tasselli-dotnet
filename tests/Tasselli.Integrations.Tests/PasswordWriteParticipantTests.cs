@@ -19,7 +19,7 @@ public sealed class PasswordWriteParticipantTests
 
     private static readonly AuthenticationSubject Subject = new(
         "cloud",
-        "user-1"
+        TestUserIds.Of("user-1")
     );
 
     [Fact]

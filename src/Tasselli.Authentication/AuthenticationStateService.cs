@@ -9,66 +9,67 @@ using Tasselli.Application.Security.StrongAuthentication;
 namespace Tasselli.Authentication;
 
 /// <summary>
-/// Authentication state, version 1. Members are only ever added; a breaking
-/// change becomes version 2. Enum values are camelCase strings.
+/// Authentication state, version 2: user ids are lowercase "D" GUID text.
+/// Members are only ever added; a breaking change becomes version 3. Enum
+/// values are camelCase strings.
 /// </summary>
-public sealed record AuthenticationStateV1(
-    string UserId,
+public sealed record AuthenticationStateV2(
+    Guid UserId,
     string Authority,
-    AuthenticationSessionStateV1 Session,
+    AuthenticationSessionStateV2 Session,
     bool DegradedRecovery,
-    AuthenticationFactorsStateV1 Factors,
-    AuthenticationMfaStateV1 Mfa,
+    AuthenticationFactorsStateV2 Factors,
+    AuthenticationMfaStateV2 Mfa,
     ImmutableArray<string> LoginMethods,
-    AuthenticationStepUpStateV1 StepUp,
-    AuthenticationReauthenticationStateV1 Reauthentication,
-    ImmutableArray<AuthenticationTenantStateV1> Tenants,
+    AuthenticationStepUpStateV2 StepUp,
+    AuthenticationReauthenticationStateV2 Reauthentication,
+    ImmutableArray<AuthenticationTenantStateV2> Tenants,
     bool TenantsTruncated,
     JsonElement? Product
 )
 {
     [JsonPropertyOrder(-1)]
-    public int Version => 1;
+    public int Version => 2;
 
     /// <summary>Omitted without the password services.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public AuthenticationPasswordStateV1? Password { get; init; }
+    public AuthenticationPasswordStateV2? Password { get; init; }
 
     /// <summary>The staff actor; present only in an impersonation session.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public AuthenticationActorStateV1? Actor { get; init; }
+    public AuthenticationActorStateV2? Actor { get; init; }
 }
 
-public sealed record AuthenticationActorStateV1(string UserId);
+public sealed record AuthenticationActorStateV2(Guid UserId);
 
-public sealed record AuthenticationSessionStateV1(
+public sealed record AuthenticationSessionStateV2(
     Guid Id,
     string Assurance,
     DateTimeOffset AuthenticatedAt,
     DateTimeOffset AbsoluteExpiresAt,
-    AuthenticationRestrictionStateV1? Restriction,
-    AuthenticationElevationStateV1? Elevation
+    AuthenticationRestrictionStateV2? Restriction,
+    AuthenticationElevationStateV2? Elevation
 );
 
-public sealed record AuthenticationRestrictionStateV1(
+public sealed record AuthenticationRestrictionStateV2(
     string Kind,
     DateTimeOffset ExpiresAt
 );
 
-public sealed record AuthenticationElevationStateV1(
+public sealed record AuthenticationElevationStateV2(
     string Assurance,
     string Method,
     DateTimeOffset ExpiresAt
 );
 
-public sealed record AuthenticationFactorsStateV1(
+public sealed record AuthenticationFactorsStateV2(
     bool Password,
     bool Totp,
     int Passkeys,
     bool RecoveryCodes
 );
 
-public sealed record AuthenticationMfaStateV1(
+public sealed record AuthenticationMfaStateV2(
     bool Required,
     bool SetupRequired,
     DateTimeOffset? EnforceFrom
@@ -78,28 +79,28 @@ public sealed record AuthenticationMfaStateV1(
     public ImmutableArray<string> AllowedFactors { get; init; } = [];
 }
 
-public sealed record AuthenticationPasswordStateV1(
+public sealed record AuthenticationPasswordStateV2(
     bool ChangeRequired,
-    AuthenticationPasswordPolicyStateV1 Policy
+    AuthenticationPasswordPolicyStateV2 Policy
 );
 
-public sealed record AuthenticationPasswordPolicyStateV1(
+public sealed record AuthenticationPasswordPolicyStateV2(
     int MinimumLength,
     int MaximumLength,
     int MinimumCharacterClasses
 );
 
-public sealed record AuthenticationStepUpStateV1(
+public sealed record AuthenticationStepUpStateV2(
     string Assurance,
     ImmutableArray<string> Methods
 );
 
-public sealed record AuthenticationReauthenticationStateV1(
+public sealed record AuthenticationReauthenticationStateV2(
     bool Password,
     ImmutableArray<string> Providers
 );
 
-public sealed record AuthenticationTenantStateV1(
+public sealed record AuthenticationTenantStateV2(
     string TenantId,
     bool MfaRequired,
     bool SetupRequired,
@@ -141,7 +142,7 @@ public sealed class AuthenticationStateService(
     )
         : this(facts, evaluator, passwords, providers, links, null, null) { }
 
-    public async Task<AuthenticationStateV1> ReadAsync(
+    public async Task<AuthenticationStateV2> ReadAsync(
         SessionIdentity session,
         string? tenantId,
         CancellationToken cancellationToken = default
@@ -325,7 +326,7 @@ public sealed class AuthenticationStateService(
 
     // Present only with the password services; the marker counts while the
     // policy still asks for a change at login, as the session restriction.
-    private async Task<AuthenticationPasswordStateV1?> PasswordStateAsync(
+    private async Task<AuthenticationPasswordStateV2?> PasswordStateAsync(
         AuthenticationSubject subject,
         AuthenticationFactorState factors,
         CancellationToken cancellationToken
@@ -353,7 +354,7 @@ public sealed class AuthenticationStateService(
 
     // Each tenant entry evaluates the policy resolved for that tenant.
     private async Task<
-        ImmutableArray<AuthenticationTenantStateV1>
+        ImmutableArray<AuthenticationTenantStateV2>
     > TenantStatesAsync(
         AuthenticationSubject subject,
         AuthenticationSubject? actor,
@@ -364,8 +365,8 @@ public sealed class AuthenticationStateService(
         CancellationToken cancellationToken
     )
     {
-        ImmutableArray<AuthenticationTenantStateV1>.Builder states =
-            ImmutableArray.CreateBuilder<AuthenticationTenantStateV1>(
+        ImmutableArray<AuthenticationTenantStateV2>.Builder states =
+            ImmutableArray.CreateBuilder<AuthenticationTenantStateV2>(
                 tenants.Length
             );
         foreach (AuthenticationTenantFacts tenant in tenants)

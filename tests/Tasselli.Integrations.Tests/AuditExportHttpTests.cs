@@ -359,7 +359,9 @@ public sealed partial class SessionHttpTests
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
         await using var host = new HttpFixture();
-        string staff = AuthenticationRules.SubjectKey(new("cloud", "staff-1"));
+        string staff = AuthenticationRules.SubjectKey(
+            new("cloud", TestUserIds.Of("staff-1"))
+        );
         string target = AuthenticationRules.SubjectKey(host.State.Base.Subject);
         await StartAuditExportAsync(host, chain, services =>
             services.AddSingleton<IAuditActorSource>(

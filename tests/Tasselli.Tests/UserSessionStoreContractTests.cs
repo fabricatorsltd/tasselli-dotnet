@@ -24,7 +24,7 @@ namespace Tasselli.Tests;
 /// </summary>
 public abstract class UserSessionStoreContractTests
 {
-    protected const string User = "42";
+    protected static readonly Guid User = new("00000000-0000-4000-8000-000000000042");
 
     protected static readonly DateTimeOffset Now = new(
         2026,
@@ -477,9 +477,7 @@ public sealed class InMemoryUserSessionStoreTests
     private sealed class InMemoryUserSessionStore : IUserSessionStore
     {
         private readonly List<RefreshSessionRecord> _sessions = [];
-        private readonly Dictionary<string, int> _versions = new(
-            StringComparer.Ordinal
-        );
+        private readonly Dictionary<Guid, int> _versions = [];
 
         public Task<bool> TryAddAsync(
             RefreshSessionRecord session,
@@ -548,12 +546,12 @@ public sealed class InMemoryUserSessionStoreTests
         }
 
         public Task<int> GetSessionVersionAsync(
-            string userId,
+            Guid userId,
             CancellationToken cancellationToken = default
         ) => Task.FromResult(Current(userId));
 
         public Task<int> RevokeFamilyAsync(
-            string userId,
+            Guid userId,
             Guid family,
             DateTimeOffset revokedUtc,
             CancellationToken cancellationToken = default
@@ -568,7 +566,7 @@ public sealed class InMemoryUserSessionStoreTests
             );
 
         public Task<int> RevokeAllAsync(
-            string userId,
+            Guid userId,
             DateTimeOffset revokedUtc,
             CancellationToken cancellationToken = default
         ) =>
@@ -609,12 +607,12 @@ public sealed class InMemoryUserSessionStoreTests
             return copy;
         }
 
-        private int Current(string userId) =>
+        private int Current(Guid userId) =>
             _versions.TryGetValue(userId, out int version) ? version : 0;
 
         private int Revoke(
             Func<RefreshSessionRecord, bool> predicate,
-            string userId,
+            Guid userId,
             DateTimeOffset revokedUtc,
             bool always
         )

@@ -457,7 +457,7 @@ public sealed partial class ExternalLoginBridge
             || driver.Protocol != ExternalLoginProtocol.OpenIdConnect
             || binding.Subject is null
             || !ExternalLoginRules.Text(binding.Subject.Authority, 128)
-            || !ExternalLoginRules.Text(binding.Subject.UserId, 256)
+            || binding.Subject.UserId == Guid.Empty
             || binding.SessionId == Guid.Empty
             || binding.SessionBindingHash is not { Length: 64 }
             || !binding.SessionBindingHash.All(char.IsAsciiHexDigit)

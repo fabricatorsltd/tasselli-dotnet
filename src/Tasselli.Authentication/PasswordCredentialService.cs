@@ -44,8 +44,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         );
 
     // Read for unknown logins, so both paths do the same store reads.
-    private static readonly string AbsentUserId =
-        "tasselli.absent." + AuthenticationRules.Token();
+    private static readonly Guid AbsentUserId = TasselliUserIds.New();
 
     private readonly PasswordVerifier _verifier;
     private readonly IPasswordCredentialStore _passwords;

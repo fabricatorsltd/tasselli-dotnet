@@ -64,7 +64,7 @@ public interface IStrongAuthenticationStore
     /// <summary>Returns one summary per distinct user ID, at most AuthenticationFactorSummary.MaximumBatchSize, in one query; users without state report no factors.</summary>
     Task<IReadOnlyList<AuthenticationFactorSummary>> ReadFactorSummariesAsync(
         string authority,
-        IReadOnlyCollection<string> userIds,
+        IReadOnlyCollection<Guid> userIds,
         CancellationToken cancellationToken
     ) =>
         throw new NotSupportedException(

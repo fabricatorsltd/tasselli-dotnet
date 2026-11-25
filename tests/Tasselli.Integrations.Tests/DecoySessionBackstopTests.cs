@@ -18,9 +18,12 @@ public sealed class DecoySessionBackstopTests
 {
     private static readonly AuthenticationSubject Decoy = new(
         "cloud",
-        "user-2"
+        TestUserIds.Of("user-2")
     );
-    private static readonly AuthenticationSubject Real = new("cloud", "user-3");
+    private static readonly AuthenticationSubject Real = new(
+        "cloud",
+        TestUserIds.Of("user-3")
+    );
 
     [Fact]
     public async Task AValidDecoyProofIsRevokedAndAnsweredAsAnInvalidSession()

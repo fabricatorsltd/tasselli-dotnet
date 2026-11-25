@@ -128,18 +128,18 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         IReadOnlyList<AuthenticationFactorSummary>
     > ReadFactorSummariesAsync(
         string authority,
-        IReadOnlyCollection<string> userIds,
+        IReadOnlyCollection<Guid> userIds,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(userIds);
         AuthenticationRules.Text(authority, 128);
-        string[] users = [.. userIds.Distinct(StringComparer.Ordinal)];
+        Guid[] users = [.. userIds.Distinct()];
         if (users.Length > AuthenticationFactorSummary.MaximumBatchSize)
         {
             throw new ArgumentOutOfRangeException(nameof(userIds));
         }
-        Dictionary<string, string> keys = users.ToDictionary(
+        Dictionary<string, Guid> keys = users.ToDictionary(
             user => AuthenticationRules.SubjectKey(new(authority, user)),
             user => user,
             StringComparer.Ordinal
@@ -450,7 +450,7 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
     }
 
     private static AuthenticationFactorSummary Summary(
-        string userId,
+        Guid userId,
         AuthenticationAccount account
     ) =>
         new(

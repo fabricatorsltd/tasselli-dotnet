@@ -71,7 +71,7 @@ public sealed record DecoyEntry(
 )
 {
     /// <summary>Accounts: the product user id.</summary>
-    public string? UserId { get; init; }
+    public Guid? UserId { get; init; }
 
     /// <summary>Accounts: the login.</summary>
     public string? Login { get; init; }
@@ -143,7 +143,7 @@ public interface IDecoyCatalog
     Task RefreshAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>Values product queries exclude so decoys never show. ToString is redacted.</summary>
+/// <summary>Values product queries exclude so decoys never show; UserIds are lowercase "D" text. ToString is redacted.</summary>
 public sealed record DecoyExclusions(
     ImmutableArray<string> UserIds,
     ImmutableArray<string> Logins,
@@ -198,13 +198,11 @@ public sealed record DecoyExclusions(
 /// entity, create and delete under the same IAuditScope actor and
 /// AuditReason it uses for real system-created accounts. The placement
 /// "drill" belongs to the security drill: treat it as a throwaway placement
-/// that is not a real tenant.
+/// that is not a real tenant. The decoy's user id comes from the
+/// IUserIdGenerator the product registers for its own users.
 /// </summary>
 public interface IDecoyAccountWriter
 {
-    /// <summary>A user id in the product's own format, derived from the seed.</summary>
-    string FormatUserId(ReadOnlySpan<byte> seed, DateTimeOffset createdAt);
-
     /// <summary>Creates the product rows of a decoy account.</summary>
     Task CreateAsync(
         DecoyAccountSpec spec,
@@ -229,8 +227,8 @@ public interface IDecoyAccountWriter
     /// Audience and Scopes (1 to 64) to values the product issues, and must
     /// set OwnerVersion (0 here) to the owner's current version, the value
     /// ICredentialAuthority.AuthorizeCreationAsync returns for it. A
-    /// workload owner's SubjectId comes from FormatUserId, so its format is
-    /// the product's.
+    /// workload owner's SubjectId is the lowercase "D" text of an id from the
+    /// registered IUserIdGenerator.
     /// </summary>
     Task CreateCredentialAsync(
         CredentialRecord record,

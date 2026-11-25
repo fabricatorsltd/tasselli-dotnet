@@ -96,7 +96,7 @@ public sealed partial class OidcLoginBridge
         if (
             binding.Subject is null
             || !Text(binding.Subject.Authority, 128)
-            || !Text(binding.Subject.UserId, 256)
+            || binding.Subject.UserId == Guid.Empty
             || binding.SessionId == Guid.Empty
             || !HashValue(binding.SessionBindingHash)
             || !HashValue(binding.ActionBinding)

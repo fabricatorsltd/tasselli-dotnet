@@ -59,7 +59,9 @@ public sealed class SessionSchemaTests
             Assert.True(
                 await f.Store.TryCommitAsync(
                     new(
-                        AuthenticationRules.Empty(new("cloud", user)),
+                        AuthenticationRules.Empty(
+                            new("cloud", TestUserIds.Of(user))
+                        ),
                         -1,
                         null,
                         f.Clock.GetUtcNow(),
@@ -238,11 +240,17 @@ public sealed class SessionSchemaTests
             ).HasTotp
         );
         Assert.Equal(
-            new AuthenticationFactorSummary("user-1", false, 0, false, 0),
+            new AuthenticationFactorSummary(
+                TestUserIds.Of("user-1"),
+                false,
+                0,
+                false,
+                0
+            ),
             Assert.Single(
                 await f.Base.Store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )

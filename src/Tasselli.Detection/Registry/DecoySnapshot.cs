@@ -31,7 +31,7 @@ internal sealed class DecoySnapshot
     private static readonly DecoyExclusions None = new([], [], [], []);
 
     private readonly ImmutableArray<string> _authorities;
-    private readonly FrozenDictionary<string, Guid> _userIds;
+    private readonly FrozenDictionary<Guid, Guid> _userIds;
     private readonly FrozenDictionary<string, Guid> _logins;
     private readonly FrozenDictionary<string, DecoyEntry> _accountKeys;
     private readonly FrozenDictionary<string, DecoyEntry> _credentials;
@@ -80,7 +80,7 @@ internal sealed class DecoySnapshot
         DecoyEntry[] ordered = [.. entries.Values.OrderBy(entry => entry.Id)];
         Entries = [.. ordered];
 
-        var userIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var userIds = new Dictionary<Guid, Guid>();
         var logins = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var accountKeys = new Dictionary<string, DecoyEntry>(
             StringComparer.Ordinal
@@ -116,7 +116,7 @@ internal sealed class DecoySnapshot
                 credentials.TryAdd(selector, entry);
             }
         }
-        _userIds = userIds.ToFrozenDictionary(StringComparer.Ordinal);
+        _userIds = userIds.ToFrozenDictionary();
         _logins = logins.ToFrozenDictionary(StringComparer.Ordinal);
         _accountKeys = accountKeys.ToFrozenDictionary(StringComparer.Ordinal);
         AccountKeys = [.. accountKeys.Keys.Order(StringComparer.Ordinal)];
@@ -297,7 +297,7 @@ internal sealed class DecoySnapshot
 
     private static int RoundUp(int n, int step) => (n + step - 1) / step * step;
 
-    private static string? AccountKey(string authority, string userId)
+    private static string? AccountKey(string authority, Guid userId)
     {
         try
         {
@@ -317,7 +317,11 @@ internal sealed class DecoySnapshot
     {
         DecoyEntry[] list = [.. entries];
         return new(
-            Values(list, entry => entry.UserId, max),
+            Values(
+                list,
+                entry => entry.UserId is { } id ? id.ToString("D") : null,
+                max
+            ),
             Values(list, entry => entry.Login, max),
             Values(list, entry => entry.CredentialSelector, max),
             Values(list, entry => entry.RecordKey, max)

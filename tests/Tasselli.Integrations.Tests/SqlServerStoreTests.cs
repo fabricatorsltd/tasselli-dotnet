@@ -143,12 +143,12 @@ public sealed class SqlServerStoreTests
         );
 
         await store.RevokeForSubjectAsync(
-            new("cloud", "user-1"),
+            new("cloud", TestUserIds.Of("user-1")),
             "foundation.password-reset",
             default
         );
         await store.RevokeForSubjectAsync(
-            new("cloud", "user-1"),
+            new("cloud", TestUserIds.Of("user-1")),
             null,
             default
         );

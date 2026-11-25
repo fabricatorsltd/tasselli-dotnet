@@ -302,7 +302,7 @@ public sealed class OidcReauthenticationTests
     private static void Configure(OidcFixture f)
     {
         OidcReauthenticationContext binding = new(
-            new("cloud", "oidc-only-user"),
+            new("cloud", TestUserIds.Of("oidc-only-user")),
             Guid.NewGuid(),
             new('a', 64),
             f.Origin.AbsoluteUri.TrimEnd('/'),

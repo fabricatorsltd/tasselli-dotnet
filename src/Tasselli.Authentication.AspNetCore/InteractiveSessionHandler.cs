@@ -97,7 +97,10 @@ public sealed class InteractiveSessionHandler(
                     ClaimTypes.NameIdentifier,
                     AuthenticationRules.SubjectKey(proof.Subject)
                 ),
-                new(TasselliClaimTypes.UserId, proof.Subject.UserId),
+                new(
+                    TasselliClaimTypes.UserId,
+                    AuthenticationRules.UserId(proof.Subject.UserId)
+                ),
                 new(
                     TasselliClaimTypes.SessionVersion,
                     proof.SessionVersion.ToString(CultureInfo.InvariantCulture)

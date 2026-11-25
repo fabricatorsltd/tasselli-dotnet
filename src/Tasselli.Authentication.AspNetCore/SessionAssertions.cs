@@ -564,7 +564,10 @@ internal sealed class SessionAssertionIssuer(
             json.WriteStartObject();
             json.WriteString("iss", strong.Value.Issuer);
             json.WriteString("aud", sessions.Value.ApplicationId);
-            json.WriteString("sub", login.Subject.UserId);
+            json.WriteString(
+                "sub",
+                AuthenticationRules.UserId(login.Subject.UserId)
+            );
             // Not "ath": RFC 9449 uses it for the DPoP access-token hash.
             json.WriteString("auth", login.Subject.Authority);
             json.WriteString("sid", session.Id.ToString("D"));
@@ -583,7 +586,10 @@ internal sealed class SessionAssertionIssuer(
             if (session.Actor is { } actor)
             {
                 json.WriteStartObject("act");
-                json.WriteString("sub", actor.Subject.UserId);
+                json.WriteString(
+                    "sub",
+                    AuthenticationRules.UserId(actor.Subject.UserId)
+                );
                 json.WriteEndObject();
             }
             if (product is { } claims)

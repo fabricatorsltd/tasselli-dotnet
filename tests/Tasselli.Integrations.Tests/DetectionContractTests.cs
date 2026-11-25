@@ -54,7 +54,7 @@ public sealed class DetectionContractTests
     [Fact]
     public void EveryRecordAndOptionsClassRedactsToString()
     {
-        AuthenticationSubject subject = new("cloud", Secret);
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of(Secret));
         object[] values =
         [
             new AuthenticationAttempt(
@@ -396,19 +396,29 @@ public sealed class DetectionContractTests
         var disabled = DecoyGate.Create(null, [new RecordingAttemptObserver()]);
         Assert.Same(DecoyGate.Disabled, disabled);
         Assert.False(disabled.Enabled);
-        Assert.False(disabled.TryMatchSubject(new("cloud", "user-1"), out _));
+        Assert.False(
+            disabled.TryMatchSubject(
+                new("cloud", TestUserIds.Of("user-1")),
+                out _
+            )
+        );
         Assert.False(disabled.TryMatchLogin("alice@example.com", out _));
         Assert.Null(disabled.MatchCredential("selector"));
 
         var catalog = new FakeDecoyCatalog();
         DecoyEntry entry = catalog.AddAccount(
-            new("cloud", "decoy-1"),
+            new("cloud", TestUserIds.Of("decoy-1")),
             "decoy@example.test"
         );
         var throwing = new RecordingAttemptObserver { Throw = true };
         var recording = new RecordingAttemptObserver();
         var gate = DecoyGate.Create(catalog, [throwing, recording]);
-        Assert.True(gate.TryMatchSubject(new("cloud", "decoy-1"), out Guid id));
+        Assert.True(
+            gate.TryMatchSubject(
+                new("cloud", TestUserIds.Of("decoy-1")),
+                out Guid id
+            )
+        );
         Assert.Equal(entry.Id, id);
         Assert.True(gate.TryMatchLogin("decoy@example.test", out id));
         Assert.Equal(entry.Id, id);
@@ -425,7 +435,12 @@ public sealed class DetectionContractTests
     {
         var gate = DecoyGate.Create(new ThrowingDecoyCatalog(), []);
         Assert.True(gate.Enabled);
-        Assert.False(gate.TryMatchSubject(new("cloud", "user-1"), out Guid id));
+        Assert.False(
+            gate.TryMatchSubject(
+                new("cloud", TestUserIds.Of("user-1")),
+                out Guid id
+            )
+        );
         Assert.Equal(Guid.Empty, id);
         Assert.False(gate.TryMatchLogin("alice@example.com", out id));
         Assert.Equal(Guid.Empty, id);

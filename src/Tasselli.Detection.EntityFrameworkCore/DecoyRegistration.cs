@@ -102,6 +102,7 @@ public static class DecoyRegistration
         services.TryAddSingleton<IDecoyCatalog>(provider =>
             provider.GetRequiredService<DecoyCatalog>()
         );
+        services.TryAddSingleton(TasselliUserIds.Random);
         services.TryAddSingleton<DecoyProvisioner>();
         services.TryAddSingleton<IDecoyProvisioner>(provider =>
             provider.GetRequiredService<DecoyProvisioner>()

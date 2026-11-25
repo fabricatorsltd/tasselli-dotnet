@@ -126,7 +126,10 @@ internal sealed class FakeDecoyCatalog : IDecoyCatalog
     {
         DecoyEntry[] list = [.. entries];
         return new(
-            [.. list.Where(e => e.UserId is not null).Select(e => e.UserId!)],
+            [
+                .. list.Where(e => e.UserId is not null)
+                    .Select(e => e.UserId!.Value.ToString("D")),
+            ],
             [.. list.Where(e => e.Login is not null).Select(e => e.Login!)],
             [
                 .. list.Where(e => e.CredentialSelector is not null)

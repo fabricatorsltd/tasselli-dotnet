@@ -12,7 +12,7 @@ public sealed class OneTimeIntentTests
 {
     private static readonly AuthenticationSubject Subject = new(
         "cloud",
-        "user-1"
+        TestUserIds.Of("user-1")
     );
 
     [Fact]
@@ -308,7 +308,7 @@ public sealed class OneTimeIntentTests
                 "recovery",
                 Subject with
                 {
-                    UserId = new string('u', 257),
+                    UserId = Guid.Empty,
                 },
                 0,
                 TimeSpan.FromMinutes(5)
@@ -354,7 +354,7 @@ public sealed class OneTimeIntentTests
         await using var f = new PrimitivesFixture(postgres);
         await f.InitializeAsync();
         (OneTimeIntentService service, _) = Create(f);
-        AuthenticationSubject other = new("cloud", "user-2");
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
         async Task<string> IssueAsync(
             string purpose,
             AuthenticationSubject? subject = null

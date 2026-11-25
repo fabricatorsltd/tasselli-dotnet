@@ -201,7 +201,7 @@ public sealed class TrustedIdentityTests
                     row.EventCode == "Authentication.FactorsReset"
                 )
         );
-        AuthenticationSubject other = new("cloud", "user-2");
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
         Assert.True(
             await f.Base.Store.TryCommitAsync(
                 new(
@@ -324,7 +324,7 @@ public sealed class TrustedIdentityTests
         await f.InitializeAsync();
         Assert.False(
             await f.Service.ResetFactorsAsync(
-                new("cloud", "mistyped-user"),
+                new("cloud", TestUserIds.Of("mistyped-user")),
                 Guid.NewGuid(),
                 FactorResetScope.All,
                 "operator:7"
@@ -437,7 +437,7 @@ public sealed class TrustedIdentityTests
         );
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             f.Service.ResetFactorsAsync(
-                new("other-authority", "user-1"),
+                new("other-authority", TestUserIds.Of("user-1")),
                 Guid.NewGuid(),
                 FactorResetScope.All,
                 "operator:7"
@@ -551,7 +551,10 @@ public sealed class TrustedIdentityTests
         AuthenticationAccount seeded = await SeedAsync(f);
         for (int index = 2; index <= 60; index++)
         {
-            AuthenticationSubject subject = new("cloud", "user-" + index);
+            AuthenticationSubject subject = new(
+                "cloud",
+                TestUserIds.Of("user-" + index)
+            );
             AuthenticationAccount empty = AuthenticationRules.Empty(subject);
             Assert.True(
                 await f.Store.TryCommitAsync(
@@ -590,12 +593,14 @@ public sealed class TrustedIdentityTests
             ),
             protector
         );
-        string[] users =
+        Guid[] users =
         [
-            "user-1",
-            .. Enumerable.Range(2, 59).Select(index => "user-" + index),
-            "missing",
-            "user-1",
+            TestUserIds.Of("user-1"),
+            .. Enumerable
+                .Range(2, 59)
+                .Select(index => TestUserIds.Of("user-" + index)),
+            TestUserIds.Of("missing"),
+            TestUserIds.Of("user-1"),
         ];
         IReadOnlyList<AuthenticationFactorSummary> summaries =
             await store.ReadFactorSummariesAsync("cloud", users, default);
@@ -604,7 +609,7 @@ public sealed class TrustedIdentityTests
         Assert.Equal(61, summaries.Count);
         Assert.Equal(
             new AuthenticationFactorSummary(
-                "user-1",
+                TestUserIds.Of("user-1"),
                 true,
                 2,
                 true,
@@ -613,15 +618,37 @@ public sealed class TrustedIdentityTests
             summaries[0]
         );
         Assert.Equal(
-            new AuthenticationFactorSummary("user-4", true, 0, false, 4),
-            Assert.Single(summaries, value => value.UserId == "user-4")
+            new AuthenticationFactorSummary(
+                TestUserIds.Of("user-4"),
+                true,
+                0,
+                false,
+                4
+            ),
+            Assert.Single(summaries, value =>
+                value.UserId == TestUserIds.Of("user-4")
+            )
         );
         Assert.Equal(
-            new AuthenticationFactorSummary("user-5", false, 0, false, 0),
-            Assert.Single(summaries, value => value.UserId == "user-5")
+            new AuthenticationFactorSummary(
+                TestUserIds.Of("user-5"),
+                false,
+                0,
+                false,
+                0
+            ),
+            Assert.Single(summaries, value =>
+                value.UserId == TestUserIds.Of("user-5")
+            )
         );
         Assert.Equal(
-            new AuthenticationFactorSummary("missing", false, 0, false, 0),
+            new AuthenticationFactorSummary(
+                TestUserIds.Of("missing"),
+                false,
+                0,
+                false,
+                0
+            ),
             summaries[^1]
         );
 
@@ -633,7 +660,7 @@ public sealed class TrustedIdentityTests
         );
         Assert.Equal(
             new AuthenticationFactorSummary(
-                "user-1",
+                TestUserIds.Of("user-1"),
                 false,
                 0,
                 false,
@@ -642,7 +669,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -656,11 +683,11 @@ public sealed class TrustedIdentityTests
         await using var f =
             new StrongAuthenticationTests.AuthenticationFixture();
         await f.InitializeAsync();
-        string[] limit =
+        Guid[] limit =
         [
             .. Enumerable
                 .Range(0, AuthenticationFactorSummary.MaximumBatchSize)
-                .Select(index => "u" + index),
+                .Select(index => TestUserIds.Of("u" + index)),
         ];
         Assert.Equal(
             500,
@@ -675,23 +702,22 @@ public sealed class TrustedIdentityTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             f.Store.ReadFactorSummariesAsync(
                 "cloud",
-                [.. limit, "u500"],
+                [.. limit, TestUserIds.Of("u500")],
                 default
             )
         );
         Assert.Empty(
             await f.Store.ReadFactorSummariesAsync("cloud", [], default)
         );
-        foreach (
-            string invalid in new[] { "", " ", "bad\nid", new string('x', 257) }
-        )
-        {
-            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-                f.Store.ReadFactorSummariesAsync("cloud", [invalid], default)
-            );
-        }
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
-            f.Store.ReadFactorSummariesAsync("", ["user-1"], default)
+            f.Store.ReadFactorSummariesAsync("cloud", [Guid.Empty], default)
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Store.ReadFactorSummariesAsync(
+                "",
+                [TestUserIds.Of("user-1")],
+                default
+            )
         );
     }
 
@@ -722,7 +748,7 @@ public sealed class TrustedIdentityTests
             protector
         );
         var expected = new AuthenticationFactorSummary(
-            "user-1",
+            TestUserIds.Of("user-1"),
             true,
             2,
             true,
@@ -733,7 +759,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -749,7 +775,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -774,7 +800,9 @@ public sealed class TrustedIdentityTests
         Assert.True(
             await f.Store.TryCommitAsync(
                 new(
-                    AuthenticationRules.Empty(new("cloud", "user-2")),
+                    AuthenticationRules.Empty(
+                        new("cloud", TestUserIds.Of("user-2"))
+                    ),
                     -1,
                     null,
                     f.Clock.GetUtcNow(),
@@ -823,7 +851,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -857,7 +885,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await f.Store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -895,7 +923,9 @@ public sealed class TrustedIdentityTests
             Assert.True(
                 await f.Store.TryCommitAsync(
                     new(
-                        AuthenticationRules.Empty(new("cloud", user)),
+                        AuthenticationRules.Empty(
+                            new("cloud", TestUserIds.Of(user))
+                        ),
                         -1,
                         null,
                         f.Clock.GetUtcNow(),
@@ -912,7 +942,7 @@ public sealed class TrustedIdentityTests
                 .Single(
                     await f.Store.ReadFactorSummariesAsync(
                         "cloud",
-                        ["user-1"],
+                        [TestUserIds.Of("user-1")],
                         default
                     )
                 )
@@ -959,7 +989,7 @@ public sealed class TrustedIdentityTests
         }
         Assert.Equal(
             new AuthenticationFactorSummary(
-                "user-1",
+                TestUserIds.Of("user-1"),
                 true,
                 0,
                 true,
@@ -968,7 +998,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await f.Store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -983,7 +1013,7 @@ public sealed class TrustedIdentityTests
         );
         Assert.Equal(
             new AuthenticationFactorSummary(
-                "user-1",
+                TestUserIds.Of("user-1"),
                 true,
                 0,
                 true,
@@ -992,7 +1022,7 @@ public sealed class TrustedIdentityTests
             Assert.Single(
                 await f.Store.ReadFactorSummariesAsync(
                     "cloud",
-                    ["user-1"],
+                    [TestUserIds.Of("user-1")],
                     default
                 )
             )
@@ -1084,7 +1114,9 @@ public sealed class TrustedIdentityTests
         await f.InitializeAsync();
         await SeedAsync(f);
         await InitializeUsersAsync(f, "user-2", "user-3");
-        string corrupt = AuthenticationRules.SubjectKey(new("cloud", "user-2"));
+        string corrupt = AuthenticationRules.SubjectKey(
+            new("cloud", TestUserIds.Of("user-2"))
+        );
         await using (
             AuthenticationContext context = f.Factory.CreateDbContext()
         )
@@ -1159,7 +1191,9 @@ public sealed class TrustedIdentityTests
             Assert.True(
                 await f.Store.TryCommitAsync(
                     new(
-                        AuthenticationRules.Empty(new("cloud", user)),
+                        AuthenticationRules.Empty(
+                            new("cloud", TestUserIds.Of(user))
+                        ),
                         -1,
                         null,
                         f.Clock.GetUtcNow(),

@@ -886,7 +886,7 @@ internal sealed class SecurityDrill(
                 Services
                     .GetRequiredService<IOptions<StrongAuthenticationOptions>>()
                     .Value.Authority,
-                Set!.Account.UserId!
+                Set!.Account.UserId!.Value
             );
 
         public SessionClient Client { get; } =

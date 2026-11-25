@@ -604,7 +604,7 @@ public sealed class DecoySweepTests
                 entries.Add(Entry(drill, "tenant.one", true));
             }
             Entries = entries.ToDictionary(
-                entry => entry.UserId!,
+                entry => entry.Login![..entry.Login!.IndexOf('@')],
                 StringComparer.Ordinal
             );
             // Spread over several shards, as the registry does.
@@ -666,7 +666,9 @@ public sealed class DecoySweepTests
             Fixture.Clock.GetUtcNow() - by;
 
         public string Key(string name) =>
-            AuthenticationRules.SubjectKey(new(Authority, name));
+            AuthenticationRules.SubjectKey(
+                new(Authority, TestUserIds.Of(name))
+            );
 
         public DecoySweep<SignalTestContext> NewSweep(
             ISecuritySignalWriter? writer = null,
@@ -772,7 +774,7 @@ public sealed class DecoySweepTests
                 DateTimeOffset.UnixEpoch
             )
             {
-                UserId = name,
+                UserId = TestUserIds.Of(name),
                 Login = name + "@decoy.example",
                 Drill = drill,
             };

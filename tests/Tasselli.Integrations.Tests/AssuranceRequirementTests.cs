@@ -302,7 +302,10 @@ public sealed class AssuranceRequirementTests
         );
 
         // Another subject is left as it is.
-        f.Authority.Actor = session with { Subject = new("cloud", "user-2") };
+        f.Authority.Actor = session with
+        {
+            Subject = new("cloud", TestUserIds.Of("user-2")),
+        };
         Assert.Equal(
             "Authentication.ReauthenticationRequired",
             await CodeAsync(() =>

@@ -94,10 +94,8 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
     [Theory]
     [InlineData(ProbeKey.Text, 16)]
     [InlineData(ProbeKey.UniqueId, 16)]
-    [InlineData(ProbeKey.Number, 16)]
     [InlineData(ProbeKey.Text, 64)]
     [InlineData(ProbeKey.UniqueId, 64)]
-    [InlineData(ProbeKey.Number, 64)]
     public void SqlServerExclusionAtMaxPerPlacementStaysFarBelowTheLimit(
         ProbeKey key,
         int max
@@ -123,7 +121,6 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
             key switch
             {
                 ProbeKey.UniqueId => "uniqueidentifier",
-                ProbeKey.Number => "bigint",
                 _ => "nvarchar",
             },
             sql,
@@ -142,10 +139,8 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
     [Theory]
     [InlineData(ProbeKey.Text, 1_000)]
     [InlineData(ProbeKey.UniqueId, 1_000)]
-    [InlineData(ProbeKey.Number, 1_000)]
     [InlineData(ProbeKey.Text, 1_500)]
     [InlineData(ProbeKey.UniqueId, 1_500)]
-    [InlineData(ProbeKey.Number, 1_500)]
     public void SqlServerExclusionAtMaxGlobalExclusionStaysBelowTheLimit(
         ProbeKey key,
         int max
@@ -746,7 +741,10 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
             DetectionTestTime.Clock()
         );
 
-        await eraser.EraseSubjectAsync(new("fabricators", "user-1"), default);
+        await eraser.EraseSubjectAsync(
+            new("fabricators", TestUserIds.Of("user-1")),
+            default
+        );
 
         Statement[] reads =
         [
@@ -802,7 +800,7 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
             table.Rows.Add(
                 Guid.NewGuid(),
                 AuthenticationRules.SubjectKey(
-                    new(ExclusionProbe.Authority, names[i])
+                    new(ExclusionProbe.Authority, TestUserIds.Of(names[i]))
                 ),
                 hour
                     - (i + 1) * 3 * TimeSpan.TicksPerHour
@@ -902,16 +900,11 @@ public sealed partial class DetectionSqlServerTests(ITestOutputHelper output)
                 return context
                     .Set<ProbeStringRow>()
                     .Where(row => !strings.Contains(row.Id));
-            case ProbeKey.UniqueId:
+            default:
                 ImmutableArray<Guid> guids = exclusions.UserIdsAs(Guid.Parse);
                 return context
                     .Set<ProbeGuidRow>()
                     .Where(row => !guids.Contains(row.Id));
-            default:
-                ImmutableArray<long> longs = exclusions.UserIdsAs(long.Parse);
-                return context
-                    .Set<ProbeLongRow>()
-                    .Where(row => !longs.Contains(row.Id));
         }
     }
 

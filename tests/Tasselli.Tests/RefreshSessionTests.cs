@@ -129,7 +129,7 @@ public sealed class RefreshSessionTests
     ) =>
         new(
             "s1",
-            "42",
+            new Guid("00000000-0000-4000-8000-000000000042"),
             tokenHash,
             family ?? Family,
             createdUtc ?? Now,

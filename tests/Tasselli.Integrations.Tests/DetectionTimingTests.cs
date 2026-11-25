@@ -59,10 +59,13 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
     // path's own time here, and the run is void.
     private static readonly TimeSpan Padding = TimeSpan.FromMilliseconds(50);
 
-    private static readonly AuthenticationSubject Real = new("cloud", "user-1");
+    private static readonly AuthenticationSubject Real = new(
+        "cloud",
+        TestUserIds.Of("user-1")
+    );
     private static readonly AuthenticationSubject Decoy = new(
         "cloud",
-        "user-2"
+        TestUserIds.Of("user-2")
     );
 
     private static int Runs =>

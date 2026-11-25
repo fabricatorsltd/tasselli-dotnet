@@ -206,7 +206,7 @@ public sealed partial class OneTimeIntentService(
         RequirePurpose(purpose);
         ArgumentNullException.ThrowIfNull(subject);
         AuthenticationRules.Text(subject.Authority, 128);
-        AuthenticationRules.Text(subject.UserId, 256);
+        AuthenticationRules.UserId(subject.UserId);
         ArgumentOutOfRangeException.ThrowIfNegative(credentialVersion);
         if (lifetime < MinimumLifetime || lifetime > MaximumLifetime)
         {

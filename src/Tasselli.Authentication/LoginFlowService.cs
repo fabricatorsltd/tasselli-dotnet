@@ -70,7 +70,7 @@ public sealed class LoginFlowService
     internal static readonly AuthenticationSubject RegistrationSubject = new(
         // Frozen pre-rename value: stored and in-flight data use it.
         "foundation.oidc-registration",
-        "pending"
+        new Guid("00000000-0000-4000-8000-000000000001")
     );
 
     private const int MaximumAttempts = 5;

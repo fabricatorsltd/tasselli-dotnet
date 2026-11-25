@@ -173,7 +173,7 @@ public sealed partial class ImpersonationTests
         await r.InitializeAsync();
         PasswordFixture f = r.F;
         AuthenticationSubject staff = f.Subject;
-        AuthenticationSubject target = new("cloud", "user-2");
+        AuthenticationSubject target = new("cloud", TestUserIds.Of("user-2"));
         await f.SeedAsync();
         await f.SeedAsync(target);
         sink.Events.Clear();
@@ -255,7 +255,7 @@ public sealed partial class ImpersonationTests
         await using var f = new PasswordFixture(postgres);
         await f.InitializeAsync();
         await f.SeedAsync();
-        AuthenticationSubject staff = new("cloud", "staff-1");
+        AuthenticationSubject staff = new("cloud", TestUserIds.Of("staff-1"));
         string staffKey = AuthenticationRules.SubjectKey(staff);
         DateTimeOffset now = f.Clock.GetUtcNow();
         PasswordWriteReport report = await f.PasswordStore.WriteReportingAsync(

@@ -601,7 +601,7 @@ public sealed class LoginConflictTests
             IReadOnlyList<AuthenticationFactorSummary>
         > ReadFactorSummariesAsync(
             string authority,
-            IReadOnlyCollection<string> userIds,
+            IReadOnlyCollection<Guid> userIds,
             CancellationToken cancellationToken
         ) =>
             Inner.ReadFactorSummariesAsync(

@@ -27,7 +27,7 @@ internal readonly struct RawSignal(
     // The subject whose account key the signal carries; no key without both.
     public string? SubjectAuthority { get; init; }
 
-    public string? SubjectUserId { get; init; }
+    public Guid? SubjectUserId { get; init; }
 
     public string? ActorKey { get; init; }
 
@@ -52,14 +52,14 @@ internal readonly struct RawSignal(
 
     private string? SubjectKey()
     {
-        if (SubjectAuthority is null || SubjectUserId is null)
+        if (SubjectAuthority is null || SubjectUserId is not { } userId)
         {
             return null;
         }
         try
         {
             return AuthenticationRules.SubjectKey(
-                new(SubjectAuthority, SubjectUserId)
+                new(SubjectAuthority, userId)
             );
         }
         catch (StrongAuthenticationException)

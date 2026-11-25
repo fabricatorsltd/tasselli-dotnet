@@ -18,7 +18,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
                 persistent = false,
@@ -66,7 +66,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }

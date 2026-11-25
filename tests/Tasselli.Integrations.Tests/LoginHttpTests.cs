@@ -51,7 +51,7 @@ public sealed class LoginHttpTests
         Assert.Equal("status", value.EnumerateObject().First().Name);
         Assert.Equal("signedIn", value.GetProperty("status").GetString());
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-1"),
             value.GetProperty("session").GetProperty("userId").GetString()
         );
         // Section 9 is not part of this package: no context member.
@@ -85,7 +85,10 @@ public sealed class LoginHttpTests
         JsonElement state = await LoginHost.ValueAsync(
             await client.SendAsync("/auth/identity/state")
         );
-        Assert.Equal("user-1", state.GetProperty("userId").GetString());
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            state.GetProperty("userId").GetString()
+        );
     }
 
     [Theory]
@@ -97,8 +100,14 @@ public sealed class LoginHttpTests
         await using LoginHost host = await LoginHost.StartAsync();
         await host.SeedAsync();
         // No password, an unsupported stored hash and a blocked account.
-        host.Resolver.Add("bob@example.com", new("cloud", "user-2"));
-        AuthenticationSubject unsupported = new("cloud", "user-3");
+        host.Resolver.Add(
+            "bob@example.com",
+            new("cloud", TestUserIds.Of("user-2"))
+        );
+        AuthenticationSubject unsupported = new(
+            "cloud",
+            TestUserIds.Of("user-3")
+        );
         host.Resolver.Add("carol@example.com", unsupported);
         await host.F.PasswordStore.WriteAsync(
             new(
@@ -112,7 +121,7 @@ public sealed class LoginHttpTests
             },
             default
         );
-        AuthenticationSubject blocked = new("cloud", "user-4");
+        AuthenticationSubject blocked = new("cloud", TestUserIds.Of("user-4"));
         host.Resolver.Add("blocked@example.com", blocked, "suspended");
         await host.SeedAsync(blocked);
         LoginClient client = await host.ClientAsync(profile);
@@ -816,10 +825,10 @@ public sealed class LoginHttpTests
     )
     {
         await using LoginHost host = await LoginHost.StartAsync();
-        AuthenticationSubject plain = new("cloud", "user-4");
+        AuthenticationSubject plain = new("cloud", TestUserIds.Of("user-4"));
         host.Resolver.Add("plain@example.com", plain, "suspended");
         await host.SeedAsync(plain);
-        AuthenticationSubject factor = new("cloud", "user-5");
+        AuthenticationSubject factor = new("cloud", TestUserIds.Of("user-5"));
         host.Resolver.Add("factor@example.com", factor, "unpaid");
         string secret = await host.SeedFactorsAsync(factor);
         LoginClient client = await host.ClientAsync(profile);
@@ -1575,10 +1584,10 @@ internal sealed class LoginHost : IAsyncDisposable
         AuthenticationSubject[] subjects =
         [
             F.Subject,
-            new("cloud", "user-2"),
-            new("cloud", "user-3"),
-            new("cloud", "user-4"),
-            new("cloud", "user-5"),
+            new("cloud", TestUserIds.Of("user-2")),
+            new("cloud", TestUserIds.Of("user-3")),
+            new("cloud", TestUserIds.Of("user-4")),
+            new("cloud", TestUserIds.Of("user-5")),
         ];
         foreach (AuthenticationSubject subject in subjects)
         {

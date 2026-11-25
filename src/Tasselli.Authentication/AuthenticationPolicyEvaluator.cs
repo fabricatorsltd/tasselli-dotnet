@@ -530,12 +530,7 @@ public sealed class AuthenticationPolicyEvaluator
                     cancellationToken
                 );
             AuthenticationFactorSummary? summary = summaries.FirstOrDefault(
-                item =>
-                    string.Equals(
-                        item.UserId,
-                        subject.UserId,
-                        StringComparison.Ordinal
-                    )
+                item => item.UserId == subject.UserId
             );
             return new(
                 summary?.HasTotp ?? false,

@@ -38,6 +38,7 @@ public sealed class RefreshSessionRecordConfiguration(
         builder.Property(static session => session.Id).HasMaxLength(32);
         builder
             .Property(static session => session.UserId)
+            .HasConversion(UserIdText.Converter)
             .HasMaxLength(128)
             .IsRequired();
         builder

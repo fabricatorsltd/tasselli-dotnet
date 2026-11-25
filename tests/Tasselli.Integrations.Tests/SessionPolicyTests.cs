@@ -276,7 +276,10 @@ public sealed class SessionPolicyTests
         await f.InitializeAsync();
         SessionGrant caller = await f.LoginAsync();
         SessionGrant other = await f.LoginAsync(SessionProfile.Native);
-        var foreignSubject = new AuthenticationSubject("cloud", "another-user");
+        var foreignSubject = new AuthenticationSubject(
+            "cloud",
+            TestUserIds.Of("another-user")
+        );
         var foreignClient = new SessionClient(
             SessionProfile.Native,
             "ios",

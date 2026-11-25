@@ -22,7 +22,7 @@ public sealed partial class SessionHttpTests
     private const string Impersonation = Identity + "/impersonation/";
     private static readonly AuthenticationSubject Target = new(
         "cloud",
-        "user-2"
+        TestUserIds.Of("user-2")
     );
 
     private static readonly string[] Gates =
@@ -62,7 +62,7 @@ public sealed partial class SessionHttpTests
                 Impersonation + staff.Path,
                 new
                 {
-                    userId = "user-2",
+                    userId = TestUserIds.Text("user-2"),
                     reasonCode = "support.ticket-42",
                     requestId = InteractiveSessionService.NewRequestId(),
                 }
@@ -71,7 +71,7 @@ public sealed partial class SessionHttpTests
         staff.Adopt(grant);
 
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-1"),
             grant
                 .GetProperty("session")
                 .GetProperty("actor")
@@ -82,17 +82,23 @@ public sealed partial class SessionHttpTests
         JsonElement me = await JsonOkAsync(
             await staff.SendAsync("/auth/session/me")
         );
-        Assert.Equal("user-2", me.GetProperty("userId").GetString());
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-2"),
+            me.GetProperty("userId").GetString()
+        );
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
             me.GetProperty("actor").GetProperty("userId").GetString()
         );
         JsonElement state = await ValueAsync(
             await staff.SendAsync(Identity + "/state")
         );
-        Assert.Equal("user-2", state.GetProperty("userId").GetString());
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-2"),
+            state.GetProperty("userId").GetString()
+        );
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
             state.GetProperty("actor").GetProperty("userId").GetString()
         );
         ImpersonationRequest request = Assert.Single(authorizer.Requests);
@@ -221,6 +227,25 @@ public sealed partial class SessionHttpTests
                 HttpStatusCode.BadRequest
             )
         );
+        // A target that is no Guid, or Guid.Empty, is malformed input.
+        foreach (string target in new[] { "user-2", Guid.Empty.ToString("D") })
+        {
+            Assert.Equal(
+                "Authentication.InvalidInput",
+                await EnvelopeAsync(
+                    await staff.SendAsync(
+                        Impersonation + "native",
+                        new
+                        {
+                            userId = target,
+                            reasonCode = "support",
+                            requestId = InteractiveSessionService.NewRequestId(),
+                        }
+                    ),
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
         Assert.Equal(
             "Authentication.ClientRejected",
             await EnvelopeAsync(
@@ -571,7 +596,10 @@ public sealed partial class SessionHttpTests
         );
         authority.Actor = authority.Actor with
         {
-            Impersonator = new(new("cloud", "staff-1"), Guid.NewGuid()),
+            Impersonator = new(
+                new("cloud", TestUserIds.Of("staff-1")),
+                Guid.NewGuid()
+            ),
         };
         await Tasselli.Authentication.OpenIdConnect.OidcImpersonation.RefuseLinkAsync(
             http,
@@ -867,7 +895,7 @@ public sealed partial class SessionHttpTests
     private static object Start(string userId) =>
         new
         {
-            userId,
+            userId = TestUserIds.Text(userId),
             reasonCode = "support",
             requestId = InteractiveSessionService.NewRequestId(),
         };
@@ -1092,7 +1120,7 @@ public sealed partial class SessionHttpTests
     {
         public AuthenticationActor Actor { get; set; } =
             new(
-                new("cloud", "user-2"),
+                new("cloud", TestUserIds.Of("user-2")),
                 "binding",
                 DateTimeOffset.UnixEpoch,
                 AuthenticationAssurance.Primary,
@@ -1142,7 +1170,7 @@ public sealed partial class ImpersonationTests
 {
     private static readonly AuthenticationSubject Staff = new(
         "cloud",
-        "staff-1"
+        TestUserIds.Of("staff-1")
     );
 
     [Fact]

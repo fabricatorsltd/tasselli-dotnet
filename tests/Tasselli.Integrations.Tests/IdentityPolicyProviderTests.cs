@@ -86,7 +86,7 @@ public sealed class IdentityPolicyProviderTests
             [first, refusing, never],
             "test-product"
         );
-        AuthenticationSubject subject = new("cloud", "user-1");
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
 
         Assert.Equal(
             PasswordPolicyResult.TooShort,
@@ -478,7 +478,7 @@ public sealed class IdentityPolicyProviderTests
             IReadOnlyList<AuthenticationFactorSummary>
         > ReadFactorSummariesAsync(
             string authority,
-            IReadOnlyCollection<string> userIds,
+            IReadOnlyCollection<Guid> userIds,
             CancellationToken cancellationToken
         ) =>
             Task.FromResult<IReadOnlyList<AuthenticationFactorSummary>>([

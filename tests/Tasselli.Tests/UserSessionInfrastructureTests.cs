@@ -67,7 +67,7 @@ public sealed class UserSessionInfrastructureTests
             digest,
             new RefreshSessionRecord(
                 "id",
-                "42",
+                new Guid("00000000-0000-4000-8000-000000000042"),
                 digest,
                 Guid.NewGuid(),
                 DateTimeOffset.UnixEpoch,

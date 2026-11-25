@@ -251,7 +251,7 @@ public sealed class StaffPasswordResetTests
         );
         Assert.Throws<ArgumentNullException>(() =>
             new PasswordResetLink(
-                new("cloud", "user-1"),
+                new("cloud", TestUserIds.Of("user-1")),
                 "token",
                 DateTimeOffset.UnixEpoch
             )
@@ -399,7 +399,10 @@ public sealed class StaffPasswordResetTests
             r.Reset.IssueForSubjectAsync(r.F.Subject, new string('a', 129))
         );
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            r.Reset.IssueForSubjectAsync(new("elsewhere", "user-1"), "staff:42")
+            r.Reset.IssueForSubjectAsync(
+                new("elsewhere", TestUserIds.Of("user-1")),
+                "staff:42"
+            )
         );
 
         Assert.Equal(0, r.Mailer.Attempts);
@@ -487,7 +490,7 @@ public sealed class StaffPasswordResetTests
     public async Task StoresWithoutAuditEventsRefuseByDefault()
     {
         IPasswordCredentialStore store = new MinimalStore();
-        AuthenticationSubject subject = new("cloud", "user-1");
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
 
         await Assert.ThrowsAsync<NotSupportedException>(() =>
             store.RecordEventAsync(
@@ -516,7 +519,7 @@ public sealed class StaffPasswordResetTests
         await using var f = new PasswordFixture(postgres);
         await f.InitializeAsync();
         await f.SeedAsync();
-        AuthenticationSubject other = new("cloud", "user-2");
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
         IPasswordCredentialStore store = f.PasswordStore;
         DateTimeOffset now = f.Clock.GetUtcNow();
         AuthenticationAccount before = await f.AccountAsync();

@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Authentication;
 
 namespace Tasselli.Detection.Crypto;
 
@@ -350,7 +351,7 @@ internal static class RegistryPlaintext
         writer.WriteString("placementKey", entry.PlacementKey);
         Optional(writer, "plantedSecret", entry.PlantedSecret);
         Optional(writer, "recordKey", entry.RecordKey);
-        Optional(writer, "userId", entry.UserId);
+        Optional(writer, "userId", entry.UserId?.ToString("D"));
         writer.WriteEndObject();
     }
 
@@ -382,7 +383,7 @@ internal static class RegistryPlaintext
             PlaintextReader.Utc(element.GetProperty("createdAt").GetInt64())
         )
         {
-            UserId = Text(element, "userId"),
+            UserId = UserId(Text(element, "userId")),
             Login = Text(element, "login"),
             CredentialSelector = Text(element, "credentialSelector"),
             PlantedSecret = Text(element, "plantedSecret"),
@@ -415,6 +416,11 @@ internal static class RegistryPlaintext
         element.TryGetProperty(name, out JsonElement value)
             ? value.GetString() ?? throw Malformed()
             : null;
+
+    // A decoy written before 0.29 may carry a user id that is no Guid; it
+    // reads as an account without one, which no subject lookup matches.
+    private static Guid? UserId(string? text) =>
+        TasselliUserIds.TryParse(text, out Guid userId) ? userId : null;
 
     private static int CompareIds(Guid a, Guid b)
     {

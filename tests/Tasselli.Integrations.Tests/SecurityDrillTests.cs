@@ -667,7 +667,10 @@ public sealed class SecurityDrillTests
         DecoyProvisioner provisioner =
             host.App.Services.GetRequiredService<DecoyProvisioner>();
         DrillDecoySet set = await provisioner.EnsureDrillDecoysAsync(default);
-        var subject = new AuthenticationSubject("cloud", set.Account.UserId!);
+        var subject = new AuthenticationSubject(
+            "cloud",
+            set.Account.UserId!.Value
+        );
         host.Resolver.Add(set.Account.Login!, subject);
         host.Facts.Principals[subject] = new(subject, []);
         ISecurityDrill drill =
@@ -777,7 +780,7 @@ public sealed class SecurityDrillTests
             DateTimeOffset.UtcNow
         )
         {
-            UserId = "u",
+            UserId = TestUserIds.Of("u"),
             Drill = true,
         };
         var observer = new Tasselli.Detection.Decoys.DecoyAttemptObserver(

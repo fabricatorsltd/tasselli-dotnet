@@ -9,8 +9,8 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class TotpLabelTests
 {
-    private const string DefaultLabel =
-        "otpauth://totp/Test%20product%3Auser-1?";
+    private static readonly string DefaultLabel =
+        "otpauth://totp/Test%20product%3A" + TestUserIds.Text("user-1") + "?";
 
     [Fact]
     public async Task LabelKeepsTheUserIdWithoutASource()

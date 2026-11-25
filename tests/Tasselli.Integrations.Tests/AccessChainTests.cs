@@ -345,7 +345,9 @@ public sealed class AccessChainTests
     {
         await using var f = AccessChainFixture.WithContext();
         await f.InitializeAsync();
-        string staff = AuthenticationRules.SubjectKey(new("cloud", "staff-1"));
+        string staff = AuthenticationRules.SubjectKey(
+            new("cloud", TestUserIds.Of("staff-1"))
+        );
         string target = AuthenticationRules.SubjectKey(f.Subject);
         await new EfAuditInspectionRecorder<AccessChainContext>(
             f,
@@ -647,7 +649,9 @@ public sealed class AccessChainTests
     {
         await using var f = AccessChainFixture.WithContext();
         await f.InitializeAsync();
-        string staff = AuthenticationRules.SubjectKey(new("cloud", "staff-1"));
+        string staff = AuthenticationRules.SubjectKey(
+            new("cloud", TestUserIds.Of("staff-1"))
+        );
         string target = AuthenticationRules.SubjectKey(f.Subject);
         var recorder = new EfAuditInspectionRecorder<AccessChainContext>(
             f,
@@ -704,7 +708,7 @@ public sealed class AccessChainTests
         Assert.Empty(await f.HistoryClientsAsync(f.Subject, staff));
         // The staff member's erasure covers it; the account's row stays.
         await f.Store.EraseAccessContextAsync(
-            new("cloud", "staff-1"),
+            new("cloud", TestUserIds.Of("staff-1")),
             null,
             f.Clock.GetUtcNow(),
             default
@@ -939,14 +943,16 @@ public sealed class AccessChainTests
             "Access:p-" + AuthenticationRules.SubjectKey(f.Subject)[..8];
         string second =
             "Access:p-"
-            + AuthenticationRules.SubjectKey(new("cloud", "user-2"))[..8];
+            + AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("user-2"))
+            )[..8];
         await f.FailAsync();
         await f.SealAsync(first);
         f.Clock.Advance(TimeSpan.FromMinutes(1));
         await f.FailAsync();
         await f.Store.RecordLoginFailureAsync(
             "cloud",
-            new("cloud", "user-2"),
+            new("cloud", TestUserIds.Of("user-2")),
             "Authentication.EmailLinkRejected",
             f.Clock.GetUtcNow(),
             default
@@ -1275,11 +1281,11 @@ public sealed class TasselliSessionAuditActorTests
 {
     private static readonly AuthenticationSubject Target = new(
         "cloud",
-        "user-1"
+        TestUserIds.Of("user-1")
     );
     private static readonly AuthenticationSubject Staff = new(
         "cloud",
-        "staff-1"
+        TestUserIds.Of("staff-1")
     );
 
     [Fact]
@@ -1546,7 +1552,8 @@ internal sealed class AccessChainFixture<TContext>
             System.IO.Path.GetTempPath(),
             "tasselli-chain-" + Guid.NewGuid().ToString("N") + ".db"
         );
-    public AuthenticationSubject Subject { get; } = new("cloud", "user-1");
+    public AuthenticationSubject Subject { get; } =
+        new("cloud", TestUserIds.Of("user-1"));
     public StrongAuthenticationTests.TestClock Clock { get; } = new();
     public AccessChainFailure Failure { get; } = new();
     public BackfillRace Race { get; } = new();

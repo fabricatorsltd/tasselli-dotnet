@@ -469,7 +469,7 @@ public sealed class DetectionDumpTests
             services.AddSingleton<IStrongAuthenticationAuthority>(
                 new PasswordAuthority(
                     new(
-                        new("cloud", "staff-1"),
+                        new("cloud", TestUserIds.Of("staff-1")),
                         "session-binding",
                         Clock.GetUtcNow(),
                         AuthenticationAssurance.Primary,
@@ -599,7 +599,7 @@ public sealed class DetectionDumpTests
             Assert.Equal(2, entries.Length);
             foreach (DecoyEntry entry in entries)
             {
-                Resolver.Add(entry.Login!, new("cloud", entry.UserId!));
+                Resolver.Add(entry.Login!, new("cloud", entry.UserId!.Value));
             }
             string[] real =
             [
@@ -614,7 +614,7 @@ public sealed class DetectionDumpTests
                 {
                     var subject = new AuthenticationSubject(
                         "cloud",
-                        "real-" + i
+                        TestUserIds.Of("real-" + i)
                     );
                     Resolver.Add(real[i], subject);
                     Clock.Advance(TimeSpan.FromMinutes(7 + i));
@@ -632,9 +632,11 @@ public sealed class DetectionDumpTests
                 real[0],
                 real[1],
                 AuthenticationRules.SubjectKey(
-                    new("cloud", entries[0].UserId!)
+                    new("cloud", entries[0].UserId!.Value)
                 ),
-                AuthenticationRules.SubjectKey(new("cloud", entries[1].UserId!))
+                AuthenticationRules.SubjectKey(
+                    new("cloud", entries[1].UserId!.Value)
+                )
             );
         }
 

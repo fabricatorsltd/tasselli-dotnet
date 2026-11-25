@@ -50,7 +50,7 @@ public sealed class SessionAdmissionTests
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
         var proof = new SessionAuthentication(
-            new("cloud", "user"),
+            new("cloud", TestUserIds.Of("user")),
             assurance == AuthenticationAssurance.Recovery
                 ? StrongAuthenticationMethods.Recovery
                 : StrongAuthenticationMethods.Totp,

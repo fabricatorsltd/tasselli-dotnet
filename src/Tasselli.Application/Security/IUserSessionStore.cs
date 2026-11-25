@@ -110,7 +110,7 @@ public interface IUserSessionStore
     /// convention a caller can quietly get wrong, because the value has to be
     /// carried into the call.
     /// </summary>
-    Task<int> GetSessionVersionAsync(string userId, CancellationToken cancellationToken = default);
+    Task<int> GetSessionVersionAsync(Guid userId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Kills one family after a replay and returns the user's session version.
@@ -126,7 +126,7 @@ public interface IUserSessionStore
     /// attacker ever holding a valid credential.
     /// </summary>
     Task<int> RevokeFamilyAsync(
-        string userId,
+        Guid userId,
         Guid family,
         DateTimeOffset revokedUtc,
         CancellationToken cancellationToken = default);
@@ -150,7 +150,7 @@ public interface IUserSessionStore
     /// already in flight.
     /// </summary>
     Task<int> RevokeAllAsync(
-        string userId,
+        Guid userId,
         DateTimeOffset revokedUtc,
         CancellationToken cancellationToken = default);
 }

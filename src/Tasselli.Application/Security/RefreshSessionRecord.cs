@@ -20,14 +20,13 @@ public sealed class RefreshSessionRecord
 
     public RefreshSessionRecord(
         string id,
-        string userId,
+        Guid userId,
         string tokenHash,
         Guid family,
         DateTimeOffset createdUtc,
         DateTimeOffset expiresUtc)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenHash);
         if (id.Length > 32)
         {
@@ -36,9 +35,9 @@ public sealed class RefreshSessionRecord
             throw new ArgumentException("Session id cannot exceed 32 characters.", nameof(id));
         }
 
-        if (userId.Length > 128)
+        if (userId == Guid.Empty)
         {
-            throw new ArgumentException("User id cannot exceed 128 characters.", nameof(userId));
+            throw new ArgumentException("User id cannot be Guid.Empty.", nameof(userId));
         }
 
         // Same digest shape as ApiKeyRecord. This constrains the stored value,
@@ -70,7 +69,8 @@ public sealed class RefreshSessionRecord
 
     public string Id { get; private set; } = string.Empty;
 
-    public string UserId { get; private set; } = string.Empty;
+    /// <summary>The user id; stored as its lowercase "D" text.</summary>
+    public Guid UserId { get; private set; }
 
     [JsonIgnore]
     public string TokenHash { get; private set; } = string.Empty;

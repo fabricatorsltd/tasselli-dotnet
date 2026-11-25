@@ -147,7 +147,7 @@ public sealed class PostLoginHookTests
             "browser",
             "hash",
             new(
-                new("cloud", "user-1"),
+                new("cloud", TestUserIds.Of("user-1")),
                 StrongAuthenticationMethods.Primary,
                 AuthenticationAssurance.Primary,
                 DateTimeOffset.UnixEpoch,

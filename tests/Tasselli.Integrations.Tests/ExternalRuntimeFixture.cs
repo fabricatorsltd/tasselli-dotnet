@@ -506,7 +506,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
                         )
                         {
                             Reauthentication = new(
-                                new("product", "user"),
+                                new("product", TestUserIds.Of("user")),
                                 Guid.NewGuid(),
                                 new string('a', 64),
                                 Origin.AbsoluteUri.TrimEnd('/'),

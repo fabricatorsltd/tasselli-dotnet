@@ -20,7 +20,10 @@ public sealed class UserSessionCounterConfiguration(string schema = "security")
         builder.HasAnnotation("Relational:TableName", "UserSessionCounters");
         builder.HasAnnotation("Relational:Schema", schema);
         builder.HasKey(static counter => counter.UserId);
-        builder.Property(static counter => counter.UserId).HasMaxLength(128);
+        builder
+            .Property(static counter => counter.UserId)
+            .HasConversion(UserIdText.Converter)
+            .HasMaxLength(128);
         builder.Property(static counter => counter.Version).IsRequired();
     }
 }

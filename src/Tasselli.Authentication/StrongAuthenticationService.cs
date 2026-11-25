@@ -1979,9 +1979,7 @@ public sealed partial class StrongAuthenticationService(
             subject is not null
             && (
                 subject.Authority != _options.Authority
-                || string.IsNullOrWhiteSpace(subject.UserId)
-                || subject.UserId.Length > 256
-                || subject.UserId.Any(char.IsControl)
+                || subject.UserId == Guid.Empty
             )
         )
         {
@@ -2002,7 +2000,7 @@ public sealed partial class StrongAuthenticationService(
         AccountDisplayText.Clean(names?.Name) is { } name
         && !name.Contains(':', StringComparison.Ordinal)
             ? name
-            : subject.UserId;
+            : AuthenticationRules.UserId(subject.UserId);
 
     private IPasskeyVerifier Verifier() =>
         passkeys

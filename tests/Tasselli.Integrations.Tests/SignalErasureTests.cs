@@ -13,7 +13,7 @@ public sealed class SignalErasureTests
 {
     private static readonly AuthenticationSubject Subject = new(
         "fabricators",
-        "user-1"
+        TestUserIds.Of("user-1")
     );
 
     private static readonly string Key = AuthenticationRules.SubjectKey(

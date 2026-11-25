@@ -57,10 +57,7 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
             DecoyEntry? entry = attempt.DecoyEntryId is { } id
                 ? _find(id)
                 : null;
-            (string? authority, string? userId) = Subject(
-                attempt.Subject,
-                entry
-            );
+            (string? authority, Guid? userId) = Subject(attempt.Subject, entry);
             var signal = new RawSignal(
                 mapped.Rule,
                 mapped.Severity,
@@ -152,21 +149,24 @@ internal sealed class DecoyAttemptObserver : IAuthenticationAttemptObserver
             _ => null,
         };
 
-    // The subject whose account key the signal carries, as text: the key
-    // is hashed when the queue is drained. Text longer than
-    // AuthenticationRules.SubjectKey accepts (authority 128, user id 256
-    // characters) has no key, so it is not queued.
-    private (string?, string?) Subject(
+    // The subject whose account key the signal carries: the key is hashed
+    // when the queue is drained. An authority longer than
+    // AuthenticationRules.SubjectKey accepts (128 characters) or Guid.Empty
+    // has no key, so it is not queued.
+    private (string?, Guid?) Subject(
         AuthenticationSubject? subject,
         DecoyEntry? entry
     )
     {
-        (string? authority, string? userId) =
+        (string? authority, Guid? userId) =
             entry is { Kind: DecoyKind.Account, UserId: { } account }
             && _authority() is { Length: > 0 } configured
                 ? (configured, account)
                 : (subject?.Authority, subject?.UserId);
-        return authority is { Length: <= 128 } && userId is { Length: <= 256 }
+        return
+            authority is { Length: <= 128 }
+            && userId is { } id
+            && id != Guid.Empty
             ? (authority, userId)
             : (null, null);
     }

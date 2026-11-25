@@ -12,8 +12,8 @@ namespace Tasselli.Infrastructure.Security.Persistence;
 /// TTL, because the value stamped into a token stops matching the value
 /// revocation moves.
 ///
-/// Keyed on the product's user id in its canonical string form, which is what
-/// lets Tasselli own the row without knowing the product's user entity.
+/// Keyed on the product's user id, stored as its lowercase "D" text, which is
+/// what lets Tasselli own the row without knowing the product's user entity.
 /// </summary>
 public sealed class UserSessionCounter
 {
@@ -21,18 +21,18 @@ public sealed class UserSessionCounter
     {
     }
 
-    public UserSessionCounter(string userId)
+    public UserSessionCounter(Guid userId)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        if (userId.Length > 128)
+        if (userId == Guid.Empty)
         {
-            throw new ArgumentException("User id cannot exceed 128 characters.", nameof(userId));
+            throw new ArgumentException("User id cannot be Guid.Empty.", nameof(userId));
         }
 
         UserId = userId;
     }
 
-    public string UserId { get; private set; } = string.Empty;
+    /// <summary>The user id; stored as its lowercase "D" text.</summary>
+    public Guid UserId { get; private set; }
 
     /// <summary>
     /// Moved only by the store, and only through a set-based increment inside

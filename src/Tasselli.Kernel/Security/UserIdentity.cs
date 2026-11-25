@@ -7,9 +7,9 @@ namespace Tasselli.Kernel.Security;
 /// with the product that owns the user model.
 /// </summary>
 /// <param name="UserId">
-/// The product's user key in its canonical string form. A string keeps the
-/// primitive free of the product's key type: one product keys users by int,
-/// another by Guid, and neither choice should reach this package.
+/// The product's immutable user id, never <see cref="Guid.Empty"/>. Every
+/// reference to a user goes through it; on the wire (the
+/// <see cref="TasselliClaimTypes.UserId"/> claim) it is the lowercase "D" text.
 /// </param>
 /// <param name="Roles">
 /// Opaque role names. Tasselli never interprets them; the value set is
@@ -22,6 +22,6 @@ namespace Tasselli.Kernel.Security;
 /// until it expires.
 /// </param>
 public sealed record UserIdentity(
-    string UserId,
+    Guid UserId,
     IReadOnlyList<string> Roles,
     int SessionVersion);

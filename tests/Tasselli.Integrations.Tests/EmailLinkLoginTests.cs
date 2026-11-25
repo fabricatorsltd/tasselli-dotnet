@@ -84,7 +84,7 @@ public sealed class EmailLinkLoginTests
         client.Restore(signedInState);
         client.Remember(retried);
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-1"),
             (
                 await LoginHost.ValueAsync(
                     await client.SendAsync("/auth/identity/state")
@@ -260,7 +260,7 @@ public sealed class EmailLinkLoginTests
         );
         host.Resolver.Add(
             "blocked@example.com",
-            new("cloud", "user-4"),
+            new("cloud", TestUserIds.Of("user-4")),
             "suspended"
         );
         LoginClient client = await host.ClientAsync(profile);
@@ -322,10 +322,10 @@ public sealed class EmailLinkLoginTests
         var mailer = new LinkMailer();
         var hook = new RecordingHook();
         await using LoginHost host = await StartAsync(mailer, hook: hook);
-        AuthenticationSubject plain = new("cloud", "user-4");
+        AuthenticationSubject plain = new("cloud", TestUserIds.Of("user-4"));
         host.Resolver.Add("plain@example.com", plain, "suspended");
         await host.SeedAsync(plain);
-        AuthenticationSubject factor = new("cloud", "user-5");
+        AuthenticationSubject factor = new("cloud", TestUserIds.Of("user-5"));
         host.Resolver.Add("factor@example.com", factor, "unpaid");
         string secret = await host.SeedFactorsAsync(factor);
         await host.SeedFactorsAsync();
@@ -492,7 +492,7 @@ public sealed class EmailLinkLoginTests
         var mailer = new LinkMailer();
         var hook = new RecordingHook();
         await using LoginHost host = await StartAsync(mailer, hook: hook);
-        AuthenticationSubject first = new("cloud", "user-4");
+        AuthenticationSubject first = new("cloud", TestUserIds.Of("user-4"));
         host.Resolver.Add("moved@example.com", first);
         await host.SeedAsync(first);
         LoginClient client = await host.ClientAsync(profile);
@@ -501,7 +501,7 @@ public sealed class EmailLinkLoginTests
         // Reassigned, blocked or not, before the link is used.
         host.Resolver.Add(
             "moved@example.com",
-            new AuthenticationSubject("cloud", "user-5"),
+            new AuthenticationSubject("cloud", TestUserIds.Of("user-5")),
             "suspended"
         );
 
@@ -577,7 +577,7 @@ public sealed class EmailLinkLoginTests
         var mailer = new LinkMailer();
         var catalog = new FakeDecoyCatalog();
         var attempts = new RecordingAttemptObserver();
-        AuthenticationSubject decoy = new("cloud", "decoy-1");
+        AuthenticationSubject decoy = new("cloud", TestUserIds.Of("decoy-1"));
         await using LoginHost host = await StartAsync(
             mailer,
             options =>

@@ -73,7 +73,6 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
 
     private const int ValueGeneration = 1;
     private const string AccountSeed = "account";
-    private const string CredentialSeed = "credential";
     private const int WriteAttempts = 8;
     private const int DrawAttempts = 8;
     private const int PasswordAttempts = 5;
@@ -193,8 +192,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
         IDecoyPersonaSource persona =
             scope.ServiceProvider.GetRequiredService<IDecoyPersonaSource>();
-        IDecoyAccountWriter writer =
-            scope.ServiceProvider.GetRequiredService<IDecoyAccountWriter>();
+        IUserIdGenerator users = UserIds(scope.ServiceProvider);
         DecoyDomainMode mode = Mode(persona, placementKey);
         await _catalog.RefreshAsync(cancellationToken);
         DateTimeOffset limit = _clock.GetUtcNow() - OrphanGrace;
@@ -229,14 +227,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                     for (int i = 0; i < missing; i++)
                     {
                         next.Add(
-                            Plan(
-                                placementKey,
-                                mode,
-                                now,
-                                persona,
-                                writer,
-                                taken
-                            )
+                            Plan(placementKey, mode, now, persona, users, taken)
                         );
                     }
                     return next.ToImmutable();
@@ -516,6 +507,11 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         return BinaryPrimitives.ReadInt32LittleEndian(bytes) & int.MaxValue;
     }
 
+    // The generator the product registered for its own users, so a decoy id
+    // has the same version and form as a real one.
+    internal static IUserIdGenerator UserIds(IServiceProvider services) =>
+        services.GetService<IUserIdGenerator>() ?? TasselliUserIds.Random;
+
     private async Task MaintainAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock.GetUtcNow();
@@ -584,7 +580,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         {
             if (
                 await passwords.HasPasswordAsync(
-                    Subject(entry.UserId!),
+                    Subject(entry.UserId!.Value),
                     cancellationToken
                 )
             )
@@ -608,8 +604,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
         IDecoyPersonaSource persona =
             scope.ServiceProvider.GetRequiredService<IDecoyPersonaSource>();
-        IDecoyAccountWriter writer =
-            scope.ServiceProvider.GetRequiredService<IDecoyAccountWriter>();
+        IUserIdGenerator users = UserIds(scope.ServiceProvider);
         bool replanned = false;
         try
         {
@@ -642,7 +637,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                                         mode,
                                         now,
                                         persona,
-                                        writer,
+                                        users,
                                         new HashSet<string>(
                                             StringComparer.Ordinal
                                         )
@@ -774,7 +769,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 );
                 await SetPasswordAsync(
                     services,
-                    Subject(claimed.UserId!),
+                    Subject(claimed.UserId!.Value),
                     cancellationToken
                 );
                 _confirmed.TryAdd(claimed.Id, true);
@@ -782,7 +777,11 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
             else
             {
                 await writer.CreateCredentialAsync(
-                    CredentialRow(claimed, writer, claimed.CreatedAt),
+                    CredentialRow(
+                        claimed,
+                        UserIds(services),
+                        claimed.CreatedAt
+                    ),
                     cancellationToken
                 );
             }
@@ -1107,7 +1106,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         DecoyDomainMode mode,
         DateTimeOffset now,
         IDecoyPersonaSource persona,
-        IDecoyAccountWriter writer,
+        IUserIdGenerator users,
         HashSet<string> taken
     )
     {
@@ -1128,7 +1127,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                             * options.ProvisionSpread.Ticks
                         )
                     );
-                string userId = writer.FormatUserId(seed, at);
+                Guid userId = users.New(at);
                 DecoyPersona person = persona.Create(seed, placementKey);
                 string domain = DecoyOptionsValidation.Domain(
                     persona.Domain(seed, placementKey, mode)
@@ -1154,11 +1153,11 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 );
                 if (
                     login is null
-                    || string.IsNullOrWhiteSpace(userId)
+                    || userId == Guid.Empty
                     || _catalog.TryFindLogin(login, out _)
                     || _catalog.TryFindAccount(Subject(userId), out _)
                     || !taken.Add(login)
-                    || !taken.Add("\0" + userId)
+                    || !taken.Add("\0" + userId.ToString("D"))
                 )
                 {
                     continue;
@@ -1181,20 +1180,20 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
             }
         }
         throw new InvalidOperationException(
-            "The decoy values kept colliding with existing decoys; check IDecoyPersonaSource and IDecoyAccountWriter.FormatUserId."
+            "The decoy values kept colliding with existing decoys; check IDecoyPersonaSource and IUserIdGenerator."
         );
     }
 
     // The optional product row of a planted credential, shaped as
     // CredentialService.IssueAsync would store it: a personal token owned
     // by a created decoy account of the placement when one exists, a
-    // machine secret by a workload whose id comes from FormatUserId, a
+    // machine secret by a workload whose id comes from IUserIdGenerator, a
     // plausible name, owner version 0, and the hash of another random
     // secret. The writer sets Audience and Scopes (and may set the owner's
     // current version) before storing it.
     private CredentialRecord CredentialRow(
         DecoyEntry entry,
-        IDecoyAccountWriter writer,
+        IUserIdGenerator users,
         DateTimeOffset now
     )
     {
@@ -1217,28 +1216,17 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
                 .Select(account => new CredentialOwner(
                     CredentialOwnerKind.User,
                     authority,
-                    account.UserId!
+                    account.UserId!.Value.ToString("D")
                 ))
                 .FirstOrDefault();
         }
-        if (owner is null)
-        {
-            byte[] seed = Seed(entry.PlacementKey, CredentialSeed, entry.Id);
-            try
-            {
-                owner = new CredentialOwner(
-                    kind == CredentialKind.PersonalAccessToken
-                        ? CredentialOwnerKind.User
-                        : CredentialOwnerKind.Workload,
-                    authority,
-                    writer.FormatUserId(seed, now)
-                );
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(seed);
-            }
-        }
+        owner ??= new CredentialOwner(
+            kind == CredentialKind.PersonalAccessToken
+                ? CredentialOwnerKind.User
+                : CredentialOwnerKind.Workload,
+            authority,
+            users.New(now).ToString("D")
+        );
         int days = CredentialDays[
             RandomNumberGenerator.GetInt32(CredentialDays.Length)
         ];
@@ -1274,7 +1262,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
         {
             DecoyPersona person = persona.Create(seed, entry.PlacementKey);
             return new DecoyAccountSpec(
-                Subject(entry.UserId!),
+                Subject(entry.UserId!.Value),
                 entry.Login!,
                 (person.GivenName + " " + person.FamilyName).Trim(),
                 entry.PlacementKey
@@ -1289,7 +1277,7 @@ internal sealed partial class DecoyProvisioner : IDecoyProvisioner, IDisposable
     private byte[] Seed(string placementKey, string kind, Guid entryId) =>
         _values.Seed(placementKey, kind, ValueGeneration, Index(entryId));
 
-    private AuthenticationSubject Subject(string userId) =>
+    private AuthenticationSubject Subject(Guid userId) =>
         new(_authentication.Value.Authority, userId);
 
     // Entries of a kind in the placement: the shard being written plus any

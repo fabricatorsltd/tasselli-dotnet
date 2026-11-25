@@ -415,7 +415,12 @@ public static class SessionEndpoints
                         LoginInput input = await ReadAsync<LoginInput>(http);
                         SessionGrant grant =
                             await sessions.LoginWithInformationAsync(
-                                new(options.Value.Authority, input.UserId),
+                                new(
+                                    options.Value.Authority,
+                                    AuthenticationRules.ParseUserId(
+                                        input.UserId
+                                    )
+                                ),
                                 input.Proof,
                                 input.RequestId,
                                 client,

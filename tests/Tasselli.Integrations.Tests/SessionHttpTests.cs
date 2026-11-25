@@ -30,7 +30,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await other.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -45,7 +45,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/browser/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = await caller.PrimaryProofAsync(),
                     requestId = InteractiveSessionService.NewRequestId(),
                 }
@@ -69,7 +69,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/native/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = proof.GetProperty("token").GetString(),
                     requestId = InteractiveSessionService.NewRequestId(),
                 },
@@ -124,7 +124,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -186,7 +186,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
                 loginInformation = new SessionClientInformation(
@@ -201,7 +201,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
                 loginInformation = new { ipAddress = "203.0.113.99" },
@@ -212,7 +212,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
                 loginInformation = new SessionClientInformation(
@@ -262,7 +262,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
                 loginInformation = new SessionClientInformation("test phone"),
@@ -273,7 +273,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -331,7 +331,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = proof.GetProperty("token").GetString(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -643,7 +643,7 @@ public sealed partial class SessionHttpTests
                 "/auth/session/native/login",
                 new
                 {
-                    userId = "user-1",
+                    userId = TestUserIds.Text("user-1"),
                     proof = AuthenticationRules.Token(),
                     requestId = AuthenticationRules.Token(),
                 },
@@ -683,7 +683,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof,
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -712,7 +712,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/native/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = proof.GetProperty("token").GetString(),
                 requestId = InteractiveSessionService.NewRequestId(),
             },
@@ -751,6 +751,59 @@ public sealed partial class SessionHttpTests
         Assert.Contains("com.example.android", json);
         Assert.Contains("delegate_permission/common.get_login_creds", json);
         Assert.DoesNotContain("handle_all_urls", json);
+    }
+
+    // user-1 is c6c289e4-9e9c-45b2-9458-60387b73bcb1: every Guid form names
+    // it, and the session answers the canonical text.
+    [Theory]
+    [InlineData("c6c289e4-9e9c-45b2-9458-60387b73bcb1", true)]
+    [InlineData("C6C289E4-9E9C-45B2-9458-60387B73BCB1", true)]
+    [InlineData("{c6c289e4-9e9c-45b2-9458-60387b73bcb1}", true)]
+    [InlineData("c6c289e49e9c45b2945860387b73bcb1", true)]
+    [InlineData("user-1", false)]
+    [InlineData(" c6c289e4-9e9c-45b2-9458-60387b73bcb1", false)]
+    [InlineData("00000000-0000-0000-0000-000000000000", false)]
+    public async Task TheLoginUserIdIsAnyGuidFormAndTheSessionAnswersTheCanonicalOne(
+        string userId,
+        bool accepted
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+
+        using HttpResponseMessage response = await browser.SendAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId,
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+
+        string body = await response.Content.ReadAsStringAsync();
+        if (!accepted)
+        {
+            // As any refused login input on this route: 401 with the code.
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Contains(
+                "Authentication.InvalidInput",
+                body,
+                StringComparison.Ordinal
+            );
+            return;
+        }
+        response.EnsureSuccessStatusCode();
+        using var grant = JsonDocument.Parse(body);
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            grant
+                .RootElement.GetProperty("session")
+                .GetProperty("userId")
+                .GetString()
+        );
     }
 
     private sealed class Browser(HttpFixture host)

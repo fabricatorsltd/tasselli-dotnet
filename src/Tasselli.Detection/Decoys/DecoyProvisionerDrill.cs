@@ -126,6 +126,7 @@ internal sealed partial class DecoyProvisioner
             services.GetRequiredService<IDecoyPersonaSource>();
         IDecoyAccountWriter writer =
             services.GetRequiredService<IDecoyAccountWriter>();
+        IUserIdGenerator users = UserIds(services);
         PasswordCredentialService passwords =
             services.GetRequiredService<PasswordCredentialService>();
         PasswordPolicyChecker policy =
@@ -135,7 +136,7 @@ internal sealed partial class DecoyProvisioner
         byte[] seed = Seed(DrillPlacement, AccountSeed, id);
         try
         {
-            string userId = writer.FormatUserId(seed, now);
+            Guid userId = users.New(now);
             DecoyPersona person = persona.Create(seed, DrillPlacement);
             string domain = DecoyOptionsValidation.Domain(
                 persona.Domain(
@@ -152,7 +153,7 @@ internal sealed partial class DecoyProvisioner
             );
             if (
                 login is null
-                || string.IsNullOrWhiteSpace(userId)
+                || userId == Guid.Empty
                 || _catalog.TryFindLogin(login, out _)
                 || _catalog.TryFindAccount(Subject(userId), out _)
             )

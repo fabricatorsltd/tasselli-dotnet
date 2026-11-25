@@ -130,7 +130,7 @@ public sealed class EfUserSessionStore<TContext>(
             cancellationToken);
 
     public async Task<int> GetSessionVersionAsync(
-        string userId,
+        Guid userId,
         CancellationToken cancellationToken = default)
     {
         await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
@@ -138,20 +138,20 @@ public sealed class EfUserSessionStore<TContext>(
     }
 
     public Task<int> RevokeFamilyAsync(
-        string userId,
+        Guid userId,
         Guid family,
         DateTimeOffset revokedUtc,
         CancellationToken cancellationToken = default) =>
         RevokeAsync(userId, family, revokedUtc, unconditionalBump: false, cancellationToken);
 
     public Task<int> RevokeAllAsync(
-        string userId,
+        Guid userId,
         DateTimeOffset revokedUtc,
         CancellationToken cancellationToken = default) =>
         RevokeAsync(userId, family: null, revokedUtc, unconditionalBump: true, cancellationToken);
 
     private async Task<int> RevokeAsync(
-        string userId,
+        Guid userId,
         Guid? family,
         DateTimeOffset revokedUtc,
         bool unconditionalBump,
@@ -221,7 +221,7 @@ public sealed class EfUserSessionStore<TContext>(
     /// Doing it inside the caller's transaction would let a unique-key violation
     /// poison a transaction that is about to do real work.
     /// </summary>
-    private async Task EnsureCounterAsync(string userId, CancellationToken cancellationToken)
+    private async Task EnsureCounterAsync(Guid userId, CancellationToken cancellationToken)
     {
         await using TContext context = await factory.CreateDbContextAsync(cancellationToken);
         DbSet<UserSessionCounter> counters = counterSetSelector(context);
@@ -257,7 +257,7 @@ public sealed class EfUserSessionStore<TContext>(
     /// <summary>A user with no recorded revocation is version 0, with no row to show for it.</summary>
     private async Task<int> CurrentVersionAsync(
         TContext context,
-        string userId,
+        Guid userId,
         CancellationToken cancellationToken) =>
         await counterSetSelector(context)
             .AsNoTracking()

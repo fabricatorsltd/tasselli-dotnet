@@ -848,7 +848,7 @@ internal sealed class RegistryFixture
             DetectionTestTime.Start
         )
         {
-            UserId = userId,
+            UserId = TestUserIds.Of(userId),
             Login = login ?? userId + "@example.test",
         };
 

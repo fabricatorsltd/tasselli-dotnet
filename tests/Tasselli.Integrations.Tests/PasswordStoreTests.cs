@@ -193,7 +193,7 @@ public sealed class PasswordStoreTests
         );
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             f.Passwords.ImportAsync(
-                new("other-authority", "user-1"),
+                new("other-authority", TestUserIds.Of("user-1")),
                 Hasher.Hash(PasswordFixture.Password),
                 "lab:password-backfill"
             )
@@ -281,7 +281,7 @@ public sealed class PasswordStoreTests
         await using var f = new PasswordFixture();
         await f.InitializeAsync();
         await f.SeedAsync();
-        AuthenticationSubject other = new("cloud", "user-2");
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
         await f.SeedAsync(other);
         await using (PasswordContext context = f.Factory.CreateDbContext())
         {
@@ -506,7 +506,7 @@ public sealed class PasswordStoreTests
             await f.PasswordStore.ReadAsync(f.Subject, default)
         )!;
         string set = Hasher.Hash("a different passphrase");
-        AuthenticationSubject fresh = new("cloud", "user-9");
+        AuthenticationSubject fresh = new("cloud", TestUserIds.Of("user-9"));
         string freshSet = Hasher.Hash("fresh set passphrase");
 
         PasswordWriteStatus[] results = await Task.WhenAll(

@@ -137,7 +137,7 @@ public sealed class DecoyRegistrationTests
         Assert.Equal(SecurityRules.DecoyLoginAttempt, signal.Rule);
         Assert.Equal("tenant-a", signal.PlacementKey);
         Assert.Equal(
-            AuthenticationRules.SubjectKey(new("cloud", entry.UserId!)),
+            AuthenticationRules.SubjectKey(new("cloud", entry.UserId!.Value)),
             signal.SubjectKey
         );
     }
@@ -147,7 +147,7 @@ public sealed class DecoyRegistrationTests
     {
         await using DecoyHost host = await DecoyHost.StartAsync();
         DecoyEntry entry = await host.CreateAccountAsync("tenant-a");
-        host.Resolver.Add(entry.Login!, new("cloud", entry.UserId!));
+        host.Resolver.Add(entry.Login!, new("cloud", entry.UserId!.Value));
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
 
         PasswordLoginResult result = await scope
@@ -282,7 +282,9 @@ public sealed class DecoyRegistrationTests
                 {
                     services.AddSingleton<IPasswordResetMailer>(new NoMailer());
                     services.AddSingleton<ISessionPrincipalSource>(
-                        new SessionPrincipalSource(new("cloud", "staff-1"))
+                        new SessionPrincipalSource(
+                            new("cloud", TestUserIds.Of("staff-1"))
+                        )
                     );
                     services.AddScoped<InteractiveSessionService>(_ =>
                         throw new InvalidOperationException("Not used.")
@@ -499,7 +501,7 @@ public sealed class DecoyAttemptObserverTests
 {
     private static readonly AuthenticationSubject Subject = new(
         "cloud",
-        "decoy-1"
+        TestUserIds.Of("decoy-1")
     );
 
     private static readonly DecoyEntry Entry = new(
@@ -510,7 +512,7 @@ public sealed class DecoyAttemptObserverTests
         DetectionTestTime.Start
     )
     {
-        UserId = "decoy-1",
+        UserId = TestUserIds.Of("decoy-1"),
         Login = "anna.rossi12@decoys.example.test",
     };
 
@@ -660,14 +662,16 @@ public sealed class DecoyAttemptObserverTests
                     DetectionTestTime.Start
                 )
                 {
-                    Subject = new("sessions", "decoy-1"),
+                    Subject = new("sessions", TestUserIds.Of("decoy-1")),
                     Decoy = true,
                     DecoyEntryId = Entry.Id,
                 }
             );
 
         Assert.Equal(
-            AuthenticationRules.SubjectKey(new("cloud", "decoy-1")),
+            AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("decoy-1"))
+            ),
             Assert.Single(writer.Signals).SubjectKey
         );
     }
@@ -709,7 +713,7 @@ public sealed class DecoyAttemptObserverTests
                 DetectionTestTime.Start
             )
             {
-                Subject = new("sessions", "decoy-1"),
+                Subject = new("sessions", TestUserIds.Of("decoy-1")),
                 Decoy = true,
                 DecoyEntryId = Entry.Id,
                 NetworkPartition = "net:a",
@@ -721,7 +725,7 @@ public sealed class DecoyAttemptObserverTests
                 DetectionTestTime.Start
             )
             {
-                Subject = new("oidc", "someone"),
+                Subject = new("oidc", TestUserIds.Of("someone")),
                 Decoy = true,
                 DecoyEntryId = Guid.NewGuid(),
             },
@@ -731,7 +735,7 @@ public sealed class DecoyAttemptObserverTests
                 DetectionTestTime.Start
             )
             {
-                Subject = new("oidc", new string('x', 300)),
+                Subject = new("oidc", Guid.Empty),
                 Decoy = true,
                 DecoyEntryId = Guid.NewGuid(),
             },
@@ -757,11 +761,15 @@ public sealed class DecoyAttemptObserverTests
             Assert.Equal(expected with { Id = actual.Id }, actual);
         }
         Assert.Equal(
-            AuthenticationRules.SubjectKey(new("cloud", "decoy-1")),
+            AuthenticationRules.SubjectKey(
+                new("cloud", TestUserIds.Of("decoy-1"))
+            ),
             built[0].SubjectKey
         );
         Assert.Equal(
-            AuthenticationRules.SubjectKey(new("oidc", "someone")),
+            AuthenticationRules.SubjectKey(
+                new("oidc", TestUserIds.Of("someone"))
+            ),
             built[1].SubjectKey
         );
         Assert.Null(built[2].SubjectKey);
@@ -923,7 +931,7 @@ public sealed class DecoyAttemptObserverTests
                 DetectionTestTime.Start
             )
             {
-                Subject = new("cloud", new string('x', 300)),
+                Subject = new("cloud", Guid.Empty),
                 Decoy = true,
                 DecoyEntryId = Entry.Id,
             }

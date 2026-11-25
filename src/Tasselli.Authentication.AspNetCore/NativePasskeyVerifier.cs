@@ -41,7 +41,7 @@ public sealed class NativePasskeyVerifier(
                 {
                     Id = AuthenticationRules.SubjectKey(account.Subject),
                     Name = AccountDisplayText.Clean(names?.Name)
-                        ?? account.Subject.UserId,
+                        ?? AuthenticationRules.UserId(account.Subject.UserId),
                     DisplayName = AccountDisplayText.Clean(names?.DisplayName)
                         ?? "Account",
                 },
@@ -345,7 +345,10 @@ public sealed class NativePasskeyVerifier(
         public Task<string?> GetUserNameAsync(
             PasskeyUser user,
             CancellationToken token
-        ) => Task.FromResult<string?>(user.Account.Subject.UserId);
+        ) =>
+            Task.FromResult<string?>(
+                AuthenticationRules.UserId(user.Account.Subject.UserId)
+            );
 
         public Task<string?> GetNormalizedUserNameAsync(
             PasskeyUser user,

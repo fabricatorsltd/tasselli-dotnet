@@ -197,7 +197,10 @@ public sealed class PasswordResetTests
         await using var r = new ResetFixture();
         await r.InitializeAsync();
         await r.F.SeedAsync();
-        r.F.Resolver.Add("other@example.com", new("elsewhere", "user-9"));
+        r.F.Resolver.Add(
+            "other@example.com",
+            new("elsewhere", TestUserIds.Of("user-9"))
+        );
 
         await r.Reset.RequestAsync(
             "nobody@example.com",
@@ -405,7 +408,7 @@ public sealed class PasswordResetTests
         var resolver = new LoginResolver();
         var catalog = new FakeDecoyCatalog();
         var attempts = new RecordingAttemptObserver();
-        AuthenticationSubject decoy = new("cloud", "decoy-1");
+        AuthenticationSubject decoy = new("cloud", TestUserIds.Of("decoy-1"));
         await using var r = new ResetFixture(
             options =>
                 options.ResetAccountLimits = [new(TimeSpan.FromHours(1), 1)],
@@ -905,7 +908,7 @@ public sealed class PasswordResetTests
         var facts = new IdentityFactsSource();
         var intents = new PrimitivesFixture();
         var mailer = new RecordingMailer();
-        AuthenticationSubject subject = new("cloud", "user-1");
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
         facts.Principals[subject] = new(subject, ["member"]);
         await using var f = new PasswordFixture(more: services =>
         {
@@ -969,7 +972,7 @@ public sealed class PasswordResetTests
         var intents = new PrimitivesFixture();
         var mailer = new RecordingMailer();
         var provider = new CountingPolicyProvider();
-        AuthenticationSubject subject = new("cloud", "user-1");
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
         facts.Principals[subject] = new(subject, ["member"]);
         await using var f = new PasswordFixture(more: services =>
         {
@@ -1341,7 +1344,7 @@ internal sealed class ResetFixture : IAsyncDisposable
         Action<IServiceCollection>? more = null
     )
     {
-        Principals = new(new("cloud", "user-1"));
+        Principals = new(new("cloud", TestUserIds.Of("user-1")));
         F = new PasswordFixture(
             configure: options =>
             {

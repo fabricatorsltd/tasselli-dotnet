@@ -89,7 +89,7 @@ public sealed class OidcTasselliLoginTests
             .GetProperty("id")
             .GetString()!;
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-1"),
             signedIn.GetProperty("session").GetProperty("userId").GetString()
         );
         PostLoginContext context = Assert.Single(hook.Logins);
@@ -253,7 +253,7 @@ public sealed class OidcTasselliLoginTests
         );
         Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
         Assert.Equal(
-            "user-1",
+            TestUserIds.Text("user-1"),
             signedIn.GetProperty("session").GetProperty("userId").GetString()
         );
         PostLoginContext context = Assert.Single(hook.Logins);

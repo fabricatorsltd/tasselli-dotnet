@@ -228,7 +228,10 @@ public sealed class PasskeyTests
             fixture
         );
         JsonElement user = options.RootElement.GetProperty("user");
-        Assert.Equal("user-1", user.GetProperty("name").GetString());
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            user.GetProperty("name").GetString()
+        );
         Assert.Equal("Account", user.GetProperty("displayName").GetString());
         Assert.Equal(
             "example.test",
@@ -251,7 +254,10 @@ public sealed class PasskeyTests
             fixture
         );
         JsonElement user = options.RootElement.GetProperty("user");
-        Assert.Equal("user-1", user.GetProperty("name").GetString());
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            user.GetProperty("name").GetString()
+        );
         Assert.Equal("Account", user.GetProperty("displayName").GetString());
     }
 
@@ -345,7 +351,10 @@ public sealed class PasskeyTests
         )
         {
             JsonElement user = options.RootElement.GetProperty("user");
-            Assert.Equal("user-1", user.GetProperty("name").GetString());
+            Assert.Equal(
+                TestUserIds.Text("user-1"),
+                user.GetProperty("name").GetString()
+            );
             Assert.Equal(
                 "Ada Lovelace",
                 user.GetProperty("displayName").GetString()

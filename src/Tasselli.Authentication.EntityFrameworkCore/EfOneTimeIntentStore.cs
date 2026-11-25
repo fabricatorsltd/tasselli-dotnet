@@ -12,6 +12,8 @@ public sealed class OneTimeIntentRecord
     public Guid Id { get; set; }
     public string Purpose { get; set; } = "";
     public string Authority { get; set; } = "";
+
+    /// <summary>The lowercase "D" text of the subject's user id.</summary>
     public string UserId { get; set; } = "";
     public long CredentialVersion { get; set; }
     public string TokenHash { get; set; } = "";
@@ -73,7 +75,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
                 Id = intent.Id,
                 Purpose = intent.Purpose,
                 Authority = intent.Subject.Authority,
-                UserId = intent.Subject.UserId,
+                UserId = AuthenticationRules.UserId(intent.Subject.UserId),
                 CredentialVersion = intent.CredentialVersion,
                 TokenHash = intent.TokenHash,
                 CreatedUtcTicks = intent.CreatedAt.UtcTicks,
@@ -96,12 +98,16 @@ public sealed class EfOneTimeIntentStore<TContext>(
             .Set<OneTimeIntentRecord>()
             .AsNoTracking()
             .SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
-        return row is null
+        // A row written before 0.29 may name a user id that is no Guid; its
+        // subject no longer exists, so the intent reads as gone.
+        return
+            row is null
+            || !TasselliUserIds.TryParse(row.UserId, out Guid userId)
             ? null
             : new(
                 row.Id,
                 row.Purpose,
-                new AuthenticationSubject(row.Authority, row.UserId),
+                new AuthenticationSubject(row.Authority, userId),
                 row.CredentialVersion,
                 row.TokenHash,
                 Utc(row.CreatedUtcTicks),
@@ -199,7 +205,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
     {
         ArgumentNullException.ThrowIfNull(subject);
         string authority = subject.Authority;
-        string userId = subject.UserId;
+        string userId = AuthenticationRules.UserId(subject.UserId);
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );

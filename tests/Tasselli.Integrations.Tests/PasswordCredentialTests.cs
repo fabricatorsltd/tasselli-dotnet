@@ -73,9 +73,15 @@ public sealed class PasswordCredentialTests
         await using var f = new PasswordFixture();
         await f.InitializeAsync();
         await f.SeedAsync();
-        AuthenticationSubject noPassword = new("cloud", "user-2");
+        AuthenticationSubject noPassword = new(
+            "cloud",
+            TestUserIds.Of("user-2")
+        );
         f.Resolver.Add("bob@example.com", noPassword);
-        AuthenticationSubject unsupported = new("cloud", "user-3");
+        AuthenticationSubject unsupported = new(
+            "cloud",
+            TestUserIds.Of("user-3")
+        );
         f.Resolver.Add("carol@example.com", unsupported);
         string tooExpensive = Hash(
             PasswordFixture.Password,
@@ -703,7 +709,10 @@ public sealed class PasswordCredentialTests
             options.DummyHash = legacy
         );
         await f.InitializeAsync();
-        f.Resolver.Add("bob@example.com", new("cloud", "user-2"));
+        f.Resolver.Add(
+            "bob@example.com",
+            new("cloud", TestUserIds.Of("user-2"))
+        );
 
         foreach (
             string login in new[] { "nobody@example.com", "bob@example.com" }
@@ -1023,7 +1032,7 @@ public sealed class PasswordCredentialTests
         );
         AuthenticationActor Actor(string user) =>
             new(
-                new("cloud", user),
+                new("cloud", TestUserIds.Of(user)),
                 "binding",
                 f.Clock.GetUtcNow(),
                 AuthenticationAssurance.Primary,
@@ -1031,8 +1040,9 @@ public sealed class PasswordCredentialTests
             );
         f.Authority.Actor = Actor("host-user");
 
-        (string Inner, string AfterThrow, string Outer) seen =
-            await scope.RunAsAsync(Actor("outer-user"), async () =>
+        (Guid Inner, Guid AfterThrow, Guid Outer) seen = await scope.RunAsAsync(
+            Actor("outer-user"),
+            async () =>
             {
                 AuthenticationTicket inner = await scope.RunAsAsync(
                     Actor("inner-user"),
@@ -1048,13 +1058,21 @@ public sealed class PasswordCredentialTests
                 return (
                     inner.Subject.UserId,
                     after.Subject.UserId,
-                    "outer-user"
+                    TestUserIds.Of("outer-user")
                 );
-            });
+            }
+        );
 
-        Assert.Equal(("inner-user", "outer-user", "outer-user"), seen);
         Assert.Equal(
-            "host-user",
+            (
+                TestUserIds.Of("inner-user"),
+                TestUserIds.Of("outer-user"),
+                TestUserIds.Of("outer-user")
+            ),
+            seen
+        );
+        Assert.Equal(
+            TestUserIds.Of("host-user"),
             (await service.CompletePrimaryLoginAsync()).Subject.UserId
         );
     }
@@ -1196,7 +1214,7 @@ public sealed class PasswordCredentialTests
 
         AuthenticationTicket proof = await actors.RunAsAsync(
             new AuthenticationActor(
-                new("cloud", "seam-user"),
+                new("cloud", TestUserIds.Of("seam-user")),
                 "binding",
                 legacy.Clock.GetUtcNow(),
                 AuthenticationAssurance.Primary,
@@ -1205,7 +1223,7 @@ public sealed class PasswordCredentialTests
             () => service.CompletePrimaryLoginAsync()
         );
 
-        Assert.Equal("seam-user", proof.Subject.UserId);
+        Assert.Equal(TestUserIds.Of("seam-user"), proof.Subject.UserId);
     }
 
     [Fact]
@@ -1382,7 +1400,7 @@ public sealed class PasswordCredentialTests
     public async Task TheDefaultResolutionIsFindByLoginAsActive()
     {
         var resolver = new TestResolver();
-        AuthenticationSubject subject = new("cloud", "user-1");
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
         resolver.Add("alice@example.com", subject);
         IAuthenticationAccountResolver port = resolver;
 

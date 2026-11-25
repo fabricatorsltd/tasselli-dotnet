@@ -26,7 +26,7 @@ public sealed partial class DecoySeamPathTests
     private const string NewPassword = "a brand new passphrase";
     private static readonly AuthenticationSubject DecoySubject = new(
         "cloud",
-        "decoy-1"
+        TestUserIds.Of("decoy-1")
     );
 
     // Second factor.

@@ -13,7 +13,7 @@ public sealed class IdentityPolicyTests
 {
     private static readonly AuthenticationSubject Subject = new(
         "cloud",
-        "user-1"
+        TestUserIds.Of("user-1")
     );
     private static readonly DateTimeOffset Now =
         DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
@@ -639,7 +639,7 @@ public sealed class IdentityPolicyTests
             AuthenticationPrincipalFacts? invalid in new AuthenticationPrincipalFacts?[]
             {
                 null,
-                new(new("cloud", "user-2"), []),
+                new(new("cloud", TestUserIds.Of("user-2")), []),
                 new(Subject, default),
                 new(Subject, [.. Enumerable.Repeat("role", 101)]),
                 new(Subject, [new string('r', 129)]),
@@ -1266,9 +1266,9 @@ public sealed class IdentityPolicyTests
     {
         var facts = new IdentityFactsSource();
         facts.Principals[Subject] = Facts();
-        facts.Principals[new("cloud", "user-2")] = Facts() with
+        facts.Principals[new("cloud", TestUserIds.Of("user-2"))] = Facts() with
         {
-            Subject = new("cloud", "user-2"),
+            Subject = new("cloud", TestUserIds.Of("user-2")),
         };
         await using var f = new PasswordFixture(more: services =>
         {
@@ -1339,7 +1339,7 @@ public sealed class IdentityPolicyTests
         );
         open.Authority.Actor = open.Authority.Actor with
         {
-            Subject = new("cloud", "user-2"),
+            Subject = new("cloud", TestUserIds.Of("user-2")),
             SecurityVersion = 0,
         };
         using IServiceScope other = open.NewScope();

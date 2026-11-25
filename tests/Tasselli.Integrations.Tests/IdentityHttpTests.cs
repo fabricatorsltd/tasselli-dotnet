@@ -46,8 +46,11 @@ public sealed partial class SessionHttpTests
         JsonElement state = await ValueAsync(
             await caller.SendAsync(Identity + "/state")
         );
-        Assert.Equal(1, state.GetProperty("version").GetInt32());
-        Assert.Equal("user-1", state.GetProperty("userId").GetString());
+        Assert.Equal(2, state.GetProperty("version").GetInt32());
+        Assert.Equal(
+            TestUserIds.Text("user-1"),
+            state.GetProperty("userId").GetString()
+        );
         Assert.Equal(
             "primary",
             state.GetProperty("session").GetProperty("assurance").GetString()
@@ -155,7 +158,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }
@@ -1094,7 +1097,9 @@ public sealed partial class SessionHttpTests
         await StartIdentityAsync(host, Admitted(host), more: services =>
         {
             services.AddSingleton<IAuthenticationAccountResolver>(
-                new ForeignResolver(new("cloud", "someone-else"))
+                new ForeignResolver(
+                    new("cloud", TestUserIds.Of("someone-else"))
+                )
             );
             services.AddSingleton<IPostLoginHook>(hook);
         });
@@ -1643,7 +1648,7 @@ public sealed partial class SessionHttpTests
             "/auth/session/browser/login",
             new
             {
-                userId = "user-1",
+                userId = TestUserIds.Text("user-1"),
                 proof = await browser.PrimaryProofAsync(),
                 requestId = InteractiveSessionService.NewRequestId(),
             }

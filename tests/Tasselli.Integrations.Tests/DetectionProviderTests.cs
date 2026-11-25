@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Data.Common;
-using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
@@ -357,7 +356,6 @@ public enum ProbeKey
 {
     Text,
     UniqueId,
-    Number,
 }
 
 internal enum DetectionProvider
@@ -541,11 +539,6 @@ internal sealed class ProbeGuidRow
     public Guid Id { get; set; }
 }
 
-internal sealed class ProbeLongRow
-{
-    public long Id { get; set; }
-}
-
 internal sealed class ProbeUserRow
 {
     public string Id { get; set; } = "";
@@ -575,12 +568,6 @@ internal sealed class ExclusionProbeContext(
             entity.HasKey(row => row.Id);
             entity.Property(row => row.Id).ValueGeneratedNever();
         });
-        modelBuilder.Entity<ProbeLongRow>(entity =>
-        {
-            entity.ToTable("probe_long_rows");
-            entity.HasKey(row => row.Id);
-            entity.Property(row => row.Id).ValueGeneratedNever();
-        });
         modelBuilder.Entity<ProbeUserRow>(entity =>
         {
             entity.ToTable("probe_user_rows");
@@ -602,15 +589,8 @@ internal static class ExclusionProbe
 {
     public const string Authority = "probe";
 
-    public static string UserId(ProbeKey key, int index) =>
-        key switch
-        {
-            ProbeKey.UniqueId => GuidOf(index).ToString(),
-            ProbeKey.Number => (4_000_000_000L + index).ToString(
-                CultureInfo.InvariantCulture
-            ),
-            _ => "decoy-user-" + index,
-        };
+    // A decoy user id is a Guid; a Text product keeps it as "D" text.
+    public static string UserId(int index) => GuidOf(index).ToString("D");
 
     public static Guid GuidOf(int index) =>
         new(index + 1, 7, 7, [1, 2, 3, 4, 5, 6, 7, 8]);
@@ -637,7 +617,7 @@ internal static class ExclusionProbe
             DetectionTestTime.Start
         )
         {
-            UserId = UserId(key, index),
+            UserId = GuidOf(index),
             Login = login ? Login(index) : null,
             CredentialSelector = selector ? Selector(index) : null,
             RecordKey = record ? RecordKey(index) : null,
@@ -703,15 +683,10 @@ internal static class ExclusionProbe
             switch (key)
             {
                 case ProbeKey.Text:
-                    context.Add(new ProbeStringRow { Id = UserId(key, value) });
-                    break;
-                case ProbeKey.UniqueId:
-                    context.Add(new ProbeGuidRow { Id = GuidOf(value) });
+                    context.Add(new ProbeStringRow { Id = UserId(value) });
                     break;
                 default:
-                    context.Add(
-                        new ProbeLongRow { Id = 4_000_000_000L + value }
-                    );
+                    context.Add(new ProbeGuidRow { Id = GuidOf(value) });
                     break;
             }
         }
@@ -736,17 +711,11 @@ internal static class ExclusionProbe
                     .Set<ProbeStringRow>()
                     .Where(row => !strings.Contains(row.Id))
                     .CountAsync();
-            case ProbeKey.UniqueId:
+            default:
                 ImmutableArray<Guid> guids = exclusions.UserIdsAs(Guid.Parse);
                 return await context
                     .Set<ProbeGuidRow>()
                     .Where(row => !guids.Contains(row.Id))
-                    .CountAsync();
-            default:
-                ImmutableArray<long> longs = exclusions.UserIdsAs(long.Parse);
-                return await context
-                    .Set<ProbeLongRow>()
-                    .Where(row => !longs.Contains(row.Id))
                     .CountAsync();
         }
     }
@@ -761,7 +730,6 @@ internal static class ProviderScenarios
     [
         ProbeKey.Text,
         ProbeKey.UniqueId,
-        ProbeKey.Number,
     ];
 
     public static ProviderDatabase<ExclusionProbeContext> Probe(
@@ -1004,7 +972,7 @@ internal static class ProviderScenarios
                 .Range(0, 30)
                 .Select(index => new ProbeUserRow
                 {
-                    Id = ExclusionProbe.UserId(ProbeKey.Text, index),
+                    Id = ExclusionProbe.UserId(index),
                     Login = ExclusionProbe.Login(index),
                 })
         );
@@ -1646,7 +1614,10 @@ internal static class ProviderScenarios
     {
         await using var rig = new ProviderSignalRig(kind);
         SignalNode node = rig.AddNode();
-        var subject = new AuthenticationSubject("fabricators", "user-1");
+        var subject = new AuthenticationSubject(
+            "fabricators",
+            TestUserIds.Of("user-1")
+        );
         string key = AuthenticationRules.SubjectKey(subject);
         DateTimeOffset now = rig.Clock.GetUtcNow();
         DateTimeOffset[] times =
@@ -1842,7 +1813,7 @@ internal static class ProviderScenarios
                     Id = Guid.NewGuid(),
                     AuthorityHash = "hash",
                     AccountKey = AuthenticationRules.SubjectKey(
-                        new(ExclusionProbe.Authority, "d2400")
+                        new(ExclusionProbe.Authority, TestUserIds.Of("d2400"))
                     ),
                     EventCode = "Authentication.PasswordRejected",
                     OccurredUtcTicks = at.UtcTicks,
@@ -1899,7 +1870,7 @@ internal static class ProviderScenarios
         [
             .. names.Select(name =>
                 AuthenticationRules.SubjectKey(
-                    new(ExclusionProbe.Authority, name)
+                    new(ExclusionProbe.Authority, TestUserIds.Of(name))
                 )
             ),
         ];
@@ -1978,7 +1949,7 @@ internal static class ProviderScenarios
                     DateTimeOffset.UnixEpoch
                 )
                 {
-                    UserId = name,
+                    UserId = TestUserIds.Of(name),
                     Login = name + "@decoy.example",
                 }),
             ]
