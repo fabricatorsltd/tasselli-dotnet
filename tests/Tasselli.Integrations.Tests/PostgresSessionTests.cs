@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -81,6 +82,14 @@ public sealed class PostgresSessionTests
     [Fact]
     public Task ARecoveryTotpSwapCommitsOnceAndRevokesTheOtherSessionsOnSqlite() =>
         RecoveryTotpSwapAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task ARecoveryRemovalRevokesTheOtherSessions() =>
+        RecoveryRemovalAsync(postgres: true);
+
+    [Fact]
+    public Task ARecoveryRemovalRevokesTheOtherSessionsOnSqlite() =>
+        RecoveryRemovalAsync(postgres: false);
 
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task OtherSessionRefreshRacingRevocationCannotResurrectTheOtherSession()
@@ -390,6 +399,84 @@ public sealed class PostgresSessionTests
                 .Set<AuthenticationAuditRecord>()
                 .CountAsync(row =>
                     row.EventCode == "Authentication.RecoveryTotpReplaced"
+                )
+        );
+    }
+
+    // A Recovery session enrolls a passkey, then removes the lost TOTP: the
+    // removal completes the replacement and revokes the subject's other
+    // sessions in its commit, under FactorChangeEffect Preserve, keeping the
+    // actor's session and the security version.
+    private static async Task RecoveryRemovalAsync(bool postgres)
+    {
+        await using var f = new SessionFixture(postgres);
+        await f.InitializeAsync();
+        SessionGrant keep = await f.LoginAsync();
+        SessionGrant other = await f.LoginAsync(SessionProfile.Native);
+        await f.Base.EnrollTotpAsync();
+        f.Base.Clock.Advance(TimeSpan.FromMinutes(1));
+        AuthenticationAccount before = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
+            Assurance = AuthenticationAssurance.Recovery,
+            SecurityVersion = before.SecurityVersion,
+            SessionId = keep.Session.Id,
+        };
+        f.Base.Authority.Policy = f.Base.Authority.Policy with
+        {
+            RequiredAssurance = AuthenticationAssurance.Recovery,
+            RequireEnrolledFactor = false,
+        };
+        using ServiceProvider services = new ServiceCollection()
+            .AddDataProtection()
+            .Services.BuildServiceProvider();
+        StrongAuthenticationService service = f.Base.CreateService(
+            StrongAuthenticationMethods.Totp
+                | StrongAuthenticationMethods.Passkey
+                | StrongAuthenticationMethods.Recovery,
+            PasskeyTests.Verifier(f.Base, services)
+        );
+        using var device = new PasskeyTests.SoftwareAuthenticator();
+        AuthenticationOptions registration =
+            await service.BeginPasskeyEnrollmentAsync();
+        await service.CompletePasskeyEnrollmentAsync(
+            registration.ChallengeId,
+            device.Register(registration.PublicKeyJson),
+            "New phone"
+        );
+        // The enrollment alone revokes nothing.
+        await f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other));
+
+        await service.RemoveFactorAsync(before.Totp!.Id);
+
+        AuthenticationAccount after = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        Assert.Null(after.Totp);
+        Assert.Single(after.Passkeys);
+        Assert.Equal(before.SecurityVersion, after.SecurityVersion);
+        await f.Sessions.AuthenticateAsync(keep.AccessToken, f.Client(keep));
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.AuthenticateAsync(other.AccessToken, f.Client(other))
+        );
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Sessions.RefreshAsync(
+                other.RefreshToken,
+                InteractiveSessionService.NewRequestId(),
+                f.Client(other)
+            )
+        );
+        await using StrongAuthenticationTests.AuthenticationContext context =
+            f.Base.Factory.CreateDbContext();
+        Assert.Equal(
+            1,
+            await context
+                .Set<AuthenticationAuditRecord>()
+                .CountAsync(row =>
+                    row.EventCode == "Authentication.RecoveryFactorRemoved"
                 )
         );
     }

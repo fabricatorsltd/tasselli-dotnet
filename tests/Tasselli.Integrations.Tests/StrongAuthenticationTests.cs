@@ -606,7 +606,28 @@ public sealed class StrongAuthenticationTests
             device.Register(registration.PublicKeyJson),
             "New phone"
         );
+        // The enrollment alone ends no session.
+        long version = (
+            await fixture.Store.ReadAsync(fixture.Subject, default)
+        )!.SecurityVersion;
+        Assert.Equal(account.SecurityVersion, version);
         await service.RemoveFactorAsync(lost);
+
+        // The actor carries no session id, so the completed replacement
+        // cannot keep one session: the security version moves, which ends
+        // every session, the actor's too.
+        Assert.Null(fixture.Authority.Actor.SessionId);
+        Assert.Equal(
+            version + 1,
+            (
+                await fixture.Store.ReadAsync(fixture.Subject, default)
+            )!.SecurityVersion
+        );
+        StrongAuthenticationException ended =
+            await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                service.BeginPasskeyEnrollmentAsync()
+            );
+        Assert.Equal("Authentication.StepUpRequired", ended.Code);
 
         await using AuthenticationContext context =
             fixture.Factory.CreateDbContext();
