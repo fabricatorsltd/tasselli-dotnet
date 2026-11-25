@@ -671,10 +671,7 @@ public sealed class TasselliAuthenticationPolicy(
             },
             AuthenticationOperation.EnrollFactor
             or AuthenticationOperation.RemoveFactor when replacing =>
-                Management(AuthenticationAssurance.Recovery) with
-                {
-                    RecoveryReplacement = true,
-                },
+                Management(AuthenticationAssurance.Recovery),
             AuthenticationOperation.EnrollFactor
             or AuthenticationOperation.RemoveFactor
             or AuthenticationOperation.RegenerateRecovery => Management(

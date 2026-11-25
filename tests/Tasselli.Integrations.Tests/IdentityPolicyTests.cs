@@ -905,7 +905,6 @@ public sealed class IdentityPolicyTests
                 AuthenticationAssurance.MultiFactor,
                 off.RequiredAssurance
             );
-            Assert.False(off.RecoveryReplacement);
 
             AuthenticationPolicy enabled = await AuthorizeAsync(
                 operation,
@@ -915,7 +914,6 @@ public sealed class IdentityPolicyTests
                 AuthenticationAssurance.Recovery,
                 enabled.RequiredAssurance
             );
-            Assert.True(enabled.RecoveryReplacement);
             Assert.False(enabled.RequireEnrolledFactor);
             Assert.True(enabled.AllowBootstrapEnrollment);
 
@@ -929,7 +927,6 @@ public sealed class IdentityPolicyTests
                 AuthenticationAssurance.MultiFactor,
                 strong.RequiredAssurance
             );
-            Assert.False(strong.RecoveryReplacement);
 
             // Only while recovery sessions are allowed.
             AuthenticationPolicy closed = await AuthorizeAsync(
@@ -944,7 +941,6 @@ public sealed class IdentityPolicyTests
                 AuthenticationAssurance.MultiFactor,
                 closed.RequiredAssurance
             );
-            Assert.False(closed.RecoveryReplacement);
         }
         AuthenticationPolicy regenerate = await AuthorizeAsync(
             AuthenticationOperation.RegenerateRecovery,
@@ -954,32 +950,33 @@ public sealed class IdentityPolicyTests
             AuthenticationAssurance.MultiFactor,
             regenerate.RequiredAssurance
         );
-        Assert.False(regenerate.RecoveryReplacement);
 
         // A host provider decides per subject.
         var provider = new CountingProvider(
             new MfaPolicy { AllowRecoveryFactorReplacement = true }
         );
-        Assert.True(
+        Assert.Equal(
+            AuthenticationAssurance.Recovery,
             (
                 await AuthorizeAsync(
                     AuthenticationOperation.RemoveFactor,
                     policies: provider
                 )
-            ).RecoveryReplacement
+            ).RequiredAssurance
         );
         provider.Policy = new MfaPolicy
         {
             AllowRecoveryFactorReplacement = true,
             AllowRecoverySessions = false,
         };
-        Assert.False(
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
             (
                 await AuthorizeAsync(
                     AuthenticationOperation.RemoveFactor,
                     policies: provider
                 )
-            ).RecoveryReplacement
+            ).RequiredAssurance
         );
     }
 

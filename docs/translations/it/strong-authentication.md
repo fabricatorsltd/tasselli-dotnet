@@ -123,8 +123,10 @@ oppure per soggetto con `MfaPolicy.AllowRecoveryFactorReplacement` da un
 true.
 
 `TasselliAuthenticationPolicy` assegna allora a un attore con livello Recovery
-`EnrollFactor` e `RemoveFactor` con livello richiesto Recovery e
-`AuthenticationPolicy.RecoveryReplacement` impostato. Le regole:
+`EnrollFactor` e `RemoveFactor` con livello richiesto Recovery. Il servizio
+tratta come sostituzione ogni modifica dei fattori fatta da un attore Recovery
+sotto un requisito Recovery, anche quando è un'autorità host a rispondere
+Recovery. Le regole:
 
 - Rigenerare i codici di recupero richiede ancora MultiFactor.
 - Prima il nuovo fattore: una rimozione dalla sessione Recovery deve lasciare
@@ -151,10 +153,9 @@ true.
 
 Abilitalo solo quando i codici di recupero sono trattati come un secondo
 fattore completo: un codice trapelato insieme alla password dà allora un
-secondo fattore duraturo a chi li possiede. Un'autorità host che risponde da sé
-Recovery per la gestione dei fattori mantiene il proprio comportamento; la
-regola del nuovo fattore si applica solo quando la sua policy imposta
-`RecoveryReplacement`.
+secondo fattore duraturo a chi li possiede. Dalla 0.29.0 un'autorità host che
+risponde Recovery per la gestione dei fattori riceve la stessa regola del nuovo
+fattore e gli stessi codici di audit.
 
 ## Connessioni realtime nella 0.21.3
 

@@ -2114,8 +2114,10 @@ public sealed partial class StrongAuthenticationService(
             cancellationToken
         );
 
+    // A Recovery actor under a Recovery requirement replaces a lost factor:
+    // its audit rows and events say so, and a removal needs a new factor.
     private static bool Replacing(ManagementContext context) =>
-        context.Policy.RecoveryReplacement
+        context.Policy.RequiredAssurance == AuthenticationAssurance.Recovery
         && context.Actor.Assurance == AuthenticationAssurance.Recovery;
 
     private static StrongAuthenticationException Error(string code) =>

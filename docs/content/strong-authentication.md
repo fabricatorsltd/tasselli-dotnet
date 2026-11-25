@@ -100,8 +100,10 @@ code can replace it when the host opts in with
 It applies only while `AllowRecoverySessions` is also true.
 
 `TasselliAuthenticationPolicy` then gives an actor at Recovery assurance
-`EnrollFactor` and `RemoveFactor` with a required assurance of Recovery and
-`AuthenticationPolicy.RecoveryReplacement` set. The rules:
+`EnrollFactor` and `RemoveFactor` with a required assurance of Recovery. The
+service treats every factor change by a Recovery actor under a Recovery
+requirement as a replacement, also when a host authority answers Recovery
+itself. The rules:
 
 - Regenerating recovery codes still needs MultiFactor.
 - New factor first: a removal from the Recovery session must leave a factor
@@ -124,9 +126,8 @@ It applies only while `AllowRecoverySessions` is also true.
 
 Turn it on only when recovery codes are handled as a full second factor: a
 leaked code together with the password then gives a lasting second factor to
-whoever holds them. A host authority that answers Recovery for factor
-management itself keeps its own behavior; the new-factor rule applies only
-when its policy sets `RecoveryReplacement`.
+whoever holds them. Since 0.29.0 a host authority that answers Recovery for
+factor management gets the same new-factor rule and audit codes.
 
 ## Realtime connections in 0.21.3
 

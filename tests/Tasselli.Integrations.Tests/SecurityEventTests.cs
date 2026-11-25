@@ -398,7 +398,15 @@ public sealed class SecurityEventTests
     public void AnEventCarriesNoSecretFields()
     {
         Assert.Equal(
-            ["Actor", "ActorKey", "Kind", "Method", "OccurredAt", "Subject"],
+            [
+                "Actor",
+                "ActorKey",
+                "Kind",
+                "Method",
+                "OccurredAt",
+                "RecoveryReplacement",
+                "Subject",
+            ],
             typeof(SecurityEvent)
                 .GetProperties()
                 .Select(property => property.Name)
