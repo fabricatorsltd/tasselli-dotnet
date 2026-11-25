@@ -15,13 +15,6 @@ internal static class MailAddressMatch
 {
     private const string AddressCharacters = "._%+-'!#$&*/=?^`{|}~";
 
-    public enum Result
-    {
-        No = 0,
-        Yes = 1,
-        Doubt = 2,
-    }
-
     public static Result Of(string entry, IEnumerable<string> addresses)
     {
         string text = Normalize(entry);
@@ -105,4 +98,11 @@ internal static class MailAddressMatch
     private static bool IsAddressCharacter(char value) =>
         char.IsLetterOrDigit(value)
         || AddressCharacters.Contains(value, StringComparison.Ordinal);
+
+    public enum Result
+    {
+        No = 0,
+        Yes = 1,
+        Doubt = 2,
+    }
 }
