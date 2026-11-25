@@ -102,6 +102,7 @@ denies with 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
 | `ElevationLifetime` | null | 1 to 15 minutes; null disables elevation |
 | `AllowRecoverySessions` | true | |
+| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one (0.29.0); see [replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
 | `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check (0.29.0) |
 | `FactorChangeEffect` | Preserve | Session effect of a factor change |
 | `Revocation` | null | Session revocation policy |
@@ -155,8 +156,8 @@ options bound to configuration apply after a reload. A provider you register
 replaces the options entirely, with no merge: `Mfa.Required`,
 `Mfa.RequiredRoles` and the other rules above are then ignored. The provider
 returns an `MfaPolicy` per subject (`Required`, `EnforceFrom`, `AllowedFactors`,
-`AllowRecoverySessions`, `TenantRoles`, `RestrictSetupRequiredSessions`,
-`SetupSessionLifetime`); the password half and a NIST sample are in
+`AllowRecoverySessions`, `AllowRecoveryFactorReplacement`, `TenantRoles`,
+`RestrictSetupRequiredSessions`, `SetupSessionLifetime`); the password half and a NIST sample are in
 [set the password policy](doc:passwords#set-the-password-policy). `/state`
 calls `GetMfaPolicyAsync` once per tenant entry, up to 100, besides the
 subject, so keep the provider cheap or cache inside it.

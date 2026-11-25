@@ -89,6 +89,43 @@ pending proofs atomically. AllowRecoverySessions explicitly admits degraded reco
 proofs; products must deny credential issuance/linking and other sensitive actions
 until appropriate reauthentication. Recovery is never silently promoted to MFA.
 
+## Replace a lost factor from a recovery session (0.29.0)
+
+By default a Recovery session (signed in with a recovery code) cannot manage
+factors: enrollment and removal need MultiFactor and answer 401
+`Authentication.StepUpRequired`. A user who lost a factor but kept a recovery
+code can replace it when the host opts in with
+`TasselliIdentityOptions.AllowRecoveryFactorReplacement`, or per subject with
+`MfaPolicy.AllowRecoveryFactorReplacement` from an `IIdentityPolicyProvider`.
+It applies only while `AllowRecoverySessions` is also true.
+
+`TasselliAuthenticationPolicy` then gives an actor at Recovery assurance
+`EnrollFactor` and `RemoveFactor` with a required assurance of Recovery and
+`AuthenticationPolicy.RecoveryReplacement` set. The rules:
+
+- Regenerating recovery codes still needs MultiFactor.
+- New factor first: a removal from the Recovery session must leave a factor
+  enrolled since that session's authentication, otherwise 409
+  `Authentication.FactorRequired`. The session cannot remove the factor it just
+  enrolled, nor remove the lost one before enrolling a replacement. TOTP is one
+  per account, so a subject whose only factor is a lost TOTP enrolls a passkey
+  first or uses the staff path ([reset a subject's factors](doc:strong-authentication#reset-a-subjects-factors)).
+- The proof age is `StepUpMaximumAge` from the recovery sign-in, as for any
+  factor change: after it the session signs in again with another code.
+- With `FactorChangeEffect` RevokeAll the enrollment ends every session of the
+  subject, this one included, so the lost factor is removed after a new login
+  with the new factor.
+- The removal writes the audit row `Authentication.RecoveryFactorRemoved`
+  instead of `Authentication.FactorRemoved`, and the `SecurityEvent` of the
+  enrollment and of the removal has `RecoveryReplacement` set. Tasselli forces
+  no password change and sends no mail; observe the event to notify the user.
+
+Turn it on only when recovery codes are handled as a full second factor: a
+leaked code together with the password then gives a lasting second factor to
+whoever holds them. A host authority that answers Recovery for factor
+management itself keeps its own behavior; the new-factor rule applies only
+when its policy sets `RecoveryReplacement`.
+
 ## Realtime connections in 0.21.3
 
 The TasselliSession ticket carries the presented access token's expiry, and

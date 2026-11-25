@@ -98,6 +98,8 @@ public sealed class OptionsIdentityPolicyProvider : IIdentityPolicyProvider
             EnforceFrom = mfa.EnforceFrom,
             AllowedFactors = mfa.AllowedFactors,
             AllowRecoverySessions = options.AllowRecoverySessions,
+            AllowRecoveryFactorReplacement =
+                options.AllowRecoveryFactorReplacement,
             TenantRoles = mfa.TenantRoles,
             RestrictSetupRequiredSessions = mfa.RestrictSetupRequiredSessions,
             SetupSessionLifetime = mfa.SetupSessionLifetime,

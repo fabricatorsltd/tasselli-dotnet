@@ -89,7 +89,10 @@ Recovery codes require adequate random entropy and hash-only storage. Consumptio
 is atomic and one-time. Regeneration revokes the previous set. Enrollment, adding
 or removing a factor and recovery need a declared fresh-authentication policy,
 audit and appropriate session invalidation. A password reset or magic link must
-not silently bypass mandatory MFA or create a recovery downgrade.
+not silently bypass mandatory MFA or create a recovery downgrade. Since 0.29.0 a
+host can opt in to replacing a lost factor from a Recovery session, new factor
+first and with recovery codes still regenerated only at MultiFactor (see
+[replace a lost factor](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290)).
 
 Do not log seeds, codes, attestation/assertion payloads or recovery material.
 Public responses expose bounded enrollment/challenge data only. Preserve a safe

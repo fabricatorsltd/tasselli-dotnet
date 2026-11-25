@@ -860,6 +860,130 @@ public sealed class IdentityPolicyTests
     }
 
     [Fact]
+    public async Task RecoveryFactorReplacementIsOptInAndNeverCoversRecoveryCodes()
+    {
+        var facts = new IdentityFactsSource();
+        facts.Principals[Subject] = Facts();
+        var store = new AccountStore
+        {
+            Account = AuthenticationRules.Empty(Subject) with
+            {
+                Passkeys = [Passkey()],
+            },
+        };
+        async Task<AuthenticationPolicy> AuthorizeAsync(
+            AuthenticationOperation operation,
+            AuthenticationAssurance assurance =
+                AuthenticationAssurance.Recovery,
+            Action<TasselliIdentityOptions>? configure = null,
+            IIdentityPolicyProvider? policies = null
+        ) =>
+            await new TasselliAuthenticationPolicy(
+                Evaluator(
+                    configure,
+                    facts: facts,
+                    store: store,
+                    policies: policies
+                )
+            ).AuthorizeAsync(Actor(assurance), Subject, operation);
+        static void on(TasselliIdentityOptions options) =>
+            options.AllowRecoveryFactorReplacement = true;
+        AuthenticationOperation[] replaced =
+        [
+            AuthenticationOperation.EnrollFactor,
+            AuthenticationOperation.RemoveFactor,
+        ];
+
+        Assert.False(
+            new TasselliIdentityOptions().AllowRecoveryFactorReplacement
+        );
+        Assert.False(new MfaPolicy().AllowRecoveryFactorReplacement);
+        foreach (AuthenticationOperation operation in replaced)
+        {
+            AuthenticationPolicy off = await AuthorizeAsync(operation);
+            Assert.Equal(
+                AuthenticationAssurance.MultiFactor,
+                off.RequiredAssurance
+            );
+            Assert.False(off.RecoveryReplacement);
+
+            AuthenticationPolicy enabled = await AuthorizeAsync(
+                operation,
+                configure: on
+            );
+            Assert.Equal(
+                AuthenticationAssurance.Recovery,
+                enabled.RequiredAssurance
+            );
+            Assert.True(enabled.RecoveryReplacement);
+            Assert.False(enabled.RequireEnrolledFactor);
+            Assert.True(enabled.AllowBootstrapEnrollment);
+
+            // A stronger actor keeps the usual policy.
+            AuthenticationPolicy strong = await AuthorizeAsync(
+                operation,
+                AuthenticationAssurance.MultiFactor,
+                on
+            );
+            Assert.Equal(
+                AuthenticationAssurance.MultiFactor,
+                strong.RequiredAssurance
+            );
+            Assert.False(strong.RecoveryReplacement);
+
+            // Only while recovery sessions are allowed.
+            AuthenticationPolicy closed = await AuthorizeAsync(
+                operation,
+                configure: options =>
+                {
+                    on(options);
+                    options.AllowRecoverySessions = false;
+                }
+            );
+            Assert.Equal(
+                AuthenticationAssurance.MultiFactor,
+                closed.RequiredAssurance
+            );
+            Assert.False(closed.RecoveryReplacement);
+        }
+        AuthenticationPolicy regenerate = await AuthorizeAsync(
+            AuthenticationOperation.RegenerateRecovery,
+            configure: on
+        );
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
+            regenerate.RequiredAssurance
+        );
+        Assert.False(regenerate.RecoveryReplacement);
+
+        // A host provider decides per subject.
+        var provider = new CountingProvider(
+            new MfaPolicy { AllowRecoveryFactorReplacement = true }
+        );
+        Assert.True(
+            (
+                await AuthorizeAsync(
+                    AuthenticationOperation.RemoveFactor,
+                    policies: provider
+                )
+            ).RecoveryReplacement
+        );
+        provider.Policy = new MfaPolicy
+        {
+            AllowRecoveryFactorReplacement = true,
+            AllowRecoverySessions = false,
+        };
+        Assert.False(
+            (
+                await AuthorizeAsync(
+                    AuthenticationOperation.RemoveFactor,
+                    policies: provider
+                )
+            ).RecoveryReplacement
+        );
+    }
+
+    [Fact]
     public void IdentityOptionsAreBounded()
     {
         Assert.True(new TasselliIdentityOptions().IsValid());

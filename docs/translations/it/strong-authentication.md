@@ -111,6 +111,48 @@ Il prodotto deve impedire l'emissione e il collegamento di credenziali e le
 altre operazioni sensibili fino a una riautenticazione adeguata. Il recupero
 mantiene il proprio livello di garanzia e non equivale all'MFA.
 
+## Sostituisci un fattore perso da una sessione di recupero (0.29.0)
+
+Per impostazione predefinita una sessione Recovery (accesso con un codice di
+recupero) non può gestire i fattori: registrazione e rimozione richiedono
+MultiFactor e rispondono 401 `Authentication.StepUpRequired`. Un utente che ha
+perso un fattore ma conserva un codice di recupero può sostituirlo quando
+l'host lo abilita con `TasselliIdentityOptions.AllowRecoveryFactorReplacement`,
+oppure per soggetto con `MfaPolicy.AllowRecoveryFactorReplacement` da un
+`IIdentityPolicyProvider`. Vale solo finché anche `AllowRecoverySessions` è
+true.
+
+`TasselliAuthenticationPolicy` assegna allora a un attore con livello Recovery
+`EnrollFactor` e `RemoveFactor` con livello richiesto Recovery e
+`AuthenticationPolicy.RecoveryReplacement` impostato. Le regole:
+
+- Rigenerare i codici di recupero richiede ancora MultiFactor.
+- Prima il nuovo fattore: una rimozione dalla sessione Recovery deve lasciare
+  un fattore registrato dopo l'autenticazione di quella sessione, altrimenti
+  409 `Authentication.FactorRequired`. La sessione non può rimuovere il fattore
+  appena registrato, né rimuovere quello perso prima di registrarne un
+  sostituto. Il TOTP è uno per account, quindi un soggetto il cui unico fattore
+  è un TOTP perso registra prima una passkey o usa il percorso dello staff
+  ([reimposta i fattori di un soggetto](doc:strong-authentication#reset-a-subjects-factors)).
+- L'età della prova è `StepUpMaximumAge` dall'accesso di recupero, come per
+  ogni modifica dei fattori: dopo, la sessione accede di nuovo con un altro
+  codice.
+- Con `FactorChangeEffect` RevokeAll la registrazione chiude ogni sessione del
+  soggetto, compresa questa, quindi il fattore perso si rimuove dopo un nuovo
+  login con il nuovo fattore.
+- La rimozione scrive la riga di audit `Authentication.RecoveryFactorRemoved` al
+  posto di `Authentication.FactorRemoved`, e il `SecurityEvent` della
+  registrazione e della rimozione ha `RecoveryReplacement` impostato. Tasselli
+  non impone un cambio di password e non invia mail; osserva l'evento per
+  avvisare l'utente.
+
+Abilitalo solo quando i codici di recupero sono trattati come un secondo
+fattore completo: un codice trapelato insieme alla password dà allora un
+secondo fattore duraturo a chi li possiede. Un'autorità host che risponde da sé
+Recovery per la gestione dei fattori mantiene il proprio comportamento; la
+regola del nuovo fattore si applica solo quando la sua policy imposta
+`RecoveryReplacement`.
+
 ## Connessioni realtime nella 0.21.3
 
 Il ticket TasselliSession riporta la scadenza dell'access token presentato e

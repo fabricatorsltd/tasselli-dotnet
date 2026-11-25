@@ -121,6 +121,9 @@ public sealed record SecurityEvent(
 
     /// <summary>Factor events.</summary>
     public StrongAuthenticationMethods Method { get; init; }
+
+    /// <summary>Since 0.29.0, factor events: the change was made from a Recovery-assurance session under AuthenticationPolicy.RecoveryReplacement.</summary>
+    public bool RecoveryReplacement { get; init; }
 }
 
 /// <summary>

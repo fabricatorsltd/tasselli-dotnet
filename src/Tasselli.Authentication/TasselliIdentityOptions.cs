@@ -155,6 +155,9 @@ public sealed class TasselliIdentityOptions
 
     public bool AllowRecoverySessions { get; set; } = true;
 
+    /// <summary>Default of MfaPolicy.AllowRecoveryFactorReplacement: a Recovery session may enroll a factor and then remove a lost one. Off by default.</summary>
+    public bool AllowRecoveryFactorReplacement { get; set; }
+
     /// <summary>Principal facts read once per request (default) or at every admission check.</summary>
     public AdmissionReads AdmissionReads { get; set; }
 

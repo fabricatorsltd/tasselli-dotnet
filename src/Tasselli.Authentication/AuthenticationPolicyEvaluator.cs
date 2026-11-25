@@ -640,6 +640,12 @@ public sealed class TasselliAuthenticationPolicy(
             known,
             cancellationToken
         );
+        // Opt-in: a Recovery session replaces a lost factor, never
+        // regenerates recovery codes.
+        bool replacing =
+            actor.Assurance == AuthenticationAssurance.Recovery
+            && mfa.AllowRecoverySessions
+            && mfa.AllowRecoveryFactorReplacement;
         return operation switch
         {
             // Recovery is offered for login only while recovery sessions are
@@ -663,20 +669,31 @@ public sealed class TasselliAuthenticationPolicy(
             {
                 AllowStepUpFromExistingSession = true,
             },
-            // Recovery is added so recovery codes can still be regenerated.
+            AuthenticationOperation.EnrollFactor
+            or AuthenticationOperation.RemoveFactor when replacing =>
+                Management(AuthenticationAssurance.Recovery) with
+                {
+                    RecoveryReplacement = true,
+                },
             AuthenticationOperation.EnrollFactor
             or AuthenticationOperation.RemoveFactor
-            or AuthenticationOperation.RegenerateRecovery => Policy(
-                options.StepUpMethods | StrongAuthenticationMethods.Recovery,
+            or AuthenticationOperation.RegenerateRecovery => Management(
                 AuthenticationAssurance.MultiFactor
+            ),
+            _ => throw AuthenticationPolicyEvaluator.Denied(),
+        };
+
+        // Recovery is added so recovery codes can still be regenerated.
+        AuthenticationPolicy Management(AuthenticationAssurance required) =>
+            Policy(
+                options.StepUpMethods | StrongAuthenticationMethods.Recovery,
+                required
             ) with
             {
                 RequireEnrolledFactor = requirements.MfaRequired,
                 AllowBootstrapEnrollment = true,
                 SessionEffect = options.FactorChangeEffect,
-            },
-            _ => throw AuthenticationPolicyEvaluator.Denied(),
-        };
+            };
 
         AuthenticationPolicy Policy(
             StrongAuthenticationMethods methods,

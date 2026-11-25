@@ -109,6 +109,9 @@ public sealed record AuthenticationPolicy(
 
     public FactorChangeSessionEffect SessionEffect { get; init; } =
         FactorChangeSessionEffect.Preserve;
+
+    /// <summary>Since 0.29.0, for EnrollFactor and RemoveFactor at RequiredAssurance Recovery: an actor at Recovery assurance replaces a lost factor. A removal must then leave a factor enrolled since the actor's authentication, otherwise Authentication.FactorRequired, and writes the Authentication.RecoveryFactorRemoved audit row; the SecurityEvent of either change has RecoveryReplacement set.</summary>
+    public bool RecoveryReplacement { get; init; }
 }
 
 public sealed record PasskeyCredential(

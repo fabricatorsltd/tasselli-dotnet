@@ -248,7 +248,8 @@ public sealed partial class StrongAuthenticationService(
             context.Account.Subject,
             StrongAuthenticationMethods.Totp,
             null,
-            cancellationToken
+            cancellationToken,
+            Replacing(context)
         );
     }
 
@@ -333,7 +334,13 @@ public sealed partial class StrongAuthenticationService(
             await FailedAsync(challenge, cancellationToken);
             throw;
         }
-        PasskeyCredential named = credential with { Name = name };
+        // Stamped with the service clock, as TOTP is, so a Recovery-level
+        // removal can compare it with the actor's authentication time.
+        PasskeyCredential named = credential with
+        {
+            Name = name,
+            CreatedAt = clock.GetUtcNow(),
+        };
         await CommitRetryingAsync(
             context.Account,
             challenge,
@@ -354,7 +361,8 @@ public sealed partial class StrongAuthenticationService(
             context.Account.Subject,
             StrongAuthenticationMethods.Passkey,
             null,
-            cancellationToken
+            cancellationToken,
+            Replacing(context)
         );
     }
 
@@ -520,6 +528,22 @@ public sealed partial class StrongAuthenticationService(
             Passkeys = keys,
             Totp = totp ? null : context.Account.Totp,
         };
+        bool replacing = Replacing(context);
+        // A Recovery session removes a factor only once it holds a new one:
+        // a factor enrolled since its own authentication must remain.
+        if (
+            replacing
+            && !(
+                context.Actor.AuthenticatedAt is { } since
+                && (
+                    changed.Totp?.CreatedAt >= since
+                    || changed.Passkeys.Any(key => key.CreatedAt >= since)
+                )
+            )
+        )
+        {
+            throw Error("Authentication.FactorRequired");
+        }
         if (changed.Totp is null && changed.Passkeys.IsEmpty)
         {
             if (context.Policy.RequireEnrolledFactor)
@@ -533,7 +557,9 @@ public sealed partial class StrongAuthenticationService(
             changed,
             context.Account.Version,
             null,
-            "Authentication.FactorRemoved",
+            replacing
+                ? "Authentication.RecoveryFactorRemoved"
+                : "Authentication.FactorRemoved",
             cancellationToken
         );
         await EmitAsync(
@@ -543,7 +569,8 @@ public sealed partial class StrongAuthenticationService(
                 ? StrongAuthenticationMethods.Totp
                 : StrongAuthenticationMethods.Passkey,
             null,
-            cancellationToken
+            cancellationToken,
+            replacing
         );
     }
 
@@ -2069,7 +2096,8 @@ public sealed partial class StrongAuthenticationService(
         AuthenticationSubject subject,
         StrongAuthenticationMethods method,
         string? actorKey,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool recoveryReplacement = false
     ) =>
         SecurityEventEmitter.EmitAsync(
             _observers,
@@ -2077,9 +2105,14 @@ public sealed partial class StrongAuthenticationService(
             {
                 ActorKey = actorKey,
                 Method = method,
+                RecoveryReplacement = recoveryReplacement,
             },
             cancellationToken
         );
+
+    private static bool Replacing(ManagementContext context) =>
+        context.Policy.RecoveryReplacement
+        && context.Actor.Assurance == AuthenticationAssurance.Recovery;
 
     private static StrongAuthenticationException Error(string code) =>
         new(code);

@@ -59,6 +59,9 @@ public sealed record MfaPolicy
     /// <summary>Whether recovery codes may sign in (degraded Recovery sessions).</summary>
     public bool AllowRecoverySessions { get; init; } = true;
 
+    /// <summary>Since 0.29.0: a session at Recovery assurance may enroll a factor and then remove a lost one, while AllowRecoverySessions is also true. Recovery codes still regenerate only at MultiFactor. Off by default.</summary>
+    public bool AllowRecoveryFactorReplacement { get; init; }
+
     /// <summary>Tenant roles covered by TenantMfaMode.RequiredForRoles; at most 50.</summary>
     public ImmutableArray<string> TenantRoles { get; init; } = [];
 

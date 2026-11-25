@@ -408,6 +408,167 @@ public sealed class LoginHttpTests
         );
     }
 
+    // A subject whose only factor is a lost passkey signs in with a recovery
+    // code. With the replacement on, the Recovery session enrolls a TOTP and
+    // then removes the passkey; it can never remove first, remove the new
+    // factor, or regenerate recovery codes.
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ARecoverySessionReplacesALostFactorOnlyWhenEnabled(
+        SessionProfile profile
+    )
+    {
+        var events = new RecordedEvents();
+        await using LoginHost host = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.Mfa.Required = true;
+                options.AllowRecoveryFactorReplacement = true;
+            },
+            services: services =>
+                services.AddSingleton<ISecurityEventObserver>(events)
+        );
+        LoginClient client = await RecoveryLoginAsync(host, profile);
+
+        using (
+            HttpResponseMessage early = await client.DeleteAsync(
+                "/auth/identity/factors/lost-key"
+            )
+        )
+        {
+            Assert.Equal(
+                "Authentication.FactorRequired",
+                (await LoginHost.ErrorAsync(early, HttpStatusCode.Conflict))
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+        using (
+            HttpResponseMessage codes = await client.PostAsync(
+                "/auth/identity/factors/recovery-codes",
+                new { }
+            )
+        )
+        {
+            Assert.Equal(
+                "Authentication.StepUpRequired",
+                (await LoginHost.ErrorAsync(codes, HttpStatusCode.Unauthorized))
+                    .GetProperty("code")
+                    .GetString()
+            );
+        }
+        host.F.Clock.Advance(TimeSpan.FromMinutes(1));
+        JsonElement totp = await LoginHost.ValueAsync(
+            await client.PostAsync(
+                "/auth/identity/factors/totp/enrollment",
+                new { name = "New phone" }
+            )
+        );
+        await LoginHost.ValueAsync(
+            await client.PostAsync(
+                "/auth/identity/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.Code(
+                        totp.GetProperty("sharedSecret").GetString()!
+                    ),
+                }
+            )
+        );
+        using (
+            HttpResponseMessage removed = await client.DeleteAsync(
+                "/auth/identity/factors/lost-key"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        }
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.Empty(account.Passkeys);
+        string replacement = account.Totp!.Id;
+        using (
+            HttpResponseMessage last = await client.DeleteAsync(
+                "/auth/identity/factors/" + replacement
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Conflict, last.StatusCode);
+        }
+        Assert.Equal(
+            1,
+            await host.F.AuditCountAsync("Authentication.RecoveryFactorRemoved")
+        );
+        Assert.Equal(
+            0,
+            await host.F.AuditCountAsync("Authentication.FactorRemoved")
+        );
+        Assert.Equal(
+            [
+                (SecurityEventKind.FactorEnrolled, true),
+                (SecurityEventKind.FactorRemoved, true),
+            ],
+            events.Items.Select(item => (item.Kind, item.RecoveryReplacement))
+        );
+
+        // With RevokeAll the enrollment ends every session, this one too, so
+        // the lost factor is removed after a new login with the new factor.
+        await using LoginHost revoking = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.Mfa.Required = true;
+                options.AllowRecoveryFactorReplacement = true;
+                options.FactorChangeEffect =
+                    FactorChangeSessionEffect.RevokeAll;
+            }
+        );
+        LoginClient ended = await RecoveryLoginAsync(revoking, profile);
+        revoking.F.Clock.Advance(TimeSpan.FromMinutes(1));
+        JsonElement begun = await LoginHost.ValueAsync(
+            await ended.PostAsync(
+                "/auth/identity/factors/totp/enrollment",
+                new { name = "New phone" }
+            )
+        );
+        await LoginHost.ValueAsync(
+            await ended.PostAsync(
+                "/auth/identity/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = begun.GetProperty("challengeId").GetString(),
+                    code = revoking.Code(
+                        begun.GetProperty("sharedSecret").GetString()!
+                    ),
+                }
+            )
+        );
+        using (
+            HttpResponseMessage gone = await ended.DeleteAsync(
+                "/auth/identity/factors/lost-key"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, gone.StatusCode);
+        }
+        Assert.Single((await revoking.F.AccountAsync()).Passkeys);
+
+        // Off by default: the Recovery session cannot enroll at all.
+        await using LoginHost closed = await LoginHost.StartAsync(
+            identity: options => options.Mfa.Required = true
+        );
+        LoginClient other = await RecoveryLoginAsync(closed, profile);
+        using HttpResponseMessage refused = await other.PostAsync(
+            "/auth/identity/factors/totp/enrollment",
+            new { name = "New phone" }
+        );
+        Assert.Equal(
+            "Authentication.StepUpRequired",
+            (await LoginHost.ErrorAsync(refused, HttpStatusCode.Unauthorized))
+                .GetProperty("code")
+                .GetString()
+        );
+    }
+
     [Theory]
     [MemberData(nameof(Profiles))]
     public async Task AForeignClientSpendsNoAttemptAndFiveWrongCodesEndTheLogin(
@@ -877,6 +1038,67 @@ public sealed class LoginHttpTests
         return Assert.Throws<InvalidOperationException>(() => map(app)).Message;
     }
 
+    private static async Task<LoginClient> RecoveryLoginAsync(
+        LoginHost host,
+        SessionProfile profile
+    )
+    {
+        await host.SeedAsync();
+        AuthenticationAccount account = await host.F.AccountAsync();
+        Assert.True(
+            await host.F.Store.TryCommitAsync(
+                new(
+                    account with
+                    {
+                        Passkeys =
+                        [
+                            new(
+                                "lost-key",
+                                "Old phone",
+                                "public",
+                                host.F.Clock.GetUtcNow().AddDays(-30),
+                                0,
+                                [],
+                                true,
+                                false,
+                                false,
+                                "",
+                                ""
+                            ),
+                        ],
+                        RecoveryHashes =
+                        [
+                            AuthenticationRules.Hash(RecoveryCode),
+                        ],
+                    },
+                    account.Version,
+                    null,
+                    host.F.Clock.GetUtcNow(),
+                    1,
+                    "Test.Seeded"
+                ),
+                default
+            )
+        );
+        LoginClient client = await host.ClientAsync(profile);
+        string continuation = (
+            await LoginHost.ValueAsync(await client.LoginAsync())
+        )
+            .GetProperty("continuation")
+            .GetString()!;
+        client.Remember(
+            await LoginHost.ValueAsync(
+                await client.SecondFactorAsync(
+                    "recovery",
+                    continuation,
+                    RecoveryCode,
+                    InteractiveSessionService.NewRequestId()
+                )
+            )
+        );
+        return client;
+    }
+
     internal enum ClientFault
     {
         None,
@@ -1103,6 +1325,20 @@ public sealed class LoginHttpTests
             DateTimeOffset now,
             CancellationToken cancellationToken
         ) => Task.CompletedTask;
+    }
+
+    private sealed class RecordedEvents : ISecurityEventObserver
+    {
+        public ConcurrentQueue<SecurityEvent> Items { get; } = new();
+
+        public Task OnEventAsync(
+            SecurityEvent securityEvent,
+            CancellationToken cancellationToken
+        )
+        {
+            Items.Enqueue(securityEvent);
+            return Task.CompletedTask;
+        }
     }
 }
 
@@ -1580,6 +1816,9 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
     public Task<HttpResponseMessage> SendAsync(string path) =>
         SendCoreAsync(path, null);
 
+    public Task<HttpResponseMessage> DeleteAsync(string path) =>
+        SendCoreAsync(path, null, method: HttpMethod.Delete);
+
     public Task<HttpResponseMessage> PostAsync(
         string path,
         object body,
@@ -1589,7 +1828,8 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
     private async Task<HttpResponseMessage> SendCoreAsync(
         string path,
         object? body,
-        LoginHttpTests.ClientFault fault = LoginHttpTests.ClientFault.None
+        LoginHttpTests.ClientFault fault = LoginHttpTests.ClientFault.None,
+        HttpMethod? method = null
     )
     {
         bool rejected = fault == LoginHttpTests.ClientFault.Rejected;
@@ -1607,7 +1847,8 @@ internal sealed class LoginClient(LoginHost host, SessionProfile profile)
                     _cookies.Select(value => value.Key + "=" + value.Value)
                 ),
             profile == SessionProfile.Browser,
-            profile == SessionProfile.Browser && !rejected ? Csrf : null
+            profile == SessionProfile.Browser && !rejected ? Csrf : null,
+            method
         );
         if (
             response.Headers.TryGetValues(

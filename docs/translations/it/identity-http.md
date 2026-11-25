@@ -109,6 +109,7 @@ esse nega con 403 `Authentication.AccessDenied`:
 | `StepUpMaximumAge` | 10 minuti | Da 30 secondi a 1 giorno |
 | `ElevationLifetime` | null | Da 1 a 15 minuti; null disattiva l'elevazione |
 | `AllowRecoverySessions` | true | |
+| `AllowRecoveryFactorReplacement` | false | Una sessione di recupero può registrare un fattore e poi rimuoverne uno perso (0.29.0); consulta [sostituisci un fattore perso](doc:strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
 | `AdmissionReads` | PerRequest | `Always` rilegge i dati del principal a ogni controllo di ammissione (0.29.0) |
 | `FactorChangeEffect` | Preserve | Effetto sulle sessioni di una modifica dei fattori |
 | `Revocation` | null | Policy di revoca delle sessioni |
@@ -169,7 +170,8 @@ dopo un ricaricamento. Un provider che registri sostituisce interamente le
 opzioni, senza fusione: `Mfa.Required`, `Mfa.RequiredRoles` e le altre regole
 sopra vengono allora ignorate. Il provider restituisce un `MfaPolicy` per
 soggetto (`Required`, `EnforceFrom`, `AllowedFactors`, `AllowRecoverySessions`,
-`TenantRoles`, `RestrictSetupRequiredSessions`, `SetupSessionLifetime`); la
+`AllowRecoveryFactorReplacement`, `TenantRoles`, `RestrictSetupRequiredSessions`,
+`SetupSessionLifetime`); la
 metà relativa alle password e un esempio NIST sono in
 [imposta la policy delle password](doc:passwords#set-the-password-policy).
 `/state` chiama `GetMfaPolicyAsync` una volta per ogni tenant, fino a 100, oltre
