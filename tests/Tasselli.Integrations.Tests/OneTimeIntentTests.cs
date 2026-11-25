@@ -32,6 +32,14 @@ public sealed class OneTimeIntentTests
         RevocationAsync(postgres: true);
 
     [Fact]
+    public Task SqliteALegacyUserIdSpellingReadsAsGone() =>
+        LegacySpellingAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresALegacyUserIdSpellingReadsAsGone() =>
+        LegacySpellingAsync(postgres: true);
+
+    [Fact]
     public async Task AStoreWithoutRevocationThrowsNotSupported()
     {
         var service = new OneTimeIntentService(
@@ -347,6 +355,53 @@ public sealed class OneTimeIntentTests
             ),
             value => Assert.Equal(OneTimeIntentStatus.AlreadyUsed, value.Status)
         );
+    }
+
+    // A row written before 0.29 with another spelling of the user id, or a
+    // user id that is no Guid: revocation matches only the lowercase "D"
+    // text, so the row must not be consumable either.
+    private static async Task LegacySpellingAsync(bool postgres)
+    {
+        await using var f = new PrimitivesFixture(postgres);
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        string canonical = TestUserIds.Text("user-1");
+        foreach (
+            string stored in new[]
+            {
+                canonical.ToUpperInvariant(),
+                "{" + canonical + "}",
+                "user-1@example.test",
+            }
+        )
+        {
+            IssuedOneTimeIntent issued = await service.IssueAsync(
+                "recovery",
+                Subject,
+                1,
+                TimeSpan.FromHours(1)
+            );
+            await using (PrimitivesContext context = f.CreateDbContext())
+            {
+                OneTimeIntentRecord row = await context
+                    .Set<OneTimeIntentRecord>()
+                    .SingleAsync(value => value.Id == issued.Id);
+                row.UserId = stored;
+                await context.SaveChangesAsync();
+            }
+
+            Assert.Equal(0, await service.RevokeForSubjectAsync(Subject));
+            Assert.Null(
+                await new EfOneTimeIntentStore<PrimitivesContext>(f).FindAsync(
+                    issued.Id,
+                    default
+                )
+            );
+            Assert.Equal(
+                OneTimeIntentStatus.Invalid,
+                (await service.ConsumeAsync(issued.Token, "recovery", 1)).Status
+            );
+        }
     }
 
     private static async Task RevocationAsync(bool postgres)

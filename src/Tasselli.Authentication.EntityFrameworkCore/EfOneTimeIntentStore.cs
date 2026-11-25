@@ -98,16 +98,20 @@ public sealed class EfOneTimeIntentStore<TContext>(
             .Set<OneTimeIntentRecord>()
             .AsNoTracking()
             .SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
-        // A row written before 0.29 may name a user id that is no Guid; its
-        // subject no longer exists, so the intent reads as gone.
+        // A row written before 0.29 may hold a user id that is not the
+        // lowercase "D" text RevokeForSubjectAsync matches; it reads as gone,
+        // so no intent survives a revocation that cannot see it.
         return
             row is null
-            || !TasselliUserIds.TryParse(row.UserId, out Guid userId)
+            || !AuthenticationRules.IsCanonicalUserIdText(row.UserId)
             ? null
             : new(
                 row.Id,
                 row.Purpose,
-                new AuthenticationSubject(row.Authority, userId),
+                new AuthenticationSubject(
+                    row.Authority,
+                    Guid.ParseExact(row.UserId, "D")
+                ),
                 row.CredentialVersion,
                 row.TokenHash,
                 Utc(row.CreatedUtcTicks),
