@@ -262,6 +262,98 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
+    public async Task AuditVerifyRouteReportsARemovedTail()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        const string ChainId = "Access:default";
+        AuditChainHead head = (
+            await chain.Source.ReadHeadAsync(ChainId, default)
+        )!;
+        AuditCheckpoint anchor = await chain.SignHeadAsync()
+            ?? (await chain.Source.LastCheckpointAsync(ChainId, default))!;
+        Assert.Equal(head.Sequence, anchor.Sequence);
+        Assert.True(head.Sequence >= 2);
+        long last = head.Sequence;
+        await using var host = new HttpFixture();
+        await StartAuditExportAsync(host, chain);
+        Caller caller = await OldSessionAsync(host, SessionProfile.Native);
+
+        // A range that ends before the anchor is a range, not a cut.
+        Assert.DoesNotContain(
+            "Truncated",
+            await IssueKindsAsync(
+                caller,
+                new
+                {
+                    toSequence = last - 1,
+                    trustedCheckpoints = new[] { anchor },
+                }
+            )
+        );
+
+        // The last seal and its checkpoint are deleted, the head is kept: a
+        // range that names the last sequence is short of the head.
+        await using (AccessChainContext db = chain.CreateDbContext())
+        {
+            await db.Set<AccessSealRecord>()
+                .Where(row => row.ChainId == ChainId && row.Sequence == last)
+                .ExecuteDeleteAsync();
+            await db.Set<AccessCheckpointRecord>()
+                .Where(row => row.ChainId == ChainId && row.Sequence == last)
+                .ExecuteDeleteAsync();
+        }
+        Assert.Contains(
+            "Truncated",
+            await IssueKindsAsync(caller, new { toSequence = last })
+        );
+
+        // The head is rewound as well: only the anchor shows the cut, even
+        // for a range that ends before it.
+        await using (AccessChainContext db = chain.CreateDbContext())
+        {
+            AccessSealRecord previous = await db.Set<AccessSealRecord>()
+                .SingleAsync(row =>
+                    row.ChainId == ChainId && row.Sequence == last - 1
+                );
+            await db.Set<AccessChainHeadRecord>()
+                .Where(row => row.ChainId == ChainId)
+                .ExecuteUpdateAsync(setters =>
+                    setters
+                        .SetProperty(row => row.Sequence, last - 1)
+                        .SetProperty(row => row.ChainHash, previous.ChainHash)
+                );
+        }
+        Assert.DoesNotContain(
+            "Truncated",
+            await IssueKindsAsync(caller, new { toSequence = last - 1 })
+        );
+        Assert.Contains(
+            "Truncated",
+            await IssueKindsAsync(
+                caller,
+                new
+                {
+                    toSequence = last - 1,
+                    trustedCheckpoints = new[] { anchor },
+                }
+            )
+        );
+
+        // No seal left under the head: never valid.
+        await using (AccessChainContext db = chain.CreateDbContext())
+        {
+            await db.Set<AccessSealRecord>()
+                .Where(row => row.ChainId == ChainId)
+                .ExecuteDeleteAsync();
+        }
+        Assert.Contains(
+            "Truncated",
+            await IssueKindsAsync(caller, new { toSequence = last - 1 })
+        );
+    }
+
+    [Fact]
     public async Task AuditRoutesNameTheStaffMemberOfAnImpersonationSession()
     {
         await using AccessChainFixture<AccessChainContext> chain =

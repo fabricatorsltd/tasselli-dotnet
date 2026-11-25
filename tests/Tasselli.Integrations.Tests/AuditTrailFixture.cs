@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -356,6 +357,64 @@ internal sealed class AuditFixture
             }
         }
         return ids;
+    }
+
+    /// <summary>
+    /// Keeps the seals up to keepTo with their entries and the checkpoints up
+    /// to keepTo, and rewrites the manifest's range, as someone who edits an
+    /// exported bundle would.
+    /// </summary>
+    public static string CutBundle(
+        string bundle,
+        long keepTo,
+        long manifestTo,
+        long? manifestFrom = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        var kept = new List<string>();
+        string? entry = null;
+        foreach (
+            string line in bundle.Split(
+                '\n',
+                StringSplitOptions.RemoveEmptyEntries
+            )
+        )
+        {
+            JsonObject root = JsonNode.Parse(line)!.AsObject();
+            switch (root["type"]!.GetValue<string>())
+            {
+                case "entry":
+                    entry = line;
+                    break;
+                case "seal":
+                    if (root["sequence"]!.GetValue<long>() <= keepTo)
+                    {
+                        if (entry is not null)
+                        {
+                            kept.Add(entry);
+                        }
+                        kept.Add(line);
+                    }
+                    entry = null;
+                    break;
+                case "checkpoint":
+                    if (root["sequence"]!.GetValue<long>() <= keepTo)
+                    {
+                        kept.Add(line);
+                    }
+                    break;
+                default:
+                    root["toSequence"] = manifestTo;
+                    if (manifestFrom is { } from)
+                    {
+                        root["fromSequence"] = from;
+                    }
+                    kept.Add(root.ToJsonString());
+                    break;
+            }
+        }
+        return string.Join('\n', kept) + '\n';
     }
 
     public async Task<List<AuditEntryRecord>> EntriesAsync()

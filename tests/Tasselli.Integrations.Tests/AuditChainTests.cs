@@ -556,6 +556,149 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    public async Task ABundleWithItsTailRemovedIsNeverValid()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f");
+        Assert.Equal(6, await f.SealAsync());
+        var checkpoints = new List<AuditCheckpoint>();
+        await foreach (
+            AuditCheckpoint checkpoint in f.Source.ReadCheckpointsAsync(
+                "Records:default",
+                default
+            )
+        )
+        {
+            checkpoints.Add(checkpoint);
+        }
+        Assert.Equal([3L, 6L], checkpoints.Select(item => item.Sequence));
+        AuditCheckpoint anchor = checkpoints[1];
+        using var output = new MemoryStream();
+        await new AuditExporter([f.Source], [], f.Clock, f.Signer).ExportAsync(
+            output,
+            new AuditExportRequest(
+                "Records:default",
+                AuditExportFormat.JsonLines
+            ),
+            default
+        );
+        string bundle = Encoding.UTF8.GetString(output.ToArray());
+        IReadOnlyList<AuditPublicKey> keys = f.Signer.PublicKeys;
+        var truncated = new AuditVerificationIssue(
+            AuditVerificationIssueKind.Truncated,
+            6
+        );
+        Assert.Empty((await VerifyTextAsync(bundle, keys)).Issues);
+
+        // The tail is cut at a checkpoint and the manifest still declares 6.
+        AuditVerificationReport shortened = await VerifyTextAsync(
+            AuditFixture.CutBundle(bundle, 3, 6),
+            keys
+        );
+        Assert.Equal(3, shortened.LastSequence);
+        Assert.Contains(truncated, shortened.Issues);
+
+        // The manifest is cut too, so the bundle alone looks like an export
+        // of 1 to 3; an anchor kept outside shows the removed tail even
+        // beyond the declared range.
+        string cut = AuditFixture.CutBundle(bundle, 3, 3);
+        Assert.Empty((await VerifyTextAsync(cut, keys)).Issues);
+        Assert.Contains(
+            truncated,
+            (await VerifyTextAsync(cut, keys, anchor)).Issues
+        );
+
+        // A cut between checkpoints is a removed tail, not only an unsigned
+        // one.
+        Assert.Contains(
+            truncated,
+            (
+                await VerifyTextAsync(
+                    AuditFixture.CutBundle(bundle, 4, 4),
+                    keys,
+                    anchor
+                )
+            ).Issues
+        );
+
+        // No entries is never valid, with or without trusted keys.
+        foreach ((long from, long to) in new[] { (5L, 9L), (1L, 6L), (1L, 0L) })
+        {
+            string empty = AuditFixture.CutBundle(bundle, 0, to, from);
+            foreach (
+                IReadOnlyList<AuditPublicKey>? trusted in new[] { keys, null }
+            )
+            {
+                AuditVerificationReport report = await VerifyTextAsync(
+                    empty,
+                    trusted
+                );
+                Assert.Equal(0, report.EntriesChecked);
+                Assert.False(report.IsValid);
+                if (to >= from)
+                {
+                    Assert.Contains(
+                        new AuditVerificationIssue(
+                            AuditVerificationIssueKind.Truncated,
+                            to
+                        ),
+                        report.Issues
+                    );
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ACheckpointSealedAfterTheHeadWasReadIsNoTruncation()
+    {
+        await using var f = new AuditFixture();
+        await f.InitializeAsync();
+        await f.AddBatchesAsync("a", "b", "c", "d", "e", "f");
+        Assert.Equal(6, await f.SealAsync());
+        AuditChainHead head = (
+            await f.Source.ReadHeadAsync("Records:default", default)
+        )!;
+        AuditCheckpoint anchor = (
+            await f.Source.LastCheckpointAsync("Records:default", default)
+        )!;
+        Assert.Equal(6, anchor.Sequence);
+        // The head as a verification that started at sequence 3 read it; the
+        // sealer has since signed 6.
+        AuditChainHead stale = head with { Sequence = 3 };
+
+        AuditVerificationReport report =
+            await new AuditChainVerifier([]).VerifySourceAsync(
+                f.Source,
+                "Records:default",
+                f.Signer.PublicKeys,
+                new AuditVerificationOptions { ToSequence = 2, Head = stale }
+            );
+        Assert.DoesNotContain(report.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.Truncated
+        );
+
+        // The same checkpoint handed in as an anchor is evidence.
+        AuditVerificationReport anchored =
+            await new AuditChainVerifier([]).VerifySourceAsync(
+                f.Source,
+                "Records:default",
+                f.Signer.PublicKeys,
+                new AuditVerificationOptions
+                {
+                    ToSequence = 2,
+                    Head = stale,
+                    TrustedCheckpoints = [anchor],
+                }
+            );
+        Assert.Contains(
+            new AuditVerificationIssue(AuditVerificationIssueKind.Truncated, 6),
+            anchored.Issues
+        );
+    }
+
+    [Fact]
     public async Task CsvRendersThePresentationZoneAndKeepsUtc()
     {
         await using var f = new AuditFixture();
@@ -799,6 +942,20 @@ public sealed class AuditChainTests
                 && issue.Sequence == 3
             );
         }
+    }
+
+    private static async Task<AuditVerificationReport> VerifyTextAsync(
+        string bundle,
+        IReadOnlyList<AuditPublicKey>? keys,
+        params AuditCheckpoint[] anchors
+    )
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(bundle));
+        return await new AuditChainVerifier([]).VerifyBundleAsync(
+            stream,
+            keys,
+            [.. anchors]
+        );
     }
 
     private static async Task SealedChainVerifies(bool postgres)

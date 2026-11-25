@@ -28,7 +28,11 @@ public enum AuditVerificationIssueKind
     /// <summary>A signed checkpoint disagrees with the chain recomputed from the entries (recomputed chain).</summary>
     CheckpointMismatch = 7,
 
-    /// <summary>A checkpoint or head names a sequence beyond the last sealed entry (tail removed).</summary>
+    /// <summary>
+    /// The entries end before what is known to exist: a checkpoint, an
+    /// anchor or the head names a later sequence, or a bundle holds fewer
+    /// entries than its manifest declares (tail removed).
+    /// </summary>
     Truncated = 8,
 
     HeadMismatch = 9,
@@ -75,7 +79,11 @@ public sealed record AuditVerificationOptions
 
     public AuditChainHead? Head { get; init; }
 
-    /// <summary>Anchored checkpoints (receipts, earlier exports); they bound tail truncation.</summary>
+    /// <summary>
+    /// Anchored checkpoints (receipts, earlier exports); they bound tail
+    /// truncation. One beyond the range is checked against the head, or
+    /// against the last entry when no head is given (bundles).
+    /// </summary>
     public ImmutableArray<AuditCheckpoint> TrustedCheckpoints { get; init; } =
     [];
 }
@@ -144,7 +152,11 @@ public sealed class AuditChainVerifier
     /// Verifies an export bundle (JSON Lines) without the database. The stream
     /// must be seekable: the first pass reads checkpoints and the manifest,
     /// the second verifies entries in constant memory. Without trustedKeys the
-    /// manifest's keys are used, which proves consistency, not origin.
+    /// manifest's keys are used, which proves consistency, not origin, so the
+    /// report is never valid. Entries that end before the manifest's
+    /// toSequence, or before a trusted checkpoint of the chain (whatever the
+    /// manifest's range), are Truncated. A bundle without entries is never
+    /// valid.
     /// </summary>
     public async Task<AuditVerificationReport> VerifyBundleAsync(
         Stream bundle,
@@ -209,8 +221,39 @@ public sealed class AuditChainVerifier
             },
             cancellationToken
         );
-        // Manifest keys travel with the bundle, so they prove nothing.
-        return Authenticated(report, trustedKeys is not null);
+        // The manifest is unsigned, but entries short of the range it
+        // declares are missing entries whoever wrote it.
+        long declared = manifest.ToSequence;
+        if (
+            declared >= report.FromSequence
+            && report.LastSequence < declared
+            && !report.Issues.Contains(
+                new(AuditVerificationIssueKind.Truncated, declared)
+            )
+        )
+        {
+            report = Failed(
+                report,
+                new(AuditVerificationIssueKind.Truncated, declared)
+            );
+        }
+        // Manifest keys travel with the bundle, so they prove nothing, and a
+        // bundle without entries has nothing a signature could cover.
+        return
+            trustedKeys is not null
+            && report.LastSequence >= report.FromSequence
+            && report.UnsignedTail == 0
+            && report.CheckpointsVerified > 0
+            ? report
+            : report with
+            {
+                Issues = report.Issues.Add(
+                    new(
+                        AuditVerificationIssueKind.Unauthenticated,
+                        report.LastSequence
+                    )
+                ),
+            };
     }
 
     public async Task<AuditVerificationReport> VerifyAsync(
@@ -428,12 +471,50 @@ public sealed class AuditChainVerifier
             expected = seal.Sequence + 1;
         }
         long last = expected - 1;
-        foreach (long sequence in signed.Keys.Where(item => item > last))
+        var truncated = new SortedSet<long>(
+            signed.Keys.Where(item => item > last)
+        );
+        long? headSequence =
+            options.Head is { } given && given.ChainId == chainId
+                ? given.Sequence
+                : null;
+        if (!openEnded)
         {
-            if (openEnded || sequence <= to)
+            // A range names its end: entries short of the head are missing.
+            if (headSequence is { } known && Math.Min(to, known) > last)
             {
-                issues.Add(new(AuditVerificationIssueKind.Truncated, sequence));
+                truncated.Add(Math.Min(to, known));
             }
+            // An anchor past the range proves the chain reached it; past the
+            // head (or, without a head, past the last entry) the tail was
+            // removed. Only anchors count: a checkpoint read from the source
+            // may have been signed after the head was read. Signatures are
+            // checked only here, so the cost stays bounded by the anchors.
+            long end = Math.Max(last, headSequence ?? last);
+            foreach (
+                AuditCheckpoint checkpoint in options.TrustedCheckpoints.Where(
+                    item => item.ChainId == chainId && item.Sequence > end
+                )
+            )
+            {
+                if (SignatureValid(checkpoint, keys))
+                {
+                    truncated.Add(checkpoint.Sequence);
+                }
+                else
+                {
+                    issues.Add(
+                        new(
+                            AuditVerificationIssueKind.CheckpointSignatureInvalid,
+                            checkpoint.Sequence
+                        )
+                    );
+                }
+            }
+        }
+        foreach (long sequence in truncated)
+        {
+            issues.Add(new(AuditVerificationIssueKind.Truncated, sequence));
         }
         if (openEnded && options.Head is { } head && head.ChainId == chainId)
         {
@@ -531,6 +612,18 @@ public sealed class AuditChainVerifier
 
     internal static string Encode(byte[] signature) =>
         Base64Url.EncodeToString(signature);
+
+    private static AuditVerificationReport Failed(
+        AuditVerificationReport report,
+        AuditVerificationIssue issue
+    )
+    {
+        if (report.IsValid)
+        {
+            AuditMetrics.VerificationFailures.Add(1);
+        }
+        return report with { Issues = report.Issues.Add(issue) };
+    }
 
     // A range is authentic only when a trusted signature covers its last
     // sequence.
