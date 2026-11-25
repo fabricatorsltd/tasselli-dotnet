@@ -82,7 +82,9 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                 .Distinct(StringComparer.Ordinal),
         ];
         bool decoy = false;
-        if (!probe && catalog is not null)
+        // A probe (decoy) run makes the same fresh lookup and discards its
+        // answer, so a decoy costs what a real subject costs here.
+        if (catalog is not null)
         {
             DecoyLookup lookup = await catalog.FindAccountKeyFreshAsync(
                 subjectKey,
@@ -94,7 +96,7 @@ internal sealed class EfSecuritySignalEraser<TContext>(
                     DetectionErrors.DecoyCheckUnavailable
                 );
             }
-            decoy = lookup.Result == DecoyLookupResult.Decoy;
+            decoy = !probe && lookup.Result == DecoyLookupResult.Decoy;
         }
         var run = new Run(subjectKey, decoy, probe);
         DetectionOptions settings = options.Value;
