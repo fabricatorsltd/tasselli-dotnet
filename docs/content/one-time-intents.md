@@ -134,7 +134,8 @@ links, and `EmailLinkLoginService.Purpose` covers the per-client purposes
 its token answers `Invalid` and can never be consumed; a concurrent redemption
 either consumed it first, and it is kept, or finds nothing. Consumed intents and
 their `FinishAsync` follow-up are never touched, and `RevokeAsync` answers false
-for them. The calls need no schema change and no migration.
+for them. The calls need no schema change of their own; the subject index they
+use since 0.29.0 needs the migration described above.
 
 They run through two default members of `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` and `TryRevokeAsync`, which throw

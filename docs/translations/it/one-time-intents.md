@@ -138,7 +138,8 @@ viene eliminato con una sola istruzione, quindi il suo token risponde `Invalid`
 e non può mai essere consumato; un riscatto concorrente lo ha consumato prima, e
 allora resta, oppure non trova nulla. Gli intenti consumati e il loro passaggio
 `FinishAsync` non vengono mai toccati, e `RevokeAsync` risponde false per essi.
-Le chiamate non richiedono modifiche allo schema né migrazioni.
+Le chiamate non richiedono modifiche allo schema proprie; l'indice per soggetto
+che usano dalla 0.29.0 richiede la migrazione descritta sopra.
 
 Passano per due membri predefiniti di `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano

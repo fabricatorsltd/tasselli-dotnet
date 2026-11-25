@@ -25,8 +25,13 @@ your customer directory, tenant membership, database migrations or frontend.
 This bundle describes **0.29.0**. It renames the product to Tasselli: every
 package, namespace, type, extension method, tool, wire name and telemetry name
 that carried `Fabricators` or `Foundation` now carries `Tasselli`, and stored
-format labels keep their old bytes, so no schema change is needed. Versions
-0.28.0 and earlier shipped as `Fabricators.*` packages.
+format labels keep their old bytes. Versions 0.28.0 and earlier shipped as
+`Fabricators.*` packages. It also identifies every user by an immutable Guid
+(see [user ids](doc:strong-authentication#user-ids); a breaking change), adds
+[subject erasure](doc:access-context#erase-a-data-subject) and per-account
+limits on reset and email-link mail, and adds a subject index to
+[one-time intents](doc:one-time-intents), for which hosts generate a
+migration.
 Version 0.28.0 added, each opt-in,
 [intrusion detection](doc:intrusion-detection): decoy accounts and decoy API
 credentials, honeypot routes, durable alerts to a webhook or a mailbox, and a
