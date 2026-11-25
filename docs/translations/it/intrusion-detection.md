@@ -888,12 +888,13 @@ identificativo leggibile. Una riga conserva in chiaro un bucket orario, tag
 HMAC che cambiano a ogni bucket, un id casuale e un corpo sigillato con AES-GCM
 che contiene l'orario esatto, la regola, la gravità, l'origine, la chiave del
 soggetto, la chiave dell'attore e il dettaglio. Ogni riga di segnale ha la
-stessa dimensione, qualunque sia la regola. Un dump dice a chi ha rubato i dati
-che esiste un segnale in una certa ora e quanti segnali ha in quell'ora ogni tag
-del soggetto, e l'anonymity set è il numero di autenticazioni fallite in
-quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme è piccolo,
-e un conteggio per tag può ridurlo ancora (vedi le debolezze residue del
-modello di minaccia).
+stessa dimensione, qualunque sia la regola. Ogni segnale prende a caso uno degli
+otto tag del soggetto del suo bucket, quindi i segnali di un soggetto in un'ora
+si distribuiscono su più tag. Un dump dice a chi ha rubato i dati che esiste un
+segnale in una certa ora, e l'anonymity set è il numero di autenticazioni
+fallite in quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme
+è piccolo, e i conteggi che restano in chiaro possono ridurlo ancora (vedi le
+debolezze residue del modello di minaccia).
 
 Un database separato, con credenziali proprie, tiene queste righe fuori da un
 dump del tuo database di identità e fuori dalla portata di chi ha un accesso in
@@ -1087,8 +1088,9 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` calcola i tag del soggetto per ogni
-bucket dentro la conservazione, legge i segnali corrispondenti in blocchi da
-1.000 e riscrive ogni corpo sigillato senza origine, dettaglio e attore.
+bucket dentro la conservazione (gli otto tag di slot e il tag unico che scrivono
+la 0.28 e le versioni precedenti), legge i segnali corrispondenti in blocchi di
+al massimo 1.000 tag e riscrive ogni corpo sigillato senza origine, dettaglio e attore.
 Riscrive anche ogni consegna degli alert che quei segnali hanno generato, in
 qualsiasi stato. La regola e l'orario restano. Restituisce il numero di righe
 modificate. Un decoy non è un interessato. Una persona reale che ha fatto
@@ -1114,6 +1116,13 @@ idempotente il tuo ricevente sull'`id` dell'avviso. Il registro è suddiviso in
 un nuovo decoy è riconosciuto da ogni nodo entro un intervallo. Il conteggio
 degli honeypot, il limite del digest delle email e i limiti sono per nodo, come
 questa guida segnala dove compaiono.
+
+Dalla 0.29 il tag del soggetto di un segnale contiene uno slot, e i nodi 0.29
+leggono sia i tag di slot sia il tag unico della 0.28. Un nodo 0.28 legge solo
+il tag unico: la sua cancellazione non trova i segnali che i nodi 0.29
+salvano, e il suo sweep non li vede, quindi rimette in coda quei tentativi come
+recuperati. Appena un nodo esegue la 0.29, esegui la cancellazione su un nodo
+0.29 e aggiorna il resto della flotta prima di affidarti allo sweep.
 
 ## Privacy e aspetti legali
 
@@ -1147,7 +1156,7 @@ questa guida segnala dove compaiono.
 | T-4 | Un insider o una sessione dello staff rubata che agisce sui dati | `decoy.staff.*`, `decoy.collision` | Un insider che possiede le chiavi |
 | T-5 | Scansione di Internet | Aggregati honeypot (Low) e i limiti di rete | Non è un avviso |
 | T-6 | Compromissione dell'host dell'applicazione: memoria, ambiente, secret store | Non tramite inganno. Gli avvisi già consegnati sopravvivono | Rischio residuo dichiarato |
-| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra che esiste un segnale in un bucket e il numero di segnali per tag del soggetto; su un database condiviso una riga che compare è visibile in diretta |
+| T-7 | Correlazione tramite dump delle righe del rilevamento con `authentication_audit`, e accesso in lettura attivo che osserva le scritture | Orari esatti solo sigillati, bucket orari in chiaro, tag per bucket, id casuali, un database separato | Un dump mostra che esiste un segnale in un bucket, i conteggi elencati tra le debolezze residue, e su un database condiviso una riga che compare in diretta |
 | T-8 | Inondazione di avvisi | Code per gravità, limiti per origine, placement, decoy e gravità, riepiloghi esenti, il digest delle email | Un insieme distribuito di origini può riempire solo il limite Low |
 | T-9 | Soppressione cancellando le righe in sospeso | Consegna entro pochi secondi; lo sweep ricrea i segnali del percorso della password | La finestra prima della consegna |
 | T-10 | Un webhook contraffatto | Firme, una finestra di timestamp, memoria degli id | Furto del segreto (T-6) |
@@ -1174,17 +1183,21 @@ Sono note e accettate. Pianifica tenendone conto:
   far avanzare l'ultimo step accettato. Richiede una continuation per un decoy,
   che una flotta 0.28 non crea mai, quindi è raggiungibile solo in una flotta
   mista.
-- **Numero di segnali per tag del soggetto.** Tutti i segnali di un soggetto in
-  un bucket orario hanno lo stesso tag del soggetto, perché lo sweep e la
-  cancellazione cercano i segnali tramite quel tag. Chi ha un dump delle tabelle
-  del rilevamento e un dump del database di identità può contare i segnali per
-  tag in un bucket e abbinare ogni conteggio ai login falliti per chiave
-  dell'account nella stessa ora. Quando un conteggio è unico in quell'ora,
-  indica l'account decoy. Se le tabelle del rilevamento stanno nel database di
-  identità (il caso del warning all'avvio), basta un solo dump. Tieni le tabelle
-  del rilevamento in un database separato con credenziali proprie. In una
-  release successiva è previsto di distribuire i segnali di un soggetto su più
-  tag.
+- **Conteggi che restano in un dump.** I segnali di un soggetto in un bucket si
+  distribuiscono su otto tag del soggetto, quindi il numero di righe di un tag
+  non ripete più i login falliti del soggetto. Alcuni conteggi restano in
+  chiaro. Un soggetto con un solo segnale in un bucket ha un tag con una riga.
+  Le righe scritte dalla 0.28 e dalle versioni precedenti, o da un nodo 0.28 di
+  una flotta mista, tengono un tag per soggetto e bucket finché
+  `SignalRetention` non le elimina. Il marker di deduplicazione di un alert
+  conserva il numero di occorrenze di un decoy e di un'origine in quell'ora, che
+  ripete i login falliti di quel decoy da una sola origine. Chi ha un dump delle
+  tabelle del rilevamento e un dump del database di identità può abbinare questi
+  conteggi ai login falliti per chiave dell'account nella stessa ora, e un
+  conteggio unico in quell'ora indica l'account decoy. Se le tabelle del
+  rilevamento stanno nel database di identità (il caso del warning all'avvio),
+  basta un solo dump. Tieni le tabelle del rilevamento in un database separato
+  con credenziali proprie.
 - **Tempi dei decoy sul percorso delle credenziali API.** Una credenziale
   piantata viene rifiutata dopo lo stesso hashing e gli stessi confronti di una
   sconosciuta o sbagliata, ma la sua richiesta segnala anche il tentativo e

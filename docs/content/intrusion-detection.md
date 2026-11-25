@@ -835,11 +835,12 @@ Detection tables hold no exact time and no readable identifier. A row keeps an
 hour bucket in clear, HMAC tags that change with every bucket, a random id and
 an AES-GCM sealed body that holds the exact time, rule, severity, source, subject
 key, actor key and detail. Every signal row has the same size, whatever the rule.
-A dump tells a thief that some signal exists in a given hour and how many
-signals each subject tag has in it, and the anonymity set is the number of
+Each signal takes one of eight subject tags of its bucket at random, so the
+signals of one subject in an hour spread over several tags. A dump tells a thief
+that some signal exists in a given hour, and the anonymity set is the number of
 failed authentications in that hour. On a product with few failures per hour
-that set is small, and a count per tag can make it smaller (see the residual
-weaknesses of the threat model).
+that set is small, and the counts that remain in clear can make it smaller (see
+the residual weaknesses of the threat model).
 
 A separate database, with its own credentials, keeps these rows out of a dump of
 your identity database and out of reach of a thief with live read access. It is
@@ -1019,7 +1020,8 @@ int changed = await eraser.EraseSubjectAsync(subject, cancellationToken);
 ```
 
 `ISecuritySignalEraser.EraseSubjectAsync` computes the subject's tags for every
-bucket inside the retention, reads the matching signals in chunks of 1,000 and
+bucket inside the retention (the eight slot tags and the single tag that 0.28
+and earlier write), reads the matching signals in chunks of at most 1,000 tags and
 rewrites each sealed body without source, detail and actor. It also rewrites
 every delivery of the alerts those signals raised, in any state. The rule and
 the time stay. It returns the number of rows changed. A decoy is not a data
@@ -1043,6 +1045,13 @@ registry is sharded in 64 rows and each node reloads changed shards every
 `RefreshInterval`, so a new decoy is recognized on every node within one
 interval. Honeypot counting, the mail digest limit and the caps are per node, as
 this guide notes where they appear.
+
+From 0.29 a signal's subject tag carries a slot, and 0.29 nodes read both the
+slot tags and the single tag of 0.28. A 0.28 node reads only the single tag: its
+eraser does not find the signals that 0.29 nodes store, and its sweep does not
+see them, so it queues those attempts again as recovered. Once any node runs
+0.29, run erasure on a 0.29 node and upgrade the rest of the fleet before you
+rely on the sweep.
 
 ## Privacy and legal
 
@@ -1075,7 +1084,7 @@ this guide notes where they appear.
 | T-4 | An insider or a stolen staff session acting on data | `decoy.staff.*`, `decoy.collision` | An insider who holds the keys |
 | T-5 | Internet scanning | Honeypot aggregates (Low) and the network limits | Not an alert |
 | T-6 | Compromise of the application host: memory, environment, secret store | Not by deception. Alerts already delivered survive | Stated residual risk |
-| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows that some signal exists in a bucket and the signal count per subject tag; on a shared database a row appearing is visible live |
+| T-7 | Dump correlation of detection rows with `authentication_audit`, and live read access watching for writes | Exact times only sealed, hour buckets in clear, per-bucket tags, random ids, a separate database | A dump shows that some signal exists in a bucket, the counts listed under the residual weaknesses, and on a shared database a row appearing live |
 | T-8 | Alert flooding | Per-severity queues, caps per source, placement, decoy and severity, exempt summaries, the mail digest | A distributed source set can fill the Low cap only |
 | T-9 | Suppression by deleting pending rows | Delivery within seconds; the sweep re-creates password-path signals | The window before delivery |
 | T-10 | A forged webhook | Signatures, a timestamp window, id memory | Theft of the secret (T-6) |
@@ -1101,16 +1110,19 @@ These are known and accepted. Plan around them:
   writes `Authentication.Verified` instead of a rejection and may advance the
   last accepted step. It needs a continuation for a decoy, which a 0.28 fleet
   never creates, so it is reachable only in a mixed fleet.
-- **Signal counts per subject tag.** Every signal of one subject in one hour
-  bucket carries the same subject tag, because the sweep and erasure look
-  signals up by it. Someone holding a dump of the detection tables and a dump of
-  the identity database can count the signals per tag in a bucket and match each
-  count to the failed logins per account key in the same hour. When a count is
-  unique in that hour, it names the decoy account. When the detection tables
-  share the identity database (the case of the startup warning), one dump is
-  enough. Keep the detection tables in a separate database with its own
-  credentials. A later release is planned to spread the signals of one subject
-  over several tags.
+- **Counts left in a dump.** The signals of one subject in one bucket spread
+  over eight subject tags, so the row count of a tag no longer repeats the
+  subject's failed logins. Some counts remain in clear. A subject with one
+  signal in a bucket has a tag with one row. Rows written by 0.28 and earlier,
+  or by a 0.28 node of a mixed fleet, keep one tag per subject and bucket until
+  `SignalRetention` purges them. The deduplication marker of an alert keeps the
+  hit count of one decoy and source in that hour, which repeats the failed
+  logins of that decoy from one source. Someone holding a dump of the detection
+  tables and a dump of the identity database can match these counts to the
+  failed logins per account key in the same hour, and a count that is unique in
+  that hour names the decoy account. When the detection tables share the
+  identity database (the case of the startup warning), one dump is enough. Keep
+  the detection tables in a separate database with its own credentials.
 - **Decoy timing on the API credential path.** A planted credential is refused
   after the same hashing and comparisons as an unknown or wrong one, but its
   request also reports the attempt and queues a signal. Measured on loopback
