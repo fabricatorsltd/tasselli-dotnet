@@ -12,6 +12,10 @@
     <PackageReference Include="StyleCop.Analyzers" PrivateAssets="all" GeneratePathProperty="true" />
     <None Include="$(PkgStyleCop_Analyzers)/analyzers/dotnet/cs/*.dll"
       Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
+    <ProjectReference Include="../Tasselli.Auditing.Analyzers/Tasselli.Auditing.Analyzers.csproj"
+      ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../Tasselli.Auditing.Analyzers/bin/$(Configuration)/netstandard2.0/Tasselli.Auditing.Analyzers.dll"
+      Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
     <None Include="buildTransitive/**" Pack="true" PackagePath="buildTransitive/" />
     <None Include="templates/**" Pack="true" PackagePath="content/authoring/" />
   </ItemGroup>

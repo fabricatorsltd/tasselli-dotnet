@@ -69,6 +69,7 @@ internal static class PackageChecks
                 );
             }
         }
+        await AnalyzerChecks.VerifyPackagesAsync(feed, version);
         string temporary = Path.Combine(
             Path.GetTempPath(),
             "tasselli-packages-" + Guid.NewGuid().ToString("N")
@@ -411,6 +412,12 @@ internal static class PackageChecks
             temporary,
             environment,
             requiredText: "Usage: tasselli-audit"
+        );
+        await AnalyzerChecks.VerifyConsumersAsync(
+            temporary,
+            environment,
+            (parent, name, packages, fixture) =>
+                CreateProject(parent, name, packages, fixture)
         );
         string quality = CreateProject(
             temporary,

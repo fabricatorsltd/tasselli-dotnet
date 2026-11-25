@@ -1,0 +1,21 @@
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Auditing;
+
+[AuditedRecord]
+public sealed class Batch
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+public sealed class Db(DbContextOptions<Db> options) : DbContext(options)
+{
+    public DbSet<Batch> Batches => Set<Batch>();
+}
+
+public static class Purge
+{
+    public static Task<int> RunAsync(Db db) =>
+        db.Batches.Where(batch => batch.Name == "old").ExecuteDeleteAsync();
+}

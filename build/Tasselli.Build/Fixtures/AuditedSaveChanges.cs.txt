@@ -1,0 +1,35 @@
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Auditing;
+
+[AuditedRecord]
+public sealed class Batch
+{
+    public Guid Id { get; set; }
+
+    public string Name { get; set; } = "";
+}
+
+public sealed class Note
+{
+    public Guid Id { get; set; }
+}
+
+public sealed class Db(DbContextOptions<Db> options) : DbContext(options)
+{
+    public DbSet<Batch> Batches => Set<Batch>();
+
+    public DbSet<Note> Notes => Set<Note>();
+}
+
+public static class Writes
+{
+    public static async Task RunAsync(Db db)
+    {
+        // The audited record goes through the change tracker.
+        db.Batches.Add(new Batch { Name = "new" });
+        await db.SaveChangesAsync();
+
+        // A bulk write on a type that is not audited is out of scope.
+        await db.Notes.ExecuteDeleteAsync();
+    }
+}
