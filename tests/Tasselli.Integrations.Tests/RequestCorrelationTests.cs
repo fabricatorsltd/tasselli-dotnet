@@ -293,10 +293,13 @@ public sealed class RequestCorrelationTests
         );
         string traceId = Header(context);
         await app.StopAsync();
-        Activity server = Assert.Single(spans.Spans, span =>
+        // The host can return the response before its request activity
+        // ends, so wait for the server span instead of reading it at once.
+        bool IsServer(Activity span) =>
             span.Kind == ActivityKind.Server
-            && span.TraceId.ToHexString() == traceId
-        );
+            && span.TraceId.ToHexString() == traceId;
+        await spans.WaitForAsync(IsServer);
+        Activity server = Assert.Single(spans.Spans, IsServer);
         ActivityLink link = Assert.Single(server.Links);
         Assert.Equal(SpoofedTrace, link.Context.TraceId.ToHexString());
         Assert.Equal(
@@ -1042,6 +1045,17 @@ public sealed class RequestCorrelationTests
         public ConcurrentQueue<Activity> Spans { get; } = new();
 
         public override void OnEnd(Activity data) => Spans.Enqueue(data);
+
+        public async Task WaitForAsync(Predicate<Activity> match)
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(10)
+            );
+            while (!Spans.Any(span => match(span)))
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
     }
 
     private sealed class CaptureLogs : BaseProcessor<LogRecord>
