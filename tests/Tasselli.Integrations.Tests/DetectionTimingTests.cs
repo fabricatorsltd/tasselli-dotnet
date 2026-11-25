@@ -562,11 +562,13 @@ public sealed class DetectionTimingTests(ITestOutputHelper output)
                         options.EmailLink.MinimumDuration = Padding;
                         options.EmailLink.PairLimit = limit;
                         options.EmailLink.LoginLimits = [limit];
+                        options.EmailLink.AccountLimits = [limit];
                         options.EmailLink.NetworkLimit = limit;
                         options.Password.ResetEnabled = true;
                         options.Password.ResetMinimumDuration = Padding;
                         options.Password.ResetPairLimit = limit;
                         options.Password.ResetLoginLimits = [limit];
+                        options.Password.ResetAccountLimits = [limit];
                         options.Password.ResetNetworkLimit = limit;
                         options.Password.LoginPairLimit = limit;
                         options.Password.LoginNameLimits = [limit];

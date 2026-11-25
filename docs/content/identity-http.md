@@ -523,7 +523,7 @@ services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
 | `SameClient` | true | Only the client context that requested a link can redeem it |
 | `PairLimit` | 5 per hour | Login plus network, key `email-link.pair`; a full key ends silently |
 | `LoginLimits` | 10 per hour and 30 per day | Login from any network, key `email-link.login`; ends silently |
-| `AccountLimits` | none (since 0.29.0) | The account the login resolves to, key `email-link.account`, so every login of one account shares it; ends silently |
+| `AccountLimits` | 10 per hour and 30 per day (since 0.29.0) | The account the login resolves to, key `email-link.account`, so every login of one account shares it; ends silently. `[]` disables it; a small hourly budget lets one network keep the key full and suppress the account's links (see [passwords](doc:passwords#reset-a-password)) |
 | `NetworkLimit` | 20 per hour | Network, key `email-link.network`; the only one reported |
 | `MinimumDuration` | 400 ms | 0 to 2 seconds |
 

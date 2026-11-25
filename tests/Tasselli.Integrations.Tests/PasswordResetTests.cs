@@ -238,6 +238,7 @@ public sealed class PasswordResetTests
             options.ResetMinimumDuration = TimeSpan.FromMilliseconds(300);
             options.ResetPairLimit = new(TimeSpan.FromHours(1), 100);
             options.ResetLoginLimits = [new(TimeSpan.FromHours(1), 100)];
+            options.ResetAccountLimits = [new(TimeSpan.FromHours(1), 100)];
         });
         await r.InitializeAsync();
         await r.F.SeedAsync();
@@ -333,6 +334,71 @@ public sealed class PasswordResetTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheAccountLimitIsOnByDefaultAndAHostCanDisableIt(
+        bool disabled
+    )
+    {
+        var resolver = new LoginResolver();
+        await using var r = new ResetFixture(
+            options =>
+            {
+                if (disabled)
+                {
+                    options.ResetAccountLimits = [];
+                }
+            },
+            services =>
+                services.AddSingleton<IAuthenticationAccountResolver>(resolver)
+        );
+        await r.InitializeAsync();
+        await r.F.SeedAsync();
+        string[] logins = ["alice@example.com", "alice.alias", "alice.other"];
+        foreach (string login in logins)
+        {
+            resolver.Add(login, r.F.Subject);
+        }
+        int sent = 0;
+
+        // Requests rotate over three logins of one account and a fresh
+        // network each, so no login, pair or network key fills first.
+        async Task RequestAsync(int count)
+        {
+            for (int i = 0; i < count; i++, sent++)
+            {
+                await r.Reset.RequestAsync(
+                    logins[sent % logins.Length],
+                    "198.51.100." + (sent + 1)
+                );
+            }
+        }
+
+        // The 11th request in an hour answers like any request (no
+        // exception, as for an unknown login) and sends nothing.
+        await RequestAsync(11);
+        Assert.Equal(disabled ? 11 : 10, r.Mailer.Links.Count);
+        if (disabled)
+        {
+            return;
+        }
+
+        // Two more hours fill the day: the 31st request in a day is silent.
+        r.F.Clock.Advance(TimeSpan.FromMinutes(61));
+        await RequestAsync(10);
+        r.F.Clock.Advance(TimeSpan.FromMinutes(61));
+        await RequestAsync(10);
+        Assert.Equal(30, r.Mailer.Links.Count);
+        r.F.Clock.Advance(TimeSpan.FromMinutes(61));
+        await RequestAsync(1);
+        Assert.Equal(30, r.Mailer.Links.Count);
+        Assert.Equal(
+            [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)],
+            new PasswordCredentialOptions().ResetAccountLimits.ToArray()
+        );
+    }
+
     [Fact]
     public async Task TwoLoginsOfOneAccountShareTheAccountLimitAndADecoySpendsItAlike()
     {
@@ -375,10 +441,6 @@ public sealed class PasswordResetTests
         // Only the first decoy request got past the account key, as only
         // the first real request was mailed.
         Assert.Equal(decoy, Assert.Single(attempts.Attempts).Subject);
-
-        // The default applies no account limit.
-        Assert.Empty(new PasswordCredentialOptions().ResetAccountLimits);
-        Assert.Empty(new TasselliEmailLinkOptions().AccountLimits);
     }
 
     [Fact]

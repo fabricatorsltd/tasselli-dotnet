@@ -84,11 +84,13 @@ public sealed class TasselliEmailLinkOptions
 
     /// <summary>
     /// Key: the account the login resolves to, so every login of one account
-    /// shares it; empty (the default) applies none. A full key ends the
-    /// request silently, like an unknown login: no link, no mail. At most 4
-    /// limits with distinct windows.
+    /// shares it; 10 per hour and 30 per day by default, as the login limits,
+    /// and empty disables it. A full key ends the request silently, like an
+    /// unknown login: no link, no mail. At most 4 limits with distinct
+    /// windows.
     /// </summary>
-    public ImmutableArray<AttemptLimit> AccountLimits { get; set; } = [];
+    public ImmutableArray<AttemptLimit> AccountLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
 
     /// <summary>Key: network only. A full key answers Authentication.AttemptsExceeded.</summary>
     public AttemptLimit NetworkLimit { get; set; } =

@@ -128,8 +128,8 @@ Version 0.26.0 adds `mfa.login.pair` and `mfa.login.subject` for the second
 factor of a login (a correct factor gives its subject and pair attempts back
 through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
 `email-link.network` for email login links. Version 0.29.0 adds
-`password.reset.account` and `email-link.account`, the optional per-account
-mail limits.
+`password.reset.account` and `email-link.account`, the per-account mail
+limits (10 per hour and 30 per day by default).
 
 ## Supported providers
 

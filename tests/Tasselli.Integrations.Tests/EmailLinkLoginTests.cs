@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -568,6 +569,106 @@ public sealed class EmailLinkLoginTests
                 .GetProperty("code")
                 .GetString()
         );
+    }
+
+    [Fact]
+    public async Task ADecoySpendsTheAccountLimitAsARealAccountAndEveryRequestAnswersAlike()
+    {
+        var mailer = new LinkMailer();
+        var catalog = new FakeDecoyCatalog();
+        var attempts = new RecordingAttemptObserver();
+        AuthenticationSubject decoy = new("cloud", "decoy-1");
+        await using LoginHost host = await StartAsync(
+            mailer,
+            options =>
+                options.EmailLink.AccountLimits = [
+                    new(TimeSpan.FromHours(1), 1),
+                ],
+            services: services =>
+            {
+                services.AddSingleton<IDecoyCatalog>(catalog);
+                services.AddSingleton<IAuthenticationAttemptObserver>(attempts);
+            }
+        );
+        host.Resolver.Add("alice.alias", host.F.Subject);
+        host.Resolver.Add("decoy@example.test", decoy);
+        host.Resolver.Add("decoy.alias", decoy);
+        catalog.AddAccount(decoy, "decoy@example.test");
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+
+        // An existing account, its second login (account key full), a
+        // missing login, a decoy and the decoy's second login.
+        var answers = new List<(HttpStatusCode Status, string Body)>();
+        foreach (
+            string login in new[]
+            {
+                LoginHostDefaults.Login,
+                "alice.alias",
+                "nobody@example.com",
+                "decoy@example.test",
+                "decoy.alias",
+            }
+        )
+        {
+            using HttpResponseMessage response = await client.PostAsync(
+                client.Path("/email-link"),
+                new { login }
+            );
+            answers.Add(
+                (
+                    response.StatusCode,
+                    await response.Content.ReadAsStringAsync()
+                )
+            );
+        }
+
+        Assert.All(answers, answer => Assert.Equal(answers[0], answer));
+        Assert.Equal(HttpStatusCode.Accepted, answers[0].Status);
+        Assert.Equal(host.F.Subject, Assert.Single(mailer.Links).Subject);
+        // Only the first decoy request got past the account key, as only
+        // the first real request was mailed.
+        AuthenticationAttempt reported = Assert.Single(attempts.Attempts);
+        Assert.True(reported.Decoy);
+        Assert.Equal(decoy, reported.Subject);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheAccountLimitIsOnByDefaultAndAHostCanDisableIt(
+        bool disabled
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer, options =>
+        {
+            if (disabled)
+            {
+                options.EmailLink.AccountLimits = [];
+            }
+        });
+        string[] logins =
+        [
+            LoginHostDefaults.Login,
+            "alice.alias",
+            "alice.other",
+        ];
+        host.Resolver.Add("alice.alias", host.F.Subject);
+        host.Resolver.Add("alice.other", host.F.Subject);
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+
+        // Eleven requests over three logins of one account stay inside the
+        // login and pair keys; the 11th answers 202 like any other.
+        for (int i = 0; i < 11; i++)
+        {
+            using HttpResponseMessage response = await client.PostAsync(
+                client.Path("/email-link"),
+                new { login = logins[i % logins.Length] }
+            );
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        }
+
+        Assert.Equal(disabled ? 11 : 10, mailer.Links.Count);
     }
 
     [Fact]
