@@ -837,9 +837,8 @@ an AES-GCM sealed body that holds the exact time, rule, severity, source, subjec
 key, actor key and detail. Every signal row has the same size, whatever the rule.
 Each signal takes one of eight subject tags of its bucket at random, so the
 signals of one subject in an hour spread over several tags, and the placement
-tag is random. A dump tells a thief
-how many signals exist in a given hour, and the anonymity set is the number of
-failed authentications in that hour. On a product with few failures per hour
+tag is random. A dump tells a thief how many signals exist in a given hour, and
+the anonymity set is the number of failed authentications in that hour. On a product with few failures per hour
 that set is small, and the counts that remain in clear can make it smaller (see
 the residual weaknesses of the threat model).
 
@@ -1122,7 +1121,8 @@ These are known and accepted. Plan around them:
   accounts whose failed logins add up to that number include the decoy, and when
   only one such set exists it names the decoy. The number of distinct tags in a
   bucket is clear as well, a subject with one signal in a bucket has a tag with
-  one row, and rows stored before 0.29 keep one tag per subject and bucket until
+  one row, and rows stored before 0.29 keep one subject tag per subject and
+  bucket, and a placement tag keyed by placement and bucket, until
   `SignalRetention` purges them. The deduplication marker of an alert keeps the
   hit count of one decoy and source in that hour, which repeats the failed
   logins of that decoy from one source: a known limitation, tracked for 0.30.

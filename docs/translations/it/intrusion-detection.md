@@ -890,11 +890,11 @@ che contiene l'orario esatto, la regola, la gravità, l'origine, la chiave del
 soggetto, la chiave dell'attore e il dettaglio. Ogni riga di segnale ha la
 stessa dimensione, qualunque sia la regola. Ogni segnale prende a caso uno degli
 otto tag del soggetto del suo bucket, quindi i segnali di un soggetto in un'ora
-si distribuiscono su più tag, e il tag di placement è casuale. Un dump dice a chi ha rubato i dati quanti
-segnali esistono in una certa ora, e l'anonymity set è il numero di autenticazioni
-fallite in quell'ora. Su un prodotto con pochi fallimenti all'ora quell'insieme
-è piccolo, e i conteggi che restano in chiaro possono ridurlo ancora (vedi le
-debolezze residue del modello di minaccia).
+si distribuiscono su più tag, e il tag di placement è casuale. Un dump dice a
+chi ha rubato i dati quanti segnali esistono in una certa ora, e l'anonymity set
+è il numero di autenticazioni fallite in quell'ora. Su un prodotto con pochi
+fallimenti all'ora quell'insieme è piccolo, e i conteggi che restano in chiaro
+possono ridurlo ancora (vedi le debolezze residue del modello di minaccia).
 
 Un database separato, con credenziali proprie, tiene queste righe fuori da un
 dump del tuo database di identità e fuori dalla portata di chi ha un accesso in
@@ -1196,8 +1196,9 @@ Sono note e accettate. Pianifica tenendone conto:
   login falliti sommano a quel numero includono il decoy, e quando esiste un
   solo insieme del genere lo indica. Anche il numero di tag distinti in un
   bucket è in chiaro, un soggetto con un solo segnale in un bucket ha un tag con
-  una riga, e le righe salvate prima della 0.29 tengono un tag per soggetto e
-  bucket finché `SignalRetention` non le elimina. Il marker di deduplicazione di
+  una riga, e le righe salvate prima della 0.29 tengono un tag del soggetto per
+  soggetto e bucket, e un tag di placement legato a placement e bucket, finché
+  `SignalRetention` non le elimina. Il marker di deduplicazione di
   un alert conserva il numero di occorrenze di un decoy e di un'origine in
   quell'ora, che ripete i login falliti di quel decoy da una sola origine: è un
   limite noto, previsto per la 0.30. Chi ha un dump delle tabelle del
