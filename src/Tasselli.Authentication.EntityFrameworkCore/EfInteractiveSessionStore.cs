@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -1314,9 +1315,14 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             {
                 stored = ReadStored(row);
             }
-            catch (CryptographicException)
+            catch (Exception exception)
+                when (exception
+                        is CryptographicException
+                            or StrongAuthenticationException
+                )
             {
-                // A row sealed with a lost key is still revoked and audited;
+                // A row sealed with a lost key, or before 0.29 for a user id
+                // that no longer decodes, is still revoked and audited;
                 // failing here would roll back the whole cascade.
                 continue;
             }
@@ -1721,11 +1727,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             ActorReason = actor?.ReasonCode,
         };
 
-    private StoredAuthentication ReadStored(InteractiveSessionRecord row) =>
-        Unprotect<StoredAuthentication>(
-            "session:" + row.Id.ToString("N"),
-            row.ProtectedAuthentication
-        );
+    // A session sealed before 0.29 for a user id that is no Guid does not
+    // decode: it is an invalid session (401), never a server error.
+    private StoredAuthentication ReadStored(InteractiveSessionRecord row)
+    {
+        try
+        {
+            return Unprotect<StoredAuthentication>(
+                "session:" + row.Id.ToString("N"),
+                row.ProtectedAuthentication
+            );
+        }
+        catch (JsonException)
+        {
+            throw InvalidSession();
+        }
+    }
 
     // A factor change bumps only the credential revision, so an elevation
     // captured before it is dropped rather than rejected.
@@ -1784,9 +1801,21 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             throw InvalidState();
         }
+        // A session sealed before 0.29 for another spelling of the user id
+        // (uppercase, braced) decodes to a subject whose account key is not
+        // the row's: an invalid session, as for a revoked one.
         if (
             AuthenticationRules.SubjectKey(proof.Subject) != row.AccountKey
-            || proof.SecurityVersion != row.SecurityVersion
+            || stored.Actor is { } legacyStaff
+                && row.ActorAccountKey is not null
+                && AuthenticationRules.SubjectKey(legacyStaff)
+                    != row.ActorAccountKey
+        )
+        {
+            throw InvalidSession();
+        }
+        if (
+            proof.SecurityVersion != row.SecurityVersion
             || proof.SessionVersion != row.SessionVersion
             || stored.Actor is null != row.ActorAccountKey is null
             || stored.Actor is { } staff

@@ -6,10 +6,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
+using Tasselli.Authentication.EntityFrameworkCore;
 
 namespace Tasselli.Integrations.Tests;
 
@@ -804,6 +806,85 @@ public sealed partial class SessionHttpTests
                 .GetProperty("userId")
                 .GetString()
         );
+    }
+
+    // A 0.28 session sealed for a user id that is no Guid, or for another
+    // spelling of one, is an invalid session: 401, never a server error.
+    [Theory]
+    [InlineData("user-1")]
+    [InlineData("C6C289E4-9E9C-45B2-9458-60387B73BCB1")]
+    public async Task ASessionSealedForALegacyUserIdAnswersInvalidSession(
+        string legacyUserId
+    )
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync();
+        var browser = new Browser(host);
+        await browser.BeginAsync();
+        JsonElement grant = await browser.JsonAsync(
+            "/auth/session/browser/login",
+            new
+            {
+                userId = TestUserIds.Text("user-1"),
+                proof = await browser.PrimaryProofAsync(),
+                requestId = InteractiveSessionService.NewRequestId(),
+            }
+        );
+        var id = Guid.Parse(
+            grant.GetProperty("session").GetProperty("id").GetString()!
+        );
+        string purpose = "session:" + id.ToString("N");
+        IAuthenticationStateProtector protector = host.State
+            .Base
+            .StateProtector;
+        await using (
+            StrongAuthenticationTests.AuthenticationContext context =
+                host.State.Base.Factory.CreateDbContext()
+        )
+        {
+            InteractiveSessionRecord row = await context
+                .Set<InteractiveSessionRecord>()
+                .SingleAsync(value => value.Id == id);
+            string json = protector.Unprotect(
+                purpose,
+                row.ProtectedAuthentication
+            );
+            Assert.Contains(
+                TestUserIds.Text("user-1"),
+                json,
+                StringComparison.Ordinal
+            );
+            row.ProtectedAuthentication = protector.Protect(
+                purpose,
+                json.Replace(
+                    TestUserIds.Text("user-1"),
+                    legacyUserId,
+                    StringComparison.Ordinal
+                )
+            );
+            // As 0.28 keyed it: the account and the session under the hash
+            // of the stored text.
+            string legacyKey = AuthenticationRules.LegacySubjectKey(
+                "cloud",
+                legacyUserId
+            );
+            AuthenticationAccountRecord account = await context
+                .Set<AuthenticationAccountRecord>()
+                .AsNoTracking()
+                .SingleAsync(value => value.Key == row.AccountKey);
+            account.Key = legacyKey;
+            context.Add(account);
+            await context.SaveChangesAsync();
+            row.AccountKey = legacyKey;
+            await context.SaveChangesAsync();
+        }
+
+        using HttpResponseMessage response = await browser.SendAsync(
+            "/protected-write",
+            new { }
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     private sealed class Browser(HttpFixture host)
