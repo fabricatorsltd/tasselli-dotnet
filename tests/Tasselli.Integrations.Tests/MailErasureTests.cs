@@ -21,6 +21,7 @@ public sealed class MailErasureTests
     private const string AddressA = "o'ada@example.invalid";
     private const string AddressB = "bea@example.invalid";
     private const string AddressC = "cy@example.invalid";
+    private const string Plain = "ada@example.invalid";
 
     [Fact]
     public Task EveryOutboxStateIsHandledAndOtherRowsStay() => States(false);
@@ -186,6 +187,40 @@ public sealed class MailErasureTests
         Assert.Equal(0, outboxes[0].Deleted);
         Assert.Equal(0, outboxes[1].Pending);
         Assert.Equal(1, outboxes[1].Deleted);
+    }
+
+    // H-1: forms the composer's parser reads as the subject's address but
+    // System.Net.Mail rejects or reads differently are removed too, and
+    // other people's look-alike addresses stay.
+    [Theory]
+    [InlineData("ada@example.invalid.")]
+    [InlineData("<ada@example.invalid")]
+    [InlineData("ada@example.invalid>")]
+    [InlineData("Ada <ada@example .invalid>")]
+    [InlineData(" ADA@EXAMPLE.INVALID ")]
+    public Task ParserDisagreementsStillRemoveTheSubject(string entry) =>
+        Disagreements(false, entry);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresParserDisagreementsStillRemoveTheSubject()
+    {
+        await Disagreements(true, "ada@example.invalid.");
+        await Disagreements(true, "Ada <ada@example .invalid>");
+    }
+
+    // An entry no parser reads that still carries the subject's local part
+    // keeps the run from ending Completed.
+    [Fact]
+    public async Task AnUnreadableEntryThatMayBeTheSubjectIsNotReportedDone()
+    {
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        await mail.EnqueueAsync(AddressB, cc: ["ada (at) example.invalid"]);
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(Plain));
+
+        Assert.Equal(1, Store(report, "mail_outbox").Unreadable);
     }
 
     private static async Task States(bool postgres)
@@ -469,6 +504,32 @@ public sealed class MailErasureTests
             MailRequeueResult.PayloadPurged,
             await mail.Outbox.RequeueUnknownAsync(unknown)
         );
+    }
+
+    private static async Task Disagreements(bool postgres, string entry)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        string[] subject = [entry];
+        string[] others =
+        [
+            "adam@example.invalid",
+            "bada@example.invalid",
+            "ada@example.invalid.com",
+        ];
+        Guid row = await mail.EnqueueAsync(
+            AddressB,
+            cc: [.. subject, .. others]
+        );
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(Plain));
+
+        Assert.Equal(1, Store(report, "mail_outbox").Redacted);
+        Assert.Equal(0, Store(report, "mail_outbox").Unreadable);
+        Assert.Equal(others, mail.Model(await mail.RowAsync(row)).Cc.ToArray());
+        Assert.Equal(1, await mail.DispatchAsync());
+        Assert.Equal(others, Assert.Single(mail.Transport.Sent).Cc.ToArray());
     }
 
     private static SubjectErasureStoreReport Store(

@@ -102,4 +102,52 @@ public sealed class MailPreviewMaskingTests
             );
         }
     }
+
+    // An address the parsers read differently (a trailing dot here) is still
+    // masked in the preview: the transport may have mailed to it.
+    [Fact]
+    public async Task AnAddressParsersDisagreeOnIsMasked()
+    {
+        await using var fixture = new MailOutboxFixture();
+        await fixture.InitializeAsync();
+        await fixture.SeedTemplatesAsync();
+        await using (MailOutboxContext context = fixture.CreateDbContext())
+        {
+            await new EfMailTemplateStore<MailOutboxContext>(fixture).SaveAsync(
+                "qa",
+                "copy",
+                "en",
+                new MailTemplateContent("Copy", "Copy to {{ Copy }}", null),
+                null,
+                MailOutboxFixture.Start,
+                default
+            );
+        }
+        var transport = new RecordingTransport();
+        await using ServiceProvider provider = fixture.Services(
+            transport,
+            previews: options => options.Enabled = true
+        );
+        MailEnqueueResult queued = await provider
+            .GetRequiredService<IMailOutbox>()
+            .EnqueueAndSaveAsync(
+                MailOutboxFixture.Item(
+                    "grace@example.invalid",
+                    "copy",
+                    new { Copy = "ada.copy@example.invalid" }
+                ) with
+                {
+                    Cc = ["ada.copy@example.invalid."],
+                }
+            );
+        await provider
+            .GetRequiredService<MailOutboxDispatcher<MailOutboxContext>>()
+            .DispatchOnceAsync();
+        LocalizedMail preview = (
+            await provider
+                .GetRequiredService<IMailPreviewReader>()
+                .ReadAsync(queued.ItemId)
+        )!;
+        Assert.Equal("Copy to [redacted]", preview.TextBody);
+    }
 }
