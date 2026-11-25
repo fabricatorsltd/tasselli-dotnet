@@ -14,6 +14,7 @@
     <Project Path="src/Tasselli.Authentication/Tasselli.Authentication.csproj" />
 
     <Project Path="src/Tasselli.Auditing/Tasselli.Auditing.csproj" />
+    <Project Path="src/Tasselli.Auditing.Analyzers/Tasselli.Auditing.Analyzers.csproj" />
     <Project Path="src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Detection/Tasselli.Detection.csproj" />

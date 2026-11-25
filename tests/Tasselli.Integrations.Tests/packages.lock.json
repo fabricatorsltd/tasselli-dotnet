@@ -520,6 +520,9 @@
           "Tasselli.Application": "[0.29.0, )"
         }
       },
+      "tasselli.auditing.analyzers": {
+        "type": "Project"
+      },
       "tasselli.auditing.aspnetcore": {
         "type": "Project",
         "dependencies": {

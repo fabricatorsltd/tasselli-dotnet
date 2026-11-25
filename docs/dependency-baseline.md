@@ -23,6 +23,7 @@ version independently of the owning package's compatibility requirements.
 | Microsoft.EntityFrameworkCore.Relational | 10.0.15 |
 | Microsoft.Extensions.Hosting | 10.0.15 |
 | StyleCop.Analyzers | 1.3.180 |
+| Microsoft.CodeAnalysis.CSharp | 4.8.0 |
 | Microsoft.AspNetCore.SignalR.Client | 10.0.15 |
 | Serilog.Extensions.Hosting | 10.0.0 |
 | Serilog.Sinks.Console | 6.1.1 |

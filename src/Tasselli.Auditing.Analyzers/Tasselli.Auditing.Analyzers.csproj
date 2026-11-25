@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <!-- Shipped inside Tasselli.Authoring under analyzers/dotnet/cs, never as a package or a library. -->
+    <IsPackable>false</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- RS1036 wants the extended analyzer rules package and RS2008 release tracking files; neither is shipped here. -->
+    <NoWarn>$(NoWarn);RS1036;RS2008</NoWarn>
+    <Description>Roslyn analyzer TAS0101: bulk writes on audited records bypass the audit trail.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
