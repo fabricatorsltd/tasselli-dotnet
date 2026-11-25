@@ -325,7 +325,13 @@ modifiche lo aggirano e non vengono sottoposte ad audit:
   in un override di `SaveChanges` prima che chiami il metodo base.
 
 Non usare operazioni bulk sui tipi sottoposti ad audit, oppure registra ogni
-record interessato nella stessa transazione con `IAuditTrail.AppendAsync`:
+record interessato nella stessa transazione con `IAuditTrail.AppendAsync`.
+L'analyzer `TAS0101`, distribuito in `Tasselli.Authoring`, segnala con un avviso
+un `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` o `ExecuteDeleteAsync`
+su un insieme di un tipo marcato `[AuditedRecord]`, o di un tipo che ne deriva.
+L'SQL grezzo non è controllato. In una build di validazione trasforma l'avviso
+in errore con `dotnet_diagnostic.TAS0101.severity = error` in un `.editorconfig`
+o in un globalconfig:
 
 ```csharp
 await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);

@@ -15,6 +15,16 @@ templates. Tasselli.Authoring.Tool provides the Roslyn-based source-layout
 checker. Tools use the .NET SDK; verification has Windows cmd and Linux/macOS shell
 entrypoints without requiring Python or Node.
 
+## Audited records
+
+Tasselli.Authoring also ships the analyzer `TAS0101`. It warns when
+`ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` or `ExecuteDeleteAsync`
+runs on a set of a type marked `[AuditedRecord]`, because those writes skip the
+change tracker and leave no audit entry. It loads in the compiler only: no
+Roslyn assembly reaches your dependencies. See
+[bulk writes in the audit trail](doc:audit-trail#what-is-not-captured) to
+record the change another way.
+
 ## Explicit integration
 
 Declare approved package/assembly dependencies. Do not scan every loaded assembly

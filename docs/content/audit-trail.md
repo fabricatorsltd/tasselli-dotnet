@@ -302,7 +302,13 @@ bypass it and are not audited:
   `SaveChanges` before it calls the base method.
 
 Do not use bulk operations on audited types, or record each affected record in
-the same transaction with `IAuditTrail.AppendAsync`:
+the same transaction with `IAuditTrail.AppendAsync`. The analyzer `TAS0101`,
+shipped in `Tasselli.Authoring`, warns on an `ExecuteUpdate`, `ExecuteUpdateAsync`,
+`ExecuteDelete` or `ExecuteDeleteAsync` over a set of a type marked
+`[AuditedRecord]`, or of a type derived from one. Raw SQL is not checked. Turn
+the warning into an error in a validated build with
+`dotnet_diagnostic.TAS0101.severity = error` in an `.editorconfig` or a
+globalconfig:
 
 ```csharp
 await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
