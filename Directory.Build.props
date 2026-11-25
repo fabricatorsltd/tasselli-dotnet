@@ -9,7 +9,7 @@
         <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 
-        <!-- Foundation version. Single source of truth for the package family while
+        <!-- Tasselli version. Single source of truth for the package family while
              MAJOR is 0 (ADR-003). Bump here, tag the repo to match, then publish. -->
         <Version>0.29.0</Version>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
