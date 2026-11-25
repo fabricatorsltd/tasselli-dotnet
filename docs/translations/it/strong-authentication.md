@@ -151,9 +151,16 @@ Recovery. Le regole:
   non impone un cambio di password e non invia mail; osserva l'evento per
   avvisare l'utente.
 
-Abilitalo solo quando i codici di recupero sono trattati come un secondo
-fattore completo: un codice trapelato insieme alla password dà allora un
-secondo fattore duraturo a chi li possiede. Dalla 0.29.0 un'autorità host che
+Con l'opzione attiva, la password più un solo codice di recupero trapelato
+equivalgono alla presa completa dell'MFA: chi li possiede registra un fattore
+dalla sessione Recovery, accede di nuovo a livello MultiFactor con quel fattore,
+poi rimuove ogni altro fattore e rigenera i codici di recupero dalle route
+normali. La regola del nuovo fattore non lo impedisce; non è un confine di
+sicurezza. Mantiene in ordine la traccia di audit (una riga di registrazione
+Recovery precede sempre una rimozione Recovery) e blocca il puro sabotaggio,
+cioè rimuovere un fattore dalla sessione Recovery senza aggiungerne uno.
+Abilita l'opzione solo quando un codice di recupero è protetto come un secondo
+fattore completo. Dalla 0.29.0 un'autorità host che
 risponde Recovery per la gestione dei fattori riceve la stessa regola del nuovo
 fattore e gli stessi codici di audit.
 

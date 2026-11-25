@@ -124,9 +124,15 @@ itself. The rules:
   of the removal has `RecoveryReplacement` set. Tasselli forces
   no password change and sends no mail; observe the event to notify the user.
 
-Turn it on only when recovery codes are handled as a full second factor: a
-leaked code together with the password then gives a lasting second factor to
-whoever holds them. Since 0.29.0 a host authority that answers Recovery for
+With the option on, the password plus one leaked recovery code is a full MFA
+takeover: the holder enrolls a factor from the Recovery session, signs in again
+at MultiFactor with it, then removes every other factor and regenerates the
+recovery codes through the ordinary routes. The new-factor rule does not stop
+that; it is not a security boundary. It keeps the audit trail in order (a
+Recovery enrollment row always precedes a Recovery removal) and stops pure
+sabotage, removing a factor from the Recovery session without adding one.
+Turn the option on only when a recovery code is guarded like a full second
+factor. Since 0.29.0 a host authority that answers Recovery for
 factor management gets the same new-factor rule and audit codes.
 
 ## Realtime connections in 0.21.3
