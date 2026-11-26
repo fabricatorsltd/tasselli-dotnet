@@ -618,6 +618,74 @@ l'[hook post-login](doc:strong-authentication#react-to-logins-and-security-event
 riceve `Method = EmailLink` ed `EmailLinkLogin`, il login a cui il link è stato
 inviato, così il prodotto può segnarlo.
 
+## Conferma un indirizzo email
+
+Disponibile dalla **0.30.0**. `MapTasselliEmailConfirmation()` mappa le route
+della [conferma email](doc:one-time-intents#confirm-an-email-address) sotto
+`/auth/identity/email-confirmation` per il soggetto della sessione. Richiede
+`AddTasselliIdentity`, `AddTasselliEmailConfirmation` e un
+`IEmailConfirmationTarget`, la porta del prodotto che indica l'indirizzo in
+attesa del soggetto e registra quello confermato; una dipendenza mancante
+solleva `InvalidOperationException` quando le route vengono mappate, e la
+modalità Code senza `CodeKey` fallisce all'avvio.
+
+```csharp
+public sealed class PendingEmails(ProductUsers users) : IEmailConfirmationTarget
+{
+    public Task<string?> PendingAddressAsync(AuthenticationSubject subject, CancellationToken cancellationToken) =>
+        users.PendingEmailAsync(subject.UserId, cancellationToken);
+
+    public Task ConfirmedAsync(AuthenticationSubject subject, string address, CancellationToken cancellationToken) =>
+        // Idempotente; ignora un indirizzo che non è più quello in attesa.
+        users.MarkEmailVerifiedAsync(subject.UserId, address, cancellationToken);
+}
+
+services.AddScoped<IEmailConfirmationTarget, PendingEmails>();
+app.MapTasselliEmailConfirmation();
+```
+
+Il client non invia mai un indirizzo: il prodotto salva quello in attesa con la
+propria route del profilo, quindi le route non servono a sondare indirizzi. Ogni
+route richiede una sessione completa (i browser inviano `X-Session-CSRF`, i
+client nativi il token bearer e il binding) e rifiuta l'impersonificazione
+(`ImpersonationActions.EmailConfirmation`). Le risposte sono un `ResultEnvelope`
+con `Cache-Control: no-store`.
+
+| Route | Corpo | Successo | Errori |
+| --- | --- | --- | --- |
+| `POST /email-confirmation/request` | `{}` | 202 `{ mode, codeFormat, challengeId, expiresAt }` | 401 senza sessione |
+| `POST /email-confirmation/code` | `{ challengeId, code }` | 200 `{ confirmed: true, address }` | 400 o 409, vedi sotto |
+| `POST /email-confirmation/link` | `{ token }` | 200 `{ confirmed: true, address }` | 400 o 409, vedi sotto |
+
+`/request` è anche il reinvio. `mode` è `link` o `code`; in modalità Code
+`codeFormat` è `numeric` o `alphanumeric` e `challengeId` è l'id di 66 caratteri
+che il client conserva per `/code`, per esempio nello stato del BFF; in modalità
+Link entrambi sono null. La risposta ha la stessa forma e dura almeno
+`MinimumDuration` che la mail sia stata inviata, che un limite fosse pieno, che
+il mailer sia fallito o che il soggetto non abbia un indirizzo in attesa, e un
+id di sfida mai inviato risponde `Authentication.InvalidProof`. `code` può
+contenere spazi, trattini, underscore o punti e lettere minuscole.
+
+| Codice | Stato | Significato |
+| --- | --- | --- |
+| `Authentication.EmailConfirmationWrongCode` | 400 | Codice errato; un tentativo consumato, riprova |
+| `Authentication.EmailConfirmationExhausted` | 400 | Tentativi finiti; questa chiamata ha eliminato la sfida, richiedine una nuova |
+| `Authentication.EmailConfirmationExpired` | 400 | Scaduta; richiedine una nuova |
+| `Authentication.EmailConfirmationUsed` | 409 | Già confermata |
+| `Authentication.InvalidProof` | 400 | Sfida o link sconosciuti, malformati, revocati o bruciati, o di un altro soggetto |
+
+I codici specifici compaiono solo dopo che l'id di sfida o il link hanno
+corrisposto a una conferma del soggetto della sessione.
+
+Tasselli non mappa alcuna GET per i link: gli scanner di posta e le anteprime
+dei link scaricano gli URL in GET, quindi una GET non deve mai confermare. Invia
+per mail un link a una pagina del prodotto con il token nel frammento dell'URL,
+per esempio `https://app.example.test/confirm-email#token=...`. La pagina chiede
+di accedere se serve, legge il frammento, lo toglie dalla barra degli indirizzi
+e lo invia a `/email-confirmation/link`; la route conferma solo un link chiesto
+dal soggetto della sessione. `ConfirmedAsync` gira dopo che la conferma è stata
+consumata; una sua eccezione arriva al gestore delle eccezioni dell'host.
+
 ## Accedi tramite un provider esterno
 
 Disponibile dalla **0.26.0**. `AddTasselliIdentityOidcLogin()` registra il

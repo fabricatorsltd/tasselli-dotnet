@@ -570,6 +570,73 @@ Tasselli marks no address verified: the
 receives `Method = EmailLink` and `EmailLinkLogin`, the login the link was
 mailed to, so the product can mark it.
 
+## Confirm an email address
+
+Available since **0.30.0**. `MapTasselliEmailConfirmation()` maps the
+[email confirmation](doc:one-time-intents#confirm-an-email-address) routes
+under `/auth/identity/email-confirmation` for the session subject. It needs
+`AddTasselliIdentity`, `AddTasselliEmailConfirmation` and an
+`IEmailConfirmationTarget`, the product port that names the subject's pending
+address and records a confirmed one; a missing dependency throws
+`InvalidOperationException` when the routes are mapped, and Code mode without a
+`CodeKey` fails at start.
+
+```csharp
+public sealed class PendingEmails(ProductUsers users) : IEmailConfirmationTarget
+{
+    public Task<string?> PendingAddressAsync(AuthenticationSubject subject, CancellationToken cancellationToken) =>
+        users.PendingEmailAsync(subject.UserId, cancellationToken);
+
+    public Task ConfirmedAsync(AuthenticationSubject subject, string address, CancellationToken cancellationToken) =>
+        // Idempotent; ignore an address that is no longer the pending one.
+        users.MarkEmailVerifiedAsync(subject.UserId, address, cancellationToken);
+}
+
+services.AddScoped<IEmailConfirmationTarget, PendingEmails>();
+app.MapTasselliEmailConfirmation();
+```
+
+The client never sends an address: the product stores the pending one with its
+own profile route, so the routes cannot be used to probe addresses. Every route
+needs a full session (browsers send `X-Session-CSRF`, native clients the
+bearer token and binding) and refuses impersonation
+(`ImpersonationActions.EmailConfirmation`). Responses are a `ResultEnvelope`
+with `Cache-Control: no-store`.
+
+| Route | Body | Success | Failures |
+| --- | --- | --- | --- |
+| `POST /email-confirmation/request` | `{}` | 202 `{ mode, codeFormat, challengeId, expiresAt }` | 401 without a session |
+| `POST /email-confirmation/code` | `{ challengeId, code }` | 200 `{ confirmed: true, address }` | 400 or 409, see below |
+| `POST /email-confirmation/link` | `{ token }` | 200 `{ confirmed: true, address }` | 400 or 409, see below |
+
+`/request` is also the resend. `mode` is `link` or `code`; in Code mode
+`codeFormat` is `numeric` or `alphanumeric` and `challengeId` is the 66-character
+id the client keeps for `/code`, for example in BFF state; in Link mode both are
+null. The answer has the same shape and takes at least `MinimumDuration` whether
+the mail was sent, a limit was full, the mailer failed or the subject has no
+pending address, and a challenge id that was never mailed answers
+`Authentication.InvalidProof`. `code` may hold spaces, hyphens, underscores or
+dots and lowercase letters.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `Authentication.EmailConfirmationWrongCode` | 400 | Wrong code; one attempt spent, try again |
+| `Authentication.EmailConfirmationExhausted` | 400 | Attempts spent; this call deleted the challenge, request a new one |
+| `Authentication.EmailConfirmationExpired` | 400 | Expired; request a new one |
+| `Authentication.EmailConfirmationUsed` | 409 | Already confirmed |
+| `Authentication.InvalidProof` | 400 | Unknown, malformed, revoked or burned challenge or link, or one of another subject |
+
+The specific codes appear only after the challenge id or link matched a
+confirmation of the session subject.
+
+Tasselli maps no GET for links: mail scanners and link previews fetch GET
+URLs, so a GET must never confirm. Mail a link to a product page with the token
+in the URL fragment, for example `https://app.example.test/confirm-email#token=...`.
+The page asks the user to sign in if needed, reads the fragment, removes it from
+the address bar and posts it to `/email-confirmation/link`; the route confirms
+only a link the session subject requested. `ConfirmedAsync` runs after the
+confirmation is spent; an exception from it reaches the host exception handler.
+
 ## Sign in through an external provider
 
 Available since **0.26.0**. `AddTasselliIdentityOidcLogin()` registers the

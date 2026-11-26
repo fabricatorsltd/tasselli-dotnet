@@ -203,6 +203,9 @@ Read `CodeKey` from your secret store, never from configuration files in
 source control, and give every replica the same value. Changing it
 invalidates outstanding codes.
 
+`MapTasselliEmailConfirmation` exposes the service over HTTP for the session
+subject; see [the identity routes](doc:identity-http#confirm-an-email-address).
+
 ### Request and redeem a code
 
 ```csharp

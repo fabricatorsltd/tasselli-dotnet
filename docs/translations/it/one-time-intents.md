@@ -210,6 +210,9 @@ Leggi `CodeKey` dal tuo secret store, mai da file di configurazione sotto
 controllo di versione, e dai a ogni replica lo stesso valore. Cambiarla
 invalida i codici aperti.
 
+`MapTasselliEmailConfirmation` espone il servizio via HTTP per il soggetto
+della sessione; consulta [le route di identità](doc:identity-http#confirm-an-email-address).
+
 ### Richiedere e riscattare un codice
 
 ```csharp
