@@ -421,8 +421,21 @@ public sealed class EmailConfirmationService
     /// the link works from any device. Expired and AlreadyUsed are reported
     /// only after the token matched; a code challenge id answers Invalid.
     /// </summary>
+    public Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        CancellationToken cancellationToken = default
+    ) => ConfirmLinkAsync(token, null, cancellationToken);
+
+    /// <summary>
+    /// As ConfirmLinkAsync(token), and with subject set the link redeems only
+    /// for that subject, for example the signed-in session that opens it: a
+    /// link of another subject answers Invalid and stays unspent. Use it when
+    /// someone else could have requested a confirmation of the reader's
+    /// address for their own account.
+    /// </summary>
     public async Task<EmailConfirmationResult> ConfirmLinkAsync(
         string token,
+        AuthenticationSubject? subject,
         CancellationToken cancellationToken = default
     )
     {
@@ -434,6 +447,10 @@ public sealed class EmailConfirmationService
         if (pending.Intent is not { } found)
         {
             return new(Map(pending.Status));
+        }
+        if (subject is not null && found.Subject != subject)
+        {
+            return new(EmailConfirmationStatus.Invalid);
         }
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
             token,

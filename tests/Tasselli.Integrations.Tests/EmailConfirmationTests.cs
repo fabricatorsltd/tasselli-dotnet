@@ -439,6 +439,29 @@ public sealed class EmailConfirmationTests
     }
 
     [Fact]
+    public async Task ALinkBoundToTheReadingSubjectRefusesAnotherAccount()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+        // Another account asked to confirm the reader's address.
+        await f.Service.RequestAsync(Other, Address);
+        string token = f.Mailer.Sent[0].Token!;
+
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await f.Service.ConfirmLinkAsync(token, Subject)).Status
+        );
+        EmailConfirmationResult own = await f.Service.ConfirmLinkAsync(
+            token,
+            Other
+        );
+        Assert.Equal(EmailConfirmationStatus.Confirmed, own.Status);
+        Assert.Equal(Other, own.Subject);
+    }
+
+    [Fact]
     public async Task LinkModeRejectsExpiredAndRevokedLinks()
     {
         await using var f = new ConfirmationFixture(options =>
