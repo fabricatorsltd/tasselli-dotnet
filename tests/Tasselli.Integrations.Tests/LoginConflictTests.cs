@@ -55,11 +55,12 @@ public sealed class LoginConflictTests
     }
 
     [Fact]
-    public async Task ACommitLosingEveryAttemptAnswersConflictOnceTheBudgetIsSpent()
+    public async Task ACommitLosingEveryAttemptAnswersConflictAtTheAttemptCap()
     {
         var spy = new CommitSpy();
         await using PasswordFixture f = await FixtureAsync(spy);
         await f.SeedAsync();
+        f.Clock.Timestamp = 0;
         spy.Repeat = true;
         spy.Hook = () => TouchAsync(f);
 
@@ -69,23 +70,23 @@ public sealed class LoginConflictTests
             );
 
         Assert.Equal("Authentication.Conflict", error.Code);
-        // Every loss followed another committed write, so only the cap stops
-        // it (the backoff stays far below the time budget).
+        // The retry clock is frozen, so only the attempt cap can stop retries.
         Assert.Equal(32, spy.VerifiedCommits);
         Assert.Empty((await f.AccountAsync()).Completions);
     }
 
     [Fact]
-    public async Task SlowConcurrentWritesStopTheRetriesAtTheTimeBudget()
+    public async Task ConcurrentWritesStopTheRetriesAtTheTimeBudget()
     {
         var spy = new CommitSpy();
         await using PasswordFixture f = await FixtureAsync(spy);
         await f.SeedAsync();
+        f.Clock.Timestamp = 0;
         spy.Repeat = true;
         spy.Hook = async () =>
         {
-            await Task.Delay(TimeSpan.FromMilliseconds(1300));
             await TouchAsync(f);
+            f.Clock.Timestamp += f.Clock.TimestampFrequency;
         };
 
         StrongAuthenticationException error =
@@ -94,9 +95,8 @@ public sealed class LoginConflictTests
             );
 
         Assert.Equal("Authentication.Conflict", error.Code);
-        // Losses at about 1.3, 2.6, 3.9 and 5.2 seconds: the 5 second budget
-        // ends it long before the attempt cap.
-        Assert.InRange(spy.VerifiedCommits, 4, 5);
+        // Each loss takes one second on the retry clock.
+        Assert.Equal(5, spy.VerifiedCommits);
         Assert.Empty((await f.AccountAsync()).Completions);
     }
 

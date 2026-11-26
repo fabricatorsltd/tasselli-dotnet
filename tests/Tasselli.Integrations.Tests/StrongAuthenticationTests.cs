@@ -1104,7 +1104,11 @@ public sealed class StrongAuthenticationTests
             1_800_000_000
         );
 
+        public long? Timestamp { get; set; }
+
         public override DateTimeOffset GetUtcNow() => _now;
+
+        public override long GetTimestamp() => Timestamp ?? base.GetTimestamp();
 
         public void Advance(TimeSpan? amount = null) =>
             _now += amount ?? TimeSpan.FromSeconds(30);
