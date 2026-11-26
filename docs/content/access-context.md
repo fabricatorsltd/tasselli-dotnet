@@ -209,6 +209,8 @@ Your code owns three duties Tasselli cannot check:
   `MailAddresses`, `MailMarkerKeys`, `ActorKeys`, `LegacyTokenUserId` and
   `PreviewTexts` decide what is deleted. A wrong value resets another
   person's attempt limits or redacts another person's mail.
+  `LegacyTokenUserId` must equal the subject's user id; any other value is
+  refused with `Erasure.InvalidRequest`.
 
 ```csharp
 SubjectErasureReport report = await eraser.EraseAsync(

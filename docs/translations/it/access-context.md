@@ -220,7 +220,8 @@ Il tuo codice ha tre doveri che Tasselli non può verificare:
   `MailAddresses`, `MailMarkerKeys`, `ActorKeys`, `LegacyTokenUserId` e
   `PreviewTexts` decidono cosa viene eliminato. Un valore sbagliato azzera i
   limiti di tentativi di un'altra persona o oscura la posta di un'altra
-  persona.
+  persona. `LegacyTokenUserId` deve essere uguale all'id utente del soggetto;
+  qualsiasi altro valore viene rifiutato con `Erasure.InvalidRequest`.
 
 ```csharp
 SubjectErasureReport report = await eraser.EraseAsync(

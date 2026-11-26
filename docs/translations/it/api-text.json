@@ -1348,7 +1348,7 @@
   "Exact recipient spellings the product mailed the subject at. At most 16, 320 characters each.": "Grafie esatte del destinatario con cui il prodotto ha scritto al soggetto. Al massimo 16, di 320 caratteri ciascuna.",
   "Deduplication marker keys the product used for the subject's mail. At most 64.": "Chiavi marker di deduplicazione usate dal prodotto per la posta del soggetto. Al massimo 64.",
   "Actor keys the subject used as staff, when they differ from its subject key. At most 16.": "Chiavi attore usate dal soggetto come staff, quando differiscono dalla sua chiave di soggetto. Al massimo 16.",
-  "User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them.": "Id utente nelle tabelle legacy RefreshSessions e UserSessionCounters, quando l'host le mappa.",
+  "User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them. Must equal Subject.UserId, else the request is refused.": "Id utente nelle tabelle legacy RefreshSessions e UserSessionCounters, quando l'host le mappa. Deve essere uguale a Subject.UserId, altrimenti la richiesta viene rifiutata.",
   "Display names or other free texts of the subject to replace in existing mail previews. At most 8, 3 to 200 characters.": "Nomi visualizzati o altri testi liberi del soggetto da sostituire nelle anteprime di posta esistenti. Al massimo 8, da 3 a 200 caratteri.",
   "Order of execution; Identity is reserved for Tasselli and runs last.": "Ordine di esecuzione; Identity è riservata a Tasselli e viene eseguita per ultima.",
   "Mail rows; runs first and again after the identity stage.": "Righe di posta; vengono eseguite per prime e di nuovo dopo la fase di identità.",
