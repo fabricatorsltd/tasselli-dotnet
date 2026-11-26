@@ -1636,6 +1636,7 @@ internal sealed class LoginHost : IAsyncDisposable
         _services?.Invoke(services);
         services.AddTasselliIdentity(options =>
         {
+            options.Password.DummyHash = PasswordFixture.DummyHash;
             options.Password.ResetEnabled = _reset;
             options.Password.ResetMinimumDuration = TimeSpan.Zero;
             _identity?.Invoke(options);

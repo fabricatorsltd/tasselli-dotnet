@@ -54,9 +54,15 @@ internal sealed class PasswordFixture : IAsyncDisposable
     public const string Password = "correct horse battery";
     public const string Network = "198.51.100.7";
 
+    private static readonly Lazy<string> Dummy = new(() =>
+        new Argon2idPasswordHasher().Hash(AuthenticationRules.Token())
+    );
+
     private readonly bool _postgres;
     private readonly ServiceProvider _provider;
     private readonly IServiceScope _scope;
+
+    public static string DummyHash => Dummy.Value;
 
     public string Path { get; } =
         System.IO.Path.Combine(
@@ -151,7 +157,11 @@ internal sealed class PasswordFixture : IAsyncDisposable
             ]
         );
         services.AddTasselliPasswordStore<PasswordContext>();
-        services.AddTasselliPasswords(configure);
+        services.AddTasselliPasswords(value =>
+        {
+            value.DummyHash = DummyHash;
+            configure?.Invoke(value);
+        });
         more?.Invoke(services);
         _provider = services.BuildServiceProvider(
             new ServiceProviderOptions { ValidateScopes = true }

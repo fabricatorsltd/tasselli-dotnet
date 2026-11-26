@@ -754,7 +754,9 @@ public sealed class PasswordCredentialTests
         Assert.Equal(legacy, identity.Hasher.VerifiedHashes.Last());
 
         // Unset, the dummy is made at the current parameters.
-        await using var current = new PasswordFixture();
+        await using var current = new PasswordFixture(configure: options =>
+            options.DummyHash = null
+        );
         await current.InitializeAsync();
         await current.LoginAsync("nobody@example.com");
         Assert.NotEqual(legacy, current.Hasher.VerifiedHashes.Last());
