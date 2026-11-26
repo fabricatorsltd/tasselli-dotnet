@@ -272,6 +272,13 @@ The mailer runs inside the padded request window, so it must only enqueue. An
 exception is swallowed and counted on
 `tasselli.email_confirmation.delivery_failures`.
 
+A link works from any device, because its token carries the subject. When the
+product can require the reader to be signed in, call
+`ConfirmLinkAsync(token, session.Subject)`: a link that another account
+requested for the reader's address then answers `Invalid` and stays unspent,
+so a reader who clicks a link they did not ask for never confirms someone
+else's account.
+
 ### Resend, limits and uniform answers
 
 A new request first revokes the subject's outstanding confirmations, so the

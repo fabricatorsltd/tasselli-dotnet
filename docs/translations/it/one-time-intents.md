@@ -279,6 +279,13 @@ Il mailer gira dentro la finestra di durata minima della richiesta, quindi deve
 solo accodare. Un'eccezione viene ignorata e contata su
 `tasselli.email_confirmation.delivery_failures`.
 
+Un link funziona da qualsiasi dispositivo, perché il suo token porta il
+soggetto. Quando il prodotto può richiedere che il lettore sia autenticato,
+chiama `ConfirmLinkAsync(token, session.Subject)`: un link che un altro account
+ha chiesto per l'indirizzo del lettore risponde allora `Invalid` e resta non
+consumato, così un lettore che apre un link che non ha chiesto non conferma mai
+l'account di qualcun altro.
+
 ### Reinvio, limiti e risposte uniformi
 
 Una nuova richiesta revoca prima le conferme aperte del soggetto, quindi il

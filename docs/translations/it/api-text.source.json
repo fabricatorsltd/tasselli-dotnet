@@ -1465,5 +1465,6 @@
   "Redeems a confirmation link token. The token carries the subject, so the link works from any device. Expired and AlreadyUsed are reported only after the token matched; a code challenge id answers Invalid.",
   "Revokes the subject's outstanding confirmations, links and codes, for example when the address changes. Returns how many.",
   "Registers EmailConfirmationService and its options. The host also registers an IOneTimeIntentStore (AddTasselliOneTimeIntentStore), an IAuthenticationAttemptLimiter (AddTasselliPasswordStore with AddTasselliActionLimiter) and an IEmailConfirmationMailer; start fails without them. An IStrongAuthenticationStore, when registered, receives the audit events.",
-  "One audit row for a subject event that carries no secret and no address (Authentication.EmailConfirmed, Authentication.EmailConfirmationExhausted). The default writes nothing."
+  "One audit row for a subject event that carries no secret and no address (Authentication.EmailConfirmed, Authentication.EmailConfirmationExhausted). The default writes nothing.",
+  "As ConfirmLinkAsync(token), and with subject set the link redeems only for that subject, for example the signed-in session that opens it: a link of another subject answers Invalid and stays unspent. Use it when someone else could have requested a confirmation of the reader's address for their own account."
 ]
