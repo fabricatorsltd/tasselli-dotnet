@@ -5,6 +5,9 @@ Limita le dipendenze di ogni livello a quelle necessarie. La famiglia corrente
 L'host resta responsabile di configurare middleware, credenziali, dati, job e
 policy di accesso dopo l'installazione di ogni adattatore.
 
+Le release stabili sono disponibili su nuget.org. Per le prerelease usa il
+feed GitHub Packages di fabricators. Vedi [le origini dei pacchetti](doc:getting-started#configure-package-sources).
+
 ## Parti dal ruolo del codice
 
 | Livello | Pacchetto | Responsabilità |

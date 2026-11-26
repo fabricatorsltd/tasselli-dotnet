@@ -44,6 +44,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -70,4 +71,19 @@ jobs:
             --name github \
             "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
           dotnet nuget push "artifacts/platform-feed/*.nupkg" \
-            --source github --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate
+            --source github --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate --no-symbols
+
+      - name: Sign in to nuget.org with Trusted Publishing
+        if: ${{ !contains(needs.release.outputs.tag, '-') }}
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_PUBLISH_USER }}
+
+      - name: Push to nuget.org
+        if: ${{ !contains(needs.release.outputs.tag, '-') }}
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "artifacts/platform-feed/*.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate

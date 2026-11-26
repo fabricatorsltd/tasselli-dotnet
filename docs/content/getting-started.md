@@ -5,15 +5,21 @@ application. The same port can later be injected into a worker or API.
 
 ## Prerequisites
 
-Use .NET 10. Source contributors use the exact SDK in global.json. GitHub Packages
-requires authentication even when package metadata is public. Obtain an approved
-package-read credential from your organization's secret provider; do not put its
-value in repository files, shell history or this documentation.
+Use .NET 10. Source contributors use the exact SDK in global.json.
 
 ## Configure package sources
 
-Use NuGet source mapping: Tasselli.* belongs to the fabricators feed and public
-dependencies belong to nuget.org. Supply credentials at runtime through NuGet's
+Use nuget.org for stable Tasselli releases and their public dependencies. The
+consumer example uses the default nuget.org source.
+
+For a prerelease, use GitHub Packages under `fabricatorsltd` and pin the
+explicit prerelease version instead. GitHub Packages requires authentication
+even when package metadata is public. Obtain an approved package-read
+credential from your organization's secret provider. Keep it out of repository
+files, shell history and command arguments.
+
+For the prerelease configuration, map Tasselli.* to the fabricators feed and
+public dependencies to nuget.org. Supply credentials at runtime through NuGet's
 credential provider or NuGetPackageSourceCredentials_fabricators. The source name
 must match your configuration. Never interpolate a token into a command argument.
 

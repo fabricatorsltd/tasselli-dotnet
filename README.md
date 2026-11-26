@@ -300,10 +300,13 @@ The kernel stays closed to edits when a product adds error shapes:
 
 ## Consuming (cross-org)
 
-Packages are on GitHub Packages under `fabricatorsltd`. GitHub Packages requires auth for
-NuGet even for public packages, and a consuming repo in another org cannot use its automatic
-`GITHUB_TOKEN`, so authenticate with a read-scoped PAT or a GitHub App token. Never commit the
-token: reference it through an env var in `nuget.config`.
+Install stable releases from nuget.org with an explicit package version. For
+prereleases, use GitHub Packages under `fabricatorsltd` and pin the prerelease
+version. The configuration below applies to GitHub Packages, which requires
+authentication even for public packages. A consuming repository in another
+organization needs an authorized package-read credential supplied at runtime.
+
+[Istruzioni in italiano](README.it.md).
 
 ```xml
 <!-- nuget.config -->

@@ -4,6 +4,9 @@ Use the smallest dependency surface needed by each layer. The current family is
 0.29.0; pin an explicit release and keep its packages aligned. Installing an
 adapter does not configure middleware, credentials, data, jobs or access policy.
 
+Stable releases are available from nuget.org. Use the fabricators GitHub
+Packages feed for prereleases. See [package sources](doc:getting-started#configure-package-sources).
+
 ## Start with the code's role
 
 | Layer | Package | Boundary |
