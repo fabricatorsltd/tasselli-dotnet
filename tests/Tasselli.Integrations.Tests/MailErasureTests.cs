@@ -586,11 +586,18 @@ public sealed class MailErasureTests
         );
         await mail.CorruptPreviewAsync(unknown);
 
+        var tokens = new List<string>();
         foreach (int run in new[] { 1, 2 })
         {
+            var erasureId = Guid.NewGuid();
+            tokens.Add("erased:" + erasureId.ToString("D"));
             SubjectErasureReport report = await h.Eraser(stores: [mail.Store])
                 .EraseAsync(
-                    new(h.A, "staff-" + run) { MailAddresses = [AddressA] },
+                    new(h.A, "staff-" + run)
+                    {
+                        ErasureId = erasureId,
+                        MailAddresses = [AddressA],
+                    },
                     default
                 );
 
@@ -605,11 +612,9 @@ public sealed class MailErasureTests
             Assert.Equal(AddressA, held.Recipient);
             Assert.Null(held.Payload);
             Assert.Null(held.RenderedPayload);
-            Assert.DoesNotContain(
-                "ada",
-                held.LastError,
-                StringComparison.OrdinalIgnoreCase
-            );
+            // The error text is the token of one of the runs; the hex of a
+            // random ErasureId can spell "ada", so no substring check.
+            Assert.Contains(held.LastError, tokens);
         }
         Assert.Equal(
             MailRequeueResult.PayloadPurged,
