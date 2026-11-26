@@ -38,13 +38,14 @@ jobs:
   publish:
     needs: release
     if: needs.release.outputs.ready == 'true'
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
     concurrency:
       group: tasselli-publish-${{ needs.release.outputs.sha }}
       cancel-in-progress: false
     permissions:
       contents: read
       packages: write
-      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -57,33 +58,93 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
 
+      - name: Validate nuget.org publishing configuration
+        if: ${{ !contains(needs.release.outputs.tag, '-') }}
+        env:
+          NUGET_PUBLISH_USER: ${{ vars.NUGET_PUBLISH_USER }}
+        run: |
+          if [[ -z "${NUGET_PUBLISH_USER//[[:space:]]/}" ]]; then
+            echo "::error::Set the NUGET_PUBLISH_USER repository variable before publishing a stable release."
+            exit 1
+          fi
+
       - name: Restore and pack the verified release source
         run: |
           dotnet restore --locked-mode
           dotnet pack --configuration Release --no-restore --output artifacts/platform-feed
 
+      - name: Preserve the packed release artifacts
+        id: packages
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tasselli-packages-${{ needs.release.outputs.sha }}-${{ github.run_attempt }}
+          path: artifacts/platform-feed/
+          if-no-files-found: error
+
       - name: Push to GitHub Packages
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ github.token }}
+          NuGetPackageSourceCredentials_github: Username=${{ github.repository_owner }};Password=${{ github.token }}
         run: |
           dotnet nuget add source \
-            --username ${{ github.repository_owner }} \
-            --password ${{ secrets.GITHUB_TOKEN }} \
-            --store-password-in-clear-text \
             --name github \
             "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
           dotnet nuget push "artifacts/platform-feed/*.nupkg" \
-            --source github --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate --no-symbols
+            --source github --api-key "$GITHUB_PACKAGES_TOKEN" --skip-duplicate --no-symbols
+
+  publish-nuget:
+    needs: [release, publish]
+    if: needs.release.outputs.ready == 'true' && !contains(needs.release.outputs.tag, '-')
+    environment: nuget-org
+    concurrency:
+      group: tasselli-publish-nuget-${{ needs.release.outputs.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch main with full history
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the release commit is on main and the artifact is identified
+        env:
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
+          RELEASE_ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id }}
+        run: |
+          if [[ ! "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] ||
+             ! git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main; then
+            echo "::error::The release commit must be an ancestor of origin/main."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::The verified package artifact ID is missing or invalid."
+            exit 1
+          fi
+
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Download the verified release packages
+        uses: actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact_id }}
+          path: ${{ runner.temp }}/tasselli-packages
 
       - name: Sign in to nuget.org with Trusted Publishing
-        if: ${{ !contains(needs.release.outputs.tag, '-') }}
         id: nuget-login
         uses: NuGet/login@v1.2.0
         with:
           user: ${{ vars.NUGET_PUBLISH_USER }}
 
       - name: Push to nuget.org
-        if: ${{ !contains(needs.release.outputs.tag, '-') }}
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          dotnet nuget push "artifacts/platform-feed/*.nupkg" \
+          dotnet nuget push "$RUNNER_TEMP/tasselli-packages/*.nupkg" \
             --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
