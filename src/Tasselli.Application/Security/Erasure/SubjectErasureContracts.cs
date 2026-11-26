@@ -62,7 +62,7 @@ public sealed record SubjectErasureRequest(
     /// <summary>Actor keys the subject used as staff, when they differ from its subject key. At most 16.</summary>
     public ImmutableArray<string> ActorKeys { get; init; } = [];
 
-    /// <summary>User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them.</summary>
+    /// <summary>User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them. Must equal Subject.UserId, else the request is refused.</summary>
     public Guid? LegacyTokenUserId { get; init; }
 
     /// <summary>Display names or other free texts of the subject to replace in existing mail previews. At most 8, 3 to 200 characters.</summary>

@@ -203,9 +203,13 @@ internal static class SubjectErasureInput
             ArgumentNullException.ThrowIfNull(request.Subject);
             string key = AuthenticationRules.SubjectKey(request.Subject);
             AuthenticationRules.ActorKey(request.ActorKey);
+            // The legacy token user id is the subject's own user id: a
+            // different one would delete another user's legacy sessions and
+            // reset their counter, which revives their revoked tokens.
             if (
                 request.ErasureId == Guid.Empty
-                || request.LegacyTokenUserId == Guid.Empty
+                || request.LegacyTokenUserId is { } legacy
+                    && legacy != request.Subject.UserId
             )
             {
                 return null;

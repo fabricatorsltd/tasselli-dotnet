@@ -120,6 +120,35 @@ public sealed class SubjectErasureTests
     }
 
     [Fact]
+    public async Task ALegacyTokenUserIdOfAnotherUserIsRefused()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        string before = await h.SnapshotAsync();
+        var legacy = new LegacyScopeStore();
+
+        SubjectErasureReport refused = await h.Eraser(stores: [legacy])
+            .EraseAsync(
+                new(h.A, "staff-1") { LegacyTokenUserId = h.B.UserId },
+                default
+            );
+
+        Assert.Equal(SubjectErasureStatus.Refused, refused.Status);
+        Assert.Equal(SubjectErasureErrors.InvalidRequest, refused.ErrorCode);
+        Assert.Empty(legacy.Seen);
+        Assert.Equal(before, await h.SnapshotAsync());
+
+        SubjectErasureReport erased = await h.Eraser(stores: [legacy])
+            .EraseAsync(
+                new(h.A, "staff-1") { LegacyTokenUserId = h.A.UserId },
+                default
+            );
+
+        Assert.NotEqual(SubjectErasureStatus.Refused, erased.Status);
+        Assert.Equal(h.A.UserId, Assert.Single(legacy.Seen));
+    }
+
+    [Fact]
     public async Task AFailedStageLeavesTheRunIncompleteAndARetryFinishesIt()
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
@@ -935,6 +964,28 @@ public sealed class SubjectErasureTests
                 )
             ),
         ];
+
+    // Stands in for the legacy session stage and records the user id it was
+    // asked to erase.
+    private sealed class LegacyScopeStore : ISubjectErasureStore
+    {
+        public List<Guid?> Seen { get; } = [];
+
+        public string Name => "test.legacy";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Legacy;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        )
+        {
+            Seen.Add(scope.LegacyTokenUserId);
+            return Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                new(Name, "test_legacy", SubjectErasureOutcome.Done),
+            ]);
+        }
+    }
 
     private sealed class OtherLimiter : IActionLimiter
     {
