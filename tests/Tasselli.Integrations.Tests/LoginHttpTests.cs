@@ -1542,6 +1542,7 @@ internal sealed class LoginHost : IAsyncDisposable
     private readonly Action<TasselliIdentityOptions>? _identity;
     private readonly Action<IServiceCollection>? _services;
     private readonly bool _reset;
+    private readonly Action<WebApplication>? _map;
 
     public ResetFixture R { get; } = new();
     public PasswordFixture F => R.F;
@@ -1553,19 +1554,22 @@ internal sealed class LoginHost : IAsyncDisposable
     private LoginHost(
         Action<TasselliIdentityOptions>? identity,
         Action<IServiceCollection>? services,
-        bool reset
+        bool reset,
+        Action<WebApplication>? map = null
     )
     {
         _identity = identity;
         _services = services;
         _reset = reset;
+        _map = map;
     }
 
     public static Task<LoginHost> StartAsync(
         Action<TasselliIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null,
-        bool reset = false
-    ) => StartCoreAsync(new(identity, services, reset));
+        bool reset = false,
+        Action<WebApplication>? map = null
+    ) => StartCoreAsync(new(identity, services, reset, map));
 
     // The stores and services without an app, for a host built elsewhere
     // (the OIDC fixture's product app); AddServices registers them.
@@ -1819,6 +1823,7 @@ internal sealed class LoginHost : IAsyncDisposable
         App.MapTasselliIdentity();
         App.MapTasselliLogin();
         App.MapTasselliPasswordRoutes();
+        _map?.Invoke(App);
         await App.StartAsync();
         Client = App.GetTestClient();
         Client.BaseAddress = new Uri(Origin);

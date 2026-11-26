@@ -1,0 +1,580 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.AspNetCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// MapTasselliEmailConfirmation over the real stores, on both profiles.
+public sealed class EmailConfirmationHttpTests
+{
+    private const string Address = "ada@example.com";
+
+    private static readonly ImmutableArray<byte> CodeKey =
+    [
+        .. Enumerable.Range(200, 32).Select(value => (byte)value),
+    ];
+
+    public static TheoryData<SessionProfile, OneTimeCodeFormat> Formats =>
+        new()
+        {
+            { SessionProfile.Browser, OneTimeCodeFormat.Numeric },
+            { SessionProfile.Native, OneTimeCodeFormat.Numeric },
+            { SessionProfile.Browser, OneTimeCodeFormat.Alphanumeric },
+            { SessionProfile.Native, OneTimeCodeFormat.Alphanumeric },
+        };
+
+    public static TheoryData<SessionProfile> Profiles =>
+        [SessionProfile.Browser, SessionProfile.Native];
+
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task ACodeConfirmsTheSessionSubjectsPendingAddressOnce(
+        SessionProfile profile,
+        OneTimeCodeFormat format
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync(options =>
+            options.CodeFormat = format
+        );
+        LoginClient client = await c.SignInAsync(profile);
+
+        using HttpResponseMessage requested = await client.PostAsync(
+            Confirmation.Path("/request"),
+            new { }
+        );
+
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        JsonElement value = await LoginHost.ValueAsync(requested);
+        Assert.Equal("code", value.GetProperty("mode").GetString());
+        Assert.Equal(
+            format == OneTimeCodeFormat.Numeric ? "numeric" : "alphanumeric",
+            value.GetProperty("codeFormat").GetString()
+        );
+        string challenge = value.GetProperty("challengeId").GetString()!;
+        Assert.Equal(66, challenge.Length);
+        Assert.True(value.TryGetProperty("expiresAt", out _));
+        EmailConfirmationMessage mail = Assert.Single(c.Mailer.Sent);
+        Assert.Equal(Address, mail.Address);
+
+        // Typed with a hyphen in place of the space.
+        string typed = mail.DisplayCode![..3] + "-" + mail.DisplayCode[4..];
+        JsonElement confirmed = await LoginHost.ValueAsync(
+            await client.PostAsync(
+                Confirmation.Path("/code"),
+                new { challengeId = challenge, code = " " + typed + " " }
+            )
+        );
+        Assert.True(confirmed.GetProperty("confirmed").GetBoolean());
+        Assert.Equal(Address, confirmed.GetProperty("address").GetString());
+        Assert.Equal(
+            [(c.Host.F.Subject, Address)],
+            c.Target.Confirmed.ToArray()
+        );
+
+        JsonElement replay = await LoginHost.ErrorAsync(
+            await client.PostAsync(
+                Confirmation.Path("/code"),
+                new { challengeId = challenge, code = mail.Code }
+            ),
+            HttpStatusCode.Conflict
+        );
+        Assert.Equal(
+            "Authentication.EmailConfirmationUsed",
+            replay.GetProperty("code").GetString()
+        );
+        Assert.Single(c.Target.Confirmed);
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task WrongCodesAnswerWrongCodeThenTheChallengeBurns(
+        SessionProfile profile
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync();
+        LoginClient client = await c.SignInAsync(profile);
+        string challenge = await c.RequestAsync(client);
+        string code = c.Mailer.Sent[0].Code!;
+        string wrong = code == "000000" ? "000001" : "000000";
+
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Equal(
+                "Authentication.EmailConfirmationWrongCode",
+                await c.FailAsync(
+                    client,
+                    "/code",
+                    new { challengeId = challenge, code = wrong },
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
+        Assert.Equal(
+            "Authentication.EmailConfirmationExhausted",
+            await c.FailAsync(
+                client,
+                "/code",
+                new { challengeId = challenge, code },
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                client,
+                "/code",
+                new { challengeId = challenge, code },
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Empty(c.Target.Confirmed);
+    }
+
+    [Fact]
+    public async Task AnExpiredCodeAnswersExpired()
+    {
+        await using Confirmation c = await Confirmation.StartAsync(options =>
+            options.CodeLifetime = TimeSpan.FromMinutes(2)
+        );
+        LoginClient client = await c.SignInAsync(SessionProfile.Browser);
+        string challenge = await c.RequestAsync(client);
+        c.Host.F.Clock.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.Equal(
+            "Authentication.EmailConfirmationExpired",
+            await c.FailAsync(
+                client,
+                "/code",
+                new { challengeId = challenge, code = c.Mailer.Sent[0].Code },
+                HttpStatusCode.BadRequest
+            )
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task AResendInvalidatesThePreviousChallenge(
+        SessionProfile profile
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync();
+        LoginClient client = await c.SignInAsync(profile);
+        string first = await c.RequestAsync(client);
+        string second = await c.RequestAsync(client);
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                client,
+                "/code",
+                new { challengeId = first, code = c.Mailer.Sent[0].Code },
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.True(
+            (
+                await LoginHost.ValueAsync(
+                    await client.PostAsync(
+                        Confirmation.Path("/code"),
+                        new
+                        {
+                            challengeId = second,
+                            code = c.Mailer.Sent[1].Code,
+                        }
+                    )
+                )
+            )
+                .GetProperty("confirmed")
+                .GetBoolean()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task AnotherSubjectsOrAMalformedChallengeAnswersInvalidProof(
+        SessionProfile profile
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync();
+        LoginClient owner = await c.SignInAsync(profile);
+        string challenge = await c.RequestAsync(owner);
+        string code = c.Mailer.Sent[0].Code!;
+        AuthenticationSubject other = new("cloud", TestUserIds.Of("user-2"));
+        LoginClient stranger = await c.SignInAsync(
+            profile,
+            other,
+            "bob@example.com"
+        );
+
+        foreach (
+            object body in new object[]
+            {
+                new { challengeId = challenge, code },
+                new
+                {
+                    challengeId = challenge[..21] + "B" + challenge[22..],
+                    code,
+                },
+                new { challengeId = challenge[..65] + "B", code },
+                new { challengeId = "not-a-challenge", code },
+                new { challengeId = (string?)null, code },
+                new { challengeId = challenge, code = "12345" },
+            }
+        )
+        {
+            Assert.Equal(
+                "Authentication.InvalidProof",
+                await c.FailAsync(
+                    stranger,
+                    "/code",
+                    body,
+                    HttpStatusCode.BadRequest
+                )
+            );
+        }
+        // None of them spent an attempt of the owner's challenge.
+        Assert.True(
+            (
+                await LoginHost.ValueAsync(
+                    await owner.PostAsync(
+                        Confirmation.Path("/code"),
+                        new { challengeId = challenge, code }
+                    )
+                )
+            )
+                .GetProperty("confirmed")
+                .GetBoolean()
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ASubjectWithoutAPendingAddressGetsTheSameAnswer(
+        SessionProfile profile
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync(options =>
+            options.MinimumDuration = TimeSpan.FromMilliseconds(300)
+        );
+        LoginClient client = await c.SignInAsync(profile);
+        // The first request pays the warm-up of the host.
+        await c.RequestAsync(client);
+        c.Mailer.Sent.Clear();
+
+        var shapes = new List<string>();
+        var durations = new List<double>();
+        foreach (string? address in new[] { Address, null, "bad\u0001address" })
+        {
+            c.Target.Pending[c.Host.F.Subject] = address;
+            long started = Stopwatch.GetTimestamp();
+            using HttpResponseMessage response = await client.PostAsync(
+                Confirmation.Path("/request"),
+                new { }
+            );
+            durations.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            JsonElement value = await LoginHost.ValueAsync(response);
+            Assert.Equal(
+                66,
+                value.GetProperty("challengeId").GetString()!.Length
+            );
+            shapes.Add(
+                string.Join(
+                    ",",
+                    value.EnumerateObject().Select(property => property.Name)
+                )
+                    + ":"
+                    + value.GetProperty("mode").GetString()
+                    + ":"
+                    + value.GetProperty("codeFormat").GetString()
+            );
+        }
+
+        Assert.Single(c.Mailer.Sent);
+        Assert.All(shapes, shape => Assert.Equal(shapes[0], shape));
+        Assert.All(durations, duration => Assert.True(duration >= 250));
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task LinkModeConfirmsByAnExplicitPostForTheSessionSubjectOnly(
+        SessionProfile profile
+    )
+    {
+        await using Confirmation c = await Confirmation.StartAsync(options =>
+        {
+            options.Mode = EmailConfirmationMode.Link;
+            options.CodeKey = [];
+        });
+        LoginClient owner = await c.SignInAsync(profile);
+        LoginClient stranger = await c.SignInAsync(
+            profile,
+            new("cloud", TestUserIds.Of("user-2")),
+            "bob@example.com"
+        );
+
+        JsonElement value = await LoginHost.ValueAsync(
+            await owner.PostAsync(Confirmation.Path("/request"), new { })
+        );
+        Assert.Equal("link", value.GetProperty("mode").GetString());
+        Assert.Equal(
+            JsonValueKind.Null,
+            value.GetProperty("challengeId").ValueKind
+        );
+        Assert.Equal(
+            JsonValueKind.Null,
+            value.GetProperty("codeFormat").ValueKind
+        );
+        string token = c.Mailer.Sent[0].Token!;
+
+        // Tasselli maps no GET: following the mail link spends nothing.
+        using (
+            HttpResponseMessage get = await owner.SendAsync(
+                Confirmation.Path("/link?token=" + token)
+            )
+        )
+        {
+            Assert.False(get.IsSuccessStatusCode);
+        }
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                stranger,
+                "/link",
+                new { token },
+                HttpStatusCode.BadRequest
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                owner,
+                "/link",
+                new { token = token[..65] + "B" },
+                HttpStatusCode.BadRequest
+            )
+        );
+        JsonElement confirmed = await LoginHost.ValueAsync(
+            await owner.PostAsync(Confirmation.Path("/link"), new { token })
+        );
+        Assert.Equal(Address, confirmed.GetProperty("address").GetString());
+        Assert.Equal(
+            "Authentication.EmailConfirmationUsed",
+            await c.FailAsync(
+                owner,
+                "/link",
+                new { token },
+                HttpStatusCode.Conflict
+            )
+        );
+        // A code challenge is no link and the other way around.
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                owner,
+                "/code",
+                new { challengeId = token, code = "123456" },
+                HttpStatusCode.BadRequest
+            )
+        );
+    }
+
+    [Fact]
+    public async Task TheRoutesNeedASession()
+    {
+        await using Confirmation c = await Confirmation.StartAsync();
+        LoginClient anonymous = await c.Host.ClientAsync(
+            SessionProfile.Browser
+        );
+
+        foreach (string route in new[] { "/request", "/code", "/link" })
+        {
+            using HttpResponseMessage response = await anonymous.PostAsync(
+                Confirmation.Path(route),
+                new { }
+            );
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        Assert.Empty(c.Mailer.Sent);
+    }
+
+    [Fact]
+    public async Task CodeModeWithoutACodeKeyFailsAtStart()
+    {
+        OptionsValidationException error =
+            await Assert.ThrowsAsync<OptionsValidationException>(async () =>
+            {
+                await using Confirmation c = await Confirmation.StartAsync(
+                    options => options.CodeKey = []
+                );
+            });
+        Assert.Contains("CodeKey", error.Message);
+    }
+
+    [Fact]
+    public async Task MappingNeedsTheServiceAndTheTarget()
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Services.AddTasselliIdentity(_ => { }, passwords: false);
+        await using WebApplication app = builder.Build();
+
+        InvalidOperationException error =
+            Assert.Throws<InvalidOperationException>(() =>
+                app.MapTasselliEmailConfirmation()
+            );
+        Assert.Contains("IEmailConfirmationTarget", error.Message);
+    }
+
+    private sealed class Confirmation : IAsyncDisposable
+    {
+        public LoginHost Host { get; private set; } = null!;
+
+        public ConfirmationMailer Mailer { get; }
+        public Target Target { get; }
+
+        private Confirmation(ConfirmationMailer mailer, Target target)
+        {
+            Mailer = mailer;
+            Target = target;
+        }
+
+        public static string Path(string route) =>
+            "/auth/identity/email-confirmation" + route;
+
+        public static async Task<Confirmation> StartAsync(
+            Action<TasselliEmailConfirmationOptions>? configure = null
+        )
+        {
+            var mailer = new ConfirmationMailer();
+            var target = new Target();
+            var confirmation = new Confirmation(mailer, target);
+            await confirmation.HostAsync(
+                services: services =>
+                {
+                    services.AddSingleton<IEmailConfirmationMailer>(mailer);
+                    services.AddSingleton<IEmailConfirmationTarget>(target);
+                    services.AddTasselliEmailConfirmation(options =>
+                    {
+                        options.Mode = EmailConfirmationMode.Code;
+                        options.CodeKey = CodeKey;
+                        options.MinimumDuration = TimeSpan.Zero;
+                        configure?.Invoke(options);
+                    });
+                },
+                map: app => app.MapTasselliEmailConfirmation()
+            );
+            return confirmation;
+        }
+
+        public async Task<LoginClient> SignInAsync(
+            SessionProfile profile,
+            AuthenticationSubject? subject = null,
+            string login = LoginHostDefaults.Login
+        )
+        {
+            subject ??= Host.F.Subject;
+            await Host.SeedAsync(subject);
+            Host.Resolver.Add(login, subject);
+            Target.Pending.TryAdd(
+                subject,
+                subject == Host.F.Subject ? Address : login
+            );
+            LoginClient client = await Host.ClientAsync(profile);
+            client.Remember(
+                await LoginHost.ValueAsync(await client.LoginAsync(login))
+            );
+            return client;
+        }
+
+        public async Task<string> RequestAsync(LoginClient client) =>
+            (
+                await LoginHost.ValueAsync(
+                    await client.PostAsync(Path("/request"), new { })
+                )
+            )
+                .GetProperty("challengeId")
+                .GetString()!;
+
+        public async Task<string?> FailAsync(
+            LoginClient client,
+            string route,
+            object body,
+            HttpStatusCode status
+        ) =>
+            (
+                await LoginHost.ErrorAsync(
+                    await client.PostAsync(Path(route), body),
+                    status
+                )
+            )
+                .GetProperty("code")
+                .GetString();
+
+        public ValueTask DisposeAsync() => Host.DisposeAsync();
+
+        private async Task HostAsync(
+            Action<IServiceCollection> services,
+            Action<WebApplication> map
+        ) => Host = await LoginHost.StartAsync(services: services, map: map);
+    }
+
+    private sealed class ConfirmationMailer : IEmailConfirmationMailer
+    {
+        public List<EmailConfirmationMessage> Sent { get; } = [];
+
+        public Task SendAsync(
+            EmailConfirmationMessage message,
+            CancellationToken cancellationToken
+        )
+        {
+            lock (Sent)
+            {
+                Sent.Add(message);
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class Target : IEmailConfirmationTarget
+    {
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            string?
+        > Pending { get; } = new();
+
+        public ConcurrentQueue<(
+            AuthenticationSubject,
+            string
+        )> Confirmed { get; } = new();
+
+        public Task<string?> PendingAddressAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult(
+                Pending.TryGetValue(subject, out string? address)
+                    ? address
+                    : null
+            );
+
+        public Task ConfirmedAsync(
+            AuthenticationSubject subject,
+            string address,
+            CancellationToken cancellationToken
+        )
+        {
+            Confirmed.Enqueue((subject, address));
+            return Task.CompletedTask;
+        }
+    }
+}
