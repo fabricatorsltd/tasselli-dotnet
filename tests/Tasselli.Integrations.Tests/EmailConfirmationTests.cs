@@ -1,0 +1,1201 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class EmailConfirmationTests
+{
+    private const string Address = "ada@example.test";
+
+    private static readonly AuthenticationSubject Subject = new(
+        "cloud",
+        TestUserIds.Of("user-1")
+    );
+
+    private static readonly AuthenticationSubject Other = new(
+        "cloud",
+        TestUserIds.Of("user-2")
+    );
+
+    private static readonly ImmutableArray<byte> PartitionKey =
+    [
+        .. Enumerable.Range(1, 32).Select(value => (byte)value),
+    ];
+
+    [Theory]
+    [InlineData("123456", "123456")]
+    [InlineData("123 456", "123456")]
+    [InlineData(" 123-456 ", "123456")]
+    [InlineData("12 34 56", "123456")]
+    [InlineData("abc123", "ABC123")]
+    [InlineData("AbC 1_2.3", "ABC123")]
+    [InlineData("ABC 123", "ABC123")]
+    [InlineData("\tABC123", "ABC123")]
+    public void NormalizationAcceptsSeparatorsAndCase(
+        string input,
+        string expected
+    )
+    {
+        Assert.True(OneTimeCodes.TryNormalize(input, out string code));
+        Assert.Equal(expected, code);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("12345")]
+    [InlineData("1234567")]
+    [InlineData("12345+")]
+    [InlineData("12345١")]
+    [InlineData("１２３４５６")]
+    [InlineData("12345é")]
+    [InlineData("123/456")]
+    [InlineData("1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9")]
+    public void NormalizationRejectsEverythingElse(string? input)
+    {
+        Assert.False(OneTimeCodes.TryNormalize(input, out string code));
+        Assert.Equal("", code);
+    }
+
+    [Fact]
+    public void GenerationCoversBothAlphabetsAndDisplaysThreePlusThree()
+    {
+        var numeric = new HashSet<char>();
+        var alphanumeric = new HashSet<char>();
+        for (int i = 0; i < 2000; i++)
+        {
+            string digits = OneTimeCodes.Generate(OneTimeCodeFormat.Numeric);
+            Assert.Matches("^[0-9]{6}\\z", digits);
+            numeric.UnionWith(digits);
+            string mixed = OneTimeCodes.Generate(
+                OneTimeCodeFormat.Alphanumeric
+            );
+            Assert.Matches("^[A-Z0-9]{6}\\z", mixed);
+            alphanumeric.UnionWith(mixed);
+        }
+        Assert.Equal(10, numeric.Count);
+        Assert.Equal(36, alphanumeric.Count);
+        Assert.Equal("012 345", OneTimeCodes.Display("012345"));
+        Assert.Equal("ABC 123", OneTimeCodes.Display("abc-123"));
+        Assert.Throws<ArgumentException>(() => OneTimeCodes.Display("12345"));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            OneTimeCodes.Generate((OneTimeCodeFormat)7)
+        );
+    }
+
+    [Theory]
+    [InlineData(OneTimeCodeFormat.Numeric)]
+    [InlineData(OneTimeCodeFormat.Alphanumeric)]
+    public async Task ACodeConfirmsOnceWithItsChallengeTypedWithOrWithoutTheSeparator(
+        OneTimeCodeFormat format
+    )
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.CodeFormat = format
+        );
+        await f.InitializeAsync();
+
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            " " + Address + " "
+        );
+
+        EmailConfirmationMessage mail = Assert.Single(f.Mailer.Sent);
+        Assert.Equal(EmailConfirmationMode.Code, challenge.Mode);
+        Assert.Equal(66, challenge.ChallengeId!.Length);
+        Assert.Equal(EmailConfirmationMode.Code, mail.Mode);
+        Assert.Null(mail.Token);
+        Assert.Equal(Address, mail.Address);
+        Assert.Equal(challenge.ExpiresAt, mail.ExpiresAt);
+        Assert.Equal(
+            f.Clock.GetUtcNow() + TimeSpan.FromMinutes(10),
+            challenge.ExpiresAt
+        );
+        Assert.Matches(
+            format == OneTimeCodeFormat.Numeric
+                ? "^[0-9]{3} [0-9]{3}\\z"
+                : "^[A-Z0-9]{3} [A-Z0-9]{3}\\z",
+            mail.DisplayCode
+        );
+        Assert.Equal(mail.Code, mail.DisplayCode!.Replace(" ", ""));
+
+        string typed =
+            format == OneTimeCodeFormat.Numeric
+                ? mail.DisplayCode
+                : mail.Code![..3] + "-" + mail.Code[3..];
+        EmailConfirmationResult confirmed = await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId,
+            typed
+        );
+        EmailConfirmationResult replay = await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId,
+            mail.Code!
+        );
+
+        Assert.Equal(EmailConfirmationStatus.Confirmed, confirmed.Status);
+        Assert.Equal(Subject, confirmed.Subject);
+        Assert.Equal(Address, confirmed.Address);
+        Assert.Equal(EmailConfirmationStatus.AlreadyUsed, replay.Status);
+        Assert.Null(replay.Subject);
+        Assert.Equal(
+            [EmailConfirmationService.ConfirmedEvent],
+            f.Audit.Events.Select(value => value.Code)
+        );
+        await using PrimitivesContext db = f.Database.CreateDbContext();
+        OneTimeIntentRecord row = await db.Set<OneTimeIntentRecord>()
+            .SingleAsync();
+        Assert.Equal(EmailConfirmationService.CodePurpose, row.Purpose);
+        Assert.Null(row.Login);
+        Assert.DoesNotContain(mail.Code!, row.TokenHash);
+    }
+
+    [Fact]
+    public async Task AWrongCodeSpendsAnAttemptAndTheCallAfterTheLastBurnsTheChallenge()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = Assert.Single(f.Mailer.Sent).Code!;
+        string wrong = code == "000000" ? "000001" : "000000";
+
+        var statuses = new List<EmailConfirmationStatus>();
+        for (int i = 0; i < 5; i++)
+        {
+            statuses.Add(
+                (
+                    await f.Service.ConfirmCodeAsync(
+                        Subject,
+                        challenge.ChallengeId!,
+                        wrong
+                    )
+                ).Status
+            );
+        }
+        EmailConfirmationResult exhausted = await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            code
+        );
+        EmailConfirmationResult after = await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            code
+        );
+
+        Assert.All(statuses, status =>
+            Assert.Equal(EmailConfirmationStatus.WrongCode, status)
+        );
+        Assert.Equal(EmailConfirmationStatus.Exhausted, exhausted.Status);
+        Assert.Equal(EmailConfirmationStatus.Invalid, after.Status);
+        Assert.Equal(
+            [EmailConfirmationService.ExhaustedEvent],
+            f.Audit.Events.Select(value => value.Code)
+        );
+        await using PrimitivesContext db = f.Database.CreateDbContext();
+        Assert.False(await db.Set<OneTimeIntentRecord>().AnyAsync());
+    }
+
+    [Fact]
+    public async Task MalformedInputDoesNotSpendAnAttempt()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.MaxAttempts = 1
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = Assert.Single(f.Mailer.Sent).Code!;
+
+        foreach (string input in new[] { "", "12345", "12345١", "1/2" })
+        {
+            Assert.Equal(
+                EmailConfirmationStatus.Invalid,
+                (
+                    await f.Service.ConfirmCodeAsync(
+                        Subject,
+                        challenge.ChallengeId!,
+                        input
+                    )
+                ).Status
+            );
+        }
+
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    code
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task AnExpiredCodeIsRejectedWithoutSpendingAnAttempt()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = Assert.Single(f.Mailer.Sent).Code!;
+        f.Clock.Now += TimeSpan.FromMinutes(10);
+
+        EmailConfirmationResult result = await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            code
+        );
+
+        Assert.Equal(EmailConfirmationStatus.Expired, result.Status);
+        await using PrimitivesContext db = f.Database.CreateDbContext();
+        Assert.False(
+            await db.Set<ActionLimitRecord>()
+                .AnyAsync(row => row.Name == "email-confirmation.attempt")
+        );
+    }
+
+    [Fact]
+    public async Task AResendInvalidatesThePreviousCodeAndChallenge()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge first = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        EmailConfirmationChallenge second = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string firstCode = f.Mailer.Sent[0].Code!;
+        string secondCode = f.Mailer.Sent[1].Code!;
+
+        Assert.NotEqual(first.ChallengeId, second.ChallengeId);
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    first.ChallengeId!,
+                    firstCode
+                )
+            ).Status
+        );
+        if (firstCode != secondCode)
+        {
+            Assert.Equal(
+                EmailConfirmationStatus.WrongCode,
+                (
+                    await f.Service.ConfirmCodeAsync(
+                        Subject,
+                        second.ChallengeId!,
+                        firstCode
+                    )
+                ).Status
+            );
+        }
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    second.ChallengeId!,
+                    secondCode
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task TheChallengeIsBoundToItsSubjectAuthorityAndPurpose()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = Assert.Single(f.Mailer.Sent).Code!;
+        string forged =
+            challenge.ChallengeId![..23]
+            + new string(challenge.ChallengeId[23] == 'A' ? 'B' : 'A', 1)
+            + challenge.ChallengeId[24..];
+
+        foreach (
+            (AuthenticationSubject subject, string id) in new[]
+            {
+                (Other, challenge.ChallengeId),
+                (
+                    new AuthenticationSubject("tenant-b", Subject.UserId),
+                    challenge.ChallengeId
+                ),
+                (Subject, forged),
+                (Subject, "not-a-challenge"),
+                (
+                    Subject,
+                    System.Buffers.Text.Base64Url.EncodeToString(
+                        Guid.NewGuid().ToByteArray()
+                    ) + challenge.ChallengeId[22..]
+                ),
+            }
+        )
+        {
+            Assert.Equal(
+                EmailConfirmationStatus.Invalid,
+                (await f.Service.ConfirmCodeAsync(subject, id, code)).Status
+            );
+        }
+
+        // The code alone is no bearer: the intent service and the link path
+        // refuse the challenge id.
+        var intents = new OneTimeIntentService(f.Store, f.Clock);
+        Assert.Equal(
+            OneTimeIntentStatus.Invalid,
+            (
+                await intents.ConsumeAsync(
+                    challenge.ChallengeId,
+                    EmailConfirmationService.CodePurpose,
+                    0
+                )
+            ).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await f.Service.ConfirmLinkAsync(challenge.ChallengeId)).Status
+        );
+        // None of the refusals spent an attempt: the challenge still confirms.
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId,
+                    code
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task LinkModeConfirmsOnceAndItsTokenIsNoCodeChallenge()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+
+        EmailConfirmationMessage mail = Assert.Single(f.Mailer.Sent);
+        Assert.Equal(EmailConfirmationMode.Link, challenge.Mode);
+        Assert.Null(challenge.ChallengeId);
+        Assert.Null(mail.Code);
+        Assert.Null(mail.DisplayCode);
+        Assert.True(OneTimeIntentService.IsWellFormed(mail.Token));
+        Assert.Equal(
+            f.Clock.GetUtcNow() + TimeSpan.FromDays(1),
+            mail.ExpiresAt
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await f.Service.ConfirmCodeAsync(Subject, mail.Token!, "123456")
+            ).Status
+        );
+        EmailConfirmationResult confirmed = await f.Service.ConfirmLinkAsync(
+            mail.Token!
+        );
+        Assert.Equal(EmailConfirmationStatus.Confirmed, confirmed.Status);
+        Assert.Equal(Subject, confirmed.Subject);
+        Assert.Equal(Address, confirmed.Address);
+        Assert.Equal(
+            EmailConfirmationStatus.AlreadyUsed,
+            (await f.Service.ConfirmLinkAsync(mail.Token!)).Status
+        );
+    }
+
+    [Fact]
+    public async Task LinkModeRejectsExpiredAndRevokedLinks()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+        await f.Service.RequestAsync(Subject, Address);
+        string expired = f.Mailer.Sent[0].Token!;
+        f.Clock.Now += TimeSpan.FromDays(1);
+        Assert.Equal(
+            EmailConfirmationStatus.Expired,
+            (await f.Service.ConfirmLinkAsync(expired)).Status
+        );
+
+        await f.Service.RequestAsync(Subject, Address);
+        Assert.Equal(1, await f.Service.RevokeAsync(Subject));
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (await f.Service.ConfirmLinkAsync(f.Mailer.Sent[1].Token!)).Status
+        );
+    }
+
+    [Fact]
+    public async Task ConfirmationPurposesStayOutOfTheExistingLinkFamilies()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        var intents = new OneTimeIntentService(f.Store, f.Clock);
+
+        Assert.Equal(
+            0,
+            await intents.RevokeForSubjectAsync(
+                Subject,
+                EmailLinkLoginService.Purpose
+            )
+        );
+        Assert.Equal(
+            0,
+            await intents.RevokeForSubjectAsync(
+                Subject,
+                PasswordResetService.Purpose
+            )
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    f.Mailer.Sent[0].Code!
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public Task SqliteConcurrentRedemptionHasExactlyOneWinner() =>
+        ConcurrentRedemptionAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentRedemptionHasExactlyOneWinner() =>
+        ConcurrentRedemptionAsync(postgres: true);
+
+    [Fact]
+    public Task SqliteParallelGuessesStayWithinTheAttempts() =>
+        ParallelGuessesAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresParallelGuessesStayWithinTheAttempts() =>
+        ParallelGuessesAsync(postgres: true);
+
+    [Fact]
+    public async Task ThrottledFailedAndSentRequestsAnswerAlike()
+    {
+        await using var f = new ConfirmationFixture(
+            options =>
+            {
+                options.AddressLimits = [new(TimeSpan.FromHours(1), 1)];
+                options.MinimumDuration = TimeSpan.FromMilliseconds(150);
+            },
+            TimeProvider.System
+        );
+        await f.InitializeAsync();
+
+        var sent = Stopwatch.StartNew();
+        EmailConfirmationChallenge first = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        sent.Stop();
+        var throttled = Stopwatch.StartNew();
+        EmailConfirmationChallenge limited = await f.Service.RequestAsync(
+            Other,
+            Address.ToUpperInvariant()
+        );
+        throttled.Stop();
+        f.Mailer.Fail = true;
+        var failing = Stopwatch.StartNew();
+        EmailConfirmationChallenge failed = await f.Service.RequestAsync(
+            new AuthenticationSubject("cloud", TestUserIds.Of("user-3")),
+            "grace@example.test"
+        );
+        failing.Stop();
+
+        Assert.Single(f.Mailer.Sent);
+        foreach (
+            EmailConfirmationChallenge answer in new[]
+            {
+                first,
+                limited,
+                failed,
+            }
+        )
+        {
+            Assert.Equal(EmailConfirmationMode.Code, answer.Mode);
+            Assert.True(OneTimeIntentService.IsWellFormed(answer.ChallengeId));
+            Assert.InRange(
+                answer.ExpiresAt - DateTimeOffset.UtcNow,
+                TimeSpan.FromMinutes(9),
+                TimeSpan.FromMinutes(10)
+            );
+        }
+        foreach (Stopwatch watch in new[] { sent, throttled, failing })
+        {
+            Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(140));
+        }
+        // The throttled answer redeems nothing, whatever the code.
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Other,
+                    limited.ChallengeId!,
+                    "123456"
+                )
+            ).Status
+        );
+        // The throttled resend left the first challenge valid.
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    first.ChallengeId!,
+                    f.Mailer.Sent[0].Code!
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task TheAccountKeyEndsRequestsSilently()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.AccountLimits = [new(TimeSpan.FromHours(1), 2)]
+        );
+        await f.InitializeAsync();
+
+        for (int i = 0; i < 4; i++)
+        {
+            await f.Service.RequestAsync(Subject, $"user{i}@example.test");
+        }
+
+        Assert.Equal(2, f.Mailer.Sent.Count);
+    }
+
+    [Fact]
+    public async Task AnInvalidAddressOrSubjectThrows()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+
+        foreach (
+            string address in new[]
+            {
+                "",
+                "  ",
+                "a\nb@example.test",
+                new('a', 257),
+            }
+        )
+        {
+            StrongAuthenticationException error =
+                await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+                    f.Service.RequestAsync(Subject, address)
+                );
+            Assert.Equal("Authentication.InvalidInput", error.Code);
+        }
+        await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
+            f.Service.RequestAsync(new("cloud", Guid.Empty), Address)
+        );
+        Assert.Empty(f.Mailer.Sent);
+    }
+
+    [Fact]
+    public async Task ACodeKeyIsNeededToRecomputeTheStoredDigest()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.CodeKey = [.. Enumerable.Repeat((byte)7, 32)]
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = f.Mailer.Sent[0].Code!;
+        // Same database, same challenge, no key: the digest differs.
+        var keyless = new EmailConfirmationService(
+            f.Store,
+            f.Limiter,
+            f.Mailer,
+            Options.Create(new TasselliEmailConfirmationOptions()),
+            f.Clock
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.WrongCode,
+            (
+                await keyless.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    code
+                )
+            ).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    code
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public void InvalidOptionsAreRefused()
+    {
+        foreach (
+            Action<TasselliEmailConfirmationOptions> change in new Action<TasselliEmailConfirmationOptions>[]
+            {
+                options => options.Mode = (EmailConfirmationMode)5,
+                options => options.CodeFormat = (OneTimeCodeFormat)5,
+                options => options.CodeLifetime = TimeSpan.FromMinutes(1),
+                options => options.CodeLifetime = TimeSpan.FromMinutes(31),
+                options => options.LinkLifetime = TimeSpan.FromDays(8),
+                options => options.MaxAttempts = 0,
+                options => options.MaxAttempts = 11,
+                options => options.AddressLimits = default,
+                options =>
+                    options.AccountLimits = [
+                        new(TimeSpan.FromHours(1), 1),
+                        new(TimeSpan.FromHours(1), 2),
+                    ],
+                options => options.MinimumDuration = TimeSpan.FromSeconds(3),
+                options => options.CodeKey = [1, 2, 3],
+            }
+        )
+        {
+            var options = new TasselliEmailConfirmationOptions();
+            change(options);
+            Assert.Throws<OptionsValidationException>(() =>
+                new EmailConfirmationService(
+                    new NoIntents(),
+                    new NoLimits(),
+                    new CapturingMailer(),
+                    Options.Create(options),
+                    TimeProvider.System
+                )
+            );
+        }
+        Assert.Equal(
+            "[email confirmation options]",
+            new TasselliEmailConfirmationOptions().ToString()
+        );
+    }
+
+    [Fact]
+    public void StartFailsWithoutTheStoresAndTheMailer()
+    {
+        var services = new ServiceCollection();
+        services.AddTasselliEmailConfirmation(options =>
+            options.Mode = EmailConfirmationMode.Code
+        );
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        OptionsValidationException error =
+            Assert.Throws<OptionsValidationException>(() =>
+                provider
+                    .GetRequiredService<
+                        IOptions<TasselliEmailConfirmationOptions>
+                    >()
+                    .Value
+            );
+        Assert.Contains("IEmailConfirmationMailer", error.Message);
+    }
+
+    [Fact]
+    public async Task DependencyInjectionBuildsTheServiceWithTheRegisteredStores()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        var services = new ServiceCollection();
+        services.AddSingleton<IDbContextFactory<PrimitivesContext>>(f.Database);
+        services.AddTasselliOneTimeIntentStore<PrimitivesContext>();
+        services.AddSingleton<IAuthenticationAttemptLimiter>(f.Limiter);
+        services.AddSingleton<IEmailConfirmationMailer>(f.Mailer);
+        services.AddTasselliEmailConfirmation(options =>
+        {
+            options.Mode = EmailConfirmationMode.Code;
+            options.MinimumDuration = TimeSpan.Zero;
+        });
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            new ServiceProviderOptions
+            {
+                ValidateOnBuild = true,
+                ValidateScopes = true,
+            }
+        );
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+
+        EmailConfirmationService service =
+            scope.ServiceProvider.GetRequiredService<EmailConfirmationService>();
+        EmailConfirmationChallenge challenge = await service.RequestAsync(
+            Subject,
+            Address
+        );
+
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (
+                await service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    f.Mailer.Sent[0].Code!
+                )
+            ).Status
+        );
+    }
+
+    [Fact]
+    public async Task NoCodeChallengeOrTokenReachesTheLogs()
+    {
+        var lines = new ConcurrentQueue<string>();
+        await using var f = new ConfirmationFixture(
+            configure: null,
+            clock: null,
+            log: lines.Enqueue
+        );
+        await f.InitializeAsync();
+
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        EmailConfirmationMessage mail = f.Mailer.Sent[0];
+        string wrong = mail.Code == "000000" ? "000001" : "000000";
+        await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            wrong
+        );
+        await f.Service.ConfirmCodeAsync(
+            Subject,
+            challenge.ChallengeId!,
+            mail.DisplayCode!
+        );
+        f.Options.Mode = EmailConfirmationMode.Link;
+        await f.Service.RequestAsync(Subject, Address);
+        string token = f.Mailer.Sent[1].Token!;
+        await f.Service.ConfirmLinkAsync(token);
+
+        Assert.NotEmpty(lines);
+        string all = string.Join("\n", lines);
+        Assert.Contains("one_time_intents", all);
+        foreach (
+            string secret in new[]
+            {
+                mail.Code!,
+                mail.DisplayCode!,
+                challenge.ChallengeId!,
+                challenge.ChallengeId![23..],
+                token,
+                token[23..],
+            }
+        )
+        {
+            Assert.DoesNotContain(secret, all);
+        }
+        foreach (
+            object value in new object[]
+            {
+                challenge,
+                mail,
+                new EmailConfirmationResult(EmailConfirmationStatus.Confirmed)
+                {
+                    Subject = Subject,
+                    Address = Address,
+                },
+            }
+        )
+        {
+            string text = value.ToString()!;
+            Assert.StartsWith("[email confirmation", text);
+            Assert.DoesNotContain(Address, text);
+        }
+    }
+
+    [Fact]
+    public async Task TheSubjectErasureFindsTheConfirmationLimitRows()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        await f.Service.RequestAsync(Subject, " " + Address);
+
+        ImmutableArray<string> digests = ActionLimitDigest.Erasure(
+            PartitionKey,
+            AuthenticationRules.SubjectKey(Subject),
+            [Address.ToUpperInvariant()],
+            new PasswordCredentialOptions(),
+            new TasselliIdentityOptions(),
+            f.Options
+        );
+
+        await using PrimitivesContext db = f.Database.CreateDbContext();
+        List<ActionLimitRecord> rows = await db.Set<ActionLimitRecord>()
+            .ToListAsync();
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, row => Assert.Contains(row.KeyHash, digests));
+    }
+
+    [Fact]
+    public async Task TheStoreWritesASecretFreeAuditRow()
+    {
+        await using var f = new AccessContextFixture();
+        await f.InitializeAsync();
+
+        await f.Store.RecordSubjectEventAsync(
+            f.Subject.Authority,
+            f.Subject,
+            EmailConfirmationService.ConfirmedEvent,
+            f.Clock.GetUtcNow(),
+            default
+        );
+
+        Assert.Equal(
+            1,
+            await f.AuditCountAsync(EmailConfirmationService.ConfirmedEvent)
+        );
+    }
+
+    private static async Task ConcurrentRedemptionAsync(bool postgres)
+    {
+        await using var f = new ConfirmationFixture(
+            options => options.MaxAttempts = 10,
+            postgres: postgres
+        );
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = f.Mailer.Sent[0].Code!;
+
+        EmailConfirmationResult[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(_ =>
+                    Task.Run(() =>
+                        f.Service.ConfirmCodeAsync(
+                            Subject,
+                            challenge.ChallengeId!,
+                            code
+                        )
+                    )
+                )
+        );
+
+        Assert.Single(results, value =>
+            value.Status == EmailConfirmationStatus.Confirmed
+        );
+        Assert.All(
+            results.Where(value =>
+                value.Status != EmailConfirmationStatus.Confirmed
+            ),
+            value =>
+                Assert.Equal(EmailConfirmationStatus.AlreadyUsed, value.Status)
+        );
+        Assert.Single(f.Audit.Events, value =>
+            value.Code == EmailConfirmationService.ConfirmedEvent
+        );
+    }
+
+    private static async Task ParallelGuessesAsync(bool postgres)
+    {
+        await using var f = new ConfirmationFixture(postgres: postgres);
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string code = f.Mailer.Sent[0].Code!;
+        string wrong = code == "000000" ? "000001" : "000000";
+
+        EmailConfirmationResult[] results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 16)
+                .Select(_ =>
+                    Task.Run(() =>
+                        f.Service.ConfirmCodeAsync(
+                            Subject,
+                            challenge.ChallengeId!,
+                            wrong
+                        )
+                    )
+                )
+        );
+
+        Assert.Equal(
+            5,
+            results.Count(value =>
+                value.Status == EmailConfirmationStatus.WrongCode
+            )
+        );
+        Assert.All(
+            results.Where(value =>
+                value.Status != EmailConfirmationStatus.WrongCode
+            ),
+            value =>
+                Assert.Contains(
+                    value.Status,
+                    new[]
+                    {
+                        EmailConfirmationStatus.Exhausted,
+                        EmailConfirmationStatus.Invalid,
+                    }
+                )
+        );
+        Assert.Contains(results, value =>
+            value.Status == EmailConfirmationStatus.Exhausted
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Invalid,
+            (
+                await f.Service.ConfirmCodeAsync(
+                    Subject,
+                    challenge.ChallengeId!,
+                    code
+                )
+            ).Status
+        );
+        Assert.Single(f.Audit.Events, value =>
+            value.Code == EmailConfirmationService.ExhaustedEvent
+        );
+    }
+
+    private sealed class ConfirmationFixture : IAsyncDisposable
+    {
+        public PrimitivesFixture Database { get; }
+        public IDbContextFactory<PrimitivesContext> Factory { get; }
+        public TasselliEmailConfirmationOptions Options { get; } = new();
+        public ManualClock Clock { get; } = new();
+        public TimeProvider Time { get; }
+        public CapturingMailer Mailer { get; } = new();
+        public AuditSpy Audit { get; } = new();
+        public EfOneTimeIntentStore<PrimitivesContext> Store { get; }
+        public EfAuthenticationAttemptLimiter<PrimitivesContext> Limiter { get; }
+        public EmailConfirmationService Service { get; }
+
+        public ConfirmationFixture(
+            Action<TasselliEmailConfirmationOptions>? configure = null,
+            TimeProvider? clock = null,
+            Action<string>? log = null,
+            bool postgres = false
+        )
+        {
+            Database = new PrimitivesFixture(postgres);
+            Factory = log is null
+                ? Database
+                : new LoggingFactory(Database, log);
+            Options.Mode = EmailConfirmationMode.Code;
+            Options.MinimumDuration = TimeSpan.Zero;
+            configure?.Invoke(Options);
+            Time = clock ?? Clock;
+            Store = new EfOneTimeIntentStore<PrimitivesContext>(Factory);
+            Limiter = new EfAuthenticationAttemptLimiter<PrimitivesContext>(
+                Factory,
+                new ActionLimiterOptions { PartitionKey = PartitionKey }
+            );
+            Service = new EmailConfirmationService(
+                Store,
+                Limiter,
+                Mailer,
+                Microsoft.Extensions.Options.Options.Create(Options),
+                Time,
+                Audit
+            );
+        }
+
+        public Task InitializeAsync() => Database.InitializeAsync();
+
+        public ValueTask DisposeAsync() => Database.DisposeAsync();
+    }
+
+    private sealed class LoggingFactory(
+        PrimitivesFixture database,
+        Action<string> log
+    ) : IDbContextFactory<PrimitivesContext>
+    {
+        private readonly DbContextOptions<PrimitivesContext> _options =
+            new DbContextOptionsBuilder<PrimitivesContext>()
+                .UseSqlite(
+                    "Data Source="
+                        + database.Path
+                        + ";Pooling=False;Default Timeout=30"
+                )
+                .LogTo(log, LogLevel.Trace)
+                .EnableSensitiveDataLogging()
+                .Options;
+
+        public PrimitivesContext CreateDbContext() => new(_options);
+    }
+
+    private sealed class CapturingMailer : IEmailConfirmationMailer
+    {
+        public List<EmailConfirmationMessage> Sent { get; } = [];
+        public bool Fail { get; set; }
+
+        public Task SendAsync(
+            EmailConfirmationMessage message,
+            CancellationToken cancellationToken
+        )
+        {
+            if (Fail)
+            {
+                throw new InvalidOperationException("mail transport down");
+            }
+            lock (Sent)
+            {
+                Sent.Add(message);
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class AuditSpy : IStrongAuthenticationStore
+    {
+        public ConcurrentQueue<(
+            AuthenticationSubject Subject,
+            string Code
+        )> Events { get; } = new();
+
+        public Task RecordSubjectEventAsync(
+            string authority,
+            AuthenticationSubject subject,
+            string eventCode,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        )
+        {
+            Assert.Equal(subject.Authority, authority);
+            Events.Enqueue((subject, eventCode));
+            return Task.CompletedTask;
+        }
+
+        public Task<AuthenticationAccount?> ReadAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationAccount?> FindByPasskeyAsync(
+            string authority,
+            string credentialId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task CreateChallengeAsync(
+            AuthenticationChallenge challenge,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> ReadChallengeAsync(
+            string challengeId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<AuthenticationChallenge?> TryReserveAttemptAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> TryCommitAsync(
+            AuthenticationCommit commit,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task RegisterFailureAsync(
+            AuthenticationChallenge challenge,
+            DateTimeOffset now,
+            int maximumAttempts,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class NoIntents : IOneTimeIntentStore
+    {
+        public Task AddAsync(
+            OneTimeIntent intent,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<OneTimeIntent?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> TryConsumeAsync(
+            Guid id,
+            string tokenHash,
+            string purpose,
+            long credentialVersion,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<bool> TryFinishAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    private sealed class NoLimits : IAuthenticationAttemptLimiter
+    {
+        public Task<Tasselli.Kernel.Common.Result> TryAcquireAsync(
+            IReadOnlyList<Tasselli.Application.Security.ActionLimits.ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public Task ReleaseAsync(
+            IReadOnlyList<Tasselli.Application.Security.ActionLimits.ActionLimitKey> keys,
+            DateTimeOffset acquiredAt,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+}
