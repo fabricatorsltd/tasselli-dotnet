@@ -164,6 +164,169 @@ intenti con questo scopo dal codice del prodotto. Revocali con
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, e i link di
 accesso via email con `EmailLinkLoginService.Purpose`.
 
+## Confermare un indirizzo email
+
+Disponibile dalla **0.30.0**. `EmailConfirmationService` dimostra che un
+soggetto controlla un indirizzo, con un link monouso oppure con un codice di
+sei caratteri che la mail mostra in due gruppi da tre, per esempio `482 913` o
+`K7Q 2ZD`. Il prodotto fornisce il soggetto e l'indirizzo e segna l'indirizzo
+come verificato quando la conferma riesce. I link di accesso via email e di
+reimpostazione della password non cambiano e restano solo link.
+
+```csharp
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
+services.AddTasselliPasswordStore<AppDbContext>(); // il limitatore dei tentativi
+services.AddScoped<IEmailConfirmationMailer, ConfirmationMailer>();
+services.AddTasselliEmailConfirmation(options =>
+{
+    options.Mode = EmailConfirmationMode.Code;
+    options.CodeFormat = OneTimeCodeFormat.Numeric; // oppure Alphanumeric
+});
+```
+
+L'avvio fallisce se manca lo store degli intenti, il limitatore dei tentativi o
+il mailer. Nessuna tabella o colonna viene aggiunta: le conferme sono righe di
+`one_time_intents` e i tentativi sono righe di `action_limits`.
+
+| Opzione | Predefinito | Intervallo |
+| --- | --- | --- |
+| `Mode` | `Link` | `Link` o `Code` |
+| `CodeFormat` | `Numeric` | `Numeric` (10^6 codici) o `Alphanumeric` (A-Z e 0-9, 36^6 codici) |
+| `CodeLifetime` | 10 minuti | da 2 a 30 minuti |
+| `LinkLifetime` | 1 giorno | da 5 minuti a 7 giorni |
+| `MaxAttempts` | 5 | da 1 a 10 tentativi di codice per sfida |
+| `AccountLimits` | 10 l'ora, 30 al giorno | chiave `email-confirmation.account`; vuoto lo disattiva |
+| `AddressLimits` | 5 l'ora, 10 al giorno | chiave `email-confirmation.address`; vuoto lo disattiva |
+| `MinimumDuration` | 400 ms | da 0 a 2 secondi per richiesta |
+| `CodeKey` | vuoto | segreto opzionale dell'host di almeno 32 byte |
+
+### Richiedere e riscattare un codice
+
+```csharp
+EmailConfirmationChallenge challenge = await confirmations.RequestAsync(
+    session.Subject,
+    pendingAddress
+);
+// Restituisci challenge.ChallengeId solo a questo client, nel corpo della
+// risposta o in un cookie HttpOnly. Il codice viaggia solo nella mail.
+
+EmailConfirmationResult result = await confirmations.ConfirmCodeAsync(
+    session.Subject,
+    challengeId,
+    typedCode
+);
+if (result.Status == EmailConfirmationStatus.Confirmed)
+{
+    await users.MarkEmailVerifiedAsync(result.Subject!.UserId, result.Address!);
+}
+```
+
+Un codice non è mai un bearer: si riscatta solo con l'id della sfida della sua
+richiesta, per lo stesso soggetto (autorità e ID utente) e lo scopo dei codici.
+Un altro soggetto, un'altra autorità, un token di link, un id di sfida
+contraffatto o sconosciuto rispondono tutti `Invalid` senza consumare tentativi.
+
+| Stato | Significato |
+| --- | --- |
+| `Confirmed` | Questa chiamata ha consumato la conferma; `Subject` e `Address` sono valorizzati |
+| `Invalid` | Input malformato, sfida sconosciuta, revocata o bruciata, altro soggetto o scopo |
+| `WrongCode` | La sfida corrisponde e il codice no; è stato consumato un tentativo |
+| `Expired` | La sfida corrisponde ma è scaduta |
+| `AlreadyUsed` | La sfida corrisponde ma era già stata consumata |
+| `Exhausted` | I tentativi sono finiti; questa chiamata ha eliminato la sfida |
+
+Con i valori predefiniti, cinque codici errati rispondono `WrongCode`, la sesta
+chiamata risponde `Exhausted` anche con il codice giusto e ogni chiamata
+successiva risponde `Invalid`. I tentativi sono contati in modo atomico in
+`action_limits`, quindi tentativi paralleli non superano mai `MaxAttempts`; con
+riscatti concorrenti del codice giusto un solo chiamante ottiene `Confirmed` e
+gli altri `AlreadyUsed`.
+
+L'input accetta ciò che una persona digita o incolla: `482913`, `482 913`,
+`482-913` e, per i codici alfanumerici, lettere minuscole. Spazi, tabulazioni,
+spazi non separabili, trattini, underscore e punti vengono scartati; qualsiasi
+altro carattere, comprese le cifre a larghezza piena e non latine, rende
+l'input `Invalid`. `OneTimeCodes.TryNormalize` e `OneTimeCodes.Display` danno
+le stesse regole al codice del prodotto.
+
+### Inviare la mail
+
+`EmailConfirmationMessage` porta `Code` (`482913`) e `DisplayCode` (`482 913`)
+in modalità Code, e `Token` in modalità Link. Mostra `DisplayCode` sia nel testo
+semplice sia nel corpo HTML, e metti un token di link nel frammento dell'URL:
+
+```csharp
+public sealed class ConfirmationMailer(IMailOutbox outbox)
+    : IEmailConfirmationMailer
+{
+    public async Task SendAsync(EmailConfirmationMessage message, CancellationToken cancellationToken)
+    {
+        // Modalità Code: mostra message.DisplayCode ("482 913") nel testo
+        // semplice e nell'HTML. Modalità Link: metti message.Token nel
+        // frammento dell'URL. Solo accodare, mai inviare in linea, mai
+        // registrare nei log il codice o il token.
+    }
+}
+```
+
+```text
+Il tuo codice di conferma è {{ code }}. Scade tra 10 minuti.
+
+<p>Il tuo codice di conferma è <strong>{{ code }}</strong>.</p>
+```
+
+Il mailer gira dentro la finestra di durata minima della richiesta, quindi deve
+solo accodare. Un'eccezione viene ignorata e contata su
+`tasselli.email_confirmation.delivery_failures`.
+
+### Reinvio, limiti e risposte uniformi
+
+Una nuova richiesta revoca prima le conferme aperte del soggetto, quindi il
+codice, l'id di sfida o il link precedenti rispondono `Invalid`.
+`RevokeAsync(subject)` fa lo stesso senza inviare, per esempio quando
+l'indirizzo cambia.
+
+Una chiave di account o di indirizzo piena chiude la richiesta in silenzio e
+viene contata su `tasselli.email_confirmation.limited`. La chiave
+dell'indirizzo è quella che limita i tentativi di indovinare: qualunque sia il
+numero di account, un indirizzo riceve al massimo 10 codici al giorno, cioè 50
+tentativi con i valori predefiniti, una probabilità di 5 su 100.000 al giorno
+per i codici numerici e di circa 2 su 100 milioni per quelli alfanumerici.
+
+Ogni richiesta risponde con la stessa forma e dura almeno `MinimumDuration`,
+che la mail sia stata inviata, che una chiave fosse piena o che il mailer sia
+fallito. In modalità Code una richiesta che non ha inviato nulla restituisce
+comunque un id di sfida ben formato, che risponde `Invalid`. Un indirizzo vuoto,
+più lungo di 256 caratteri o con caratteri di controllo solleva
+`Authentication.InvalidInput`.
+
+### Archiviazione e audit
+
+Il codice e il segreto della sfida non vengono mai salvati. La riga conserva
+due digest da 128 bit: uno del segreto della sfida e un HMAC-SHA256 del codice
+con chiave il segreto della sfida da 256 bit, combinato con `CodeKey` se
+impostato. Una copia del database da sola non permette di provare i codici; con
+`CodeKey` non lo permette nemmeno una copia del database insieme a un id di
+sfida rubato. Cambiare `CodeKey` invalida i codici aperti. L'indirizzo resta
+nella riga fino al consumo, come per i link di accesso via email, e la
+cancellazione del soggetto elimina le righe e le chiavi di limite degli
+indirizzi che riceve.
+
+Con un `IStrongAuthenticationStore` registrato, un riscatto scrive
+`Authentication.EmailConfirmed` e una sfida bruciata
+`Authentication.EmailConfirmationExhausted` tramite il nuovo membro predefinito
+`RecordSubjectEventAsync`; le righe portano la chiave dell'account e il codice
+dell'evento, mai l'indirizzo, il codice o l'id di sfida. Uno store di terze
+parti che non lo implementa non scrive nulla. Un'eccezione dopo `Confirmed`
+lascia la conferma consumata. Le sfide bruciate sono contate su
+`tasselli.email_confirmation.exhausted`.
+
+Non emettere intenti con gli scopi `EmailConfirmationService.Purpose`
+(`tasselli.email-confirmation`) o `EmailConfirmationService.CodePurpose` dal
+codice del prodotto. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)`
+li revoca entrambi; gli scopi dell'accesso via email e della reimpostazione non
+li coprono.
+
 ## Cosa resta al prodotto
 
 - Limitazione delle richieste per indirizzo, attore e destinatario; usa un

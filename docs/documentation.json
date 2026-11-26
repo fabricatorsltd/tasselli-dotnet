@@ -235,7 +235,9 @@
       "keywords": [
         "magic link",
         "password recovery",
-        "tokens"
+        "tokens",
+        "email confirmation",
+        "verification code"
       ]
     },
     {

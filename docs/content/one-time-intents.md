@@ -159,6 +159,162 @@ that purpose from product code. Revoke them with
 `RevokeForSubjectAsync(subject, PasswordResetService.Purpose)`, and email login
 links with `EmailLinkLoginService.Purpose`.
 
+## Confirm an email address
+
+Available since **0.30.0**. `EmailConfirmationService` proves that a subject
+controls an address, either by a single-use link or by a six-character code
+that the mail shows as two groups of three, such as `482 913` or `K7Q 2ZD`.
+The product supplies the subject and the address, and marks the address
+verified when the confirmation succeeds. Email login links and password reset
+links are unchanged and stay link only.
+
+```csharp
+services.AddTasselliOneTimeIntentStore<AppDbContext>();
+services.AddTasselliPasswordStore<AppDbContext>(); // the attempt limiter
+services.AddScoped<IEmailConfirmationMailer, ConfirmationMailer>();
+services.AddTasselliEmailConfirmation(options =>
+{
+    options.Mode = EmailConfirmationMode.Code;
+    options.CodeFormat = OneTimeCodeFormat.Numeric; // or Alphanumeric
+});
+```
+
+Start fails when the intent store, the attempt limiter or the mailer is
+missing. No table or column is added: confirmations are rows of
+`one_time_intents` and attempts are rows of `action_limits`.
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `Mode` | `Link` | `Link` or `Code` |
+| `CodeFormat` | `Numeric` | `Numeric` (10^6 codes) or `Alphanumeric` (A-Z and 0-9, 36^6 codes) |
+| `CodeLifetime` | 10 minutes | 2 to 30 minutes |
+| `LinkLifetime` | 1 day | 5 minutes to 7 days |
+| `MaxAttempts` | 5 | 1 to 10 code attempts per challenge |
+| `AccountLimits` | 10 per hour, 30 per day | key `email-confirmation.account`; empty disables it |
+| `AddressLimits` | 5 per hour, 10 per day | key `email-confirmation.address`; empty disables it |
+| `MinimumDuration` | 400 ms | 0 to 2 seconds per request |
+| `CodeKey` | empty | optional host secret of at least 32 bytes |
+
+### Request and redeem a code
+
+```csharp
+EmailConfirmationChallenge challenge = await confirmations.RequestAsync(
+    session.Subject,
+    pendingAddress
+);
+// Return challenge.ChallengeId only to this client, in the response body or
+// an HttpOnly cookie. The code travels only in the mail.
+
+EmailConfirmationResult result = await confirmations.ConfirmCodeAsync(
+    session.Subject,
+    challengeId,
+    typedCode
+);
+if (result.Status == EmailConfirmationStatus.Confirmed)
+{
+    await users.MarkEmailVerifiedAsync(result.Subject!.UserId, result.Address!);
+}
+```
+
+A code is never a bearer: it redeems only with the challenge id of its
+request, for the same subject (authority and user ID) and the code purpose.
+Another subject, another authority, a link token, a forged or unknown
+challenge id all answer `Invalid` without spending an attempt.
+
+| Status | Meaning |
+| --- | --- |
+| `Confirmed` | This call consumed the confirmation; `Subject` and `Address` are set |
+| `Invalid` | Malformed input, unknown, revoked or burned challenge, another subject or purpose |
+| `WrongCode` | The challenge matched and the code did not; one attempt was spent |
+| `Expired` | The challenge matched but it expired |
+| `AlreadyUsed` | The challenge matched but it was consumed before |
+| `Exhausted` | The attempts were spent; this call deleted the challenge |
+
+With the defaults, five wrong codes answer `WrongCode`, the sixth call answers
+`Exhausted` even with the right code, and every later call answers `Invalid`.
+Attempts are counted atomically in `action_limits`, so parallel guesses never
+exceed `MaxAttempts`; under concurrent redemption of the right code exactly
+one caller gets `Confirmed` and the others `AlreadyUsed`.
+
+The input accepts what a person types or pastes: `482913`, `482 913`,
+`482-913` and, for alphanumeric codes, lowercase letters. Spaces, tabs,
+no-break spaces, hyphens, underscores and dots are dropped; any other
+character, including full-width and non-Latin digits, makes the input
+`Invalid`. `OneTimeCodes.TryNormalize` and `OneTimeCodes.Display` give the same
+rules to product code.
+
+### Send the mail
+
+`EmailConfirmationMessage` carries `Code` (`482913`) and `DisplayCode`
+(`482 913`) in Code mode, and `Token` in Link mode. Show `DisplayCode` in both
+the plain text and the HTML body, and put a link token in the URL fragment:
+
+```csharp
+public sealed class ConfirmationMailer(IMailOutbox outbox)
+    : IEmailConfirmationMailer
+{
+    public async Task SendAsync(EmailConfirmationMessage message, CancellationToken cancellationToken)
+    {
+        // Code mode: show message.DisplayCode ("482 913") in the plain and
+        // HTML bodies. Link mode: put message.Token in the URL fragment.
+        // Enqueue only, never send inline, never log the code or token.
+    }
+}
+```
+
+```text
+Your confirmation code is {{ code }}. It expires in 10 minutes.
+
+<p>Your confirmation code is <strong>{{ code }}</strong>.</p>
+```
+
+The mailer runs inside the padded request window, so it must only enqueue. An
+exception is swallowed and counted on
+`tasselli.email_confirmation.delivery_failures`.
+
+### Resend, limits and uniform answers
+
+A new request first revokes the subject's outstanding confirmations, so the
+previous code, challenge id or link answers `Invalid`. `RevokeAsync(subject)`
+does the same without sending, for example when the address changes.
+
+A full account or address key ends the request silently and is counted on
+`tasselli.email_confirmation.limited`. The address key is what bounds
+guessing: whatever the number of accounts, one address gets at most 10 codes a
+day, that is 50 guesses with the defaults, a chance of 5 in 100,000 per day for
+numeric codes and about 2 in 100 million for alphanumeric ones.
+
+Every request answers the same shape and takes at least `MinimumDuration`,
+whether the mail was sent, a key was full or the mailer failed. In Code mode a
+request that sent nothing still returns a well-formed challenge id, which
+answers `Invalid`. An address that is empty, longer than 256 characters or
+holds control characters throws `Authentication.InvalidInput`.
+
+### Storage and audit
+
+The code and the challenge secret are never stored. The row keeps two 128-bit
+digests: one of the challenge secret, and an HMAC-SHA256 of the code keyed by
+the 256-bit challenge secret, mixed with `CodeKey` when set. A database copy
+alone cannot test codes; with `CodeKey`, neither can a database copy together
+with a stolen challenge id. Changing `CodeKey` invalidates outstanding codes.
+The address is kept in the row until consumption, as for email login links,
+and the subject erasure deletes the rows and the limit keys of the addresses it
+is given.
+
+With an `IStrongAuthenticationStore` registered, a redemption writes
+`Authentication.EmailConfirmed` and a burned challenge
+`Authentication.EmailConfirmationExhausted` through the new default member
+`RecordSubjectEventAsync`; the rows carry the account key and the event code,
+never the address, code or challenge id. A third-party store that does not
+implement it writes nothing. An exception from it after `Confirmed` leaves the
+confirmation spent. Burned challenges are counted on
+`tasselli.email_confirmation.exhausted`.
+
+Do not issue intents with the purposes `EmailConfirmationService.Purpose`
+(`tasselli.email-confirmation`) or `EmailConfirmationService.CodePurpose` from
+product code. `RevokeForSubjectAsync(subject, EmailConfirmationService.Purpose)`
+revokes both; the email login and reset purposes do not cover them.
+
 ## What stays product-owned
 
 - Request throttling per address, actor and target; use an
