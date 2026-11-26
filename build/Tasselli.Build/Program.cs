@@ -19,7 +19,7 @@ internal static class Program
             switch (args.FirstOrDefault() ?? "verify")
             {
                 case "verify":
-                    string[] options = args.Skip(1).ToArray();
+                    string[] options = [.. args.Skip(1)];
                     bool platformTests = options.Contains("--platform-tests");
                     bool unitTestsOnly = options.Contains("--unit-tests-only");
                     if (
