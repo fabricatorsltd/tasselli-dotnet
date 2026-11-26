@@ -1,0 +1,62 @@
+name: Bug report
+description: Report something that does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For a security vulnerability, do not open an issue: follow [SECURITY.md](https://github.com/fabricatorsltd/tasselli-dotnet/blob/main/SECURITY.md).
+  - type: input
+    id: package
+    attributes:
+      label: Package
+      description: The Tasselli package or tool where the problem shows up.
+      placeholder: Tasselli.Authentication
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: The version from your project file or packages.lock.json
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: .NET SDK and operating system
+      placeholder: Output of `dotnet --version`, and your OS
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database provider
+      options:
+        - Not relevant
+        - PostgreSQL
+        - SQL Server
+        - SQLite
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A minimal example or the smallest set of steps that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead, including error messages and relevant logs. Remove secrets and personal data first.
+    validations:
+      required: true
