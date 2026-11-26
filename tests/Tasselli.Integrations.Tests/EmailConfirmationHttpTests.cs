@@ -409,6 +409,23 @@ public sealed class EmailConfirmationHttpTests
     }
 
     [Fact]
+    public async Task ABrowserRequestWithoutTheCsrfHeaderIsRefused()
+    {
+        await using Confirmation c = await Confirmation.StartAsync();
+        LoginClient client = await c.SignInAsync(SessionProfile.Browser);
+        (Dictionary<string, string> cookies, string _) = client.Save();
+        client.Restore((cookies, ""));
+
+        using HttpResponseMessage response = await client.PostAsync(
+            Confirmation.Path("/request"),
+            new { }
+        );
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.Empty(c.Mailer.Sent);
+    }
+
+    [Fact]
     public async Task CodeModeWithoutACodeKeyFailsAtStart()
     {
         OptionsValidationException error =
