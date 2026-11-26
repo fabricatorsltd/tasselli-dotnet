@@ -16,6 +16,7 @@ namespace Tasselli.Integrations.Tests;
 public sealed class AuditChainTests
 {
     [Fact]
+    [Trait("Platform", "true")]
     public Task SealedChainVerifiesWithCheckpoints() =>
         SealedChainVerifies(false);
 
@@ -714,6 +715,7 @@ public sealed class AuditChainTests
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task CsvRendersThePresentationZoneAndKeepsUtc()
     {
         await using var f = new AuditFixture();

@@ -24,6 +24,7 @@ public sealed class SessionSchemaTests
     ];
 
     [Fact]
+    [Trait("Platform", "true")]
     public Task SqliteUpgradeFrom070KeepsLiveSessionsAndRollsBackMetadataDdl() =>
         UpgradeFrom070Async(false);
 

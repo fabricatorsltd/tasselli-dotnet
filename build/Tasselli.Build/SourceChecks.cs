@@ -71,52 +71,66 @@ internal static partial class SourceChecks
         "tests/Tasselli.Tests/ModuleCompositionTests.cs",
     ];
 
-    public static async Task VerifyAsync(bool includeDocumentation = true)
+    public static async Task LintAsync()
     {
-        VerifyChangelog();
-        VerifyNoHandWrittenSql();
-        string[] files = OwnedFiles();
-        await RunAsync("tool", "restore");
         await RunAsync("restore", "--locked-mode");
-        await UnusedUsingsAsync(verify: true);
-        foreach (string category in new[] { "style", "analyzers" })
+        await LintSourceAsync();
+        await VerifyAuthoringAsync(noBuild: false);
+    }
+
+    public static async Task VerifyAsync(
+        bool includeDocumentation,
+        bool includeLint,
+        bool platformTests,
+        bool unitTestsOnly
+    )
+    {
+        await RunAsync("restore", "--locked-mode");
+        if (includeLint)
         {
-            await RunAsync([
-                "format",
-                category,
-                "--no-restore",
-                "--severity",
-                "info",
-                "--verify-no-changes",
-                "--include",
-                .. files,
-            ]);
-            await Program.RunAsync(
-                Program.Dotnet,
-                [
-                    "format",
-                    category,
-                    "build/Tasselli.Build",
-                    "--no-restore",
-                    "--severity",
-                    "info",
-                    "--verify-no-changes",
-                ]
+            await LintSourceAsync();
+        }
+        await RunAsync("build", "-c", "Release", "--no-restore");
+        if (includeLint)
+        {
+            await VerifyAuthoringAsync(noBuild: true);
+        }
+        if (platformTests || unitTestsOnly)
+        {
+            await RunAsync(
+                "test",
+                "tests/Tasselli.Tests",
+                "-c",
+                "Release",
+                "--no-build",
+                "--no-restore"
             );
         }
-        await RunAsync(["csharpier", "check", .. files]);
-        await RunAsync("build", "-c", "Release", "--no-restore");
-        await RunAsync([
-            "run",
-            "--project",
-            "tools/Tasselli.Authoring.Tool",
-            "-c",
-            "Release",
-            "--no-build",
-            "--",
-            .. files,
-        ]);
-        await RunAsync("test", "-c", "Release", "--no-build", "--no-restore");
+        if (platformTests)
+        {
+            await RunAsync(
+                "test",
+                "tests/Tasselli.Integrations.Tests",
+                "-c",
+                "Release",
+                "--no-build",
+                "--no-restore",
+                "--filter",
+                "Platform=true",
+                "--",
+                "RunConfiguration.TreatNoTestsAsError=true"
+            );
+        }
+        else if (!unitTestsOnly)
+        {
+            await RunAsync(
+                "test",
+                "-c",
+                "Release",
+                "--no-build",
+                "--no-restore"
+            );
+        }
         string feed = Path.Combine(Program.Root, "artifacts", "platform-feed");
         Directory.CreateDirectory(feed);
         foreach (string suffix in new[] { "nupkg", "snupkg" })
@@ -142,7 +156,7 @@ internal static partial class SourceChecks
         );
         await PackageChecks.VerifyAsync(feed, includeDocumentation);
         await Console.Out.WriteLineAsync(
-            "Source, tests and independent package checks passed."
+            "Build, tests and independent package checks passed."
         );
     }
 
@@ -180,6 +194,54 @@ internal static partial class SourceChecks
             .Descendants("Version")
             .Single()
             .Value;
+
+    private static async Task LintSourceAsync()
+    {
+        VerifyChangelog();
+        VerifyNoHandWrittenSql();
+        string[] files = OwnedFiles();
+        await RunAsync("tool", "restore");
+        await UnusedUsingsAsync(verify: true);
+        foreach (string category in new[] { "style", "analyzers" })
+        {
+            await RunAsync([
+                "format",
+                category,
+                "--no-restore",
+                "--severity",
+                "info",
+                "--verify-no-changes",
+                "--include",
+                .. files,
+            ]);
+            await Program.RunAsync(
+                Program.Dotnet,
+                [
+                    "format",
+                    category,
+                    "build/Tasselli.Build",
+                    "--no-restore",
+                    "--severity",
+                    "info",
+                    "--verify-no-changes",
+                ]
+            );
+        }
+        await RunAsync(["csharpier", "check", .. files]);
+    }
+
+    private static Task<string> VerifyAuthoringAsync(bool noBuild) =>
+        RunAsync([
+            "run",
+            "--project",
+            "tools/Tasselli.Authoring.Tool",
+            "-c",
+            "Release",
+            "--no-restore",
+            .. noBuild ? (string[])["--no-build"] : [],
+            "--",
+            .. OwnedFiles(),
+        ]);
 
     private static async Task UnusedUsingsAsync(bool verify)
     {

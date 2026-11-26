@@ -33,7 +33,7 @@ export GITHUB_REF_TYPE=tag
 export GITHUB_REF_NAME=v0.19.0
 export GITHUB_EVENT_PATH="$fixture/event.json"
 export GITHUB_OUTPUT="$fixture/output"
-for scenario in tag-green tag-running ci-green ci-no-tag ci-wrong-sha ci-failed ci-fork manual-branch tag-mismatch; do
+for scenario in tag-green tag-running ci-green ci-no-tag ci-wrong-sha ci-failed ci-fork ci-manual manual-branch tag-mismatch; do
     GITHUB_EVENT_NAME=workflow_run
     TEST_CASE=green
     GITHUB_REF_TYPE=tag
@@ -52,7 +52,9 @@ for scenario in tag-green tag-running ci-green ci-no-tag ci-wrong-sha ci-failed 
     esac
     repo="$GITHUB_REPOSITORY"
     if [ "$scenario" = ci-fork ]; then repo=untrusted/fork; fi
-    printf '{"workflow_run":{"name":"CI","path":".github/workflows/ci.yaml","event":"push","head_branch":"main","head_repository":{"full_name":"%s"},"conclusion":"success","head_sha":"%s"}}' "$repo" "$TEST_SHA" > "$GITHUB_EVENT_PATH"
+    event=push
+    if [ "$scenario" = ci-manual ]; then event=workflow_dispatch; fi
+    printf '{"workflow_run":{"name":"CI","path":".github/workflows/ci.yaml","event":"%s","head_branch":"main","head_repository":{"full_name":"%s"},"conclusion":"success","head_sha":"%s"}}' "$event" "$repo" "$TEST_SHA" > "$GITHUB_EVENT_PATH"
     : > "$GITHUB_OUTPUT"
     export GITHUB_EVENT_NAME GITHUB_REF_TYPE GITHUB_REF_NAME TEST_CASE
     actual_exit=0

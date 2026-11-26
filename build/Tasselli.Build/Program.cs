@@ -4,6 +4,10 @@ namespace Tasselli.Build;
 
 internal static class Program
 {
+    private const string Usage =
+        "Usage: verify [--skip-documentation] [--skip-lint] [--platform-tests|--unit-tests-only]"
+        + "|lint|format|postgres|packages [feed]";
+
     public static string Root { get; } = FindRoot();
     public static string Dotnet { get; } =
         Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
@@ -15,18 +19,35 @@ internal static class Program
             switch (args.FirstOrDefault() ?? "verify")
             {
                 case "verify":
+                    string[] options = args.Skip(1).ToArray();
+                    bool platformTests = options.Contains("--platform-tests");
+                    bool unitTestsOnly = options.Contains("--unit-tests-only");
                     if (
-                        args.Length > 2
-                        || args.Length == 2 && args[1] != "--skip-documentation"
+                        platformTests && unitTestsOnly
+                        || options.Any(option =>
+                            option
+                                is not (
+                                    "--skip-documentation"
+                                    or "--skip-lint"
+                                    or "--platform-tests"
+                                    or "--unit-tests-only"
+                                )
+                        )
                     )
                     {
-                        throw new ArgumentException(
-                            "Usage: verify [--skip-documentation]"
-                        );
+                        throw new ArgumentException(Usage);
                     }
                     await SourceChecks.VerifyAsync(
-                        includeDocumentation: args.Length < 2
+                        includeDocumentation: !options.Contains(
+                            "--skip-documentation"
+                        ),
+                        includeLint: !options.Contains("--skip-lint"),
+                        platformTests: platformTests,
+                        unitTestsOnly: unitTestsOnly
                     );
+                    break;
+                case "lint":
+                    await SourceChecks.LintAsync();
                     break;
                 case "format":
                     await SourceChecks.FormatAsync();
@@ -42,9 +63,7 @@ internal static class Program
                     );
                     break;
                 default:
-                    await Console.Error.WriteLineAsync(
-                        "Usage: verify [--skip-documentation]|format|postgres|packages [feed]"
-                    );
+                    await Console.Error.WriteLineAsync(Usage);
                     return 2;
             }
             return 0;

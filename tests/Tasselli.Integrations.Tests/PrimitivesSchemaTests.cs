@@ -17,6 +17,7 @@ public sealed class PrimitivesSchemaTests
         GeneratedAsync(postgres: true);
 
     [Fact]
+    [Trait("Platform", "true")]
     public Task SqliteUpgradeFrom028AddsOnlyTheSubjectIndex() =>
         UpgradeAsync(postgres: false);
 

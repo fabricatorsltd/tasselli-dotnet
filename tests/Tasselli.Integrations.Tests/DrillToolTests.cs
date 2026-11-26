@@ -39,6 +39,7 @@ public sealed class DrillToolTests
     [InlineData("--help")]
     [InlineData("run", "--help")]
     [InlineData("-h")]
+    [Trait("Platform", "true")]
     public async Task HelpPrintsTheUsageAndExitsZero(params string[] args)
     {
         ToolResult result = await RunToolAsync(args);
@@ -287,6 +288,7 @@ public sealed class DrillToolTests
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task TheKeyComesFromHexOrBase64AndTheFileWinsOverTheVariable()
     {
         await using ToolHost host = await ToolHost.StartAsync();
@@ -477,6 +479,7 @@ public sealed class DrillToolTests
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task AKeyFileOpenToOthersWarnsButStillRuns()
     {
         if (OperatingSystem.IsWindows())

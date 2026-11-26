@@ -5,6 +5,7 @@ using TransitionTime = System.TimeZoneInfo.TransitionTime;
 
 namespace Tasselli.Integrations.Tests;
 
+[Trait("Platform", "true")]
 public sealed class ZonedClockTests
 {
     // Havana-style rules: 00:00 jumps to 01:00 on the second Sunday of March,

@@ -1,7 +1,7 @@
 name: CI
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 on:
@@ -9,11 +9,23 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Verify formatting, analyzers and source rules
+        run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- lint
   build:
     strategy:
       matrix:
@@ -26,8 +38,12 @@ jobs:
           global-json-file: global.json
           cache: true
           cache-dependency-path: '**/packages.lock.json'
-      - name: Verify source, tests and independent packages
-        run: dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true -- verify ${{ runner.os != 'macOS' && '--skip-documentation' || '' }}
+      - name: Verify build, tests and independent packages
+        run: >-
+          dotnet run --project build/Tasselli.Build -p:RestoreLockedMode=true --
+          verify --skip-lint
+          ${{ runner.os != 'macOS' && '--skip-documentation' || '' }}
+          ${{ github.event_name != 'workflow_dispatch' && (runner.os == 'Linux' && '--unit-tests-only' || '--platform-tests') || '' }}
       - name: Upload verified documentation
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7.0.2
@@ -39,6 +55,19 @@ jobs:
       - name: Verify release admission without polling
         if: runner.os == 'macOS'
         run: bash scripts/test-release-gate.sh
+  integration:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - run: dotnet restore tests/Tasselli.Integrations.Tests --locked-mode
+      - run: dotnet test tests/Tasselli.Integrations.Tests -c Release --no-restore
+
   postgres:
     runs-on: ubuntu-latest
     services:

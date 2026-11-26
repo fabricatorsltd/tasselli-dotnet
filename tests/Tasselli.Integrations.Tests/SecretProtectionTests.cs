@@ -17,6 +17,7 @@ namespace Tasselli.Integrations.Tests;
 public sealed class SecretProtectionTests
 {
     [Fact]
+    [Trait("Platform", "true")]
     public Task SqlitePersistsEncryptedKeysAndSecretsAcrossHostRestarts() =>
         RestartAsync(false);
 
@@ -25,6 +26,7 @@ public sealed class SecretProtectionTests
         RestartAsync(true);
 
     [Fact]
+    [Trait("Platform", "true")]
     public Task SqliteCertificateRotationKeepsExistingSecretsReadable() =>
         RotateAsync(false);
 

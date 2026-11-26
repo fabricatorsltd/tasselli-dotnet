@@ -5,6 +5,7 @@ using Tasselli.Kernel.Common;
 
 namespace Tasselli.Integrations.Tests;
 
+[Trait("Platform", "true")]
 public sealed class RuntimeDefaultsTests
 {
     [Fact]

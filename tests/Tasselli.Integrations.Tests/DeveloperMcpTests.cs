@@ -4,6 +4,7 @@ using ModelContextProtocol.Protocol;
 
 namespace Tasselli.Integrations.Tests;
 
+[Trait("Platform", "true")]
 public sealed class DeveloperMcpTests
 {
     [Theory]

@@ -5,6 +5,7 @@ using Tasselli.Documentation;
 
 namespace Tasselli.Integrations.Tests;
 
+[Trait("Platform", "true")]
 public sealed class DocumentationTests
 {
     [Fact]

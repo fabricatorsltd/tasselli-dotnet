@@ -39,6 +39,7 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     [InlineData("--help")]
     [InlineData("verify", "--help")]
     [InlineData("-h")]
+    [Trait("Platform", "true")]
     public async Task HelpPrintsTheUsageAndExitsZero(params string[] args)
     {
         ToolResult result = await RunToolAsync(args);
@@ -69,6 +70,7 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task ACleanBundleWithTheTrustedKeysExitsZero()
     {
         BundleData fixture = await SignedBundleAsync();
@@ -275,6 +277,7 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task AKeysFileThatIsAPipeExitsTwo()
     {
         if (OperatingSystem.IsWindows())
@@ -361,6 +364,7 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Platform", "true")]
     public async Task AMissingBundleOrBadSideFilesExitTwo()
     {
         BundleData fixture = await SignedBundleAsync();

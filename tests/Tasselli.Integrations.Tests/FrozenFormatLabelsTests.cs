@@ -5,6 +5,7 @@ namespace Tasselli.Integrations.Tests;
 // is stored or in flight. The test counts each quoted literal in non-comment
 // source lines, so it holds across file moves and namespace renames, and it
 // names no product type, so a rename pass never rewrites both sides.
+[Trait("Platform", "true")]
 public sealed class FrozenFormatLabelsTests
 {
     private static readonly string[] Roots = ["src", "tools"];
