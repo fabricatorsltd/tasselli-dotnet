@@ -1,9 +1,9 @@
 # Tasselli capability status
 
-Updated 2026-11-24. Release version: **0.28.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.29.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
-Version **0.29.0** (unreleased, test counts are recorded at release) renames the
+Version **0.29.0** (unreleased) renames the
 product to Tasselli: packages, namespaces, types, extension methods, tools, wire
 names and telemetry names that carried `Fabricators` or `Foundation` now carry
 `Tasselli`. Stored format labels and values keep their old bytes. It also
@@ -19,6 +19,8 @@ previews by default, the `TAS0101` analyzer and the `tasselli-audit` offline
 verifier, and fixes the 0.28 audit verifier that could accept an export with its
 tail removed. Hosts that map the one-time intents generate a migration for the
 new subject index. See [the changelog](../CHANGELOG.md).
+Local candidate verification covers 255 unit tests, 2854 integration tests
+(114 skipped in the default run), and 107 PostgreSQL tests.
 
 Version **0.28.0** adds, each opt-in, phase 1 of intrusion detection
 (`Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`,

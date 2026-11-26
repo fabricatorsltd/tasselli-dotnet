@@ -1,0 +1,793 @@
+# Map the Tasselli identity routes
+
+Available since **0.25.0**. `AddTasselliIdentity` and `MapTasselliIdentity`
+give a host one MFA policy evaluated over its own facts, HTTP routes for factor
+management, step-up, password reauthentication and discoverable passkey login,
+and an authentication state the client reads to decide what to show. Nothing
+changes for a host that does not call them.
+
+The product still owns users, roles, tenants, account linking and the login
+screens. Tasselli evaluates the MFA rules and runs the flows.
+
+Version **0.26.0** adds, each behind its own call, a runtime policy provider
+for the password and MFA rules, routes for password login, the second factor,
+email-link login, OIDC login, password change and reset, unlinking a login
+provider, session assertions for a stateless BFF, staff impersonation, a
+post-login hook and a security event observer. `MapTasselliIdentity` still
+maps exactly the 0.25.0 routes, so a host that upgrades and changes no
+registration gets no new route. Read [upgrade from 0.25.0](/tasselli-dotnet/0.29.0/en/identity-http#upgrade-from-0250)
+first: the 0.26.0 migration must be applied before the packages are deployed.
+
+## Register the identity
+
+```csharp
+services.AddScoped<IAuthenticationFactsSource, ProductAuthenticationFacts>();
+services.AddTasselliIdentity(options =>
+{
+    options.Mfa.RequiredRoles = ["administrator"];
+    options.Mfa.TenantRoles = ["owner", "administrator"];
+    options.ElevationLifetime = TimeSpan.FromMinutes(5);
+});
+
+app.UseRouting();
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapTasselliSessions();
+app.MapTasselliIdentity();
+```
+
+`AddTasselliIdentity` requires an `IAuthenticationFactsSource`,
+`AddStrongAuthentication`, `AddInteractiveSessions` and
+`AddTasselliSessionHttp`. With `passwords: true`, the default, it also calls
+[`AddTasselliPasswords`](/tasselli-dotnet/0.29.0/en/passwords), which needs the password store and
+hasher; start fails when no `IPasswordCredentialStore` or
+`IAuthenticationAttemptLimiter` is registered, rather than `/state` answering
+500 later. Tasselli passkey login needs an `IAuthenticationAttemptLimiter`, which
+`AddTasselliPasswordStore` registers; `MapTasselliIdentity` throws when
+passkey login is enabled without one, and when `AddTasselliIdentity` was not
+called.
+
+It registers:
+
+- `AddTasselliAssurance`, `AddTasselliIdentityPolicy` and
+  `AddTasselliAuthorizationResults`;
+- `TasselliHttpAuthenticationAuthority` as `IStrongAuthenticationAuthority`
+  and `TasselliSessionPrincipalSource` as `ISessionPrincipalSource`, each only
+  when the host registered none. A host can keep its own authority and
+  principal source and delegate to `TasselliAuthenticationPolicy`;
+- `AuthenticationStateService`;
+- a CORS policy provider that serves the `TasselliSession.Identity` policy
+  (`InteractiveSessionDefaults.IdentityCors`) and passes every other policy
+  name to the provider it wraps.
+
+Tasselli wraps the `ICorsPolicyProvider` and the
+`IAuthorizationMiddlewareResultHandler` registered when it is called. Register
+your own before `AddTasselliIdentity`; one registered later fails at start.
+
+## Supply the facts
+
+`IAuthenticationFactsSource` answers three questions; null from any of them
+denies with 403 `Authentication.AccessDenied`:
+
+- `GetPrincipalAsync(subject, applicationId)` runs on every session request.
+  Return the subject's roles (at most 100, each 1 to 128 characters) and an
+  optional product `SessionRestrictionPolicy`, from one cheap read. Since
+  0.29.0 the restriction can carry a stricter session policy (see
+  [carry a session policy](/tasselli-dotnet/0.29.0/en/strong-authentication#carry-a-session-policy-with-the-restriction)).
+- `GetAsync(subject, applicationId)` feeds `/state`: the principal facts, at
+  most 100 tenants with `TenantsTruncated`, and an optional `Product` JSON value
+  of at most 16 KB that is passed through as it is.
+- `GetTenantAsync(subject, applicationId, tenantId)` returns one tenant for
+  enforcement, with its roles, `TenantMfaMode` and `MfaEnforceFrom`. It is
+  never derived from the possibly truncated list.
+
+## Set the MFA and reauthentication policy
+
+`TasselliIdentityOptions` holds the policy:
+
+| Option | Default | Rule |
+| --- | --- | --- |
+| `Mfa.Required` | false | Every subject needs a second factor |
+| `Mfa.RequiredRoles` | empty | Subject roles that need one; at most 50 |
+| `Mfa.TenantRoles` | empty | Tenant roles covered by `TenantMfaMode.RequiredForRoles`; at most 50 |
+| `Mfa.EnforceFrom` | null | The global and role rules apply when null or once the clock reaches it |
+| `Mfa.RestrictSetupRequiredSessions` | true | Issue SetupRequired sessions to subjects that need a factor and have none |
+| `Mfa.SetupSessionLifetime` | 1 hour | 1 minute to 1 day |
+| `Mfa.AllowedFactors` | Totp, Passkey | Factor kinds that count for compliance and may be newly enrolled (0.26.0) |
+| `LoginMethods` | Password, Passkey | Reported in `/state`; Passkey enables passkey login |
+| `StepUpMethods` | Totp, Passkey, Primary | Each must also be in `StrongAuthenticationOptions.Methods` |
+| `ReauthenticationMethods` | Password, ExternalProvider | Sources of a Primary step-up |
+| `SessionMaximumAuthenticationAge` | 30 days | 1 minute to 90 days |
+| `StepUpMaximumAge` | 10 minutes | 30 seconds to 1 day |
+| `ElevationLifetime` | null | 1 to 15 minutes; null disables elevation |
+| `AllowRecoverySessions` | true | |
+| `AllowRecoveryFactorReplacement` | false | A Recovery session may enroll a factor and then remove a lost one (0.29.0); see [replace a lost factor](/tasselli-dotnet/0.29.0/en/strong-authentication#replace-a-lost-factor-from-a-recovery-session-0290) |
+| `AdmissionReads` | PerRequest | `Always` rereads the principal facts at every admission check (0.29.0) |
+| `FactorChangeEffect` | Preserve | Session effect of a factor change |
+| `Revocation` | null | Session revocation policy |
+| `Password` | see [passwords](/tasselli-dotnet/0.29.0/en/passwords) | Applied to `PasswordCredentialOptions` |
+| `PasskeyLoginNetworkLimit` | 30 per minute | Per client network |
+| `PasskeyLoginGlobalLimit` | 600 per minute | Requests without a client IP, counted together |
+| `ContinuationLifetime` | null (5 minutes) | 30 seconds to 15 minutes when set; effective value at most `StepUpMaximumAge` (0.26.0) |
+| `SecondFactorPairLimit` | 5 per 15 minutes | Second-factor attempts per subject and network, key `mfa.login.pair` |
+| `SecondFactorSubjectLimits` | 10 per 15 minutes and 50 per day | Per subject from any network, key `mfa.login.subject`; 1 to 4 windows |
+| `EmailLink` | see [email link](/tasselli-dotnet/0.29.0/en/identity-http#sign-in-by-email-link) | Email login links |
+| `Impersonation` | disabled | See [impersonation](/tasselli-dotnet/0.29.0/en/strong-authentication#impersonate-a-user-as-staff) |
+
+A subject has a factor when it has TOTP or at least one passkey; recovery codes
+alone are not a factor. The evaluator applies these rules:
+
+- MFA is required when `Mfa.Required` is set or the subject has a role in
+  `Mfa.RequiredRoles`, and `EnforceFrom` is reached. While `EnforceFrom` is in
+  the future, `/state` reports it.
+- Setup is required when MFA is required and the subject has no factor.
+- Step-up needs MultiFactor when the subject has a factor, otherwise Primary.
+  The methods offered are the enrolled TOTP and passkey, plus Primary while
+  step-up needs only Primary and a reauthentication source is enabled.
+- Sessions start at Primary. A subject with a factor needs MultiFactor to
+  start a new session (`LoginRequiredAssurance`).
+
+When setup is required and `RestrictSetupRequiredSessions` is on, the session
+is a SetupRequired [restricted session](/tasselli-dotnet/0.29.0/en/strong-authentication#restricted-sessions)
+that lasts at most `SetupSessionLifetime`. After a factor enrollment on the
+identity routes, Tasselli lifts that restriction when the stored kind is
+SetupRequired, the product returned no restriction of its own, and setup is no
+longer required. The lift is best effort after the enrollment commit; a
+failure is logged and the route still succeeds. A product EnrollmentOnly
+restriction is never lifted by Tasselli. The session keeps its assurance,
+Primary, until the user signs in again: the enrollment response carries
+`signInAgainForMfa: true` when MFA is required, so the client can offer a new
+login. The flag is advisory; nothing ends or downgrades the session if the
+client ignores it, and the lifted session reaches every endpoint that asks for
+no more than Primary and runs no tenant MFA check. An endpoint that needs MFA must declare
+`RequireTasselliAssurance(AuthenticationAssurance.MultiFactor)` (see
+[endpoint requirements](/tasselli-dotnet/0.29.0/en/authorization#combine-permission-and-assurance)),
+which a step-up proof or the new login then satisfies.
+
+Enable the MFA rules and `ElevationLifetime` only once every node runs 0.25.0.
+
+### Resolve the policy from the product
+
+Since 0.26.0 the MFA policy and the password policy come from an
+`IIdentityPolicyProvider`, resolved per check and cached for the request scope
+only. The default provider reads these options through `IOptionsMonitor`, so
+options bound to configuration apply after a reload. A provider you register
+replaces the options entirely, with no merge: `Mfa.Required`,
+`Mfa.RequiredRoles` and the other rules above are then ignored. The provider
+returns an `MfaPolicy` per subject (`Required`, `EnforceFrom`, `AllowedFactors`,
+`AllowRecoverySessions`, `AllowRecoveryFactorReplacement`, `TenantRoles`,
+`RestrictSetupRequiredSessions`, `SetupSessionLifetime`); the password half and a NIST sample are in
+[set the password policy](/tasselli-dotnet/0.29.0/en/passwords#set-the-password-policy). `/state`
+calls `GetMfaPolicyAsync` once per tenant entry, up to 100, besides the
+subject, so keep the provider cheap or cache inside it.
+
+`AllowedFactors` decides which enrolled factors count: setup is required when
+MFA is required and the subject has no allowed factor, and the enrollment routes
+answer 403 `Authentication.MethodUnavailable` for a kind that is not allowed,
+before the challenge is created. Login and step-up still accept any enrolled
+factor. Tightening never locks anyone out:
+
+| Tightening | Existing session | Next login |
+| --- | --- | --- |
+| `Required` becomes true and the subject has no allowed factor | SetupRequired on the next request | Primary login; the session is restricted SetupRequired and can enroll |
+| `AllowedFactors` drops TOTP and the subject has only TOTP | SetupRequired | TOTP still signs in and steps up (grandfathered); the session stays SetupRequired until an allowed factor exists |
+| `AllowRecoverySessions` becomes false | Recovery sessions run to their expiry | Recovery codes no longer sign in; a user who lost every factor needs the staff path |
+| `EnforceFrom` moves earlier | As `Required` | As `Required` |
+
+### Re-read the principal facts within a request
+
+`AuthenticationPolicyEvaluator` is scoped, one per request, and by default reads
+`GetPrincipalAsync` once per subject per request: a subject the product
+disables after the first check is still admitted until the request ends. Since
+0.29.0 `AdmissionReads.Always` reads the facts again at every session admission
+(`TasselliSessionPrincipalSource.ResolveAsync`) and every
+`TasselliAuthenticationPolicy` check, so the next check answers
+`Authentication.AccessDenied` or denies admission. A fresh read also resolves
+the MFA policy again from the new roles. Each check then costs one
+`GetPrincipalAsync` call and, with your own `IIdentityPolicyProvider`, one
+`GetMfaPolicyAsync` call. Keep the evaluator scoped: registering it as
+transient is not supported, and `Always` replaces that workaround.
+
+## Enforce tenant MFA
+
+Tenant rules are checked per tenant, only where the product calls the check.
+Session admission applies the global and role rules only, because no tenant is
+known at login. Call it in your tenant admission code:
+
+```csharp
+await http.RequireTasselliTenantMfaAsync(tenantId);
+```
+
+It reads the tenant through `GetTenantAsync` and the session's own assurance,
+never a step-up proof or an elevation:
+
+| Code | Status | When |
+| --- | --- | --- |
+| `Authentication.AccessDenied` | 403 | Unknown or denied tenant |
+| `Authentication.MfaSetupRequired` | 403 | MFA is required and the subject has no factor |
+| `Authentication.MfaLoginRequired` | 401 | MFA is required, the subject has a factor, and the session is below MultiFactor |
+| `Authentication.Unauthorized` | 401 | The request has no TasselliSession |
+
+The check throws `StrongAuthenticationException`; the statuses above are those
+`UseTasselliExceptionHandler` answers with.
+`MfaLoginRequired` means "sign in again with a second factor": a step-up cannot
+raise the session's own assurance, so asking for one would loop the client.
+`AuthenticationPolicyEvaluator.RequireTenantMfaAsync(session, tenantId)` is the
+same check for code that holds a `SessionIdentity`.
+
+## Routes
+
+`MapTasselliIdentity(prefix = "/auth/identity")` maps the routes below; the
+`RepairKinds` and `SetupKinds` defaults are in
+[choose the restriction kinds per route](/tasselli-dotnet/0.29.0/en/identity-http#choose-the-restriction-kinds-per-route):
+
+| Method and path | Who | Requirements | Response value |
+| --- | --- | --- | --- |
+| GET `/state` | session | `AllowRestrictedSession()` | authentication state v1 |
+| POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
+| GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
+| POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
+| POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
+| POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
+| POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
+| DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
+| POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
+| POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |
+| POST `/step-up/totp/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/step-up/passkey` | session | as above | `{challengeId, publicKey, expiresAt}` |
+| POST `/step-up/passkey/complete` | session | as above | `{proof, assurance, expiresAt}` |
+| POST `/passkey-login/{browser,native}/begin` | anonymous | session client, method, limit | `{challengeId, publicKey, expiresAt}` |
+| POST `/passkey-login/{browser,native}/complete` | anonymous | as above | as `/auth/session/{profile}/login` |
+
+Request bodies are JSON: `{name}` for TOTP enrollment, `{challengeId, code}`
+for TOTP completion, `{challengeId, credential, name}` and
+`{challengeId, credential}` for passkeys, with `credential` the WebAuthn
+response object, `{password}` for reauthentication and `{}` for the begin
+routes. Bodies are limited to 8 KB, and to 72 KB on the passkey completion
+routes.
+
+The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
+with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
+[name the account in authenticators](/tasselli-dotnet/0.29.0/en/strong-authentication#name-the-account-in-authenticators).
+
+Every response is a `ResultEnvelope` (`isSuccess`, `value`, `error`, and
+`traceId` on failures) with `Cache-Control: no-store` and `Vary: Origin`.
+Enum values are camelCase strings; `error.type` stays numeric. A 429 carries
+`Retry-After`. Signed-in routes use the TasselliSession scheme, so browser
+writes need the CSRF token and native requests the binding header, as on the
+session routes.
+
+The group uses the `TasselliSession.Identity` CORS policy: an exact
+`BrowserOrigins` match gets credentials, a native `WebViewOrigins` match gets
+none, and any other origin gets no CORS headers. The policy allows the step-up
+header and exposes `Retry-After`. The passkey-login routes use the browser and
+native session CORS policies.
+
+`MapTasselliIdentity` maps no password login, second factor, email link,
+reset or OIDC route. Since 0.26.0 each of those is a separate call, listed under
+[map the login routes](/tasselli-dotnet/0.29.0/en/identity-http#map-the-login-routes); a host that
+keeps its own routes calls the [password services](/tasselli-dotnet/0.29.0/en/passwords) as before.
+Every call returns a `RouteGroupBuilder` with the same group conventions,
+requires `AddTasselliIdentity`, checks its own dependencies when it maps and
+throws `InvalidOperationException` naming the missing call or interface.
+
+### Choose the restriction kinds per route
+
+Available since **0.29.0**. The overloads `MapTasselliIdentity(configure,
+prefix)` and `MapTasselliPasswordRoutes(configure, prefix)` take an
+`Action<TasselliIdentityRouteOptions>` that sets which
+[restricted sessions](/tasselli-dotnet/0.29.0/en/strong-authentication#restricted-sessions) each route
+admits. The overloads without `configure` use the defaults:
+
+| Property | Routes | Default |
+| --- | --- | --- |
+| `RepairKinds` | password reauthentication, POST `/password`, factor listing, factor enrollment, recovery codes | SetupRequired, EnrollmentOnly, PasswordChangeRequired |
+| `SetupKinds` | the four step-up routes | SetupRequired, EnrollmentOnly |
+
+```csharp
+app.MapTasselliIdentity(routes =>
+    routes.RepairKinds =
+    [
+        SessionRestrictionKind.SetupRequired,
+        SessionRestrictionKind.PasswordChangeRequired,
+    ]);
+app.MapTasselliPasswordRoutes(routes =>
+    routes.RepairKinds = [SessionRestrictionKind.PasswordChangeRequired]);
+```
+
+An empty list admits no restricted session, unlike `AllowRestrictedSession()`
+with no kinds. `/state` admits every kind whatever the options say. The lists
+are read once when the routes are mapped: a null list throws
+`ArgumentException` and a value that is not a `SessionRestrictionKind` throws
+`ArgumentOutOfRangeException`, both naming the property. Each call takes its
+own options, so a host that maps both groups sets `RepairKinds` on both.
+
+Widening a set lets more restricted sessions reach credential routes and step
+up: a session restricted for another reason could then change factors or the
+password, and a step-up proof issued to it is accepted on every route that
+admits its kind. Add a kind only when the product means that restriction to
+allow credential repair.
+
+### Step up and enroll a factor
+
+Factor management needs a sign-in younger than `StepUpMaximumAge` or a step-up
+proof in the step-up header. The step-up routes admit SetupRequired and
+EnrollmentOnly sessions, as the enrollment routes do, so a restricted session
+whose sign-in is too old can step up with an enrolled factor instead of signing
+in again. A proof issued to a restricted session works only where the
+restriction already admits the session: the factor listing, enrollment and
+recovery-code routes. Every other endpoint, factor removal and `/elevate`
+included, rejects the session with 403 `Authentication.SessionRestricted`
+before it reads the step-up header, so the proof stays unused. This holds while
+the restriction is in place: once it is lifted, a proof issued to the
+restricted session and not yet expired (`CompletionLifetime`, 1 minute by
+default) is accepted like any other.
+
+One proof covers both calls of a TOTP or passkey enrollment:
+
+1. Step up with `/step-up/totp` or `/step-up/passkey` and the matching
+   completion route.
+2. Send the proof in the step-up header to `/factors/totp/enrollment` or
+   `/factors/passkeys/enrollment`. Tasselli redeems it and records it on the
+   enrollment challenge, on the server, with the subject, the session binding,
+   the security version and the session version. A request records its proof
+   on one enrollment challenge at most.
+3. Call the completion route without the begin's proof: it was consumed at
+   begin, so resending it answers 400 `Authentication.InvalidProof` before the
+   route runs (the challenge stays usable). Tasselli accepts the recorded
+   proof for that challenge only, while the challenge is unexpired and
+   unconsumed, on the same session (a refresh keeps it), while the account's
+   security and session versions are unchanged, and while the proof is younger
+   than `StepUpMaximumAge`, which always holds with the default lifetimes (1
+   minute for the proof, 5 minutes for the challenge). A wrong code can be
+   retried on the same challenge until its attempts run out.
+
+A completion that sends a new proof that meets the requirement still works,
+and one with a new but weaker proof falls back to the recorded proof. Without
+the recorded proof, a completion answers as before. Recovery codes and factor
+removal need a proof per request. A host route that calls the enrollment
+services behind `AcceptTasselliStepUp()` behaves the same way.
+
+### Conventions on the returned group
+
+`MapTasselliIdentity` returns the route group, and a convention added to it
+applies to every identity route, the anonymous passkey-login routes included;
+the 0.26.0 groups behave the same, and their login and reset routes are
+anonymous.
+`RequireTasselliAssurance` or `AcceptTasselliStepUp` on the group makes
+passkey login answer 401 `Authentication.Unauthorized`, because those requests
+have no session. A rate limiter or endpoint filter on the group runs on
+anonymous requests too. Add such conventions to the individual routes you
+mean, or wrap only the routes that need them.
+
+### Passkey login
+
+Passkey login is discoverable-only in 0.25.0: begin asks the authenticator for
+any credential of the relying party, without a login name. Credentials
+registered as non-discoverable keep working only through a host route that
+calls `BeginPasskeyLoginAsync(subject)` inside `RunAsAsync`. Both routes check
+the session client, then that `LoginMethods` and
+`StrongAuthenticationOptions.Methods` include Passkey (else 403
+`Authentication.MethodUnavailable`), then take one attempt from
+`passkey.login.network`, or from `passkey.login.global` without a client IP
+(else 429 `Authentication.AttemptsExceeded`). A passkey without user
+verification for a subject that has factors answers 400
+`Authentication.AssuranceInsufficient`.
+
+The complete route consumes the challenge before it starts the session, so it
+is not replayable as `/auth/session/{profile}/login` is: a retry of the same
+complete request after a lost response answers 400
+`Authentication.InvalidProof`. Restart from begin with a new challenge and a
+fresh 43-character `requestId`.
+
+## Map the login routes
+
+Available since **0.26.0**. `MapTasselliLogin()` is an explicit opt-in that
+maps password login, the second factor and, when their registrations exist, the
+email-link and OIDC routes:
+
+```csharp
+services.AddTasselliPasswordStore<AppDbContext>();   // also the continuation store
+services.AddScoped<IAuthenticationAccountResolver, ProductAccountResolver>();
+services.AddTasselliIdentity(options => options.LoginMethods = LoginMethods.Password);
+
+app.MapTasselliIdentity();
+app.MapTasselliLogin();
+app.MapTasselliPasswordRoutes();
+```
+
+It needs `AddTasselliIdentity`, an `ILoginContinuationStore` (for example from
+`AddTasselliLoginContinuationStore<TContext>`, which `AddTasselliPasswordStore`
+calls), an `IAuthenticationAttemptLimiter` and, for password login, an
+`IAuthenticationAccountResolver`. Every anonymous route exists per profile,
+`browser` and `native`:
+
+| Method and path | Body | Value |
+| --- | --- | --- |
+| POST `/login/{profile}/password` | `{login, password, requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+| POST `/login/{profile}/second-factor/totp` | `{continuation, code, requestId, loginInformation?}` | signed in |
+| POST `/login/{profile}/second-factor/recovery` | as TOTP | signed in with a degraded Recovery session; only when recovery sessions are allowed |
+| POST `/login/{profile}/second-factor/passkey` | `{continuation}` | `{challengeId, publicKey, expiresAt}` |
+| POST `/login/{profile}/second-factor/passkey/complete` | `{continuation, challengeId, credential, requestId, loginInformation?}` | signed in |
+| POST `/login/{profile}/email-link` | `{login}` | 202 `{}` |
+| POST `/login/{profile}/email-link/complete` | `{token, requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+| POST `/login/browser/oidc/complete` | `{requestId, persistent?, context?, loginInformation?}` | signed in, or second factor required |
+
+The email-link routes exist when an `IEmailLinkLoginMailer` is registered, and
+the OIDC route after `AddTasselliIdentityOidcLogin`. `LoginMethods.EmailLink`
+without a mailer fails when the routes map, and a route whose method is not in
+`LoginMethods` (or without `Primary` in `StrongAuthenticationOptions.Methods`)
+answers 403 `Authentication.MethodUnavailable` before it reads the body.
+
+Each route starts with the session client check, as the passkey-login routes do:
+browsers send the binding cookie and `X-Session-CSRF` from
+`/auth/session/browser/context`, native clients `X-Session-Binding`. A rejected
+client or a disabled method spends no attempt. Bodies are JSON, limited to 8 KB
+and to 72 KB for the passkey completion, and unknown members are rejected.
+`requestId` is required on every route that can end in a session, with the same
+rules as `/auth/session/{profile}/login`. `persistent` defaults to true; false
+starts a [transient session](/tasselli-dotnet/0.29.0/en/strong-authentication#start-a-transient-session).
+`context` is an opaque JSON object of at most 4 KB (400 `Authentication.InvalidInput`
+above that) that reaches the [post-login hook](/tasselli-dotnet/0.29.0/en/strong-authentication#react-to-logins-and-security-events)
+as untrusted client input. `loginInformation` is as on the session login.
+
+A signed-in answer is the session grant with a leading `status`:
+
+```json
+{ "status": "signedIn", "session": { }, "csrfToken": "..." }
+```
+
+Native clients get `accessToken`, `refreshToken`, `binding`, `accessExpiresAt`
+and `refreshExpiresAt` instead of `csrfToken`, plus a `context` member when
+[session assertions](/tasselli-dotnet/0.29.0/en/bff-authentication#verify-the-session-assertion-in-the-bff) are registered. A session that
+is restricted is a successful login whose `session.restriction` is set. When a
+second factor is needed, the answer is a prompt, and the client continues with
+`continuation` on the second-factor routes:
+
+```json
+{ "status": "secondFactorRequired", "continuation": "...", "methods": ["totp", "passkey", "recovery"], "expiresAt": "2026-11-22T08:05:00+00:00" }
+```
+
+`/auth/session/*` keeps its grant shape without `status`.
+
+### How the continuation works
+
+After a correct primary (password, email link or OIDC), Tasselli stores a
+server-side continuation bound to the client's binding and returns its token. A
+client-held blob would not do: it cannot count attempts across challenges, so it
+would allow unlimited code guesses per password.
+
+- **Epoch.** Tasselli reads the account's `SecurityVersion`, `SessionVersion`
+  and `CredentialVersion` before it verifies the primary and compares them at
+  every later step. A reset with `RevokeAll`, a password set, a factor removal or
+  a security-version bump in between ends the login with 400
+  `Authentication.InvalidProof` and no proof is minted.
+- **Lifetime and attempts.** The continuation lives `ContinuationLifetime` (5
+  minutes by default, at most `StepUpMaximumAge`), allows 5 attempts and one
+  consumption.
+- **Limits.** Before each code check the route takes one attempt from
+  `mfa.login.pair` (`SecondFactorPairLimit`), `mfa.login.subject`
+  (`SecondFactorSubjectLimits`) and, when a network exists, `password.network`;
+  full answers 429 `Authentication.AttemptsExceeded` with `Retry-After`. A
+  correct factor gives the subject and pair attempts back. Someone who knows the
+  password can still use up the real user's second-factor attempts for a day,
+  which is the price of a bound on code guessing; the pair key stops one network
+  from doing it cheaply.
+- **Lost response.** A retry with the same continuation and the same `requestId`
+  gets the same session, for the replay window of the session login, and the
+  post-login hook does not run again. A different `requestId` answers 400
+  `Authentication.InvalidProof`. After a wrong code, the same `requestId` can be
+  sent again with the right one. A second submit of a `requestId` that is still
+  in progress answers 409 `Authentication.Conflict`: send it again with the same
+  `requestId`.
+- **Blocked accounts.** For a blocked subject with a second factor the 403
+  `Authentication.AccountBlocked` waits until the factor succeeded; see
+  [report a blocked account](/tasselli-dotnet/0.29.0/en/passwords#report-a-blocked-account).
+- **Purge.** Expired continuations are not deleted for you. Call
+  `ILoginContinuationStore.PurgeAsync(clock.GetUtcNow(), cancellationToken)` from
+  the pruning job you already run for [one-time intents](/tasselli-dotnet/0.29.0/en/one-time-intents).
+  The EF store deletes a backlog in batches of 500 rows, each its own
+  statement; pass a batch size from 1 to 1000 to
+  `AddTasselliLoginContinuationStore<TContext>(purgeBatchSize)` to change it.
+
+### Read the login answers
+
+Every login route answers with a `ResultEnvelope` and the same codes:
+
+| Code | Status | Routes | Client action |
+| --- | --- | --- | --- |
+| `Authentication.InvalidCredentials` | 400 | password | Show "wrong login or password"; the same answer for an unknown login, no password, a wrong password, an unsupported hash and a blocked account with a wrong password |
+| `Authentication.AttemptsExceeded` | 429 with `Retry-After` | all | Wait |
+| `Authentication.AccountBlocked` (`reason`) | 403 | password, second factor, email link, passkey login, OIDC | Show the product message for `reason` |
+| `Authentication.MethodUnavailable` | 403 | all | Hide the method |
+| `Authentication.InvalidProof` | 400 | second factor, email link, OIDC | Restart the login; after a wrong code retry while attempts remain |
+| `Authentication.AssuranceInsufficient` | 400 | passkey complete | Use another factor |
+| `Authentication.Conflict` | 409 | all | Send again with the same `requestId` |
+| `Authentication.ReauthenticationRequired` | 401 | second factor, email link, OIDC | The primary is older than the login policy allows; restart the login |
+| `Authentication.InvalidSession` | 401 | all | Restart the login |
+| `Authentication.SessionLimit`, `RefreshConflict`, `RefreshSuperseded` | 409 | all | Sign out elsewhere or restart |
+| `Authentication.ClientRejected`, `CsrfRejected` | 403 | all | Reload the context |
+| `Authentication.InvalidInput` | 400 | all | Fix the request |
+| `Authentication.AccountNotLinked` | 403 | OIDC | Start the product's sign-up; from 0.27.0 the body carries a [registration handle](/tasselli-dotnet/0.29.0/en/oidc-login#register-an-identity-that-is-not-linked) |
+
+A provider that returns an invalid policy is a host error and answers 500.
+
+## Sign in by email link
+
+Available since **0.26.0**. Register an `IEmailLinkLoginMailer`, add
+`LoginMethods.EmailLink`, and Tasselli maps the request and completion routes
+with `MapTasselliLogin`. It needs the account resolver,
+`AddTasselliOneTimeIntents` with a store and an `ISessionPrincipalSource`.
+The mailer runs inside the padded window, so it only enqueues:
+
+```csharp
+public sealed class LinkMailer(IMailOutbox outbox, ProductUsers users)
+    : IEmailLinkLoginMailer
+{
+    public async Task SendAsync(EmailLoginLink link, CancellationToken cancellationToken)
+    {
+        // Resolve the address, build https://app.example.test/login/link#token=...
+        // and enqueue; never send inline and never log the token.
+    }
+}
+
+services.AddScoped<IEmailLinkLoginMailer, LinkMailer>();
+```
+
+| Option (`TasselliIdentityOptions.EmailLink`) | Default | Rule |
+| --- | --- | --- |
+| `Lifetime` | 15 minutes | 5 minutes to 1 hour |
+| `SameClient` | true | Only the client context that requested a link can redeem it |
+| `PairLimit` | 5 per hour | Login plus network, key `email-link.pair`; a full key ends silently |
+| `LoginLimits` | 10 per hour and 30 per day | Login from any network, key `email-link.login`; ends silently |
+| `AccountLimits` | 10 per hour and 30 per day (since 0.29.0) | The account the login resolves to, key `email-link.account`, so every login of one account shares it; ends silently. `[]` disables it; a small hourly budget lets one network keep the key full and suppress the account's links (see [passwords](/tasselli-dotnet/0.29.0/en/passwords#reset-a-password)) |
+| `NetworkLimit` | 20 per hour | Network, key `email-link.network`; the only one reported |
+| `MinimumDuration` | 400 ms | 0 to 2 seconds |
+
+The request answers 202 `{}` for every login, padded to `MinimumDuration`, and
+429 only for the network limit; delivery errors end silently, as the password
+reset request does. Put the token in the URL fragment, for example
+`https://app.example.test/login/link#token=...`: the SPA reads the fragment and
+posts it to `/email-link/complete`, so the token never reaches server logs or
+`Referer`.
+
+With `SameClient`, a link redeems only from the browser or device that requested
+it, which stops login CSRF through mailed links (an attacker requests a link for
+their own account and makes the victim open it). The cost: a mail client that
+opens the link in another browser, as many mobile mail apps do, gets 400
+`Authentication.InvalidProof`, and the user requests a new link from the browser
+they will use. Set `SameClient = false` only when you accept that trade.
+
+The completion is a Primary method like a password, so a subject with a factor
+gets the second-factor prompt, and `continuation` is the link token itself. A
+password or factor change invalidates outstanding links, every link failure
+answers 400 `Authentication.InvalidProof`, and a retry with the same link and
+`requestId` after a lost response gets the same session. A link consumed by a
+concurrent request that has not finished answers 409 `Authentication.Conflict`.
+Tasselli marks no address verified: the
+[post-login hook](/tasselli-dotnet/0.29.0/en/strong-authentication#react-to-logins-and-security-events)
+receives `Method = EmailLink` and `EmailLinkLogin`, the login the link was
+mailed to, so the product can mark it.
+
+## Sign in through an external provider
+
+Available since **0.26.0**. `AddTasselliIdentityOidcLogin()` registers the
+Tasselli completion for the OIDC login bridge, and `MapTasselliLogin` then
+maps `POST /login/browser/oidc/complete`. The begin call must be an XHR, the
+callback sets a continuation cookie and the SPA finishes with that route. The
+whole flow, `ILoginProviderLinks` and Apple's cross-site form POST are in
+[external login](/tasselli-dotnet/0.29.0/en/oidc-login#sign-in-through-tasselli).
+
+## Map the password routes
+
+Available since **0.26.0**. `MapTasselliPasswordRoutes()` needs
+`AddTasselliIdentity` with passwords:
+
+| Method and path | Who | Value |
+| --- | --- | --- |
+| GET `/password-policy` | anonymous | `{minimumLength, maximumLength, minimumCharacterClasses, minimumLengthWithSecondFactor}` (the last since 0.27.0) |
+| POST `/password` | session; admits `RepairKinds` | `{restrictionLifted, otherSessionsRevoked}` |
+| POST `/password-reset/{profile}/request` | anonymous, with `ResetEnabled` | 202 `{}` |
+| POST `/password-reset/{profile}/complete` | anonymous, with `ResetEnabled` | 200 `{}` |
+
+The policy and change routes are described in
+[set the password policy](/tasselli-dotnet/0.29.0/en/passwords#set-the-password-policy) and
+[tighten the policy](/tasselli-dotnet/0.29.0/en/passwords#tighten-the-policy-without-locking-anyone-out).
+The reset request body is `{login}` and answers 202 `{}` for every login-dependent
+outcome, padded to `ResetMinimumDuration`; only the network limit answers 429.
+The completion body is `{token, newPassword}`:
+
+| Result | Status | Code |
+| --- | --- | --- |
+| `Completed` | 200 | |
+| `PolicyRejected` | 422 | `Authentication.PasswordPolicy` (`FieldValidationError`, `newPassword`); the link stays usable |
+| `Invalid`, `Expired`, `AlreadyUsed`, `CredentialChanged`, `Blocked` (0.27.0) | 400 | `Authentication.InvalidProof` |
+| Verification gate full | 429 with `Retry-After: 1` | `Authentication.AttemptsExceeded` |
+
+The completion does not sign in and does not touch the caller's cookies; the
+client goes to login. When `RevokeAll` ended a session that this browser holds,
+its next request answers 401 `Authentication.InvalidSession` and the session
+client clears it. With `ResetEnabled` false the reset routes do not exist (404).
+
+## Unlink a login provider
+
+Available since **0.26.0**. `MapTasselliLoginProviders()` maps `DELETE
+/login-providers/{providerId}`: a session route with `AcceptTasselliStepUp()`
+that needs a current step-up (browsers send `X-Session-CSRF`) and answers 204. It
+needs a host-registered `ILoginProviderLinks` that implements `UnlinkAsync`.
+
+Tasselli passes `keepAtLeastOne`, true when the subject has no password and no
+passkey. The port must then refuse atomically, in its own transaction, to remove
+the last link and return false, which answers 409
+`Authentication.LastLoginMethod`. An impersonation session answers 409
+`Impersonation.ActorRefused`. One race stays open: a passkey removal or a host
+password deletion between the check and the call can leave an account with no
+sign-in method, because closing it would need one transaction across Tasselli
+and product stores. Password reset or the staff path recovers it.
+
+## Share a session with a BFF and start impersonation
+
+Two more calls map routes. `MapTasselliSessionContext()` maps `POST
+/session-context`, `GET /jwks` and `GET /session` for
+[session assertions](/tasselli-dotnet/0.29.0/en/bff-authentication#verify-the-session-assertion-in-the-bff).
+`MapTasselliImpersonation()` maps `POST /impersonation/{profile}` for
+[staff impersonation](/tasselli-dotnet/0.29.0/en/strong-authentication#impersonate-a-user-as-staff).
+
+## Read the authentication state
+
+`GET /state` returns version 2 of the authentication state (0.29.0; version 1
+carried `userId` as free text):
+
+```json
+{
+  "version": 2,
+  "userId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "authority": "app",
+  "session": {
+    "id": "8f0c1e2a-0000-4000-8000-000000000001",
+    "assurance": "primary",
+    "authenticatedAt": "2026-11-22T08:00:00+00:00",
+    "absoluteExpiresAt": "2026-12-22T08:00:00+00:00",
+    "restriction": null,
+    "elevation": null
+  },
+  "degradedRecovery": false,
+  "factors": { "password": true, "totp": false, "passkeys": 0, "recoveryCodes": false },
+  "mfa": { "required": false, "setupRequired": false, "enforceFrom": null, "allowedFactors": ["totp", "passkey"] },
+  "password": { "changeRequired": false, "policy": { "minimumLength": 12, "maximumLength": 128, "minimumCharacterClasses": 0 } },
+  "loginMethods": ["password", "passkey"],
+  "stepUp": { "assurance": "primary", "methods": ["primary"] },
+  "reauthentication": { "password": true, "providers": [] },
+  "tenants": [
+    { "tenantId": "t1", "mfaRequired": true, "setupRequired": false, "compliant": false, "enforceFrom": null }
+  ],
+  "tenantsTruncated": false,
+  "product": null
+}
+```
+
+Assurance is the session's own. `degradedRecovery` is true for a recovery
+session. `reauthentication.password` is true when password reauthentication is
+enabled, the subject has a password, step-up needs only Primary and the session
+is not a recovery session. `providers` lists the configured reauthentication
+providers the subject has linked, from `IReauthenticationProviderCatalog`
+(registered by `AddTasselliOidc`) and the product's `IExternalAccountLinks`;
+it is empty without both; since 0.26.0 the linked providers come from
+`ILoginProviderLinks` when it is registered and from the obsolete
+`IExternalAccountLinks` otherwise. With `?tenantId=`, `tenants` holds that tenant only,
+read through `GetTenantAsync`. `userId` and `actor.userId` are the lowercase
+`"D"` text of the [user id](/tasselli-dotnet/0.29.0/en/strong-authentication#user-ids). New members may
+be added to version 2; a breaking change becomes version 3.
+
+Version 0.26.0 adds three members. `password` appears only when the password
+services are registered: `changeRequired` is true while the
+`RequireChangeAtLogin` marker is set, and `policy` is the policy of this subject.
+`mfa.allowedFactors` lists the factor kinds that count. `actor`, `{ "userId":
+"..." }`, appears only in an [impersonation session](/tasselli-dotnet/0.29.0/en/strong-authentication#impersonate-a-user-as-staff),
+the same member that `/auth/session/me` and the grants gain there; no other body
+carries `"actor": null`.
+
+## Send a step-up proof with a request
+
+A client that holds a step-up proof sends it in the `X-Tasselli-Step-Up`
+header on an endpoint that declares `RequireTasselliAssurance` or
+`AcceptTasselliStepUp` (see
+[endpoint requirements](/tasselli-dotnet/0.29.0/en/authorization#combine-permission-and-assurance)).
+Tasselli redeems the proof only after authorization admitted the request,
+only on those endpoints and once per request; other endpoints never read or
+consume the header. One proof is good for one request; the completion of an
+enrollment begun with a proof needs none (see
+[step up and enroll a factor](/tasselli-dotnet/0.29.0/en/identity-http#step-up-and-enroll-a-factor)).
+
+Register `AddTasselliAssurance(options => ...)`, which `AddTasselliIdentity`
+already calls, to change the header. More than one step-up header value answers 400
+`Authentication.InvalidInput`.
+`WriteDenial` replaces the `ResultEnvelope` body of the wrapper's denials, for a
+host that keeps its own error shape.
+
+A product endpoint that accepts the header from a browser must allow it in its
+own CORS policy; the identity policy covers only the identity routes.
+
+| Response | Proof consumed | Client action |
+| --- | --- | --- |
+| 400 `Authentication.InvalidInput` | No | Send exactly one step-up header |
+| 400 `Authentication.InvalidProof` | No | Ask for a new step-up; the proof is invalid, insufficient or too old |
+| 401 `Authentication.StepUpRequired` | Yes, when one was sent and redeemed | Step up and retry with the header, or use `/elevate` when the endpoint allows elevation |
+| 401 `Authentication.ReauthenticationRequired` | As above | Reauthenticate with a password or provider, then retry |
+| 401 `Authentication.MfaLoginRequired` | Yes, when one was sent: `RequireTasselliTenantMfaAsync` runs in the endpoint, after the redemption | Sign in again with a second factor |
+| 401 `Authentication.InvalidSession` or `Authentication.Unauthorized` | No | Refresh or sign in |
+| 403 `Authentication.SessionRestricted` | No | Go to setup or enrollment |
+| 403 `Authentication.MfaSetupRequired` | Yes, when one was sent, as for `MfaLoginRequired` | Go to setup or enrollment |
+| 409 `Authentication.Conflict` | No | The account changed during the request; retry |
+| 409 `Impersonation.ActorRefused` | No | Show "not available while impersonating"; the staff member ends the impersonation |
+| Any 4xx from the endpoint after admission | Yes | Fix the request, then step up again |
+
+## Upgrade from 0.25.0
+
+A host that upgrades the packages and registers or maps nothing new keeps its
+wire output, its configuration and its binaries, except for the changes listed
+below. Do these in order.
+
+1. **Apply the migration first.** Generate and apply the 0.26.0 migration before
+   the first 0.26.0 node starts. The changes are additive and nullable, and 0.25
+   nodes ignore them, so the migration runs while 0.25 nodes still serve.
+   Without it 0.26.0 fails at the first query that materializes an account or a
+   session; 0.22.0 had the same rule. The model gains:
+   `authentication_accounts.PasswordChangeRequiredUtcTicks`;
+   `one_time_intents.Login`, used only by email login links;
+   `interactive_sessions.ContextKey`, `Persistent`, `ActorAccountKey`,
+   `ActorSessionId`, `ActorSecurityVersion` and `ActorSessionVersion` with the
+   index `(ActorAccountKey, RevokedUtcTicks)`; and the table
+   `authentication_login_continuations`, mapped by `LoginContinuationConfiguration`
+   (apply it to your context beside the other authentication configurations).
+2. **Read the behavior changes.** These apply without opting in:
+   - `TasselliAssuranceOptions.LegacyStepUpHeader` is removed. A request that
+     carries only `X-Identity-Step-Up` counts as carrying no proof, hosts that
+     set the property stop compiling, and an assembly compiled against 0.25 that
+     sets it throws `MissingMethodException`. Move clients to `X-Tasselli-Step-Up`
+     before you take 0.26.0.
+   - `StrongAuthenticationException.ClientError` maps
+     `Authentication.ReauthenticationRequired` (401), `Authentication.InvalidProof`
+     (400) and `Authentication.Conflict` (409), and the new
+     `Authentication.AccountBlocked` (403), `Authentication.AccountNotLinked` (403)
+     and `Authentication.LastLoginMethod` (409). Where one of the first three
+     escaped to `UseTasselliExceptionHandler`, a 500 becomes a 4xx
+     `ResultEnvelope`. The `/auth/session/*` and `/auth/identity/*` routes keep
+     their own mapping.
+   - A subject with an allowed second factor may set or reset a password from 8
+     characters (`MinimumLengthWithSecondFactor`); password-only subjects keep 12.
+     Set `MinimumLengthWithSecondFactor = MinimumLength` to keep the 0.25 rule. A
+     subject who sets 8 characters and later removes their last factor keeps a
+     password below the minimum; only `RequireChangeAtLogin` notices it, at the
+     next login.
+   - Password length counts Unicode scalar values. A password that reaches the
+     minimum only through astral-plane characters, such as emoji, can be rejected
+     at set or reset. Login is unaffected.
+   - A proof or factor enrollment commit that loses the account version race only
+     to another completion, session start or factor-usage write is retried (each
+     retry follows another committed write, at most 32 attempts within 5
+     seconds, then 409 `Authentication.Conflict`), so two simultaneous correct
+     logins of one subject both succeed. A race with a security write is never
+     retried and mints no proof; a challenge spent concurrently answers
+     `Authentication.InvalidProof`.
+   - `GET /auth/identity/state` gains `password` and `mfa.allowedFactors`.
+   - `PasswordResetService.CompleteAsync` resolves the policy only after the
+     token matched, so a link that does not match answers `Invalid`.
+3. **Roll out opt-ins in order.** Enable the following only once every node runs
+   0.26.0:
+
+   | Opt-in | Why it waits |
+   | --- | --- |
+   | `RequireChangeAtLogin` | A 0.25 node rejects the new restriction kind as an invalid session, and a password write on a 0.25 node does not clear the marker |
+   | `Impersonation.Enabled` | A 0.25 node ignores the actor columns and would treat an impersonation session as the target's own |
+   | Transient logins (`persistent: false`) | A 0.25 node refreshes a transient session with persistent cookies, which defeats "do not remember me" on a shared computer |
+   | Post-login hook at most once | Relies on the session store setting `SessionGrant.Replayed`; the EF store does, a third-party store written for 0.25 does not, and hooks then rerun on a replayed login, so make them idempotent by `Session.Id` |
+
+   Session assertions and context selection are safe in a mixed fleet.
+4. **Map routes group by group.** `MapTasselliLogin`, `MapTasselliPasswordRoutes`,
+   `MapTasselliLoginProviders`, `MapTasselliSessionContext` and
+   `MapTasselliImpersonation` are separate opt-ins.
+
+Next: [authorize endpoints](/tasselli-dotnet/0.29.0/en/authorization) and
+[verify and store passwords](/tasselli-dotnet/0.29.0/en/passwords).

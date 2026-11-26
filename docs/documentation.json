@@ -22,7 +22,7 @@
     {
       "id": "getting-started",
       "title": "Install your first Tasselli packages",
-      "summary": "Restore and execute an independently verified package consumer.",
+      "summary": "Install from nuget.org or the prerelease feed and run a verified package consumer.",
       "group": "Start here",
       "kind": "tutorial",
       "status": "released",

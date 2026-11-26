@@ -8,7 +8,9 @@
   `Tasselli`. I nuovi nomi sul wire valgono subito, senza un periodo in cui
   sono accettati entrambi. I nomi senza marchio restano: route come
   `/auth/identity`, codici di errore, `X-Api-Key`, `X-Bff-Secret`,
-  `X-Session-CSRF` e le tabelle del database. Nessuna modifica allo schema.
+  `X-Session-CSRF` e le tabelle del database. La rinomina non cambia tabelle né
+  colonne; l'unica modifica allo schema della 0.29.0 è l'indice degli intenti
+  monouso (vedi Schema).
 - Pacchetti: `Fabricators.<Nome>` ora è `Tasselli.<Nome>` per ogni libreria e
   strumento. Aggiorna `PackageReference`, `using` e i pattern di
   `packageSourceMapping` (`Tasselli.*`). Gli strumenti sono
@@ -19,6 +21,9 @@
   pacchetto di authoring importa `buildTransitive/Tasselli.Authoring.props` e
   `tasselli.globalconfig`. Gli id dei controlli sul sorgente sono `TAS0001` e
   `TAS0002`.
+- Distribuzione: i pacchetti stabili di Tasselli sono pubblicati su nuget.org
+  tramite Trusted Publishing, con i simboli dove disponibili. GitHub Packages
+  distribuisce anche i pacchetti stabili e resta l'origine delle prerelease.
 - API: `AddFoundation*`, `UseFoundation*`, `MapFoundation*`, `ApplyFoundation*`,
   `RequireFoundation*`, `AcceptFoundationStepUp`, `StampFoundationTimingPhase`,
   `WithFoundationDenials`, `AddFabricators*`, `UseFabricators*` e
@@ -28,52 +33,341 @@
   `TasselliClaimTypes`.
 - Rimossi gli alias `AddFabricatorsOpenApi`, `MapFabricatorsOpenApi` e
   `AddFabricatorsObservability`; usa `AddTasselliOpenApi`, `MapTasselliOpenApi`
-  e `AddTasselliObservability`. `UseFoundationRequestDiagnostics`, vincolato ai
-  permessi, ora è `UseTasselliRequestDiagnostics`; la variante con policy e
-  opzioni di Development `UseFabricatorsRequestDiagnostics` ora è
+  e `AddTasselliObservability`. `UseFoundationRequestDiagnostics`, vincolato al
+  permesso, ora è `UseTasselliRequestDiagnostics`; la variante con policy e
+  Development `UseFabricatorsRequestDiagnostics` ora è
   `UseTasselliRequestDiagnosticsWithPolicy`.
-- Wire: header `X-Tasselli-Step-Up`, `X-Tasselli-TraceId` e
+- Wire: intestazioni `X-Tasselli-Step-Up`, `X-Tasselli-TraceId` e
   `X-Tasselli-Trace-Secret`; User-Agent `Tasselli-Detection/<versione>` e
   `Tasselli-ExternalLogin/1.0`; prefissi dei cookie `__Host-tasselli-`,
   `__Host-tasselli.oidc.` e `__Host-tasselli.external.`; tipi di claim
   `tasselli:*`; `typ` dell'asserzione di sessione `tasselli-session+jwt`; il
-  membro `tasselliVersion` degli export di audit e dei corpi webhook; tipo
-  webhook `tasselli.security.alert`; id di regola `tasselli.alerts.suppressed`
-  e `tasselli.drill.cap`; azioni di rifiuto dell'impersonificazione
-  `tasselli.*`. I nomi di regola sotto `tasselli.` e `fab.` restano riservati.
-- Deploy: le sessioni browser decadono al deploy perché cambia il prefisso dei
-  cookie, a meno che l'host imposti `CookiePrefix` al valore precedente;
-  `StepUpHeader` si imposta allo stesso modo. I login in corso al deploy
-  falliscono una volta e i token con i vecchi tipi di claim vengono rifiutati.
-  Una finestra di deduplicazione degli avvisi riparte. Un host che mappa tipi
-  di record Tasselli nel proprio contesto vede i nuovi nomi dei tipi nello
-  snapshot del modello EF; aggiunge una migrazione, verifica che sia vuota e
-  conserva lo snapshot.
+  membro `tasselliVersion` degli export di audit e dei corpi dei webhook; tipo
+  di webhook `tasselli.security.alert`; id delle regole
+  `tasselli.alerts.suppressed` e `tasselli.drill.cap`; azioni di rifiuto
+  dell'impersonificazione `tasselli.*`. I nomi delle regole sotto `tasselli.` e
+  `fab.` restano riservati.
+- Distribuzione: le sessioni del browser cadono alla distribuzione perché il
+  prefisso dei cookie cambia, a meno che l'host imposti `CookiePrefix` al valore
+  precedente; `StepUpHeader` si imposta allo stesso modo. I login in corso alla
+  distribuzione falliscono una volta, e i token con i vecchi tipi di claim
+  vengono rifiutati. Una finestra di deduplicazione degli avvisi riparte. Un
+  host che mappa tipi record di Tasselli nel proprio contesto vede i nuovi nomi
+  dei tipi nello snapshot del modello EF; aggiungi una migrazione e mantieni lo
+  snapshot. La migrazione contiene l'indice degli intenti monouso quando il
+  contesto mappa `OneTimeIntentConfiguration`, e nient'altro.
 - Schemi e policy: `TasselliSession` e le sue policy CORS
   `TasselliSession.Browser`, `.Native`, `.Read` e `.Identity`;
-  `TasselliCredential` e la policy di rate limiting `TasselliCredentials`; la
-  policy `TasselliDiagnosticsDisclosure`; gli schemi esterni e OIDC
+  `TasselliCredential` e la policy di rate limit `TasselliCredentials`; la
+  policy `TasselliDiagnosticsDisclosure`; schemi esterni e OIDC
   `tasselli.external*` e `tasselli.oidc.*`.
-- Permesso: `foundation.diagnostics.read`, owner `foundation`, ora è
-  `tasselli.diagnostics.read`, owner `tasselli`. Aggiorna le assegnazioni
-  salvate.
+- Permesso: `foundation.diagnostics.read`, titolare `foundation`, ora è
+  `tasselli.diagnostics.read`, titolare `tasselli`. Aggiorna i permessi salvati.
 - Telemetria: meter e activity source `Tasselli.Authentication`,
   `Tasselli.Auditing`, `Tasselli.Detection`, `Tasselli.Observability` e
   `Tasselli.Mcp`; ogni strumento `fabricators.*` ora è `tasselli.*`, per
   esempio `tasselli.audit.entries`; categorie di log `Tasselli.Http`,
   `Tasselli.Detection.Honeypots` e le categorie dei tipi `Tasselli.*`. Aggiorna
   dashboard, regole di allerta e chiavi dei livelli di log.
-- Invariati di proposito: le etichette di formato e i valori salvati precedenti
-  alla rinomina, come il prefisso degli hash di audit, le etichette di
-  rilevamento, decoy, escrow e token dell'esercitazione, gli scopi della
-  protezione dei segreti e dell'autenticazione forte, gli scopi degli intenti
-  monouso, le chiavi degli attori di audit e la radice delle chiavi di cache. I
-  dati esistenti, le catene di hash, i file di escrow e i link in sospeso
-  continuano a funzionare. Gli scopi dei segreti non possono iniziare né con
-  `foundation.` né con `tasselli.`.
+- Invariati di proposito: le etichette di formato e i valori salvati
+  precedenti alla rinomina, come il prefisso degli hash di audit, le etichette
+  dei token di rilevamento, decoy, escrow e drill, gli scopi della protezione
+  dei segreti e dell'autenticazione forte, gli scopi degli intenti monouso, le
+  chiavi attore di audit e la radice delle chiavi di cache. Dati esistenti,
+  catene di hash, file di escrow e link in sospeso continuano a funzionare. Gli
+  scopi dei segreti non possono iniziare né con `foundation.` né con
+  `tasselli.`.
 - Build: la soluzione è `Tasselli.slnx` e il progetto di build
   `build/Tasselli.Build`. Le variabili dei test sono `TASSELLI_TEST_POSTGRES`,
   `TASSELLI_TEST_TIMING` e `TASSELLI_TEST_TIMING_RUNS`.
+- Schema: `OneTimeIntentConfiguration` aggiunge un indice non univoco su
+  `one_time_intents (Authority, UserId)` (`IX_one_time_intents_Authority_UserId`),
+  usato da `RevokeForSubjectAsync` e dalla cancellazione dell'interessato. Ogni
+  host che mappa `OneTimeIntentConfiguration` vede una modifica del modello in
+  sospeso: genera una migrazione con i propri strumenti EF e applicala prima di
+  distribuire la 0.29.0. La migrazione generata contiene esattamente un
+  `CreateIndex` su `one_time_intents`; su una tabella PostgreSQL grande,
+  modificala per creare l'indice in modo concorrente. Nessun'altra tabella o
+  colonna cambia: gli id utente Guid, la cancellazione dell'interessato, i
+  limiti di posta per account, i tag con slot e il partecipante alla scrittura
+  della password usano le colonne esistenti.
+- Modifica incompatibile: un utente è `AuthenticationSubject(Authority, Guid
+  UserId)`. L'id utente è un Guid immutabile, mai `Guid.Empty`, e ogni
+  riferimento a un utente passa da esso; nomi, username e indirizzi email sono
+  solo attributi di ricerca. La chiave dell'account calcola l'hash del testo
+  `"D"` minuscolo, quindi non cambia per un host il cui id utente della 0.28 era
+  già testo Guid `"D"` minuscolo; qualsiasi altro testo dà una chiave nuova
+  (l'utente accede di nuovo e registra di nuovo fattori e passkey; non c'è uno
+  strumento di rimappatura). `AuthenticationFactorSummary.UserId` e
+  `IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds)`
+  usano Guid.
+- Modifica incompatibile: lo stato di autenticazione è la versione 2
+  (`AuthenticationStateV2` e i suoi record sostituiscono i record V1). `userId`
+  e `actor.userId` sono testo Guid `"D"` minuscolo; un client che accetta solo
+  la versione 1 deve cambiare. I corpi di login, refresh e `me` della sessione
+  scrivono `userId` e `actor.userId` come testo `"D"` minuscolo qualunque siano
+  le opzioni JSON dell'host. I corpi del login di sessione e dell'avvio di
+  un'impersonificazione accettano `userId` come testo Guid (`"D"`, `"N"`, `"B"`,
+  `"P"` o `"X"`, maiuscolo o minuscolo, senza spazi attorno) e altrimenti
+  rispondono `Authentication.InvalidInput` (401 sulla route di login di
+  sessione, 400 sull'avvio dell'impersonificazione). Il `sub` e l'`act.sub`
+  dell'asserzione di sessione, il claim `tasselli:user_id` e
+  `one_time_intents.UserId` portano il testo `"D"` minuscolo.
+- Modifica incompatibile: una riga salvata il cui id utente non è esattamente
+  testo Guid `"D"` minuscolo viene rifiutata, perché la revoca non la
+  raggiunge: una sessione interattiva sigillata per quell'id risponde 401
+  `Authentication.InvalidSession` su accesso e refresh, una riga legacy di
+  `RefreshSessions` viene rifiutata al riscatto e una riga aperta di
+  `one_time_intents` risulta scomparsa. Le sessioni degli utenti il cui id della
+  0.28 era già testo `"D"` minuscolo continuano a funzionare. Elimina le altre
+  righe legacy di sessione e di intento prima dell'aggiornamento.
+- Modifica incompatibile: percorso legacy dei token. `UserIdentity.UserId`, i
+  metodi di `IUserSessionStore`, `RefreshSessionRecord.UserId` e
+  `UserSessionCounter.UserId` sono Guid, salvati come testo `"D"` minuscolo
+  nelle colonne esistenti, quindi non richiedono migrazioni.
+- Modifica incompatibile: `IDecoyAccountWriter.FormatUserId` è rimosso; gli id
+  utente dei decoy vengono dall'`IUserIdGenerator` registrato con il momento di
+  creazione pianificato. `DecoyEntry.UserId` e `RawSignal.SubjectUserId` sono
+  `Guid?`; `DecoyExclusions.UserIds` contiene testo `"D"` minuscolo. Una voce
+  del registro scritta prima della 0.29 il cui id utente non è un Guid si legge
+  come un account senza id utente: una pianificata viene ripianificata con un
+  id nuovo, una creata va ritirata prima dell'aggiornamento.
+- Identità: `IUserIdGenerator` e `TasselliUserIds` (`New`, `Format`,
+  `TryParse`, `Parse`, `Random` versione 4 predefinito, `TimeOrdered` versione
+  7). `AddStrongAuthentication` e `AddTasselliDecoys` registrano
+  `TasselliUserIds.Random` se l'host non ha registrato un proprio generatore.
+  `AuthenticationRules.UserId(Guid)`. Il soggetto interno della registrazione
+  OIDC è un Guid fisso al posto del testo "pending", quindi un handle di
+  registrazione emesso prima dell'aggiornamento (dura minuti) non viene più
+  riscattato.
+- Cancellazione: `ISubjectEraser` (`AddTasselliSubjectErasure`,
+  `AddTasselliIdentityErasure<TContext>`, `AddTasselliMailErasure<TContext>`,
+  `AddTasselliDetectionErasure<TContext>`,
+  `AddTasselliLegacySessionErasure<TContext>`,
+  `AddTasselliSubjectErasureParticipant<T>`) cancella o oscura con una sola
+  chiamata ciò che Tasselli conserva su un interessato e scrive un evento
+  `Authentication.SubjectErased`. Eventi e catene di audit restano e continuano
+  a verificarsi. Il report conta per store; ripetere con lo stesso `ErasureId`
+  completa un'esecuzione incompleta senza un secondo evento. Un decoy non viene
+  mai cancellato: l'esecuzione risponde come per un soggetto senza nulla da
+  cancellare e solleva il segnale `decoy.erasure.attempt`; quando il catalogo
+  dei decoy non può rispondere, l'esecuzione resta `Incomplete` e non tocca
+  nulla. Prima di una cancellazione il soggetto deve essere sconosciuto al
+  resolver degli account e alla sorgente del principal. Codici di errore
+  `Erasure.InvalidRequest`, `Erasure.ParticipantFailed`, `Erasure.NotConfirmed`,
+  `Erasure.NotLegacy` ed `Erasure.StoreUnreachable`; metriche
+  `tasselli.erasure.runs`, `tasselli.erasure.gate_failures` e
+  `tasselli.erasure.stage_failures`. Tasselli non mappa alcuna route per essa.
+  `LegacyTokenUserId` deve essere uguale all'id utente del soggetto; qualsiasi
+  altro valore viene rifiutato con `Erasure.InvalidRequest`, così una
+  cancellazione non elimina mai il contatore delle sessioni legacy di un altro
+  utente.
+- Cancellazione: `ISubjectErasureGate` facoltativo
+  (`AddTasselliSubjectErasureGate<T>`, `SubjectErasureOptions.GateTimeout`) per
+  un prodotto che mette in coda le cancellazioni: un'esecuzione procede solo
+  dopo una presa in carico confermata legata esattamente a soggetto ed
+  `ErasureId`, altrimenti `Erasure.NotConfirmed`.
+- Cancellazione: `ILegacySubjectEraser`
+  (`AddTasselliLegacySubjectErasure<TContext>`, `ILegacySubjectErasureAuthorizer`
+  obbligatorio) cancella, dal codice di migrazione del prodotto, le righe che un
+  soggetto registrato di nuovo ha lasciato con il suo id utente testuale
+  precedente alla 0.29, dopo le verifiche di identità e di tenant e senza
+  scrivere nulla quando una verifica fallisce. Un testo Guid canonico risponde
+  `Erasure.NotLegacy`.
+- Cancellazione: la posta dell'interessato viene trovata con le grafie esatte
+  dei destinatari indicate nella richiesta. Le righe non inviate vengono
+  eliminate; quelle inviate o forse inviate restano fino alla loro
+  conservazione con il destinatario sostituito da `erased@erased.invalid`, i
+  payload rimossi e i testi di errore sostituiti da `erased:<ErasureId>`; le
+  loro anteprime vengono anonimizzate; l'interessato viene tolto da Cc, Bcc e
+  Reply-To della posta in coda di altre persone, che viene comunque inviata.
+- Modifica incompatibile: `ISecuritySignalEraser.EraseSubjectAsync(subject,
+  actorKeys, cancellationToken)` restituisce `SecuritySignalErasure` ed elimina
+  i segnali di un soggetto reale (dopo aver oscurato le consegne dei loro
+  avvisi) invece di risigillarli; i segnali del soggetto di un decoy vengono
+  ancora solo oscurati. Lancia `Detection.DecoyCheckUnavailable` prima di
+  qualsiasi scrittura quando il catalogo non può confermare il soggetto.
+- Modifica incompatibile: `IDecoyCatalog` ha due nuovi membri,
+  `FindAccountFreshAsync` e `FindAccountKeyFreshAsync` (`DecoyLookup`); gli host
+  che lo implementano devono aggiungerli.
+- Anteprime: `MailPreviewOptions.MaskPersonalData` vale true per impostazione
+  predefinita. Le nuove anteprime mostrano il testo mascherato per i valori del
+  modello sotto nomi di proprietà personali (`PersonalNameParts`) e per gli
+  indirizzi dell'elemento. Le anteprime scritte prima dell'aggiornamento restano
+  come sono fino alla scadenza. Imposta false per le anteprime della 0.28,
+  sapendo che una cancellazione dovrà poi ripulirle.
+- Password: le email di reimpostazione e di login via email sono limitate per
+  account per impostazione predefinita.
+  `PasswordCredentialOptions.ResetAccountLimits` e
+  `TasselliEmailLinkOptions.AccountLimits` (chiavi `password.reset.account` ed
+  `email-link.account`) valgono 10 all'ora e 30 al giorno, gli stessi valori dei
+  limiti per login, quindi tutti i login di un account condividono un unico
+  budget. Un account con un solo login non vede differenze; un account con più
+  login, o un resolver che accetta varianti del login, riceve ora al massimo
+  quella quantità di email in totale. Una chiave piena termina la richiesta in
+  silenzio come un login sconosciuto; la risposta HTTP non cambia. Contatori
+  `tasselli.password_reset.account_limited` e
+  `tasselli.email_link.account_limited`. Imposta `[]` per disattivarlo. Un
+  attacco mirato e prolungato che tiene piena la chiave dell'account limita
+  anche il vero titolare fino alla fine della finestra (i link di
+  reimpostazione generati dall'attacco funzionano comunque per il titolare; i
+  link via email no); la reimpostazione emessa dallo staff non ha limiti. Evita
+  un budget orario piccolo come 3 all'ora. Le righe vanno nella tabella
+  esistente dei limiti di azione.
+- Password (store EF): `IPasswordWriteParticipant<TContext>`, registrato con
+  `AddTasselliPasswordWriteParticipant<TContext, TParticipant>()`, esegue codice
+  del prodotto dentro la transazione di scrittura della password, con il lock
+  dell'account e prima di `SaveChanges`, per ogni scrittura che salva un hash:
+  `Set`, `Reset` (link self-service ed emessi dallo staff) e `Import`
+  (compreso il riempimento `OnlyIfAbsent`), mai `Rehash`. Riceve un
+  `PasswordWriteNotice`, mai l'hash. Un partecipante che lancia un'eccezione, o
+  una sua riga che fallisce al `SaveChanges`, annulla le modifiche a password,
+  account, audit e prodotto e produce `StrongAuthenticationException`
+  `Authentication.PasswordWriteRefused` (409 tramite `ClientError` e le route di
+  identità) con l'eccezione del partecipante come `InnerException`. Un errore
+  transitorio ripetuto dalla strategia di esecuzione esegue di nuovo il
+  partecipante su un nuovo contesto.
+- Password: su `/password-reset/*/complete` una scrittura della password
+  rifiutata risponde 409 `Authentication.PasswordWriteRefused`, non 400
+  `Authentication.InvalidProof`; il link è già consumato, quindi i client
+  chiedono un nuovo link. `PasswordResetService.CompleteAsync` documenta che
+  ogni eccezione dopo il consumo del link lo lascia consumato e la password
+  invariata.
+- Modifica incompatibile: un `IAuthenticationAccountResolver` registrato per
+  tipo o per istanza che ridefinisce solo uno tra `ResolveLoginAsync` e
+  `ResolveSubjectAsync` fa ora fallire l'avvio (`OptionsValidationException` da
+  `AddTasselliPasswords` e `AddTasselliIdentityPolicy`) invece di rispondere 500
+  al primo uso.
+- Modifica incompatibile: il costruttore di `EfStrongAuthenticationStore<TContext>`
+  riceve un nono parametro facoltativo `passwordWriteParticipants`; il codice
+  compilato contro la 0.28 che lo chiama va ricompilato.
+  `StrongAuthenticationException` ha un nuovo costruttore `(string code,
+  Exception? innerException)`.
+- Identità: `TasselliIdentityOptions.AdmissionReads` (predefinito
+  `PerRequest`). `Always` rilegge `IAuthenticationFactsSource.GetPrincipalAsync`
+  a ogni ammissione di sessione e a ogni controllo di
+  `TasselliAuthenticationPolicy`, così un soggetto che il prodotto disattiva
+  durante la richiesta viene negato al controllo successivo. Registrare il
+  valutatore come transient non è supportato.
+- Sessioni: `SessionRestrictionPolicy.Policy`. Una restrizione del prodotto può
+  indicare la policy di sessione del principal limitato; può solo rendere più
+  severa quella delle opzioni, campo per campo, e una più permissiva o non
+  valida nega l'ammissione. Viene risolta a ogni richiesta e refresh, mai
+  salvata, e si applica alle sessioni di impersonificazione del soggetto
+  limitato. Nessuna modifica di schema o di wire.
+- Fattori: sostituzione facoltativa di un fattore dal livello Recovery.
+  `TasselliIdentityOptions.AllowRecoveryFactorReplacement` e
+  `MfaPolicy.AllowRecoveryFactorReplacement` (predefinito false, attivo solo
+  finché `AllowRecoverySessions` è true) permettono a una sessione aperta con un
+  codice di recupero di registrare un fattore e poi rimuoverne uno perso, o di
+  sostituire in modo atomico l'unico TOTP. Una rimozione deve lasciare un
+  fattore registrato dopo l'autenticazione di quella sessione (altrimenti 409
+  `Authentication.FactorRequired`). Nuovi codici di audit
+  `Authentication.RecoveryTotpEnrolled`,
+  `Authentication.RecoveryPasskeyEnrolled`, `Authentication.RecoveryFactorRemoved`
+  e `Authentication.RecoveryTotpReplaced`; `SecurityEvent.RecoveryReplacement`;
+  `AuthenticationCommit.KeepSessionId`;
+  `IStrongAuthenticationStore.SupportsRevokeOthers`. Una sostituzione completata
+  revoca ogni altra sessione del soggetto nello stesso commit, anche con
+  `FactorChangeEffect.Preserve`. Con l'opzione attiva, la password più un solo
+  codice di recupero trapelato equivalgono alla presa completa dell'MFA;
+  abilitala solo quando i codici di recupero sono protetti come un fattore
+  completo.
+- Modifica incompatibile: un `IStrongAuthenticationAuthority` dell'host che
+  risponde `RequiredAssurance` Recovery per `EnrollFactor` o `RemoveFactor`
+  riceve ora le regole e i codici di audit della sostituzione a livello Recovery
+  descritti sopra. `EfStrongAuthenticationStore.SupportsRevokeOthers` è true
+  solo quando il contesto mappa le sessioni interattive.
+- Fattori: il `CreatedAt` di una passkey è l'ora del clock del servizio alla
+  registrazione (stesso valore in produzione con `TimeProvider.System`).
+- Route di identità: gli overload `MapTasselliIdentity(configure, prefix)` e
+  `MapTasselliPasswordRoutes(configure, prefix)` accettano un
+  `TasselliIdentityRouteOptions` i cui `RepairKinds` e `SetupKinds` scelgono le
+  sessioni con restrizione che ogni route ammette. I valori predefiniti, e gli
+  overload esistenti, ammettono gli stessi tipi di prima; `/state` ammette
+  sempre ogni tipo; un tipo non definito o una lista null generano
+  un'eccezione quando le route sono mappate. Una chiamata con un letterale
+  `null` è ora ambigua in compilazione. La tabella delle route ora indica
+  PasswordChangeRequired sulle route di riparazione delle credenziali, come il
+  codice ammette dalla 0.26.0.
+- Modifica incompatibile: le righe di segnale del rilevamento salvano un tag del
+  soggetto con slot, HMAC di chiave del soggetto, bucket e uno slot casuale in
+  [0, 8) con la sottochiave congelata `fab-detect/1/tag`, quindi il numero di
+  righe di un tag del soggetto in un dump non ripete più i login falliti del
+  soggetto; il tag di placement è casuale. La cancellazione e lo sweep dei decoy
+  leggono ogni tag di slot e il tag unico della 0.28, quindi le righe più
+  vecchie restano cancellabili e verificabili dallo sweep finché la loro
+  conservazione non scade. Un nodo 0.28 non legge le nuove righe: una flotta
+  mista 0.28 e 0.29 e un ritorno alla 0.28 non sono supportati. Nessuna
+  modifica allo schema.
+- Audit: il nuovo pacchetto `Tasselli.Auditing.Tool` installa `tasselli-audit`.
+  `tasselli-audit verify <bundle> [--keys keys.json] [--checkpoints
+  anchors.jsonl] [--json]` verifica offline un export JSON Lines con lo stesso
+  `AuditChainVerifier`. Il codice di uscita 0 indica coerente e dimostrato da
+  una chiave fidata, 1 indica problemi trovati (`Unauthenticated` è indicato
+  come non manomissione), 2 indica un errore di uso o di input. Verifica solo
+  gli stream `Records` e `Access` di un bundle; non c'è una modalità database.
+- Analyzer: `Tasselli.Authoring` distribuisce `TAS0101`, un avviso su
+  `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` ed
+  `ExecuteDeleteAsync` su un insieme di un tipo `[AuditedRecord]`, perché quelle
+  scritture saltano `SaveChanges` e quindi l'audit trail. Imposta
+  `dotnet_diagnostic.TAS0101.severity = error` per far fallire la build. L'SQL
+  grezzo non è controllato. `Microsoft.CodeAnalysis.CSharp` 4.8.0 è solo una
+  dipendenza di build; nessun assembly Roslyn arriva a un consumer. Un progetto
+  che esegue quelle chiamate su un insieme sottoposto ad audit riceve l'avviso
+  all'aggiornamento.
+- Sicurezza: nella 0.28 `AuditChainVerifier.VerifyBundleAsync` poteva riportare
+  come valido un export con la coda rimossa: le voci che finivano prima del
+  `toSequence` del manifest non erano segnalate, un checkpoint fidato oltre
+  l'intervallo del manifest era ignorato, e un bundle senza voci era valido
+  anche senza chiavi fidate. Ora i primi due casi riportano `Truncated` e un
+  bundle senza voci non è mai valido. `POST /audit/{stream}/verify` con un
+  `toSequence` esplicito riportava una coda cancellata come `Unauthenticated` e
+  ignorava un checkpoint fidato oltre di esso; ora entrambi riportano
+  `Truncated`. Verifica di nuovo ogni export o intervallo controllato con la
+  0.28.
+- Limite noto: intenti, limiti di azione e righe di access context che uno
+  store registrato tiene fuori dal contesto della cancellazione di identità non
+  vengono cancellati; la fase di identità li riporta `Failed` con
+  `Erasure.StoreUnreachable` e l'esecuzione resta `Incomplete`. Il controllo
+  accetta solo gli store EF di Tasselli su quel contesto, quindi un
+  `IOneTimeIntentStore`, `IActionLimiter` o `IAccessContextStore` decorato
+  risulta non raggiungibile a ogni esecuzione.
+- Limite noto: una riga di posta trattenuta per un'anteprima non decifrabile
+  viene eliminata dopo `CompletedRetention`; l'anteprima resta fino alla
+  propria scadenza e nessuna esecuzione successiva la ritrova. Il confronto
+  delle liste in copia toglie anche la voce di un altro destinatario il cui
+  nome visualizzato contiene l'indirizzo dell'interessato.
+- Limite noto: i tag con slot agiscono solo dentro un bucket, quindi un dump
+  mostra ancora il numero di righe del bucket e il numero di tag distinti; il
+  conteggio dei marker di deduplicazione ripete ancora i fallimenti di un decoy
+  da una stessa sorgente.
+
+### Aggiornamento alla 0.29.0
+
+- Genera e applica la migrazione dell'indice degli intenti monouso (vedi
+  Schema) prima della distribuzione, per ogni contesto che mappa
+  `OneTimeIntentConfiguration`.
+- Controlla ogni id utente della 0.28. Gli utenti il cui id è testo Guid `"D"`
+  minuscolo mantengono chiavi dell'account, fattori, passkey e sessioni. Per
+  qualsiasi altro testo, elimina le righe legacy di `RefreshSessions`,
+  `UserSessionCounters` e le righe aperte di `one_time_intents` prima
+  dell'aggiornamento, aspettati che quegli utenti accedano di nuovo e
+  registrino di nuovo i fattori, e cancella le righe con le vecchie chiavi con
+  `ILegacySubjectEraser` da un job di migrazione.
+- Ritira i decoy creati con un id utente che non è un Guid prima
+  dell'aggiornamento.
+- Aggiorna insieme tutti i nodi di rilevamento; non eseguire cancellazioni
+  mentre gira un nodo 0.28. Il ritorno alla 0.28 non è supportato.
+- I client che leggono lo stato di autenticazione devono accettare la versione
+  2.
+- Valuta i limiti di posta per account, le anteprime mascherate e il 409 su una
+  scrittura della password rifiutata; ognuno è attivo per impostazione
+  predefinita o cambia una risposta.
+- Gli host che implementano `IDecoyCatalog` aggiungono i suoi due nuovi membri;
+  gli host che chiamano `ISecuritySignalEraser.EraseSubjectAsync` passano alla
+  nuova firma.
+- Verifica di nuovo ogni export o intervallo di audit controllato con la 0.28.
 
 ## 0.28.0 (2026-11-24)
 

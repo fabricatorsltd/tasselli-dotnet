@@ -1,0 +1,5 @@
+{
+  "title": "Analizzare i tempi delle richieste al backend",
+  "summary": "Combina log strutturati, telemetria ed esposizione controllata dei tempi del server.",
+  "group": "Integrazioni"
+}

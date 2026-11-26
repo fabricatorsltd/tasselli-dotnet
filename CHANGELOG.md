@@ -7,7 +7,9 @@
   carried `Fabricators` or `Foundation` now carries `Tasselli`. The new wire
   names apply at once, with no period that accepts both. Unbranded names stay:
   routes such as `/auth/identity`, error codes, `X-Api-Key`, `X-Bff-Secret`,
-  `X-Session-CSRF` and the database tables. No schema change.
+  `X-Session-CSRF` and the database tables. The rename changes no table or
+  column; the one schema change of 0.29.0 is the one-time intent index (see
+  Schema).
 - Packages: `Fabricators.<Name>` is now `Tasselli.<Name>` for every library and
   tool. Update `PackageReference`, `using` and `packageSourceMapping` patterns
   (`Tasselli.*`). The tools are `Tasselli.Authoring.Tool`
@@ -16,6 +18,9 @@
   `TASSELLI_DRILL_KEY`); the developer MCP sample is `tasselli-mcp`. The
   authoring package imports `buildTransitive/Tasselli.Authoring.props` and
   `tasselli.globalconfig`. Source check ids are `TAS0001` and `TAS0002`.
+- Distribution: stable Tasselli packages are published to nuget.org through
+  Trusted Publishing, with symbols where available. GitHub Packages also
+  carries stable packages and remains the source for prereleases.
 - API: `AddFoundation*`, `UseFoundation*`, `MapFoundation*`, `ApplyFoundation*`,
   `RequireFoundation*`, `AcceptFoundationStepUp`, `StampFoundationTimingPhase`,
   `WithFoundationDenials`, `AddFabricators*`, `UseFabricators*` and
@@ -43,8 +48,9 @@
   can be set the same way. Logins in flight at deploy fail once, and tokens that
   carry the old claim types are rejected. One alert dedup window resets. A host
   that maps Tasselli record types into its own context sees the new type names
-  in its EF model snapshot; add a migration, confirm it is empty and keep the
-  snapshot.
+  in its EF model snapshot; add a migration and keep the snapshot. The
+  migration holds the one-time intent index when the context maps
+  `OneTimeIntentConfiguration`, and nothing else.
 - Schemes and policies: `TasselliSession` and its CORS policies
   `TasselliSession.Browser`, `.Native`, `.Read` and `.Identity`;
   `TasselliCredential` and the rate-limit policy `TasselliCredentials`; the
@@ -67,6 +73,257 @@
 - Build: the solution is `Tasselli.slnx` and the build project
   `build/Tasselli.Build`. Test variables are `TASSELLI_TEST_POSTGRES`,
   `TASSELLI_TEST_TIMING` and `TASSELLI_TEST_TIMING_RUNS`.
+- Schema: `OneTimeIntentConfiguration` adds a non-unique index on
+  `one_time_intents (Authority, UserId)` (`IX_one_time_intents_Authority_UserId`),
+  used by `RevokeForSubjectAsync` and the subject erasure. Every host that maps
+  `OneTimeIntentConfiguration` sees a pending model change: generate a migration
+  with its own EF tooling and apply it before deploying 0.29.0. The generated
+  migration holds exactly one `CreateIndex` on `one_time_intents`; on a large
+  PostgreSQL table, edit it to build the index concurrently. No other table or
+  column changes: the Guid user ids, the subject erasure, the account mail
+  limits, the slot tags and the password write participant use the existing
+  columns.
+- Breaking: a user is `AuthenticationSubject(Authority, Guid UserId)`. The user
+  id is an immutable Guid, never `Guid.Empty`, and every reference to a user
+  goes through it; names, usernames and email addresses are lookup attributes
+  only. The account key hashes the lowercase `"D"` text, so it is unchanged for
+  a host whose 0.28 user id text was already lowercase `"D"` Guid text; any
+  other text gives a new key (the user signs in again and enrolls factors and
+  passkeys again; there is no remap tool). `AuthenticationFactorSummary.UserId`
+  and `IStrongAuthenticationStore.ReadFactorSummariesAsync(authority, userIds)`
+  take Guid.
+- Breaking: the authentication state is version 2 (`AuthenticationStateV2` and
+  its member records replace the V1 records). `userId` and `actor.userId` are
+  lowercase `"D"` Guid text; a client that accepts only version 1 must change.
+  The session login, refresh and `me` bodies write `userId` and `actor.userId`
+  as lowercase `"D"` text whatever the host's JSON options. The session login
+  and impersonation start bodies take `userId` as Guid text (`"D"`, `"N"`,
+  `"B"`, `"P"` or `"X"`, any case, no surrounding whitespace) and answer
+  `Authentication.InvalidInput` otherwise (401 on the session login route, 400
+  on impersonation start). The session assertion `sub` and `act.sub`, the
+  `tasselli:user_id` claim and `one_time_intents.UserId` carry the lowercase
+  `"D"` text.
+- Breaking: a stored row whose user id is not exactly lowercase `"D"` Guid text
+  is refused, because revocation cannot reach it: an interactive session sealed
+  for it answers 401 `Authentication.InvalidSession` on access and refresh, a
+  legacy `RefreshSessions` row is rejected at redemption, and an open
+  `one_time_intents` row reads as gone. Sessions of users whose 0.28 id was
+  already lowercase `"D"` text keep working. Delete the other legacy session
+  and intent rows before upgrading.
+- Breaking: legacy token path. `UserIdentity.UserId`, the `IUserSessionStore`
+  methods, `RefreshSessionRecord.UserId` and `UserSessionCounter.UserId` are
+  Guid, stored as lowercase `"D"` text in the existing columns, so no migration
+  is needed for them.
+- Breaking: `IDecoyAccountWriter.FormatUserId` is removed; decoy user ids come
+  from the registered `IUserIdGenerator` at the planned creation time.
+  `DecoyEntry.UserId` and `RawSignal.SubjectUserId` are `Guid?`;
+  `DecoyExclusions.UserIds` holds lowercase `"D"` text. A registry entry
+  written before 0.29 whose user id is no Guid reads as an account without a
+  user id: a planned one is planned again with a new id, a created one should
+  be retired before upgrading.
+- Identity: `IUserIdGenerator` and `TasselliUserIds` (`New`, `Format`,
+  `TryParse`, `Parse`, `Random` version 4 by default, `TimeOrdered` version 7).
+  `AddStrongAuthentication` and `AddTasselliDecoys` register
+  `TasselliUserIds.Random` unless the host registered its own generator.
+  `AuthenticationRules.UserId(Guid)`. The internal OIDC registration subject is
+  a fixed Guid in place of the text "pending", so a registration handle issued
+  before the upgrade (minutes long) no longer redeems.
+- Erasure: `ISubjectEraser` (`AddTasselliSubjectErasure`,
+  `AddTasselliIdentityErasure<TContext>`, `AddTasselliMailErasure<TContext>`,
+  `AddTasselliDetectionErasure<TContext>`,
+  `AddTasselliLegacySessionErasure<TContext>`,
+  `AddTasselliSubjectErasureParticipant<T>`) erases or redacts in one call what
+  Tasselli stores about a data subject and writes one
+  `Authentication.SubjectErased` event. Audit events and chains are kept and
+  keep verifying. The report counts per store; a retry with the same
+  `ErasureId` finishes an incomplete run without a second event. A decoy is
+  never erased: the run answers like a subject with nothing to erase and raises
+  the `decoy.erasure.attempt` signal; when the decoy catalog cannot answer, the
+  run stays `Incomplete` and touches nothing. Before an erasure the subject
+  must be unknown to the account resolver and the principal source. Error codes
+  `Erasure.InvalidRequest`, `Erasure.ParticipantFailed`, `Erasure.NotConfirmed`,
+  `Erasure.NotLegacy` and `Erasure.StoreUnreachable`; metrics
+  `tasselli.erasure.runs`, `tasselli.erasure.gate_failures` and
+  `tasselli.erasure.stage_failures`. Tasselli maps no route for it.
+  `LegacyTokenUserId` must equal the subject's user id; any other value is
+  refused with `Erasure.InvalidRequest`, so an erasure never deletes another
+  user's legacy session counter.
+- Erasure: optional `ISubjectErasureGate` (`AddTasselliSubjectErasureGate<T>`,
+  `SubjectErasureOptions.GateTimeout`) for a product that queues erasure: a run
+  goes ahead only after a committed claim bound to the exact subject and
+  `ErasureId`, else `Erasure.NotConfirmed`.
+- Erasure: `ILegacySubjectEraser` (`AddTasselliLegacySubjectErasure<TContext>`,
+  required `ILegacySubjectErasureAuthorizer`) erases, from product migration
+  code, the rows a re-enrolled subject left under its pre-0.29 user id text,
+  after identity and tenant binding checks and with nothing written when a
+  check fails. A canonical Guid text answers `Erasure.NotLegacy`.
+- Erasure: the subject's mail is found by the request's exact recipient
+  spellings. Unsent rows are deleted; sent and possibly sent rows keep their
+  retention with the recipient replaced by `erased@erased.invalid`, payloads
+  removed and error texts replaced by `erased:<ErasureId>`; their previews are
+  anonymized; the subject is removed from Cc, Bcc and Reply-To of other
+  people's queued mail, which is still sent.
+- Breaking: `ISecuritySignalEraser.EraseSubjectAsync(subject, actorKeys,
+  cancellationToken)` returns `SecuritySignalErasure` and deletes a real
+  subject's signals (after redacting the deliveries of their alerts) instead of
+  re-sealing them; a decoy subject's signals are still only redacted. It throws
+  `Detection.DecoyCheckUnavailable` before any write when the catalog cannot
+  confirm the subject.
+- Breaking: `IDecoyCatalog` has two new members, `FindAccountFreshAsync` and
+  `FindAccountKeyFreshAsync` (`DecoyLookup`); hosts that implement it must add
+  them.
+- Previews: `MailPreviewOptions.MaskPersonalData` defaults to true. New
+  previews show the masked text for model values under personal property names
+  (`PersonalNameParts`) and for the item's addresses. Previews written before
+  the upgrade stay as stored until they expire. Set it to false for the 0.28
+  previews, knowing that an erasure then has to clean them.
+- Passwords: reset and email-link mail is limited per account by default.
+  `PasswordCredentialOptions.ResetAccountLimits` and
+  `TasselliEmailLinkOptions.AccountLimits` (keys `password.reset.account` and
+  `email-link.account`) default to 10 per hour and 30 per day, the login-limit
+  values, so every login of one account shares one budget. An account with one
+  login sees no change; an account with several logins, or a resolver that
+  accepts login variants, now gets at most that much mail in all. A full key
+  ends the request silently like an unknown login; the HTTP answer is
+  unchanged. Counters `tasselli.password_reset.account_limited` and
+  `tasselli.email_link.account_limited`. Set `[]` to disable it. A sustained,
+  targeted attack that keeps the account key full also throttles the real
+  owner until the window ends (reset links the attack triggers still work for
+  the owner; email links do not); staff-issued reset has no limit. Avoid a
+  small hourly budget such as 3 per hour. Rows go to the existing action limit
+  table.
+- Passwords (EF store): `IPasswordWriteParticipant<TContext>`, registered with
+  `AddTasselliPasswordWriteParticipant<TContext, TParticipant>()`, runs product
+  code inside the password write transaction, under the account lock and before
+  `SaveChanges`, for every write that stores a hash: `Set`, `Reset`
+  (self-service and staff-issued links) and `Import` (an `OnlyIfAbsent` fill
+  included), never `Rehash`. It receives a `PasswordWriteNotice`, never the
+  hash. A throwing participant, or a participant row that fails at
+  `SaveChanges`, rolls back the password, account, audit and product changes
+  and gives `StrongAuthenticationException` `Authentication.PasswordWriteRefused`
+  (409 through `ClientError` and the identity routes) with the participant
+  exception as `InnerException`. A transient failure retried by the execution
+  strategy runs the participant again on a new context.
+- Passwords: on `/password-reset/*/complete` a refused password write answers
+  409 `Authentication.PasswordWriteRefused`, not 400
+  `Authentication.InvalidProof`; the link is already spent, so clients ask for
+  a new link. `PasswordResetService.CompleteAsync` documents that any exception
+  after the link is spent leaves it spent and the password unchanged.
+- Breaking: an `IAuthenticationAccountResolver` registered by type or instance
+  that overrides only one of `ResolveLoginAsync` and `ResolveSubjectAsync` now
+  fails start (`OptionsValidationException` from `AddTasselliPasswords` and
+  `AddTasselliIdentityPolicy`) instead of answering 500 on first use.
+- Breaking: the `EfStrongAuthenticationStore<TContext>` constructor gains a
+  ninth optional parameter `passwordWriteParticipants`; code compiled against
+  0.28 that calls it must be rebuilt. `StrongAuthenticationException` gains a
+  `(string code, Exception? innerException)` constructor.
+- Identity: `TasselliIdentityOptions.AdmissionReads` (default `PerRequest`).
+  `Always` reads `IAuthenticationFactsSource.GetPrincipalAsync` again at every
+  session admission and every `TasselliAuthenticationPolicy` check, so a
+  subject the product disables mid-request is denied at the next check.
+  Registering the evaluator as transient is not supported.
+- Sessions: `SessionRestrictionPolicy.Policy`. A product restriction can carry
+  the session policy of the restricted principal; it may only tighten the
+  options policy, field by field, and a looser or invalid one denies admission.
+  It is resolved on every request and refresh, never stored, and applies to
+  impersonation sessions of the restricted subject. No schema or wire change.
+- Factors: opt-in Recovery-level factor replacement.
+  `TasselliIdentityOptions.AllowRecoveryFactorReplacement` and
+  `MfaPolicy.AllowRecoveryFactorReplacement` (default false, effective only
+  while `AllowRecoverySessions` is true) let a session signed in with a
+  recovery code enroll a factor and then remove a lost one, or swap the only
+  TOTP atomically. A removal must leave a factor enrolled since that session's
+  authentication (409 `Authentication.FactorRequired` otherwise). New audit
+  codes `Authentication.RecoveryTotpEnrolled`,
+  `Authentication.RecoveryPasskeyEnrolled`, `Authentication.RecoveryFactorRemoved`
+  and `Authentication.RecoveryTotpReplaced`; `SecurityEvent.RecoveryReplacement`;
+  `AuthenticationCommit.KeepSessionId`;
+  `IStrongAuthenticationStore.SupportsRevokeOthers`. A completed replacement
+  revokes every other session of the subject in the same commit, also under
+  `FactorChangeEffect.Preserve`. With the option on, the password plus one
+  leaked recovery code is a full MFA takeover; enable it only when recovery
+  codes are guarded as a full factor.
+- Breaking: a host `IStrongAuthenticationAuthority` that answers
+  `RequiredAssurance` Recovery for `EnrollFactor` or `RemoveFactor` now gets the
+  Recovery-level replacement rules and audit codes above.
+  `EfStrongAuthenticationStore.SupportsRevokeOthers` is true only when the
+  context maps the interactive sessions.
+- Factors: passkey `CreatedAt` is the service clock at enrollment (same value in
+  production with `TimeProvider.System`).
+- Identity routes: overloads `MapTasselliIdentity(configure, prefix)` and
+  `MapTasselliPasswordRoutes(configure, prefix)` take a
+  `TasselliIdentityRouteOptions` whose `RepairKinds` and `SetupKinds` choose the
+  restricted sessions each route admits. The defaults, and the existing
+  overloads, admit the same kinds as before; `/state` still admits every kind;
+  an undefined kind or a null list throws when the routes are mapped. A call
+  with a `null` literal is now ambiguous at compile time. The route table now
+  lists PasswordChangeRequired on the credential-repair routes, as the code has
+  admitted it since 0.26.0.
+- Breaking: detection signal rows store a slot subject tag, HMAC of subject
+  key, bucket and a random slot in [0, 8) under the frozen `fab-detect/1/tag`
+  subkey, so the row count of a subject tag in a dump no longer repeats the
+  subject's failed logins; the placement tag is random. The eraser and the
+  decoy sweep read every slot tag and the single tag of 0.28, so older rows stay
+  erasable and sweepable until their retention ends. A 0.28 node cannot read
+  the new rows: a mixed 0.28 and 0.29 fleet and a rollback to 0.28 are not
+  supported. No schema change.
+- Audit: the new `Tasselli.Auditing.Tool` package installs `tasselli-audit`.
+  `tasselli-audit verify <bundle> [--keys keys.json] [--checkpoints
+  anchors.jsonl] [--json]` verifies a JSON Lines export offline with the same
+  `AuditChainVerifier`. Exit code 0 means consistent and proven by a trusted
+  key, 1 means issues found (`Unauthenticated` is labelled as not tampering), 2
+  means a usage or input error. It verifies the `Records` and `Access` streams
+  of a bundle only; there is no database mode.
+- Analyzer: `Tasselli.Authoring` ships `TAS0101`, a warning on
+  `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` and
+  `ExecuteDeleteAsync` over a set of an `[AuditedRecord]` type, because those
+  writes skip `SaveChanges` and so the audit trail. Set
+  `dotnet_diagnostic.TAS0101.severity = error` to fail the build. Raw SQL is
+  not checked. `Microsoft.CodeAnalysis.CSharp` 4.8.0 is a build-time
+  dependency only; no Roslyn assembly reaches a consumer. A project that runs
+  those calls on an audited set gets the warning on upgrade.
+- Security: in 0.28 `AuditChainVerifier.VerifyBundleAsync` could report an
+  export with its tail removed as valid: entries that ended before the
+  manifest's `toSequence` were not flagged, a trusted checkpoint beyond the
+  manifest's range was ignored, and a bundle without entries was valid even
+  without trusted keys. Now the first two report `Truncated` and a bundle
+  without entries is never valid. `POST /audit/{stream}/verify` with an
+  explicit `toSequence` reported a deleted tail as `Unauthenticated` and
+  ignored a trusted checkpoint beyond it; both now report `Truncated`. Verify
+  again any export or range checked with 0.28.
+- Known limitation: intents, action limits and access context rows that a
+  registered store keeps outside the identity erasure context are not erased;
+  the identity stage reports them `Failed` with `Erasure.StoreUnreachable` and
+  the run stays `Incomplete`. The check accepts only the Tasselli EF stores over
+  that context, so a decorated `IOneTimeIntentStore`, `IActionLimiter` or
+  `IAccessContextStore` is reported unreachable on every run.
+- Known limitation: a mail row held for an undecryptable preview is purged
+  after `CompletedRetention`; the preview then stays until its own expiry and
+  no later run finds it. Copy-list matching also removes another recipient's
+  entry whose display name contains the subject's address.
+- Known limitation: slot tags act only within one bucket, so a dump still shows
+  the bucket row count and the distinct tag count; the dedup marker count still
+  repeats one decoy's failures from one source.
+
+### Upgrade to 0.29.0
+
+- Generate and apply the one-time intent index migration (see Schema) before
+  deploying, for every context that maps `OneTimeIntentConfiguration`.
+- Check every 0.28 user id. Users whose id text is lowercase `"D"` Guid text
+  keep their account keys, factors, passkeys and sessions. For any other text,
+  delete the legacy `RefreshSessions`, `UserSessionCounters` and open
+  `one_time_intents` rows before upgrading, expect those users to sign in again
+  and enroll their factors again, and erase the rows under their old keys with
+  `ILegacySubjectEraser` from a migration job.
+- Retire decoys created with a non-Guid user id before upgrading.
+- Upgrade every detection node together; do not run an erasure while a 0.28
+  node runs. A rollback to 0.28 is not supported.
+- Clients that read the authentication state must accept version 2.
+- Review the per-account mail limits, the masked previews and the 409 on a
+  refused password write; each is on by default or changes an answer.
+- Hosts that implement `IDecoyCatalog` add its two new members; hosts that
+  call `ISecuritySignalEraser.EraseSubjectAsync` move to the new signature.
+- Verify again any audit export or range checked with 0.28.
 
 ## 0.28.0 (2026-11-24)
 

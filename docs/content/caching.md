@@ -57,7 +57,7 @@ services.AddTasselliTemplates(options =>
 });
 ```
 
-The allowed bounds are 1–4096 entries and 1 second–1 day. This cache never uses the
+The allowed bounds are 1-4096 entries and 1 second-1 day. This cache never uses the
 host's shared `IFusionCache`, distributed cache or backplane; syntax trees remain
 inside the renderer process. Disposal releases the private cache.
 `ScribanTemplateRenderer.CacheStatistics` exposes parse/entry counts only, without

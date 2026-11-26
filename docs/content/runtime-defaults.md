@@ -2,7 +2,7 @@
 
 Status: supplied in **0.15.0**; **0.18.0** preserves explicit
 DateTimeOffset output offsets and adds an explicit UTC-only output policy.
-Versions 0.15.0–0.17.0 normalize both input and output to UTC. Version 0.14.0
+Versions 0.15.0-0.17.0 normalize both input and output to UTC. Version 0.14.0
 does not supply these configuration methods. This contract is independent of
 machine locale/TZ.
 

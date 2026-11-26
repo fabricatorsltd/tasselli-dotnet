@@ -455,7 +455,7 @@ Graph 401/403/429 preserve authentication/authorization/throttling distinctions;
 ordinary 4xx rejection is explicit, while 408, 504, other 5xx and connection failure
 after entering submission remain conservatively uncertain. Since 0.22.0, Graph 503,
 name resolution and TLS handshake failures are `Unavailable`. Retry-After supports delta/date forms,
-bounded to 0–24 hours. No status causes an automatic retry or reauthentication replay.
+bounded to 0-24 hours. No status causes an automatic retry or reauthentication replay.
 SMTP command rejection has a known negative outcome; a dropped response after DATA
 is UnknownOutcome. Cancellation after external submission starts also cannot prove
 that no message was sent. Preserve that outcome with a non-cancelled cleanup workflow.

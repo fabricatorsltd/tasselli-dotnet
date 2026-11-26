@@ -73,7 +73,7 @@ string runtimeValue = protector.Unprotect(scope, protectedValue);
 
 Every segment is passed separately to Data Protection. Authority and purposes
 are stable and case-sensitive, without normalization or flattened concatenation.
-Use 1–16 purpose segments, each 1–200 characters, without control characters or
+Use 1-16 purpose segments, each 1-200 characters, without control characters or
 malformed Unicode. Authority follows the same segment bounds. Choose scopes from
 trusted server context: knowing a scope or ciphertext is not an authorization grant.
 

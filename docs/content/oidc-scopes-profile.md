@@ -26,7 +26,7 @@ registered application; a Google example is not an Apple consent configuration.
 Native SDKs acquire their own tokens: configure their consent request separately.
 The backend's audience, issuer, signature, nonce and intent checks remain required.
 
-Lists must contain `openid`, have 1–64 distinct case-sensitive OAuth scope tokens,
+Lists must contain `openid`, have 1-64 distinct case-sensitive OAuth scope tokens,
 and use at most 256 characters per token and 8,192 characters including separators.
 Empty/default arrays, null items, duplicates, whitespace, quotes, backslashes,
 non-ASCII characters and control characters fail registration. Tasselli does
