@@ -403,6 +403,42 @@ public sealed class EmailConfirmationTests
     }
 
     [Fact]
+    public async Task StrayBitsInAChallengeOrTokenAnswerInvalidWithoutThrowing()
+    {
+        await using var f = new ConfirmationFixture();
+        await f.InitializeAsync();
+        EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
+            Subject,
+            Address
+        );
+        string id = challenge.ChallengeId!;
+        string code = f.Mailer.Sent[0].Code!;
+
+        foreach (
+            string stray in new[]
+            {
+                id[..21] + (id[21] == 'B' ? "C" : "B") + id[22..],
+                id[..65] + (id[65] == 'B' ? "C" : "B"),
+                "PHdxqbW8GpBPU_rpSnts8F.KYzKyT04jtsA_z2EghR_sYbrrePWhKWsZJ8F-foCHNF",
+            }
+        )
+        {
+            Assert.Equal(
+                EmailConfirmationStatus.Invalid,
+                (await f.Service.ConfirmCodeAsync(Subject, stray, code)).Status
+            );
+            Assert.Equal(
+                EmailConfirmationStatus.Invalid,
+                (await f.Service.ConfirmLinkAsync(stray, Subject)).Status
+            );
+        }
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await f.Service.ConfirmCodeAsync(Subject, id, code)).Status
+        );
+    }
+
+    [Fact]
     public async Task LinkModeConfirmsOnceAndItsTokenIsNoCodeChallenge()
     {
         await using var f = new ConfirmationFixture(options =>
