@@ -289,12 +289,14 @@ public sealed class DecoyRegistryTests
     [Fact]
     public async Task TheRefresherLoadsAtStartAndPicksUpAChangeWithinOneInterval()
     {
-        await using var fixture = new RegistryFixture(TimeSpan.FromSeconds(1));
+        var interval = TimeSpan.FromSeconds(1);
+        await using var fixture = new RegistryFixture(interval);
         using DecoyCatalog catalog = fixture.Catalog();
+        var clock = new RefreshClock(fixture.Clock);
         using var refresher = new DecoyRegistryRefresher(
             catalog,
             fixture.Options,
-            TimeProvider.System,
+            clock,
             NullLogger<DecoyRegistryRefresher>.Instance
         );
 
@@ -302,24 +304,25 @@ public sealed class DecoyRegistryTests
         try
         {
             Assert.Equal(1, catalog.Snapshot.Generation);
+            using var reloads = new ReloadRecorder();
             await fixture.AppendAsync(
                 "tenant-c",
                 RegistryFixture.Account("tenant-c", "u-3", "three@example.test")
             );
-            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
-            while (
-                !catalog.IsDecoyLogin("three@example.test")
-                && DateTime.UtcNow < deadline
-            )
-            {
-                await Task.Delay(50);
-            }
-            Assert.True(catalog.IsDecoyLogin("three@example.test"));
+            (ITimer timer, TimeSpan due, TimeSpan period) =
+                await clock.Scheduled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(interval, due);
+            Assert.Equal(interval, period);
+
+            fixture.Clock.Advance(interval);
+            Assert.True(timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+            await reloads.Reloaded.WaitAsync(TimeSpan.FromSeconds(10));
         }
         finally
         {
             await refresher.StopAsync(default);
         }
+        Assert.True(catalog.IsDecoyLogin("three@example.test"));
     }
 
     [Fact]
@@ -779,6 +782,35 @@ public sealed class DecoyRegistryTests
         ) => inner.TryUpdateAsync(shard, expectedVersion, cancellationToken);
     }
 
+    private sealed class RefreshClock(TestClock clock) : TimeProvider
+    {
+        public TaskCompletionSource<(
+            ITimer Timer,
+            TimeSpan Due,
+            TimeSpan Period
+        )> Scheduled { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override DateTimeOffset GetUtcNow() => clock.GetUtcNow();
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            ITimer timer = clock.CreateTimer(
+                callback,
+                state,
+                Timeout.InfiniteTimeSpan,
+                Timeout.InfiniteTimeSpan
+            );
+            Scheduled.TrySetResult((timer, dueTime, period));
+            return timer;
+        }
+    }
+
     // registry_reloads measurements by outcome; the registry test classes
     // run in a collection without parallelization, so no other catalog
     // emits meanwhile.
@@ -786,6 +818,11 @@ public sealed class DecoyRegistryTests
     {
         private readonly MeterListener _listener = new();
         private readonly ConcurrentQueue<string> _outcomes = new();
+        private readonly TaskCompletionSource _reloaded = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task Reloaded => _reloaded.Task;
 
         public ReloadRecorder()
         {
@@ -811,6 +848,10 @@ public sealed class DecoyRegistryTests
                             for (int i = 0; i < value; i++)
                             {
                                 _outcomes.Enqueue((string)tag.Value!);
+                            }
+                            if (tag.Value is "reloaded")
+                            {
+                                _reloaded.TrySetResult();
                             }
                         }
                     }
