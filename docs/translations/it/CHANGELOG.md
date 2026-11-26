@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.0 (non rilasciata)
+## 0.29.0 (2026-11-26)
 
 - Rinomina: il prodotto ora si chiama Tasselli, un prodotto di fabricators. Ogni
   pacchetto, namespace, tipo, metodo di estensione, strumento, nome sul wire e

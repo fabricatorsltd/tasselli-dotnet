@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.0 (unreleased)
+## 0.29.0 (2026-11-26)
 
 - Rename: the product is now Tasselli, a product by fabricators. Every package,
   namespace, type, extension method, tool, wire name and telemetry name that
