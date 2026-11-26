@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -887,6 +888,64 @@ public sealed class EmailLinkLoginTests
             1,
             await host.F.AuditCountAsync("Authentication.EmailLinkRejected")
         );
+    }
+
+    // The literals and the key of the runtime account limits are not
+    // repeated here: the erasure must find exactly the rows a real reset
+    // request and a real email link request wrote for the account.
+    [Fact]
+    public async Task ASubjectErasureDeletesTheAccountMailLimitRowsRealRequestsWrote()
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await LoginHost.StartAsync(
+            identity: options =>
+            {
+                options.LoginMethods |= LoginMethods.EmailLink;
+                options.EmailLink.MinimumDuration = TimeSpan.Zero;
+            },
+            services: registered =>
+            {
+                registered.AddSingleton<IEmailLinkLoginMailer>(mailer);
+                registered.AddTasselliSubjectErasure();
+                registered.AddTasselliIdentityErasure<PasswordContext>();
+            },
+            reset: true
+        );
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(SessionProfile.Browser);
+        string[] before = await LimitKeysAsync(host);
+
+        await host.LinkAsync(client);
+        await RequestAsync(client, mailer);
+        string[] written = [.. (await LimitKeysAsync(host)).Except(before)];
+
+        SubjectErasureReport report;
+        using (IServiceScope scope = host.App.Services.CreateScope())
+        {
+            report = await scope
+                .ServiceProvider.GetRequiredService<ISubjectEraser>()
+                .EraseAsync(new(host.F.Subject, "staff-1"), default);
+        }
+
+        Assert.NotEqual(SubjectErasureStatus.Refused, report.Status);
+        string[] deleted = [.. written.Except(await LimitKeysAsync(host))];
+        int windows =
+            new PasswordCredentialOptions().ResetAccountLimits.Length
+            + new TasselliIdentityOptions().EmailLink.AccountLimits.Length;
+        Assert.Equal(windows, deleted.Length);
+        Assert.Empty(deleted.Except(written));
+    }
+
+    private static async Task<string[]> LimitKeysAsync(LoginHost host)
+    {
+        await using PasswordContext context = host.F.Factory.CreateDbContext();
+        return
+        [
+            .. await context
+                .Set<ActionLimitRecord>()
+                .Select(row => row.KeyHash)
+                .ToListAsync(),
+        ];
     }
 
     private static Task<LoginHost> StartAsync(
