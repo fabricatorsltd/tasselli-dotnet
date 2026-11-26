@@ -669,6 +669,68 @@ public sealed class PasswordRoutesHttpTests
         );
     }
 
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task AMalformedOrNonCanonicalLinkAnswersLikeAnUnknownOne(
+        SessionProfile profile
+    )
+    {
+        await using LoginHost host = await LoginHost.StartAsync(reset: true);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await host.LinkAsync(client);
+        JsonElement unknown = await ErrorAsync(
+            client,
+            token[..23] + new string('A', 43),
+            NewPassword,
+            HttpStatusCode.BadRequest
+        );
+
+        foreach (
+            string malformed in new[]
+            {
+                OneTimeIntentTests.NonCanonical(token, 21),
+                OneTimeIntentTests.NonCanonical(token, 65),
+                token + "==",
+                token.Replace('.', '-'),
+                "",
+            }
+        )
+        {
+            Assert.Equal(
+                WithoutTraceId(unknown),
+                WithoutTraceId(
+                    await ErrorAsync(
+                        client,
+                        malformed,
+                        NewPassword,
+                        HttpStatusCode.BadRequest
+                    )
+                )
+            );
+        }
+        // None of them spent the link.
+        using HttpResponseMessage completed = await client.PostAsync(
+            client.ResetPath("/complete"),
+            new { token, newPassword = NewPassword }
+        );
+        Assert.Equal(
+            JsonValueKind.Object,
+            (await LoginHost.ValueAsync(completed)).ValueKind
+        );
+    }
+
+    internal static string WithoutTraceId(JsonElement error) =>
+        JsonSerializer.Serialize(
+            error
+                .EnumerateObject()
+                .Where(property => property.Name != "traceId")
+                .ToDictionary(
+                    property => property.Name,
+                    property => property.Value
+                )
+        );
+
     private static async Task AssertInvalidProofAsync(
         LoginClient client,
         string token,

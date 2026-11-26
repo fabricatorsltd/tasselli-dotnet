@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -304,21 +305,25 @@ public sealed partial class OneTimeIntentService(
         {
             return false;
         }
+        // The OperationStatus overload: TryDecodeFromChars throws on a last
+        // character with unused bits set.
         Span<byte> selector = stackalloc byte[16];
         Span<byte> value = stackalloc byte[32];
         if (
-            !Base64Url.TryDecodeFromChars(
+            Base64Url.DecodeFromChars(
                 token.AsSpan(0, 22),
                 selector,
+                out _,
                 out int selectorLength
-            )
+            ) != OperationStatus.Done
             || selectorLength != 16
             || Base64Url.EncodeToString(selector) != token[..22]
-            || !Base64Url.TryDecodeFromChars(
+            || Base64Url.DecodeFromChars(
                 token.AsSpan(23),
                 value,
+                out _,
                 out int valueLength
-            )
+            ) != OperationStatus.Done
             || valueLength != 32
             || Base64Url.EncodeToString(value) != token[23..]
         )

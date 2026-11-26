@@ -256,6 +256,84 @@ public sealed class OneTimeIntentTests
         );
     }
 
+    // A non-canonical last character (unused bits set) made Base64Url throw
+    // FormatException out of TryParse, so a route answered 500.
+    [Fact]
+    public void AMalformedOrNonCanonicalTokenParsesAsFalseWithoutThrowing()
+    {
+        string token =
+            Base64Url.EncodeToString(Guid.NewGuid().ToByteArray())
+            + "."
+            + Base64Url.EncodeToString(new byte[32]);
+        Assert.True(OneTimeIntentService.TryParse(token, out _, out _));
+
+        foreach (string? malformed in MalformedVariants(token))
+        {
+            Assert.False(
+                OneTimeIntentService.TryParse(
+                    malformed,
+                    out Guid id,
+                    out string secret
+                ),
+                malformed
+            );
+            Assert.Equal(Guid.Empty, id);
+            Assert.Equal("", secret);
+            Assert.False(OneTimeIntentService.IsWellFormed(malformed));
+        }
+        Assert.False(
+            OneTimeIntentService.TryParse(
+                new string('A', 22) + token[22..],
+                out _,
+                out _
+            )
+        );
+        // The format is case-sensitive: a case flip stays well-formed and is
+        // refused by the lookup, never by a throw.
+        string flipped = FlipCase(token);
+        Assert.NotEqual(token, flipped);
+        Assert.True(OneTimeIntentService.TryParse(flipped, out _, out _));
+    }
+
+    [Fact]
+    public async Task AMalformedOrNonCanonicalTokenRedeemsAsInvalid()
+    {
+        await using var f = new PrimitivesFixture();
+        await f.InitializeAsync();
+        (OneTimeIntentService service, _) = Create(f);
+        IssuedOneTimeIntent issued = await service.IssueAsync(
+            "recovery",
+            Subject,
+            1,
+            TimeSpan.FromMinutes(10)
+        );
+
+        foreach (
+            string? token in MalformedVariants(issued.Token)
+                .Append(FlipCase(issued.Token))
+        )
+        {
+            Assert.Equal(
+                OneTimeIntentStatus.Invalid,
+                (
+                    await service.FindRedeemableAsync(
+                        token!,
+                        "recovery",
+                        CancellationToken.None
+                    )
+                ).Status
+            );
+            Assert.Equal(
+                OneTimeIntentStatus.Invalid,
+                (await service.ConsumeAsync(token!, "recovery", 1)).Status
+            );
+        }
+        Assert.Equal(
+            OneTimeIntentStatus.Redeemed,
+            (await service.ConsumeAsync(issued.Token, "recovery", 1)).Status
+        );
+    }
+
     [Fact]
     public async Task ConsumedIntentFinishesOnceAndExpiredIntentsArePurged()
     {
@@ -322,6 +400,62 @@ public sealed class OneTimeIntentTests
                 TimeSpan.FromMinutes(5)
             )
         );
+    }
+
+    // Sets an unused low bit of the character at index: the selector's last
+    // character carries 4 unused bits and the secret's last one 2, so a
+    // canonical character there is never the alphabet's last.
+    internal static string NonCanonical(string token, int index)
+    {
+        const string alphabet =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        return token[..index]
+            + alphabet[
+                alphabet.IndexOf(token[index], StringComparison.Ordinal) + 1
+            ]
+            + token[(index + 1)..];
+    }
+
+    private static IEnumerable<string?> MalformedVariants(string token) =>
+        [
+            NonCanonical(token, 21),
+            NonCanonical(token, 65),
+            NonCanonical(NonCanonical(token, 21), 65),
+            null,
+            "",
+            token[..^1],
+            token + "A",
+            token[..5] + "+" + token[6..],
+            token[..5] + "/" + token[6..],
+            token[..^1] + "=",
+            token + "==",
+            token[..21] + "=" + token[22..],
+            " " + token,
+            token + " ",
+            token + "\n",
+            token[..5] + " " + token[6..],
+            token.Replace('.', '-'),
+            token.Replace('.', ':'),
+            token.Replace(".", ""),
+            token.Replace(".", ".."),
+            token[23..] + "." + token[..22],
+        ];
+
+    private static string FlipCase(string token)
+    {
+        int at = token.AsSpan(0, 21).IndexOfAnyInRange('a', 'z');
+        if (at < 0)
+        {
+            at = token.AsSpan(0, 21).IndexOfAnyInRange('A', 'Z');
+        }
+        char c = token[at];
+        return token[..at]
+            + (
+                char.IsUpper(c)
+                    ? char.ToLowerInvariant(c)
+                    : char.ToUpperInvariant(c)
+            )
+            + token[(at + 1)..];
     }
 
     private static async Task ConcurrentConsumptionAsync(bool postgres)

@@ -153,6 +153,46 @@ public sealed class EmailLinkLoginTests
 
     [Theory]
     [MemberData(nameof(Profiles))]
+    public async Task AMalformedOrNonCanonicalLinkAnswersLikeAnUnknownOne(
+        SessionProfile profile
+    )
+    {
+        var mailer = new LinkMailer();
+        await using LoginHost host = await StartAsync(mailer);
+        await host.SeedAsync();
+        LoginClient client = await host.ClientAsync(profile);
+        string token = await RequestAsync(client, mailer);
+        string unknown = await RefusalAsync(
+            client,
+            token[..23] + new string('A', 43)
+        );
+
+        foreach (
+            string malformed in new[]
+            {
+                OneTimeIntentTests.NonCanonical(token, 21),
+                OneTimeIntentTests.NonCanonical(token, 65),
+                token + "==",
+                token.Replace('.', '-'),
+                "",
+            }
+        )
+        {
+            Assert.Equal(unknown, await RefusalAsync(client, malformed));
+        }
+        // None of them spent the link.
+        JsonElement signedIn = await LoginHost.ValueAsync(
+            await CompleteAsync(
+                client,
+                token,
+                InteractiveSessionService.NewRequestId()
+            )
+        );
+        Assert.Equal("signedIn", signedIn.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
     public async Task ACredentialChangeOrExpiryInvalidatesOutstandingLinks(
         SessionProfile profile
     )
@@ -993,6 +1033,21 @@ public sealed class EmailLinkLoginTests
         await using PrimitivesContext context =
             host.R.Intents.CreateDbContext();
         return (await context.Set<OneTimeIntentRecord>().SingleAsync()).Login;
+    }
+
+    private static async Task<string> RefusalAsync(
+        LoginClient client,
+        string token
+    )
+    {
+        using HttpResponseMessage response = await CompleteAsync(
+            client,
+            token,
+            InteractiveSessionService.NewRequestId()
+        );
+        return PasswordRoutesHttpTests.WithoutTraceId(
+            await LoginHost.ErrorAsync(response, HttpStatusCode.BadRequest)
+        );
     }
 
     private static Task<HttpResponseMessage> CompleteAsync(
