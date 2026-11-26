@@ -190,6 +190,12 @@ public sealed class EmailConfirmationService
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         );
 
+    private static readonly Counter<long> Unaddressed =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_confirmation.unaddressed",
+            description: "Email confirmation route requests whose subject had no usable pending address; nothing was mailed."
+        );
+
     private static readonly Counter<long> Exhausted =
         Telemetry.CreateCounter<long>(
             "tasselli.email_confirmation.exhausted",
@@ -203,6 +209,9 @@ public sealed class EmailConfirmationService
     private readonly TasselliEmailConfirmationOptions _options;
     private readonly TimeProvider _clock;
     private readonly IStrongAuthenticationStore? _audit;
+
+    // The request route reports it beside the challenge id.
+    internal OneTimeCodeFormat CodeFormat => _options.CodeFormat;
 
     /// <summary>audit receives the Confirmed and Exhausted events; null writes none.</summary>
     public EmailConfirmationService(
@@ -257,6 +266,161 @@ public sealed class EmailConfirmationService
             ?? throw new StrongAuthenticationException(
                 "Authentication.InvalidInput"
             );
+        return await RequestCoreAsync(subject, normalized, cancellationToken);
+    }
+
+    /// <summary>
+    /// Redeems a code with the challenge id of its request, for subject only.
+    /// Statuses other than Invalid are reported only after the challenge id
+    /// matched a challenge of subject. Each call after that spends one
+    /// attempt; the call that finds them spent deletes the challenge and
+    /// answers Exhausted. Under concurrent redemption exactly one caller gets
+    /// Confirmed. An exception from the audit store after Confirmed leaves
+    /// the confirmation spent.
+    /// </summary>
+    public async Task<EmailConfirmationResult> ConfirmCodeAsync(
+        AuthenticationSubject subject,
+        string challengeId,
+        string code,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        var invalid = new EmailConfirmationResult(
+            EmailConfirmationStatus.Invalid
+        );
+        if (
+            !Canonical(challengeId)
+            || !OneTimeIntentService.TryParse(
+                challengeId,
+                out Guid id,
+                out string secret
+            )
+            || !OneTimeCodes.TryNormalize(code, out string normalized)
+        )
+        {
+            return invalid;
+        }
+        return await RedeemCodeAsync(
+            subject,
+            id,
+            secret,
+            normalized,
+            cancellationToken
+        );
+    }
+
+    /// <summary>
+    /// Redeems a confirmation link token. The token carries the subject, so
+    /// the link works from any device. Expired and AlreadyUsed are reported
+    /// only after the token matched; a code challenge id answers Invalid.
+    /// </summary>
+    public Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        CancellationToken cancellationToken = default
+    ) => ConfirmLinkAsync(token, null, cancellationToken);
+
+    /// <summary>
+    /// As ConfirmLinkAsync(token), and with subject set the link redeems only
+    /// for that subject, for example the signed-in session that opens it: a
+    /// link of another subject answers Invalid and stays unspent. Use it when
+    /// someone else could have requested a confirmation of the reader's
+    /// address for their own account.
+    /// </summary>
+    public async Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        AuthenticationSubject? subject,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!Canonical(token))
+        {
+            return new(EmailConfirmationStatus.Invalid);
+        }
+        OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
+            token,
+            Purpose,
+            cancellationToken
+        );
+        if (pending.Intent is not { } found)
+        {
+            return new(Map(pending.Status));
+        }
+        if (subject is not null && found.Subject != subject)
+        {
+            return new(EmailConfirmationStatus.Invalid);
+        }
+        OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
+            token,
+            Purpose,
+            0,
+            cancellationToken
+        );
+        if (redemption.Status != OneTimeIntentStatus.Redeemed)
+        {
+            return new(Map(redemption.Status));
+        }
+        await AuditAsync(
+            found.Subject,
+            ConfirmedEvent,
+            _clock.GetUtcNow(),
+            cancellationToken
+        );
+        return new(EmailConfirmationStatus.Confirmed)
+        {
+            Subject = found.Subject,
+            Address = found.Login,
+        };
+    }
+
+    /// <summary>Revokes the subject's outstanding confirmations, links and codes, for example when the address changes. Returns how many.</summary>
+    public Task<int> RevokeAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken = default
+    ) => _intents.RevokeForSubjectAsync(subject, Purpose, cancellationToken);
+
+    // The request route: the product's pending address, or none. Without a
+    // usable address nothing is issued or mailed, and the answer and its
+    // duration are those of any request.
+    internal async Task<EmailConfirmationChallenge> RequestPendingAsync(
+        AuthenticationSubject subject,
+        string? address,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.Text(subject.Authority, 128);
+        AuthenticationRules.UserId(subject.UserId);
+        return await RequestCoreAsync(
+            subject,
+            PasswordCredentialService.Login(address),
+            cancellationToken
+        );
+    }
+
+    // The address key of the mail limits; the subject erasure recomputes it
+    // from the addresses it is given.
+    internal static string AddressPartition(string address) =>
+        AuthenticationRules.Hash(address.ToUpperInvariant());
+
+    // The exact shape of an issued token or challenge id: 22 and 43
+    // base64url characters whose last character carries no stray bits. It
+    // runs before OneTimeIntentService.TryParse, whose decoder throws on
+    // such bits, so client input always ends in Invalid.
+    internal static bool Canonical(string? token) =>
+        token is { Length: OneTimeIntentService.TokenLength }
+        && token[22] == '.'
+        && !token.AsSpan(0, 22).ContainsAnyExcept(Base64UrlCharacters)
+        && !token.AsSpan(23).ContainsAnyExcept(Base64UrlCharacters)
+        && "AQgw".Contains(token[21], StringComparison.Ordinal)
+        && "AEIMQUYcgkosw048".Contains(token[65], StringComparison.Ordinal);
+
+    private async Task<EmailConfirmationChallenge> RequestCoreAsync(
+        AuthenticationSubject subject,
+        string? normalized,
+        CancellationToken cancellationToken
+    )
+    {
         long started = _clock.GetTimestamp();
         DateTimeOffset now = _clock.GetUtcNow();
         EmailConfirmationMode mode = _options.Mode;
@@ -269,7 +433,11 @@ public sealed class EmailConfirmationService
                 : new(mode, now + _options.LinkLifetime);
         try
         {
-            if (
+            if (normalized is null)
+            {
+                Unaddressed.Add(1);
+            }
+            else if (
                 await AdmittedAsync(subject, normalized, now, cancellationToken)
             )
             {
@@ -327,38 +495,17 @@ public sealed class EmailConfirmationService
         return answer;
     }
 
-    /// <summary>
-    /// Redeems a code with the challenge id of its request, for subject only.
-    /// Statuses other than Invalid are reported only after the challenge id
-    /// matched a challenge of subject. Each call after that spends one
-    /// attempt; the call that finds them spent deletes the challenge and
-    /// answers Exhausted. Under concurrent redemption exactly one caller gets
-    /// Confirmed. An exception from the audit store after Confirmed leaves
-    /// the confirmation spent.
-    /// </summary>
-    public async Task<EmailConfirmationResult> ConfirmCodeAsync(
+    private async Task<EmailConfirmationResult> RedeemCodeAsync(
         AuthenticationSubject subject,
-        string challengeId,
-        string code,
-        CancellationToken cancellationToken = default
+        Guid id,
+        string secret,
+        string normalized,
+        CancellationToken cancellationToken
     )
     {
-        ArgumentNullException.ThrowIfNull(subject);
         var invalid = new EmailConfirmationResult(
             EmailConfirmationStatus.Invalid
         );
-        if (
-            !Canonical(challengeId)
-            || !OneTimeIntentService.TryParse(
-                challengeId,
-                out Guid id,
-                out string secret
-            )
-            || !OneTimeCodes.TryNormalize(code, out string normalized)
-        )
-        {
-            return invalid;
-        }
         OneTimeIntent? intent = await _store.FindAsync(id, cancellationToken);
         if (
             intent is null
@@ -437,92 +584,6 @@ public sealed class EmailConfirmationService
             : EmailConfirmationStatus.Invalid
         );
     }
-
-    /// <summary>
-    /// Redeems a confirmation link token. The token carries the subject, so
-    /// the link works from any device. Expired and AlreadyUsed are reported
-    /// only after the token matched; a code challenge id answers Invalid.
-    /// </summary>
-    public Task<EmailConfirmationResult> ConfirmLinkAsync(
-        string token,
-        CancellationToken cancellationToken = default
-    ) => ConfirmLinkAsync(token, null, cancellationToken);
-
-    /// <summary>
-    /// As ConfirmLinkAsync(token), and with subject set the link redeems only
-    /// for that subject, for example the signed-in session that opens it: a
-    /// link of another subject answers Invalid and stays unspent. Use it when
-    /// someone else could have requested a confirmation of the reader's
-    /// address for their own account.
-    /// </summary>
-    public async Task<EmailConfirmationResult> ConfirmLinkAsync(
-        string token,
-        AuthenticationSubject? subject,
-        CancellationToken cancellationToken = default
-    )
-    {
-        if (!Canonical(token))
-        {
-            return new(EmailConfirmationStatus.Invalid);
-        }
-        OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
-            token,
-            Purpose,
-            cancellationToken
-        );
-        if (pending.Intent is not { } found)
-        {
-            return new(Map(pending.Status));
-        }
-        if (subject is not null && found.Subject != subject)
-        {
-            return new(EmailConfirmationStatus.Invalid);
-        }
-        OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
-            token,
-            Purpose,
-            0,
-            cancellationToken
-        );
-        if (redemption.Status != OneTimeIntentStatus.Redeemed)
-        {
-            return new(Map(redemption.Status));
-        }
-        await AuditAsync(
-            found.Subject,
-            ConfirmedEvent,
-            _clock.GetUtcNow(),
-            cancellationToken
-        );
-        return new(EmailConfirmationStatus.Confirmed)
-        {
-            Subject = found.Subject,
-            Address = found.Login,
-        };
-    }
-
-    /// <summary>Revokes the subject's outstanding confirmations, links and codes, for example when the address changes. Returns how many.</summary>
-    public Task<int> RevokeAsync(
-        AuthenticationSubject subject,
-        CancellationToken cancellationToken = default
-    ) => _intents.RevokeForSubjectAsync(subject, Purpose, cancellationToken);
-
-    // The address key of the mail limits; the subject erasure recomputes it
-    // from the addresses it is given.
-    internal static string AddressPartition(string address) =>
-        AuthenticationRules.Hash(address.ToUpperInvariant());
-
-    // The exact shape of an issued token or challenge id: 22 and 43
-    // base64url characters whose last character carries no stray bits. It
-    // runs before OneTimeIntentService.TryParse, whose decoder throws on
-    // such bits, so client input always ends in Invalid.
-    internal static bool Canonical(string? token) =>
-        token is { Length: OneTimeIntentService.TokenLength }
-        && token[22] == '.'
-        && !token.AsSpan(0, 22).ContainsAnyExcept(Base64UrlCharacters)
-        && !token.AsSpan(23).ContainsAnyExcept(Base64UrlCharacters)
-        && "AQgw".Contains(token[21], StringComparison.Ordinal)
-        && "AEIMQUYcgkosw048".Contains(token[65], StringComparison.Ordinal);
 
     private async Task<bool> AdmittedAsync(
         AuthenticationSubject subject,

@@ -58,3 +58,24 @@ public interface IEmailConfirmationMailer
         CancellationToken cancellationToken
     );
 }
+
+/// <summary>
+/// Product port of the email confirmation routes: which address the signed-in
+/// subject is confirming, and the record of a confirmed one. The client never
+/// names the address, so the routes reveal nothing about other addresses.
+/// </summary>
+public interface IEmailConfirmationTarget
+{
+    /// <summary>The subject's pending address, or null when there is none; the request route then answers as for a sent mail and mails nothing.</summary>
+    Task<string?> PendingAddressAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>Marks address verified for subject. It runs after the confirmation is spent, so make it idempotent and check that address is still the subject's pending one; an exception leaves the confirmation spent and reaches the host exception handler.</summary>
+    Task ConfirmedAsync(
+        AuthenticationSubject subject,
+        string address,
+        CancellationToken cancellationToken
+    );
+}

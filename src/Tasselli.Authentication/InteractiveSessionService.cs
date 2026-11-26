@@ -1232,6 +1232,7 @@ public static class ImpersonationActions
     public const string Password = "tasselli.password";
     public const string SessionRevocation = "tasselli.session-revocation";
     public const string LoginProviderUnlink = "tasselli.login-provider-unlink";
+    public const string EmailConfirmation = "tasselli.email-confirmation";
 
     internal static bool ValidReason(string? value) =>
         value is { Length: >= 1 and <= 64 }
