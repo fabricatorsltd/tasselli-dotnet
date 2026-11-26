@@ -771,7 +771,8 @@ internal static class ActionLimitDigest
         string accountKey,
         ImmutableArray<string> logins,
         PasswordCredentialOptions passwords,
-        TasselliIdentityOptions identity
+        TasselliIdentityOptions identity,
+        TasselliEmailConfirmationOptions confirmation
     )
     {
         byte[] key = [.. partitionKey];
@@ -795,6 +796,11 @@ internal static class ActionLimitDigest
             identity.SecondFactorSubjectLimits
         );
         Add("email-link.account", accountKey, identity.EmailLink.AccountLimits);
+        Add(
+            "email-confirmation.account",
+            accountKey,
+            confirmation.AccountLimits
+        );
         foreach (string login in logins)
         {
             if (PasswordCredentialService.Login(login) is not { } normalized)
@@ -807,6 +813,11 @@ internal static class ActionLimitDigest
             Add("password.login.name", partition, passwords.LoginNameLimits);
             Add("password.reset.login", partition, passwords.ResetLoginLimits);
             Add("email-link.login", partition, identity.EmailLink.LoginLimits);
+            Add(
+                "email-confirmation.address",
+                EmailConfirmationService.AddressPartition(normalized),
+                confirmation.AddressLimits
+            );
         }
         CryptographicOperations.ZeroMemory(key);
         return [.. digests];
@@ -852,7 +863,11 @@ internal sealed class EfIdentityErasure<TContext>(
                 scope.AccountKey,
                 scope.Logins,
                 passwords.Value,
-                identity.Value
+                identity.Value,
+                services
+                    .GetService<IOptions<TasselliEmailConfirmationOptions>>()
+                    ?.Value
+                    ?? new()
             )
             : default;
         SubjectErasureIdentityResult result = await _store.EraseIdentityAsync(

@@ -299,6 +299,34 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         await NotifyAccessAsync(context, cancellationToken);
     }
 
+    public async Task RecordSubjectEventAsync(
+        string authority,
+        AuthenticationSubject subject,
+        string eventCode,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.Text(authority, 128);
+        AuthenticationRules.Text(eventCode, 100);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        await AddAuditAsync(
+            context,
+            Audit(
+                authority,
+                AuthenticationRules.SubjectKey(subject),
+                eventCode,
+                now
+            ),
+            cancellationToken: cancellationToken
+        );
+        await context.SaveChangesAsync(cancellationToken);
+        await NotifyAccessAsync(context, cancellationToken);
+    }
+
     // Every authentication_audit row goes through here, so its client data
     // and its chain rows are written in the same SaveChanges and its
     // observers run only after the commit (NotifyAccessAsync).

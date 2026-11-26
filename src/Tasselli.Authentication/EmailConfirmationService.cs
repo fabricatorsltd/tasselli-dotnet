@@ -1,0 +1,661 @@
+using System.Buffers.Text;
+using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.Passwords;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
+
+namespace Tasselli.Authentication;
+
+/// <summary>Email confirmation settings: the mode, the code format, lifetimes, attempts per code and the mail limits.</summary>
+public sealed class TasselliEmailConfirmationOptions
+{
+    /// <summary>The smallest CodeKey, in bytes.</summary>
+    public const int MinimumCodeKeyBytes = 32;
+
+    /// <summary>Link (default) mails a single-use link; Code mails a six-character code that redeems only with the challenge id.</summary>
+    public EmailConfirmationMode Mode { get; set; } =
+        EmailConfirmationMode.Link;
+
+    /// <summary>Code mode: Numeric (default, 10^6 values) or Alphanumeric (A-Z and 0-9, 36^6 values).</summary>
+    public OneTimeCodeFormat CodeFormat { get; set; } =
+        OneTimeCodeFormat.Numeric;
+
+    /// <summary>Code lifetime, 2 to 30 minutes; 10 minutes by default.</summary>
+    public TimeSpan CodeLifetime { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>Link lifetime, 5 minutes to 7 days; 1 day by default.</summary>
+    public TimeSpan LinkLifetime { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>Code redemptions per challenge, 1 to 10; 5 by default. The call after the last one burns the challenge.</summary>
+    public int MaxAttempts { get; set; } = 5;
+
+    /// <summary>
+    /// Key: the account the subject belongs to; 10 per hour and 30 per day by
+    /// default, and empty disables it. A full key ends the request silently:
+    /// no mail, same answer. At most 4 limits with distinct windows.
+    /// </summary>
+    public ImmutableArray<AttemptLimit> AccountLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 10), new(TimeSpan.FromDays(1), 30)];
+
+    /// <summary>
+    /// Key: the address, from any account; 5 per hour and 10 per day by
+    /// default, and empty disables it. It bounds the codes, and so the
+    /// guesses, any number of accounts can aim at one address. A full key
+    /// ends the request silently. At most 4 limits with distinct windows.
+    /// </summary>
+    public ImmutableArray<AttemptLimit> AddressLimits { get; set; } =
+    [new(TimeSpan.FromHours(1), 5), new(TimeSpan.FromDays(1), 10)];
+
+    /// <summary>Every request takes at least this long, 0 to 2 seconds, so a sent, throttled or failed request answers alike.</summary>
+    public TimeSpan MinimumDuration { get; set; } =
+        TimeSpan.FromMilliseconds(400);
+
+    /// <summary>
+    /// Optional host secret of at least 32 bytes, from the secret store. When
+    /// set, the stored code digest also needs it, so a database copy plus a
+    /// stolen challenge id cannot test codes offline. Empty by default.
+    /// Changing it invalidates outstanding codes.
+    /// </summary>
+    public ImmutableArray<byte> CodeKey { get; set; } = [];
+
+    public override string ToString() => "[email confirmation options]";
+
+    internal bool IsValid() =>
+        Enum.IsDefined(Mode)
+        && Enum.IsDefined(CodeFormat)
+        && CodeLifetime >= TimeSpan.FromMinutes(2)
+        && CodeLifetime <= TimeSpan.FromMinutes(30)
+        && LinkLifetime >= TimeSpan.FromMinutes(5)
+        && LinkLifetime <= TimeSpan.FromDays(7)
+        && MaxAttempts is >= 1 and <= 10
+        && PasswordCredentialOptions.ValidOptionalLimits(AccountLimits)
+        && PasswordCredentialOptions.ValidOptionalLimits(AddressLimits)
+        && MinimumDuration >= TimeSpan.Zero
+        && MinimumDuration <= TimeSpan.FromSeconds(2)
+        && !CodeKey.IsDefault
+        && (CodeKey.IsEmpty || CodeKey.Length >= MinimumCodeKeyBytes);
+}
+
+/// <summary>
+/// The answer to a confirmation request. Code mode carries ChallengeId,
+/// which the product returns only to the client that asked, for example in
+/// the response body or an HttpOnly cookie; Link mode carries none. The
+/// answer has the same shape whether the mail was sent, throttled or failed.
+/// </summary>
+public sealed record EmailConfirmationChallenge(
+    EmailConfirmationMode Mode,
+    DateTimeOffset ExpiresAt
+)
+{
+    /// <summary>Code mode: the opaque id the code redeems with, 66 characters.</summary>
+    public string? ChallengeId { get; init; }
+
+    public override string ToString() => "[email confirmation challenge]";
+}
+
+public enum EmailConfirmationStatus
+{
+    /// <summary>This call consumed the confirmation; Subject and Address are set.</summary>
+    Confirmed,
+
+    /// <summary>Malformed input, unknown, revoked or burned challenge, another subject or purpose.</summary>
+    Invalid,
+
+    /// <summary>The challenge matched and the code did not; an attempt was spent.</summary>
+    WrongCode,
+
+    /// <summary>The challenge matched but it expired.</summary>
+    Expired,
+
+    /// <summary>The challenge matched but it was consumed before.</summary>
+    AlreadyUsed,
+
+    /// <summary>The challenge matched but its attempts were spent; this call deleted it.</summary>
+    Exhausted,
+}
+
+/// <summary>Subject and Address are set only when Status is Confirmed.</summary>
+public sealed record EmailConfirmationResult(EmailConfirmationStatus Status)
+{
+    public AuthenticationSubject? Subject { get; init; }
+
+    /// <summary>The address the confirmation was mailed to, as the request gave it, trimmed.</summary>
+    public string? Address { get; init; }
+
+    public override string ToString() => "[email confirmation " + Status + "]";
+}
+
+/// <summary>
+/// Scoped. Proves that a subject controls an email address, by link or by a
+/// six-character code shown as "123 456". The product supplies the subject
+/// and the address and marks the address verified on Confirmed. A code is
+/// never a bearer: it redeems only with the challenge id, for the same
+/// subject and purpose, within CodeLifetime and MaxAttempts. Intents live in
+/// one_time_intents and attempts in action_limits: no schema change.
+/// </summary>
+public sealed class EmailConfirmationService
+{
+    /// <summary>The one-time intent purpose of confirmation links; RevokeForSubjectAsync with it also revokes codes.</summary>
+    public const string Purpose = "tasselli.email-confirmation";
+
+    /// <summary>The one-time intent purpose of confirmation codes.</summary>
+    public const string CodePurpose = Purpose + ".code";
+
+    /// <summary>Audit event of a redeemed confirmation.</summary>
+    public const string ConfirmedEvent = "Authentication.EmailConfirmed";
+
+    /// <summary>Audit event of a code challenge burned after its attempts.</summary>
+    public const string ExhaustedEvent =
+        "Authentication.EmailConfirmationExhausted";
+
+    // Longer than the longest code lifetime, so no attempt leaves the
+    // sliding window while its challenge can still redeem.
+    internal static readonly TimeSpan AttemptWindow = TimeSpan.FromHours(1);
+
+    private static readonly Meter Telemetry = new("Tasselli.Authentication");
+
+    private static readonly Counter<long> DeliveryFailures =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_confirmation.delivery_failures",
+            description: "Email confirmation requests whose confirmation could not be issued or handed to the mailer."
+        );
+
+    private static readonly Counter<long> Limited =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_confirmation.limited",
+            description: "Email confirmation requests that ended silently on a full account or address key."
+        );
+
+    private static readonly Counter<long> Exhausted =
+        Telemetry.CreateCounter<long>(
+            "tasselli.email_confirmation.exhausted",
+            description: "Code challenges deleted after their attempts were spent."
+        );
+
+    private readonly IOneTimeIntentStore _store;
+    private readonly OneTimeIntentService _intents;
+    private readonly IAuthenticationAttemptLimiter _limiter;
+    private readonly IEmailConfirmationMailer _mailer;
+    private readonly TasselliEmailConfirmationOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly IStrongAuthenticationStore? _audit;
+
+    /// <summary>audit receives the Confirmed and Exhausted events; null writes none.</summary>
+    public EmailConfirmationService(
+        IOneTimeIntentStore store,
+        IAuthenticationAttemptLimiter limiter,
+        IEmailConfirmationMailer mailer,
+        IOptions<TasselliEmailConfirmationOptions> options,
+        TimeProvider clock,
+        IStrongAuthenticationStore? audit = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _limiter = limiter ?? throw new ArgumentNullException(nameof(limiter));
+        _mailer = mailer ?? throw new ArgumentNullException(nameof(mailer));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _options = options.Value.IsValid()
+            ? options.Value
+            : throw new OptionsValidationException(
+                nameof(TasselliEmailConfirmationOptions),
+                typeof(TasselliEmailConfirmationOptions),
+                ["Invalid Tasselli email confirmation configuration."]
+            );
+        _intents = new OneTimeIntentService(store, clock);
+        _audit = audit;
+    }
+
+    /// <summary>
+    /// Mails a confirmation of address to subject, after revoking the
+    /// subject's outstanding ones, so a resend invalidates the previous code
+    /// or link. A full account or address key, or a failure to issue or
+    /// mail, ends silently: the answer has the same shape (in Code mode a
+    /// well-formed challenge id that redeems nothing) and every request takes
+    /// at least MinimumDuration. An address that is empty, longer than 256
+    /// characters or holds control characters throws
+    /// Authentication.InvalidInput.
+    /// </summary>
+    public async Task<EmailConfirmationChallenge> RequestAsync(
+        AuthenticationSubject subject,
+        string address,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        AuthenticationRules.Text(subject.Authority, 128);
+        AuthenticationRules.UserId(subject.UserId);
+        string normalized = PasswordCredentialService.Login(address)
+            ?? throw new StrongAuthenticationException(
+                "Authentication.InvalidInput"
+            );
+        long started = _clock.GetTimestamp();
+        DateTimeOffset now = _clock.GetUtcNow();
+        EmailConfirmationMode mode = _options.Mode;
+        EmailConfirmationChallenge answer =
+            mode == EmailConfirmationMode.Code
+                ? new(mode, now + _options.CodeLifetime)
+                {
+                    ChallengeId = Challenge(Guid.NewGuid(), Secret()),
+                }
+                : new(mode, now + _options.LinkLifetime);
+        try
+        {
+            if (
+                await AdmittedAsync(subject, normalized, now, cancellationToken)
+            )
+            {
+                await _store.RevokeForSubjectAsync(
+                    subject,
+                    Purpose,
+                    cancellationToken
+                );
+                EmailConfirmationMessage message;
+                if (mode == EmailConfirmationMode.Code)
+                {
+                    (answer, message) = await IssueCodeAsync(
+                        subject,
+                        normalized,
+                        now,
+                        cancellationToken
+                    );
+                }
+                else
+                {
+                    IssuedOneTimeIntent issued = await _intents.IssueAsync(
+                        Purpose,
+                        subject,
+                        0,
+                        _options.LinkLifetime,
+                        normalized,
+                        cancellationToken
+                    );
+                    answer = new(mode, issued.ExpiresAt);
+                    message = new(subject, normalized, mode, issued.ExpiresAt)
+                    {
+                        Token = issued.Token,
+                    };
+                }
+                await _mailer.SendAsync(message, cancellationToken);
+            }
+            else
+            {
+                Limited.Add(1);
+            }
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            DeliveryFailures.Add(1);
+        }
+        TimeSpan elapsed = _clock.GetElapsedTime(started);
+        if (elapsed < _options.MinimumDuration)
+        {
+            await Task.Delay(
+                _options.MinimumDuration - elapsed,
+                _clock,
+                cancellationToken
+            );
+        }
+        return answer;
+    }
+
+    /// <summary>
+    /// Redeems a code with the challenge id of its request, for subject only.
+    /// Statuses other than Invalid are reported only after the challenge id
+    /// matched a challenge of subject. Each call after that spends one
+    /// attempt; the call that finds them spent deletes the challenge and
+    /// answers Exhausted. Under concurrent redemption exactly one caller gets
+    /// Confirmed. An exception from the audit store after Confirmed leaves
+    /// the confirmation spent.
+    /// </summary>
+    public async Task<EmailConfirmationResult> ConfirmCodeAsync(
+        AuthenticationSubject subject,
+        string challengeId,
+        string code,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(subject);
+        var invalid = new EmailConfirmationResult(
+            EmailConfirmationStatus.Invalid
+        );
+        if (
+            !OneTimeIntentService.TryParse(
+                challengeId,
+                out Guid id,
+                out string secret
+            ) || !OneTimeCodes.TryNormalize(code, out string normalized)
+        )
+        {
+            return invalid;
+        }
+        OneTimeIntent? intent = await _store.FindAsync(id, cancellationToken);
+        if (
+            intent is null
+            || intent.Purpose != CodePurpose
+            || intent.TokenHash.Length != 64
+            || !Equal(intent.TokenHash[..32], ChallengeDigest(secret))
+            || intent.Subject != subject
+        )
+        {
+            return invalid;
+        }
+        DateTimeOffset now = _clock.GetUtcNow();
+        if (intent.ConsumedAt is not null)
+        {
+            return new(EmailConfirmationStatus.AlreadyUsed);
+        }
+        if (intent.ExpiresAt <= now)
+        {
+            return new(EmailConfirmationStatus.Expired);
+        }
+        Result attempt = await _limiter.TryAcquireAsync(
+            [
+                new(
+                    "email-confirmation.attempt",
+                    id.ToString("N"),
+                    AttemptWindow,
+                    _options.MaxAttempts
+                ),
+            ],
+            now,
+            cancellationToken
+        );
+        if (attempt.IsFailure)
+        {
+            if (await _store.TryRevokeAsync(id, cancellationToken))
+            {
+                Exhausted.Add(1);
+                await AuditAsync(
+                    subject,
+                    ExhaustedEvent,
+                    now,
+                    cancellationToken
+                );
+            }
+            return new(EmailConfirmationStatus.Exhausted);
+        }
+        string hash = intent.TokenHash[..32] + Verifier(secret, normalized);
+        if (!Equal(intent.TokenHash, hash))
+        {
+            return new(EmailConfirmationStatus.WrongCode);
+        }
+        if (
+            await _store.TryConsumeAsync(
+                id,
+                hash,
+                CodePurpose,
+                0,
+                now,
+                cancellationToken
+            )
+        )
+        {
+            await AuditAsync(subject, ConfirmedEvent, now, cancellationToken);
+            return new(EmailConfirmationStatus.Confirmed)
+            {
+                Subject = intent.Subject,
+                Address = intent.Login,
+            };
+        }
+        OneTimeIntent? current = await _store.FindAsync(id, cancellationToken);
+        return new(
+            current is null ? EmailConfirmationStatus.Invalid
+            : current.ConsumedAt is not null
+                ? EmailConfirmationStatus.AlreadyUsed
+            : current.ExpiresAt <= now ? EmailConfirmationStatus.Expired
+            : EmailConfirmationStatus.Invalid
+        );
+    }
+
+    /// <summary>
+    /// Redeems a confirmation link token. The token carries the subject, so
+    /// the link works from any device. Expired and AlreadyUsed are reported
+    /// only after the token matched; a code challenge id answers Invalid.
+    /// </summary>
+    public async Task<EmailConfirmationResult> ConfirmLinkAsync(
+        string token,
+        CancellationToken cancellationToken = default
+    )
+    {
+        OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
+            token,
+            Purpose,
+            cancellationToken
+        );
+        if (pending.Intent is not { } found)
+        {
+            return new(Map(pending.Status));
+        }
+        OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
+            token,
+            Purpose,
+            0,
+            cancellationToken
+        );
+        if (redemption.Status != OneTimeIntentStatus.Redeemed)
+        {
+            return new(Map(redemption.Status));
+        }
+        await AuditAsync(
+            found.Subject,
+            ConfirmedEvent,
+            _clock.GetUtcNow(),
+            cancellationToken
+        );
+        return new(EmailConfirmationStatus.Confirmed)
+        {
+            Subject = found.Subject,
+            Address = found.Login,
+        };
+    }
+
+    /// <summary>Revokes the subject's outstanding confirmations, links and codes, for example when the address changes. Returns how many.</summary>
+    public Task<int> RevokeAsync(
+        AuthenticationSubject subject,
+        CancellationToken cancellationToken = default
+    ) => _intents.RevokeForSubjectAsync(subject, Purpose, cancellationToken);
+
+    // The address key of the mail limits; the subject erasure recomputes it
+    // from the addresses it is given.
+    internal static string AddressPartition(string address) =>
+        AuthenticationRules.Hash(address.ToUpperInvariant());
+
+    private async Task<bool> AdmittedAsync(
+        AuthenticationSubject subject,
+        string address,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        string account = AuthenticationRules.SubjectKey(subject);
+        string partition = AddressPartition(address);
+        ActionLimitKey[] keys =
+        [
+            .. _options.AccountLimits.Select(limit =>
+                PasswordCredentialService.Key(
+                    "email-confirmation.account",
+                    account,
+                    limit
+                )
+            ),
+            .. _options.AddressLimits.Select(limit =>
+                PasswordCredentialService.Key(
+                    "email-confirmation.address",
+                    partition,
+                    limit
+                )
+            ),
+        ];
+        return keys.Length == 0
+            || (
+                await _limiter.TryAcquireAsync(keys, now, cancellationToken)
+            ).IsSuccess;
+    }
+
+    private async Task<(
+        EmailConfirmationChallenge,
+        EmailConfirmationMessage
+    )> IssueCodeAsync(
+        AuthenticationSubject subject,
+        string address,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        var id = Guid.NewGuid();
+        string secret = Secret();
+        string code = OneTimeCodes.Generate(_options.CodeFormat);
+        DateTimeOffset expires = now + _options.CodeLifetime;
+        await _store.AddAsync(
+            new(
+                id,
+                CodePurpose,
+                subject,
+                0,
+                ChallengeDigest(secret) + Verifier(secret, code),
+                now,
+                expires
+            )
+            {
+                Login = address,
+            },
+            cancellationToken
+        );
+        return (
+            new(EmailConfirmationMode.Code, expires)
+            {
+                ChallengeId = Challenge(id, secret),
+            },
+            new(subject, address, EmailConfirmationMode.Code, expires)
+            {
+                Code = code,
+                DisplayCode = OneTimeCodes.Display(code),
+            }
+        );
+    }
+
+    private Task AuditAsync(
+        AuthenticationSubject subject,
+        string eventCode,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    ) =>
+        _audit?.RecordSubjectEventAsync(
+            subject.Authority,
+            subject,
+            eventCode,
+            now,
+            cancellationToken
+        ) ?? Task.CompletedTask;
+
+    private static string Secret() => AuthenticationRules.Token();
+
+    private static string Challenge(Guid id, string secret) =>
+        Base64Url.EncodeToString(id.ToByteArray()) + "." + secret;
+
+    // 128 bits: proves the caller holds the challenge id before an attempt
+    // is spent.
+    private static string ChallengeDigest(string secret) =>
+        AuthenticationRules.Hash("one-time-code-challenge:" + secret)[..32];
+
+    // 128 bits of HMAC-SHA256 keyed by the 256-bit challenge secret, which is
+    // never stored, mixed with CodeKey when the host sets one.
+    private string Verifier(string secret, string code)
+    {
+        byte[] key = Base64Url.DecodeFromChars(secret);
+        try
+        {
+            if (!_options.CodeKey.IsEmpty)
+            {
+                byte[] mixed = HMACSHA256.HashData(
+                    _options.CodeKey.AsSpan(),
+                    key
+                );
+                CryptographicOperations.ZeroMemory(key);
+                key = mixed;
+            }
+            return Convert.ToHexStringLower(
+                HMACSHA256.HashData(
+                    key,
+                    Encoding.UTF8.GetBytes(CodePurpose + "\n" + code)
+                )
+            )[..32];
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    private static bool Equal(string left, string right) =>
+        CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(left),
+            Encoding.ASCII.GetBytes(right)
+        );
+
+    private static EmailConfirmationStatus Map(OneTimeIntentStatus status) =>
+        status switch
+        {
+            OneTimeIntentStatus.Expired => EmailConfirmationStatus.Expired,
+            OneTimeIntentStatus.AlreadyUsed =>
+                EmailConfirmationStatus.AlreadyUsed,
+            _ => EmailConfirmationStatus.Invalid,
+        };
+}
+
+public static class EmailConfirmationRegistration
+{
+    /// <summary>
+    /// Registers EmailConfirmationService and its options. The host also
+    /// registers an IOneTimeIntentStore (AddTasselliOneTimeIntentStore), an
+    /// IAuthenticationAttemptLimiter (AddTasselliPasswordStore with
+    /// AddTasselliActionLimiter) and an IEmailConfirmationMailer; start fails
+    /// without them. An IStrongAuthenticationStore, when registered, receives
+    /// the audit events.
+    /// </summary>
+    public static IServiceCollection AddTasselliEmailConfirmation(
+        this IServiceCollection services,
+        Action<TasselliEmailConfirmationOptions>? configure = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services
+            .AddOptions<TasselliEmailConfirmationOptions>()
+            .Configure(configure ?? (_ => { }))
+            .Validate(
+                options => options.IsValid(),
+                "Invalid Tasselli email confirmation configuration."
+            )
+            .Validate<IServiceProviderIsService>(
+                (_, registered) =>
+                    registered.IsService(typeof(IOneTimeIntentStore))
+                    && registered.IsService(
+                        typeof(IAuthenticationAttemptLimiter)
+                    )
+                    && registered.IsService(typeof(IEmailConfirmationMailer)),
+                "Tasselli email confirmation needs an IOneTimeIntentStore, an IAuthenticationAttemptLimiter and an IEmailConfirmationMailer, for example AddTasselliOneTimeIntentStore and AddTasselliPasswordStore."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped(provider => new EmailConfirmationService(
+            provider.GetRequiredService<IOneTimeIntentStore>(),
+            provider.GetRequiredService<IAuthenticationAttemptLimiter>(),
+            provider.GetRequiredService<IEmailConfirmationMailer>(),
+            provider.GetRequiredService<
+                IOptions<TasselliEmailConfirmationOptions>
+            >(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IStrongAuthenticationStore>()
+        ));
+        return services;
+    }
+}
