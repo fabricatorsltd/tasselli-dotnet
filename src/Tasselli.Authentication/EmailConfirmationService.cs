@@ -185,11 +185,6 @@ public sealed class EmailConfirmationService
             description: "Email confirmation requests that ended silently on a full account or address key."
         );
 
-    private static readonly System.Buffers.SearchValues<char> Base64UrlCharacters =
-        System.Buffers.SearchValues.Create(
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        );
-
     private static readonly Counter<long> Unaddressed =
         Telemetry.CreateCounter<long>(
             "tasselli.email_confirmation.unaddressed",
@@ -290,13 +285,11 @@ public sealed class EmailConfirmationService
             EmailConfirmationStatus.Invalid
         );
         if (
-            !Canonical(challengeId)
-            || !OneTimeIntentService.TryParse(
+            !OneTimeIntentService.TryParse(
                 challengeId,
                 out Guid id,
                 out string secret
-            )
-            || !OneTimeCodes.TryNormalize(code, out string normalized)
+            ) || !OneTimeCodes.TryNormalize(code, out string normalized)
         )
         {
             return invalid;
@@ -333,10 +326,6 @@ public sealed class EmailConfirmationService
         CancellationToken cancellationToken = default
     )
     {
-        if (!Canonical(token))
-        {
-            return new(EmailConfirmationStatus.Invalid);
-        }
         OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
             token,
             Purpose,
@@ -402,18 +391,6 @@ public sealed class EmailConfirmationService
     // from the addresses it is given.
     internal static string AddressPartition(string address) =>
         AuthenticationRules.Hash(address.ToUpperInvariant());
-
-    // The exact shape of an issued token or challenge id: 22 and 43
-    // base64url characters whose last character carries no stray bits. It
-    // runs before OneTimeIntentService.TryParse, whose decoder throws on
-    // such bits, so client input always ends in Invalid.
-    internal static bool Canonical(string? token) =>
-        token is { Length: OneTimeIntentService.TokenLength }
-        && token[22] == '.'
-        && !token.AsSpan(0, 22).ContainsAnyExcept(Base64UrlCharacters)
-        && !token.AsSpan(23).ContainsAnyExcept(Base64UrlCharacters)
-        && "AQgw".Contains(token[21], StringComparison.Ordinal)
-        && "AEIMQUYcgkosw048".Contains(token[65], StringComparison.Ordinal);
 
     private async Task<EmailConfirmationChallenge> RequestCoreAsync(
         AuthenticationSubject subject,
