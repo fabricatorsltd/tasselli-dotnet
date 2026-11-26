@@ -64,7 +64,7 @@ public static class OneTimeCodes
         int length = 0;
         foreach (char c in input)
         {
-            if (c is ' ' or '\t' or ' ' or '-' or '_' or '.')
+            if (c is ' ' or '\t' or '\u00A0' or '-' or '_' or '.')
             {
                 continue;
             }
