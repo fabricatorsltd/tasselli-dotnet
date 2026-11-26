@@ -167,11 +167,15 @@ accesso via email con `EmailLinkLoginService.Purpose`.
 ## Confermare un indirizzo email
 
 Disponibile dalla **0.30.0**. `EmailConfirmationService` dimostra che un
-soggetto controlla un indirizzo, con un link monouso oppure con un codice di
-sei caratteri che la mail mostra in due gruppi da tre, per esempio `482 913` o
-`K7Q 2ZD`. Il prodotto fornisce il soggetto e l'indirizzo e segna l'indirizzo
-come verificato quando la conferma riesce. I link di accesso via email e di
-reimpostazione della password non cambiano e restano solo link.
+soggetto controlla un indirizzo. Il link resta il comportamento predefinito: un
+link monouso con un token da 256 bit. La modalità Code va attivata
+esplicitamente e invia un codice di sei caratteri che la mail mostra in due
+gruppi da tre, per esempio `482 913` o `K7Q 2ZD`; una volta attivata, il
+formato è `Numeric` a meno che tu non scelga `Alphanumeric`. Il prodotto
+fornisce il soggetto e l'indirizzo e segna l'indirizzo come verificato quando
+la conferma riesce. I codici esistono solo per la conferma email: i link di
+accesso via email e di reimpostazione della password non cambiano e restano
+solo link.
 
 ```csharp
 services.AddTasselliOneTimeIntentStore<AppDbContext>();
@@ -180,25 +184,31 @@ services.AddScoped<IEmailConfirmationMailer, ConfirmationMailer>();
 services.AddTasselliEmailConfirmation(options =>
 {
     options.Mode = EmailConfirmationMode.Code;
-    options.CodeFormat = OneTimeCodeFormat.Numeric; // oppure Alphanumeric
+    options.CodeFormat = OneTimeCodeFormat.Alphanumeric; // Numeric per impostazione predefinita
+    options.CodeKey = [.. Convert.FromBase64String(codeKeyFromVault)];
 });
 ```
 
 L'avvio fallisce se manca lo store degli intenti, il limitatore dei tentativi o
-il mailer. Nessuna tabella o colonna viene aggiunta: le conferme sono righe di
-`one_time_intents` e i tentativi sono righe di `action_limits`.
+il mailer e, in modalità Code, se `CodeKey` è più corta di 32 byte. Nessuna
+tabella o colonna viene aggiunta: le conferme sono righe di `one_time_intents`
+e i tentativi sono righe di `action_limits`.
 
 | Opzione | Predefinito | Intervallo |
 | --- | --- | --- |
 | `Mode` | `Link` | `Link` o `Code` |
-| `CodeFormat` | `Numeric` | `Numeric` (10^6 codici) o `Alphanumeric` (A-Z e 0-9, 36^6 codici) |
+| `CodeFormat` | `Numeric` | `Numeric` (10^6 codici) o `Alphanumeric` (A-Z e 0-9, 36^6 codici); letto solo in modalità Code |
 | `CodeLifetime` | 10 minuti | da 2 a 30 minuti |
 | `LinkLifetime` | 1 giorno | da 5 minuti a 7 giorni |
 | `MaxAttempts` | 5 | da 1 a 10 tentativi di codice per sfida |
 | `AccountLimits` | 10 l'ora, 30 al giorno | chiave `email-confirmation.account`; vuoto lo disattiva |
-| `AddressLimits` | 5 l'ora, 10 al giorno | chiave `email-confirmation.address`; vuoto lo disattiva |
+| `AddressLimits` | 5 l'ora, 10 al giorno | chiave `email-confirmation.address`, in aggiunta alla chiave dell'account; vuoto lo disattiva |
 | `MinimumDuration` | 400 ms | da 0 a 2 secondi per richiesta |
-| `CodeKey` | vuoto | segreto opzionale dell'host di almeno 32 byte |
+| `CodeKey` | vuoto | segreto dell'host di almeno 32 byte; obbligatorio in modalità Code, ignorato in modalità Link |
+
+Leggi `CodeKey` dal tuo secret store, mai da file di configurazione sotto
+controllo di versione, e dai a ogni replica lo stesso valore. Cambiarla
+invalida i codici aperti.
 
 ### Richiedere e riscattare un codice
 
@@ -249,11 +259,34 @@ altro carattere, comprese le cifre a larghezza piena e non latine, rende
 l'input `Invalid`. `OneTimeCodes.TryNormalize` e `OneTimeCodes.Display` danno
 le stesse regole al codice del prodotto.
 
+### Riscattare un link
+
+Apri la pagina di conferma con l'utente autenticato e passa il soggetto della
+sessione:
+
+```csharp
+EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
+    token,
+    session.Subject
+);
+```
+
+Un link che un altro account ha chiesto per l'indirizzo del lettore risponde
+allora `Invalid` e resta non consumato, così un lettore che apre un link che non
+ha chiesto non conferma mai l'account di qualcun altro.
+`ConfirmLinkAsync(token)` senza soggetto è l'eccezione per i prodotti che devono
+confermare su un altro dispositivo senza sessione: il token porta il soggetto,
+quindi chiunque apra il link conferma l'indirizzo per l'account che lo ha
+chiesto.
+
 ### Inviare la mail
 
 `EmailConfirmationMessage` porta `Code` (`482913`) e `DisplayCode` (`482 913`)
 in modalità Code, e `Token` in modalità Link. Mostra `DisplayCode` sia nel testo
-semplice sia nel corpo HTML, e metti un token di link nel frammento dell'URL:
+semplice sia nel corpo HTML, ricava il tempo residuo da `ExpiresAt` e metti un
+token di link nel frammento dell'URL. Indica il nome del prodotto e chiedi a chi
+non ha fatto la richiesta di ignorare la mail; i codici possono essere carpiti
+al telefono o in chat, quindi scrivi che nessuno lo chiederà mai:
 
 ```csharp
 public sealed class ConfirmationMailer(IMailOutbox outbox)
@@ -261,44 +294,57 @@ public sealed class ConfirmationMailer(IMailOutbox outbox)
 {
     public async Task SendAsync(EmailConfirmationMessage message, CancellationToken cancellationToken)
     {
-        // Modalità Code: mostra message.DisplayCode ("482 913") nel testo
-        // semplice e nell'HTML. Modalità Link: metti message.Token nel
-        // frammento dell'URL. Solo accodare, mai inviare in linea, mai
+        // Modalità Code: passa message.DisplayCode ("482 913") e
+        // message.ExpiresAt al template. Modalità Link: metti message.Token
+        // nel frammento dell'URL. Solo accodare, mai inviare in linea, mai
         // registrare nei log il codice o il token.
     }
 }
 ```
 
 ```text
-Il tuo codice di conferma è {{ code }}. Scade tra 10 minuti.
+Il tuo codice di conferma Example è {{ displayCode }}. Scade tra {{ minutes }} minuti.
+Non condividere mai questo codice: non te lo chiederemo mai.
+Se non hai chiesto di confermare questo indirizzo, ignora questa mail.
 
-<p>Il tuo codice di conferma è <strong>{{ code }}</strong>.</p>
+<p>Il tuo codice di conferma Example è <strong>{{ displayCode }}</strong>.
+Scade tra {{ minutes }} minuti.</p>
+<p>Non condividere mai questo codice: non te lo chiederemo mai.
+Se non hai chiesto di confermare questo indirizzo, ignora questa mail.</p>
 ```
 
 Il mailer gira dentro la finestra di durata minima della richiesta, quindi deve
 solo accodare. Un'eccezione viene ignorata e contata su
 `tasselli.email_confirmation.delivery_failures`.
 
-Un link funziona da qualsiasi dispositivo, perché il suo token porta il
-soggetto. Quando il prodotto può richiedere che il lettore sia autenticato,
-chiama `ConfirmLinkAsync(token, session.Subject)`: un link che un altro account
-ha chiesto per l'indirizzo del lettore risponde allora `Invalid` e resta non
-consumato, così un lettore che apre un link che non ha chiesto non conferma mai
-l'account di qualcun altro.
-
 ### Reinvio, limiti e risposte uniformi
 
-Una nuova richiesta revoca prima le conferme aperte del soggetto, quindi il
-codice, l'id di sfida o il link precedenti rispondono `Invalid`.
-`RevokeAsync(subject)` fa lo stesso senza inviare, per esempio quando
-l'indirizzo cambia.
+Una nuova richiesta revoca prima le conferme aperte del soggetto, quindi dopo
+un reinvio partito quando la richiesta precedente era già conclusa il codice,
+l'id di sfida o il link precedenti rispondono `Invalid`. Due richieste inviate
+nello stesso momento possono restare valide entrambe fino alla scadenza.
+`RevokeAsync(subject)` revoca senza inviare, per esempio quando l'indirizzo
+cambia.
 
 Una chiave di account o di indirizzo piena chiude la richiesta in silenzio e
-viene contata su `tasselli.email_confirmation.limited`. La chiave
-dell'indirizzo è quella che limita i tentativi di indovinare: qualunque sia il
-numero di account, un indirizzo riceve al massimo 10 codici al giorno, cioè 50
-tentativi con i valori predefiniti, una probabilità di 5 su 100.000 al giorno
-per i codici numerici e di circa 2 su 100 milioni per quelli alfanumerici.
+viene contata su `tasselli.email_confirmation.limited`. Ogni sfida consente
+`MaxAttempts` tentativi, quindi le chiavi limitano quanti tentativi raggiungono
+i codici:
+
+| Limite, con i valori predefiniti | Tentativi al giorno | Numeric (10^6) | Alphanumeric (36^6) |
+| --- | --- | --- | --- |
+| Una sfida | 5 | 5,0e-6 | 2,3e-9 |
+| Un indirizzo bersaglio (chiave dell'indirizzo, 10 al giorno) | 50 | 5,0e-5 al giorno, circa 1,8% all'anno | 2,3e-8 al giorno |
+| Un account che distribuisce le richieste su molti indirizzi (chiave dell'account, 30 al giorno) | 150 | 1,5e-4 al giorno | 6,9e-8 al giorno |
+
+Le chiavi limitano i tentativi per account e per indirizzo. Non limitano un
+attaccante distribuito: 1.000 account rivolti a indirizzi distinti fanno
+150.000 tentativi al giorno, circa un codice numerico confermato a settimana
+(0,14 al giorno), contro 6,9e-5 al giorno per i codici alfanumerici. Dove un
+indirizzo o un dominio verificato conferisce fiducia, per esempio entrare in
+un'organizzazione in base al dominio di posta, usa `Alphanumeric` e aggiungi una
+chiave del prodotto per rete o per dominio con un
+[limite di azione](doc:action-limits).
 
 Ogni richiesta risponde con la stessa forma e dura almeno `MinimumDuration`,
 che la mail sia stata inviata, che una chiave fosse piena o che il mailer sia
@@ -311,13 +357,15 @@ più lungo di 256 caratteri o con caratteri di controllo solleva
 
 Il codice e il segreto della sfida non vengono mai salvati. La riga conserva
 due digest da 128 bit: uno del segreto della sfida e un HMAC-SHA256 del codice
-con chiave il segreto della sfida da 256 bit, combinato con `CodeKey` se
-impostato. Una copia del database da sola non permette di provare i codici; con
-`CodeKey` non lo permette nemmeno una copia del database insieme a un id di
-sfida rubato. Cambiare `CodeKey` invalida i codici aperti. L'indirizzo resta
-nella riga fino al consumo, come per i link di accesso via email, e la
-cancellazione del soggetto elimina le righe e le chiavi di limite degli
-indirizzi che riceve.
+con chiave il segreto della sfida da 256 bit combinato con `CodeKey`. Chi fa la
+richiesta possiede l'id della sfida, quindi senza una chiave del server
+chiunque possa leggere il database, una replica, un export o un backup fatto
+entro la durata del codice potrebbe provare ogni codice offline e aggirare i
+limiti dei tentativi; per questo `CodeKey` è obbligatoria in modalità Code.
+L'indirizzo resta nella riga fino al consumo, come per i link di accesso via
+email. La cancellazione del soggetto elimina le righe del soggetto e le chiavi
+di limite degli indirizzi che riceve: passa tra i login della cancellazione
+anche un indirizzo in attesa di conferma.
 
 Con un `IStrongAuthenticationStore` registrato, un riscatto scrive
 `Authentication.EmailConfirmed` e una sfida bruciata

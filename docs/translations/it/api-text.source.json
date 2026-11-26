@@ -1443,7 +1443,7 @@
   "Key: the account the subject belongs to; 10 per hour and 30 per day by default, and empty disables it. A full key ends the request silently: no mail, same answer. At most 4 limits with distinct windows.",
   "Key: the address, from any account; 5 per hour and 10 per day by default, and empty disables it. It bounds the codes, and so the guesses, any number of accounts can aim at one address. A full key ends the request silently. At most 4 limits with distinct windows.",
   "Every request takes at least this long, 0 to 2 seconds, so a sent, throttled or failed request answers alike.",
-  "Optional host secret of at least 32 bytes, from the secret store. When set, the stored code digest also needs it, so a database copy plus a stolen challenge id cannot test codes offline. Empty by default. Changing it invalidates outstanding codes.",
+  "Host secret of at least 32 bytes, from the secret store, never from configuration files in source control. Required in Code mode; Link mode ignores it. The stored code digest needs it, so a database reader cannot test codes offline, not even the requester, who holds the challenge id. Every replica must use the same key; changing it invalidates outstanding codes.",
   "The answer to a confirmation request. Code mode carries ChallengeId, which the product returns only to the client that asked, for example in the response body or an HttpOnly cookie; Link mode carries none. The answer has the same shape whether the mail was sent, throttled or failed.",
   "Code mode: the opaque id the code redeems with, 66 characters.",
   "This call consumed the confirmation; Subject and Address are set.",

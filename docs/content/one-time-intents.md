@@ -162,11 +162,13 @@ links with `EmailLinkLoginService.Purpose`.
 ## Confirm an email address
 
 Available since **0.30.0**. `EmailConfirmationService` proves that a subject
-controls an address, either by a single-use link or by a six-character code
-that the mail shows as two groups of three, such as `482 913` or `K7Q 2ZD`.
-The product supplies the subject and the address, and marks the address
-verified when the confirmation succeeds. Email login links and password reset
-links are unchanged and stay link only.
+controls an address. The link stays the default: a single-use link with a
+256-bit token. Code mode is opt-in and mails a six-character code that the
+mail shows as two groups of three, such as `482 913` or `K7Q 2ZD`; once Code
+mode is enabled the format is `Numeric` unless you choose `Alphanumeric`. The
+product supplies the subject and the address, and marks the address verified
+when the confirmation succeeds. Codes exist only for email confirmation: email
+login links and password reset links are unchanged and stay link only.
 
 ```csharp
 services.AddTasselliOneTimeIntentStore<AppDbContext>();
@@ -175,25 +177,31 @@ services.AddScoped<IEmailConfirmationMailer, ConfirmationMailer>();
 services.AddTasselliEmailConfirmation(options =>
 {
     options.Mode = EmailConfirmationMode.Code;
-    options.CodeFormat = OneTimeCodeFormat.Numeric; // or Alphanumeric
+    options.CodeFormat = OneTimeCodeFormat.Alphanumeric; // Numeric by default
+    options.CodeKey = [.. Convert.FromBase64String(codeKeyFromVault)];
 });
 ```
 
 Start fails when the intent store, the attempt limiter or the mailer is
-missing. No table or column is added: confirmations are rows of
-`one_time_intents` and attempts are rows of `action_limits`.
+missing, and in Code mode when `CodeKey` is shorter than 32 bytes. No table or
+column is added: confirmations are rows of `one_time_intents` and attempts are
+rows of `action_limits`.
 
 | Option | Default | Range |
 | --- | --- | --- |
 | `Mode` | `Link` | `Link` or `Code` |
-| `CodeFormat` | `Numeric` | `Numeric` (10^6 codes) or `Alphanumeric` (A-Z and 0-9, 36^6 codes) |
+| `CodeFormat` | `Numeric` | `Numeric` (10^6 codes) or `Alphanumeric` (A-Z and 0-9, 36^6 codes); read in Code mode only |
 | `CodeLifetime` | 10 minutes | 2 to 30 minutes |
 | `LinkLifetime` | 1 day | 5 minutes to 7 days |
 | `MaxAttempts` | 5 | 1 to 10 code attempts per challenge |
 | `AccountLimits` | 10 per hour, 30 per day | key `email-confirmation.account`; empty disables it |
-| `AddressLimits` | 5 per hour, 10 per day | key `email-confirmation.address`; empty disables it |
+| `AddressLimits` | 5 per hour, 10 per day | key `email-confirmation.address`, on top of the account key; empty disables it |
 | `MinimumDuration` | 400 ms | 0 to 2 seconds per request |
-| `CodeKey` | empty | optional host secret of at least 32 bytes |
+| `CodeKey` | empty | host secret of at least 32 bytes; required in Code mode, ignored in Link mode |
+
+Read `CodeKey` from your secret store, never from configuration files in
+source control, and give every replica the same value. Changing it
+invalidates outstanding codes.
 
 ### Request and redeem a code
 
@@ -243,11 +251,32 @@ character, including full-width and non-Latin digits, makes the input
 `Invalid`. `OneTimeCodes.TryNormalize` and `OneTimeCodes.Display` give the same
 rules to product code.
 
+### Redeem a link
+
+Open the confirmation page signed in and pass the session's subject:
+
+```csharp
+EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
+    token,
+    session.Subject
+);
+```
+
+A link that another account requested for the reader's address then answers
+`Invalid` and stays unspent, so a reader who clicks a link they did not ask for
+never confirms someone else's account. `ConfirmLinkAsync(token)` without a
+subject is the exception for products that must confirm on another device
+without a session: the token carries the subject, so anyone who opens the link
+confirms the address for the account that requested it.
+
 ### Send the mail
 
 `EmailConfirmationMessage` carries `Code` (`482913`) and `DisplayCode`
 (`482 913`) in Code mode, and `Token` in Link mode. Show `DisplayCode` in both
-the plain text and the HTML body, and put a link token in the URL fragment:
+the plain text and the HTML body, derive the remaining time from `ExpiresAt`,
+and put a link token in the URL fragment. Name the product and tell readers who
+did not ask to ignore the mail; codes can be phished over the phone or in a
+chat, so say that nobody will ever ask for one:
 
 ```csharp
 public sealed class ConfirmationMailer(IMailOutbox outbox)
@@ -255,41 +284,53 @@ public sealed class ConfirmationMailer(IMailOutbox outbox)
 {
     public async Task SendAsync(EmailConfirmationMessage message, CancellationToken cancellationToken)
     {
-        // Code mode: show message.DisplayCode ("482 913") in the plain and
-        // HTML bodies. Link mode: put message.Token in the URL fragment.
+        // Code mode: pass message.DisplayCode ("482 913") and message.ExpiresAt
+        // to the template. Link mode: put message.Token in the URL fragment.
         // Enqueue only, never send inline, never log the code or token.
     }
 }
 ```
 
 ```text
-Your confirmation code is {{ code }}. It expires in 10 minutes.
+Your Example confirmation code is {{ displayCode }}. It expires in {{ minutes }} minutes.
+Never share this code: we will never ask you for it.
+If you did not ask to confirm this address, ignore this mail.
 
-<p>Your confirmation code is <strong>{{ code }}</strong>.</p>
+<p>Your Example confirmation code is <strong>{{ displayCode }}</strong>.
+It expires in {{ minutes }} minutes.</p>
+<p>Never share this code: we will never ask you for it.
+If you did not ask to confirm this address, ignore this mail.</p>
 ```
 
 The mailer runs inside the padded request window, so it must only enqueue. An
 exception is swallowed and counted on
 `tasselli.email_confirmation.delivery_failures`.
 
-A link works from any device, because its token carries the subject. When the
-product can require the reader to be signed in, call
-`ConfirmLinkAsync(token, session.Subject)`: a link that another account
-requested for the reader's address then answers `Invalid` and stays unspent,
-so a reader who clicks a link they did not ask for never confirms someone
-else's account.
-
 ### Resend, limits and uniform answers
 
-A new request first revokes the subject's outstanding confirmations, so the
-previous code, challenge id or link answers `Invalid`. `RevokeAsync(subject)`
-does the same without sending, for example when the address changes.
+A new request first revokes the subject's outstanding confirmations, so after
+a resend that started once the previous request had completed, the previous
+code, challenge id or link answers `Invalid`. Two requests sent at the same
+time can both stay valid until they expire. `RevokeAsync(subject)` revokes
+without sending, for example when the address changes.
 
 A full account or address key ends the request silently and is counted on
-`tasselli.email_confirmation.limited`. The address key is what bounds
-guessing: whatever the number of accounts, one address gets at most 10 codes a
-day, that is 50 guesses with the defaults, a chance of 5 in 100,000 per day for
-numeric codes and about 2 in 100 million for alphanumeric ones.
+`tasselli.email_confirmation.limited`. Each challenge allows `MaxAttempts`
+guesses, so the keys bound how many guesses reach codes:
+
+| Bound, with the defaults | Guesses per day | Numeric (10^6) | Alphanumeric (36^6) |
+| --- | --- | --- | --- |
+| One challenge | 5 | 5.0e-6 | 2.3e-9 |
+| One target address (address key, 10 per day) | 50 | 5.0e-5 per day, about 1.8% per year | 2.3e-8 per day |
+| One account spreading requests over many addresses (account key, 30 per day) | 150 | 1.5e-4 per day | 6.9e-8 per day |
+
+The keys bound guessing per account and per address. They do not bound a
+distributed attacker: 1,000 accounts aimed at distinct addresses make 150,000
+guesses a day, about one confirmed numeric code a week (0.14 per day), against
+6.9e-5 per day for alphanumeric codes. Where a verified address or domain
+grants trust, for example joining an organisation by its mail domain, use
+`Alphanumeric` and add a product key per network or per domain with an
+[action limit](doc:action-limits).
 
 Every request answers the same shape and takes at least `MinimumDuration`,
 whether the mail was sent, a key was full or the mailer failed. In Code mode a
@@ -301,12 +342,14 @@ holds control characters throws `Authentication.InvalidInput`.
 
 The code and the challenge secret are never stored. The row keeps two 128-bit
 digests: one of the challenge secret, and an HMAC-SHA256 of the code keyed by
-the 256-bit challenge secret, mixed with `CodeKey` when set. A database copy
-alone cannot test codes; with `CodeKey`, neither can a database copy together
-with a stolen challenge id. Changing `CodeKey` invalidates outstanding codes.
-The address is kept in the row until consumption, as for email login links,
-and the subject erasure deletes the rows and the limit keys of the addresses it
-is given.
+the 256-bit challenge secret mixed with `CodeKey`. The requester holds the
+challenge id, so without a server key anyone who can read the database, a
+replica, an export or a backup taken within the code lifetime could test every
+code offline and skip the attempt limits; `CodeKey` is required in Code mode
+for that reason. The address is kept in the row until consumption, as for
+email login links. The subject erasure deletes the subject's rows and the limit
+keys of the addresses it is given: pass a pending, unconfirmed address among
+the erasure's logins too.
 
 With an `IStrongAuthenticationStore` registered, a redemption writes
 `Authentication.EmailConfirmed` and a burned challenge
