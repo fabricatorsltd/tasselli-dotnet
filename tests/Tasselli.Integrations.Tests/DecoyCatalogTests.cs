@@ -9,7 +9,6 @@ using Tasselli.Detection.Registry;
 
 namespace Tasselli.Integrations.Tests;
 
-[Collection(DecoyRegistryCollection.Name)]
 public sealed class DecoyCatalogTests
 {
     private const string Authority = RegistryFixture.Authority;

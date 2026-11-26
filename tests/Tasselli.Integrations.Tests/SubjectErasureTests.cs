@@ -528,6 +528,12 @@ public sealed class SubjectErasureTests
         await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
         await h.SeedAsync();
         string before = await h.SnapshotAsync();
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var release = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         var slow = new TestGate(
             () =>
                 new(
@@ -536,22 +542,39 @@ public sealed class SubjectErasureTests
                     Guid.Empty,
                     SubjectErasureClaimState.Erasing
                 ),
-            TimeSpan.FromSeconds(30)
+            () => release.Task
         );
 
-        SubjectErasureReport report = await h.Eraser(
-                gate: slow,
-                options: new() { GateTimeout = TimeSpan.FromSeconds(1) }
-            )
-            .EraseAsync(new(h.A, "staff-1"), default);
-        Assert.Equal(SubjectErasureErrors.NotConfirmed, report.ErrorCode);
+        try
+        {
+            SubjectErasureReport report = await h.Eraser(
+                    gate: slow,
+                    options: new() { GateTimeout = TimeSpan.FromSeconds(1) }
+                )
+                .EraseAsync(new(h.A, "staff-1"), default);
+            Assert.Equal(SubjectErasureErrors.NotConfirmed, report.ErrorCode);
 
-        using var cancel = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(200)
-        );
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            h.Eraser(gate: slow).EraseAsync(new(h.A, "staff-1"), cancel.Token)
-        );
+            var cancelGate = new TestGate(
+                () => null,
+                () =>
+                {
+                    entered.TrySetResult();
+                    return release.Task;
+                }
+            );
+            using var cancel = new CancellationTokenSource();
+            Task<SubjectErasureReport> erasing = h.Eraser(gate: cancelGate)
+                .EraseAsync(new(h.A, "staff-1"), cancel.Token);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                erasing
+            );
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
         Assert.Equal(before, await h.SnapshotAsync());
     }
 
@@ -1195,7 +1218,7 @@ public sealed class SubjectErasureTests
 
 internal sealed class TestGate(
     Func<SubjectErasureClaim?> answer,
-    TimeSpan? delay = null
+    Func<Task>? wait = null
 ) : ISubjectErasureGate
 {
     public List<(AuthenticationSubject, Guid)> Calls { get; } = [];
@@ -1207,9 +1230,9 @@ internal sealed class TestGate(
     )
     {
         Calls.Add((subject, erasureId));
-        if (delay is { } wait)
+        if (wait is not null)
         {
-            await Task.Delay(wait, CancellationToken.None);
+            await wait();
         }
         return answer();
     }

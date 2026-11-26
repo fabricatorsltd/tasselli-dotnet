@@ -559,27 +559,34 @@ public sealed class PasswordCredentialTests
         await f.InitializeAsync();
         await f.SeedAsync();
         using var block = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         f.Hasher.Block = block;
+        f.Hasher.OnVerify = () => entered.TrySetResult();
         Task<PasswordLoginResult> first = Task.Run(() => f.LoginAsync());
-        while (f.Hasher.Verifies == 0)
+        PasswordLoginResult second;
+        try
         {
-            await Task.Delay(10);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            using IServiceScope scope = f.NewScope();
+            second = await scope
+                .ServiceProvider.GetRequiredService<PasswordCredentialService>()
+                .VerifyLoginAsync(
+                    new(
+                        "alice@example.com",
+                        PasswordFixture.Password,
+                        PasswordFixture.NewClient()
+                    )
+                    {
+                        NetworkPartition = "203.0.113.50",
+                    }
+                );
         }
-
-        using IServiceScope scope = f.NewScope();
-        PasswordLoginResult second = await scope
-            .ServiceProvider.GetRequiredService<PasswordCredentialService>()
-            .VerifyLoginAsync(
-                new(
-                    "alice@example.com",
-                    PasswordFixture.Password,
-                    PasswordFixture.NewClient()
-                )
-                {
-                    NetworkPartition = "203.0.113.50",
-                }
-            );
-        block.Set();
+        finally
+        {
+            block.Set();
+        }
 
         Assert.Equal(
             new(PasswordLoginStatus.Throttled) { RetryAfterSeconds = 1 },
