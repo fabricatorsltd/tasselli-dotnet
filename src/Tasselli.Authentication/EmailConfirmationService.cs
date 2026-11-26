@@ -20,6 +20,9 @@ public sealed class TasselliEmailConfirmationOptions
     /// <summary>The smallest CodeKey, in bytes.</summary>
     public const int MinimumCodeKeyBytes = 32;
 
+    internal const string CodeKeyRequired =
+        "Tasselli email confirmation in Code mode needs a CodeKey of at least 32 random bytes from the secret store.";
+
     /// <summary>Link (default) mails a single-use link; Code mails a six-character code that redeems only with the challenge id.</summary>
     public EmailConfirmationMode Mode { get; set; } =
         EmailConfirmationMode.Link;
@@ -59,10 +62,12 @@ public sealed class TasselliEmailConfirmationOptions
         TimeSpan.FromMilliseconds(400);
 
     /// <summary>
-    /// Optional host secret of at least 32 bytes, from the secret store. When
-    /// set, the stored code digest also needs it, so a database copy plus a
-    /// stolen challenge id cannot test codes offline. Empty by default.
-    /// Changing it invalidates outstanding codes.
+    /// Host secret of at least 32 bytes, from the secret store, never from
+    /// configuration files in source control. Required in Code mode; Link mode
+    /// ignores it. The stored code digest needs it, so a database reader
+    /// cannot test codes offline, not even the requester, who holds the
+    /// challenge id. Every replica must use the same key; changing it
+    /// invalidates outstanding codes.
     /// </summary>
     public ImmutableArray<byte> CodeKey { get; set; } = [];
 
@@ -81,7 +86,13 @@ public sealed class TasselliEmailConfirmationOptions
         && MinimumDuration >= TimeSpan.Zero
         && MinimumDuration <= TimeSpan.FromSeconds(2)
         && !CodeKey.IsDefault
-        && (CodeKey.IsEmpty || CodeKey.Length >= MinimumCodeKeyBytes);
+        && (CodeKey.IsEmpty || CodeKey.Length >= MinimumCodeKeyBytes)
+        && HasCodeKey();
+
+    // Code mode stores a digest only a holder of this key can recompute.
+    internal bool HasCodeKey() =>
+        Mode != EmailConfirmationMode.Code
+        || !CodeKey.IsDefault && CodeKey.Length >= MinimumCodeKeyBytes;
 }
 
 /// <summary>
@@ -208,7 +219,11 @@ public sealed class EmailConfirmationService
             : throw new OptionsValidationException(
                 nameof(TasselliEmailConfirmationOptions),
                 typeof(TasselliEmailConfirmationOptions),
-                ["Invalid Tasselli email confirmation configuration."]
+                [
+                    options.Value.HasCodeKey()
+                        ? "Invalid Tasselli email confirmation configuration."
+                        : TasselliEmailConfirmationOptions.CodeKeyRequired,
+                ]
             );
         _intents = new OneTimeIntentService(store, clock);
         _audit = audit;
@@ -585,7 +600,8 @@ public sealed class EmailConfirmationService
         AuthenticationRules.Hash("one-time-code-challenge:" + secret)[..32];
 
     // 128 bits of HMAC-SHA256 keyed by the 256-bit challenge secret, which is
-    // never stored, mixed with CodeKey when the host sets one.
+    // never stored, mixed with CodeKey (required in Code mode; a Link mode
+    // service can still redeem codes issued earlier, with the key it has).
     private string Verifier(string secret, string code)
     {
         byte[] key = Base64Url.DecodeFromChars(secret);
@@ -649,7 +665,11 @@ public static class EmailConfirmationRegistration
             .AddOptions<TasselliEmailConfirmationOptions>()
             .Configure(configure ?? (_ => { }))
             .Validate(
-                options => options.IsValid(),
+                options => options.HasCodeKey(),
+                TasselliEmailConfirmationOptions.CodeKeyRequired
+            )
+            .Validate(
+                options => !options.HasCodeKey() || options.IsValid(),
                 "Invalid Tasselli email confirmation configuration."
             )
             .Validate<IServiceProviderIsService>(

@@ -27,6 +27,11 @@ public sealed class EmailConfirmationTests
         TestUserIds.Of("user-2")
     );
 
+    private static readonly ImmutableArray<byte> CodeKey =
+    [
+        .. Enumerable.Range(101, 32).Select(value => (byte)value),
+    ];
+
     private static readonly ImmutableArray<byte> PartitionKey =
     [
         .. Enumerable.Range(1, 32).Select(value => (byte)value),
@@ -39,7 +44,7 @@ public sealed class EmailConfirmationTests
     [InlineData("12 34 56", "123456")]
     [InlineData("abc123", "ABC123")]
     [InlineData("AbC 1_2.3", "ABC123")]
-    [InlineData("ABC 123", "ABC123")]
+    [InlineData("ABC\u00A0123", "ABC123")]
     [InlineData("\tABC123", "ABC123")]
     public void NormalizationAcceptsSeparatorsAndCase(
         string input,
@@ -56,9 +61,9 @@ public sealed class EmailConfirmationTests
     [InlineData("12345")]
     [InlineData("1234567")]
     [InlineData("12345+")]
-    [InlineData("12345١")]
-    [InlineData("１２３４５６")]
-    [InlineData("12345é")]
+    [InlineData("12345\u0661")]
+    [InlineData("\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16")]
+    [InlineData("12345\u00E9")]
     [InlineData("123/456")]
     [InlineData("1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9")]
     public void NormalizationRejectsEverythingElse(string? input)
@@ -223,7 +228,7 @@ public sealed class EmailConfirmationTests
         );
         string code = Assert.Single(f.Mailer.Sent).Code!;
 
-        foreach (string input in new[] { "", "12345", "12345١", "1/2" })
+        foreach (string input in new[] { "", "12345", "12345\u0661", "1/2" })
         {
             Assert.Equal(
                 EmailConfirmationStatus.Invalid,
@@ -663,16 +668,15 @@ public sealed class EmailConfirmationTests
     [Fact]
     public async Task ACodeKeyIsNeededToRecomputeTheStoredDigest()
     {
-        await using var f = new ConfirmationFixture(options =>
-            options.CodeKey = [.. Enumerable.Repeat((byte)7, 32)]
-        );
+        await using var f = new ConfirmationFixture();
         await f.InitializeAsync();
         EmailConfirmationChallenge challenge = await f.Service.RequestAsync(
             Subject,
             Address
         );
         string code = f.Mailer.Sent[0].Code!;
-        // Same database, same challenge, no key: the digest differs.
+        // Same database, same challenge, no key (Link mode needs none): the
+        // digest differs.
         var keyless = new EmailConfirmationService(
             f.Store,
             f.Limiter,
@@ -724,6 +728,7 @@ public sealed class EmailConfirmationTests
                     ],
                 options => options.MinimumDuration = TimeSpan.FromSeconds(3),
                 options => options.CodeKey = [1, 2, 3],
+                options => options.Mode = EmailConfirmationMode.Code,
             }
         )
         {
@@ -745,13 +750,82 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(31)]
+    public void CodeModeRequiresACodeKey(int length)
+    {
+        var keyless = new TasselliEmailConfirmationOptions
+        {
+            Mode = EmailConfirmationMode.Code,
+            CodeKey = [.. new byte[length]],
+        };
+
+        OptionsValidationException constructed =
+            Assert.Throws<OptionsValidationException>(() =>
+                new EmailConfirmationService(
+                    new NoIntents(),
+                    new NoLimits(),
+                    new CapturingMailer(),
+                    Options.Create(keyless),
+                    TimeProvider.System
+                )
+            );
+        Assert.Contains("CodeKey", constructed.Message);
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IOneTimeIntentStore>(new NoIntents());
+        services.AddSingleton<IAuthenticationAttemptLimiter>(new NoLimits());
+        services.AddSingleton<IEmailConfirmationMailer>(new CapturingMailer());
+        services.AddTasselliEmailConfirmation(options =>
+        {
+            options.Mode = EmailConfirmationMode.Code;
+            options.CodeKey = [.. new byte[length]];
+        });
+        using ServiceProvider provider = services.BuildServiceProvider();
+        OptionsValidationException started =
+            Assert.Throws<OptionsValidationException>(() =>
+                provider
+                    .GetRequiredService<
+                        IOptions<TasselliEmailConfirmationOptions>
+                    >()
+                    .Value
+            );
+        Assert.Equal(
+            [
+                "Tasselli email confirmation in Code mode needs a CodeKey of at least 32 random bytes from the secret store.",
+            ],
+            started.Failures
+        );
+    }
+
+    [Fact]
+    public void LinkModeNeedsNoCodeKey()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IOneTimeIntentStore>(new NoIntents());
+        services.AddSingleton<IAuthenticationAttemptLimiter>(new NoLimits());
+        services.AddSingleton<IEmailConfirmationMailer>(new CapturingMailer());
+        services.AddTasselliEmailConfirmation();
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        TasselliEmailConfirmationOptions options = provider
+            .GetRequiredService<IOptions<TasselliEmailConfirmationOptions>>()
+            .Value;
+
+        Assert.Equal(EmailConfirmationMode.Link, options.Mode);
+        Assert.True(options.CodeKey.IsEmpty);
+    }
+
     [Fact]
     public void StartFailsWithoutTheStoresAndTheMailer()
     {
         var services = new ServiceCollection();
         services.AddTasselliEmailConfirmation(options =>
-            options.Mode = EmailConfirmationMode.Code
-        );
+        {
+            options.Mode = EmailConfirmationMode.Code;
+            options.CodeKey = CodeKey;
+        });
         using ServiceProvider provider = services.BuildServiceProvider();
 
         OptionsValidationException error =
@@ -778,6 +852,7 @@ public sealed class EmailConfirmationTests
         services.AddTasselliEmailConfirmation(options =>
         {
             options.Mode = EmailConfirmationMode.Code;
+            options.CodeKey = CodeKey;
             options.MinimumDuration = TimeSpan.Zero;
         });
         await using ServiceProvider provider = services.BuildServiceProvider(
@@ -1049,6 +1124,7 @@ public sealed class EmailConfirmationTests
                 ? Database
                 : new LoggingFactory(Database, log);
             Options.Mode = EmailConfirmationMode.Code;
+            Options.CodeKey = CodeKey;
             Options.MinimumDuration = TimeSpan.Zero;
             configure?.Invoke(Options);
             Time = clock ?? Clock;
