@@ -67,7 +67,7 @@ su macOS e mantiene i test della documentazione e l'avvio degli strumenti su Lin
 
 ## Sicurezza
 
-Segnala le vulnerabilità in privato a [support@tassel.li](mailto:support@tassel.li) prima di aprire una issue pubblica.
+Segnala le vulnerabilità in privato a [support@tassel.li](mailto:support@tassel.li). Vedi [SECURITY.md](SECURITY.md) per le versioni supportate e cosa includere.
 
 ## Licenza
 

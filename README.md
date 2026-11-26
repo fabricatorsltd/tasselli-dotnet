@@ -66,7 +66,7 @@ tool startup checks on Linux and Windows.
 
 ## Security
 
-Report vulnerabilities privately to [support@tassel.li](mailto:support@tassel.li) before opening a public issue.
+Report vulnerabilities privately to [support@tassel.li](mailto:support@tassel.li). See [SECURITY.md](SECURITY.md) for supported versions and what to include.
 
 ## License
 
