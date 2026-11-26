@@ -57,6 +57,15 @@ jobs:
         run: bash scripts/test-release-gate.sh
   integration:
     if: github.event_name != 'workflow_dispatch'
+    name: integration (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: p-and-s
+            filter: FullyQualifiedName~Tasselli.Integrations.Tests.P|FullyQualifiedName~Tasselli.Integrations.Tests.S
+          - shard: remaining
+            filter: FullyQualifiedName!~Tasselli.Integrations.Tests.P&FullyQualifiedName!~Tasselli.Integrations.Tests.S
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -66,7 +75,11 @@ jobs:
           cache: true
           cache-dependency-path: '**/packages.lock.json'
       - run: dotnet restore tests/Tasselli.Integrations.Tests --locked-mode
-      - run: dotnet test tests/Tasselli.Integrations.Tests -c Release --no-restore
+      - env:
+          TEST_FILTER: ${{ matrix.filter }}
+        run: >-
+          dotnet test tests/Tasselli.Integrations.Tests -c Release --no-restore
+          --filter "$TEST_FILTER" -- RunConfiguration.TreatNoTestsAsError=true
 
   postgres:
     runs-on: ubuntu-latest
