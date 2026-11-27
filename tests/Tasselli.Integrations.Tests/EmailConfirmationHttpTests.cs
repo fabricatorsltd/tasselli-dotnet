@@ -409,19 +409,82 @@ public sealed class EmailConfirmationHttpTests
     }
 
     [Fact]
-    public async Task ABrowserRequestWithoutTheCsrfHeaderIsRefused()
+    public async Task ABrowserRequestWithoutItsOwnCsrfTokenIsRefused()
     {
         await using Confirmation c = await Confirmation.StartAsync();
         LoginClient client = await c.SignInAsync(SessionProfile.Browser);
-        (Dictionary<string, string> cookies, string _) = client.Save();
-        client.Restore((cookies, ""));
+        LoginClient other = await c.Host.ClientAsync(SessionProfile.Browser);
+        (Dictionary<string, string> cookies, string own) = client.Save();
+        string challenge = c.Host.F.Subject.UserId.ToString("N");
 
-        using HttpResponseMessage response = await client.PostAsync(
-            Confirmation.Path("/request"),
-            new { }
+        foreach (
+            (string route, object body) in new (string, object)[]
+            {
+                ("/request", new { }),
+                ("/code", new { challengeId = challenge, code = "123456" }),
+                ("/link", new { token = challenge }),
+            }
+        )
+        {
+            // The session handler refuses a browser write whose token is
+            // missing or another client's, as on every identity route: 401
+            // Authentication.InvalidSession, never reaching the route.
+            foreach (string csrf in new[] { other.Csrf, "" })
+            {
+                client.Restore((cookies, csrf));
+                using HttpResponseMessage refused = await client.PostAsync(
+                    Confirmation.Path(route),
+                    body
+                );
+                Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+                Assert.Contains(
+                    "Authentication.InvalidSession",
+                    await refused.Content.ReadAsStringAsync(),
+                    StringComparison.Ordinal
+                );
+            }
+        }
+        Assert.Empty(c.Mailer.Sent);
+        Assert.Empty(c.Target.Confirmed);
+        // The session's own token still works.
+        client.Restore((cookies, own));
+        Assert.Equal(66, (await c.RequestAsync(client)).Length);
+    }
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public async Task ARestrictedSessionIsRefused(SessionProfile profile)
+    {
+        // The seeded password is shorter than the policy, so the login
+        // starts a PasswordChangeRequired session.
+        await using Confirmation c = await Confirmation.StartAsync(
+            identity: options =>
+            {
+                options.Password.MinimumLength = 30;
+                options.Password.Enforcement =
+                    PasswordPolicyEnforcement.RequireChangeAtLogin;
+            }
         );
+        LoginClient client = await c.SignInAsync(profile);
 
-        Assert.False(response.IsSuccessStatusCode);
+        foreach (string route in new[] { "/request", "/code", "/link" })
+        {
+            using HttpResponseMessage response = await client.PostAsync(
+                Confirmation.Path(route),
+                new
+                {
+                    challengeId = "x",
+                    code = "123456",
+                    token = "x",
+                }
+            );
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Contains(
+                "Authentication.SessionRestricted",
+                await response.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal
+            );
+        }
         Assert.Empty(c.Mailer.Sent);
     }
 
@@ -469,7 +532,8 @@ public sealed class EmailConfirmationHttpTests
             "/auth/identity/email-confirmation" + route;
 
         public static async Task<Confirmation> StartAsync(
-            Action<TasselliEmailConfirmationOptions>? configure = null
+            Action<TasselliEmailConfirmationOptions>? configure = null,
+            Action<TasselliIdentityOptions>? identity = null
         )
         {
             var mailer = new ConfirmationMailer();
@@ -488,7 +552,8 @@ public sealed class EmailConfirmationHttpTests
                         configure?.Invoke(options);
                     });
                 },
-                map: app => app.MapTasselliEmailConfirmation()
+                map: app => app.MapTasselliEmailConfirmation(),
+                identity: identity
             );
             return confirmation;
         }
@@ -541,8 +606,14 @@ public sealed class EmailConfirmationHttpTests
 
         private async Task HostAsync(
             Action<IServiceCollection> services,
-            Action<WebApplication> map
-        ) => Host = await LoginHost.StartAsync(services: services, map: map);
+            Action<WebApplication> map,
+            Action<TasselliIdentityOptions>? identity
+        ) =>
+            Host = await LoginHost.StartAsync(
+                identity: identity,
+                services: services,
+                map: map
+            );
     }
 
     private sealed class ConfirmationMailer : IEmailConfirmationMailer
