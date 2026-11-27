@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.OneTimeIntents;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
@@ -347,14 +350,33 @@ public sealed partial class SessionHttpTests
     {
         await using var host = new HttpFixture();
         var links = new UnlinkLinks(["corp", "other"]);
+        var confirmations = new ConfirmationTarget();
         await StartImpersonationAsync(
             host,
             new Authorizer(),
-            more: services => services.AddSingleton<ILoginProviderLinks>(links),
+            more: services =>
+            {
+                services.AddSingleton<ILoginProviderLinks>(links);
+                // Every port the confirmation routes reach throws, so a
+                // refusal that came late would fail the test.
+                services.TryAddSingleton<IOneTimeIntentStore>(confirmations);
+                services.TryAddSingleton<IAuthenticationAttemptLimiter>(
+                    confirmations
+                );
+                services.AddSingleton<IEmailConfirmationMailer>(confirmations);
+                services.AddSingleton<IEmailConfirmationTarget>(confirmations);
+                services.AddTasselliEmailConfirmation(options =>
+                {
+                    options.Mode = EmailConfirmationMode.Code;
+                    options.CodeKey = [.. new byte[32]];
+                    options.MinimumDuration = TimeSpan.Zero;
+                });
+            },
             map: app =>
             {
                 app.MapTasselliLoginProviders();
                 app.MapTasselliPasswordRoutes();
+                app.MapTasselliEmailConfirmation();
             }
         );
         using PasskeyTests.SoftwareAuthenticator device =
@@ -399,6 +421,21 @@ public sealed partial class SessionHttpTests
                 },
                 ImpersonationActions.Password
             ),
+            (
+                Identity + "/email-confirmation/request",
+                new { },
+                ImpersonationActions.EmailConfirmation
+            ),
+            (
+                Identity + "/email-confirmation/code",
+                new { challengeId = "x", code = "123456" },
+                ImpersonationActions.EmailConfirmation
+            ),
+            (
+                Identity + "/email-confirmation/link",
+                new { token = "x" },
+                ImpersonationActions.EmailConfirmation
+            ),
         ];
         foreach ((string route, object? body, string action) in refused)
         {
@@ -407,6 +444,7 @@ public sealed partial class SessionHttpTests
                 await RefusalAsync(await caller.SendAsync(route, body))
             );
         }
+        Assert.Equal(0, confirmations.Calls);
         // The release gate: refused before the step-up requirement runs.
         Assert.Equal(
             (HttpStatusCode.Conflict, ImpersonationActions.LoginProviderUnlink),
@@ -1126,6 +1164,84 @@ public sealed partial class SessionHttpTests
             .CountAsync(value =>
                 value.EventCode == code && value.ActorKey == staff
             );
+    }
+
+    // The confirmation ports; any call counts and throws.
+    private sealed class ConfirmationTarget
+        : IOneTimeIntentStore,
+            IAuthenticationAttemptLimiter,
+            IEmailConfirmationMailer,
+            IEmailConfirmationTarget
+    {
+        private int _calls;
+
+        public int Calls => _calls;
+
+        public Task AddAsync(
+            OneTimeIntent intent,
+            CancellationToken cancellationToken
+        ) => Fail();
+
+        public Task<OneTimeIntent?> FindAsync(
+            Guid id,
+            CancellationToken cancellationToken
+        ) => Fail<OneTimeIntent?>();
+
+        public Task<bool> TryConsumeAsync(
+            Guid id,
+            string tokenHash,
+            string purpose,
+            long credentialVersion,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Fail<bool>();
+
+        public Task<bool> TryFinishAsync(
+            Guid id,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Fail<bool>();
+
+        public Task<int> PurgeAsync(
+            DateTimeOffset expiredBefore,
+            CancellationToken cancellationToken
+        ) => Fail<int>();
+
+        public Task<Result> TryAcquireAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Fail<Result>();
+
+        public Task ReleaseAsync(
+            IReadOnlyList<ActionLimitKey> keys,
+            DateTimeOffset acquiredAt,
+            CancellationToken cancellationToken
+        ) => Fail();
+
+        public Task SendAsync(
+            EmailConfirmationMessage message,
+            CancellationToken cancellationToken
+        ) => Fail();
+
+        public Task<string?> PendingAddressAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Fail<string?>();
+
+        public Task ConfirmedAsync(
+            AuthenticationSubject subject,
+            string address,
+            CancellationToken cancellationToken
+        ) => Fail();
+
+        private Task<bool> Fail() => Fail<bool>();
+
+        private Task<T> Fail<T>()
+        {
+            Interlocked.Increment(ref _calls);
+            throw new InvalidOperationException("Reached a confirmation port.");
+        }
     }
 
     private sealed class Authorizer : IImpersonationAuthorizer
