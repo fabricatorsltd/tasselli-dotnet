@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.1 (non rilasciata)
+## 0.29.1 (2026-11-27)
 
 - Correzione della lettura dei token monouso: un token il cui selettore o
   segreto termina con un carattere base64url non canonico non solleva più

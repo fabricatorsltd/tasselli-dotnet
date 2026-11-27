@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.29.1 (unreleased)
+## 0.29.1 (2026-11-27)
 
 - Fix one-time token parsing: a token whose selector or secret ends in a
   non-canonical base64url character no longer throws `FormatException` from
