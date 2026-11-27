@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.29.1 (non rilasciata)
+
+- Correzione della lettura dei token monouso: un token il cui selettore o
+  segreto termina con un carattere base64url non canonico non solleva più
+  `FormatException` da `OneTimeIntentService.TryParse`. Il completamento del
+  reset della password e del login tramite link email rispondevano 500 per un
+  link simile; ora rispondono lo stesso 400 `Authentication.InvalidProof` di un
+  token sconosciuto, e un link valido resta riscattabile. `ConsumeAsync`,
+  `IsWellFormed`, l'handle di registrazione OIDC e il token di continuazione
+  del login sono coperti dalla stessa modifica. Il 500 non cambiava alcuno
+  stato e non esponeva alcun segreto.
+- Correzione delle route di prodotto che chiamano direttamente
+  `OneTimeIntentService.ConsumeAsync` o `IsWellFormed`: non devono più
+  intercettare `FormatException`; entrambi restituiscono `Invalid` o false per
+  qualsiasi input.
+
 ## 0.29.0 (2026-11-26)
 
 - Rinomina: il prodotto ora si chiama Tasselli, un prodotto di fabricators. Ogni

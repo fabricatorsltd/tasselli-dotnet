@@ -1,9 +1,17 @@
 # Tasselli capability status
 
-Release candidate: **0.29.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.29.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
-Version **0.29.0** (unreleased) renames the
+Version **0.29.1** (unreleased) fixes one-time token parsing: password reset
+and email-link login completion answer 400 `Authentication.InvalidProof`
+instead of 500 for a token with a non-canonical base64url character, and
+`OneTimeIntentService.ConsumeAsync` and `IsWellFormed` no longer throw
+`FormatException`. No schema change. See [the changelog](../CHANGELOG.md).
+Local candidate verification covers 255 unit tests, 2860 integration tests
+(114 skipped in the default run), and 107 PostgreSQL tests.
+
+Version **0.29.0** renames the
 product to Tasselli: packages, namespaces, types, extension methods, tools, wire
 names and telemetry names that carried `Fabricators` or `Foundation` now carry
 `Tasselli`. Stored format labels and values keep their old bytes. It also

@@ -65,7 +65,7 @@
       "tasselli.kernel.aspnetcore": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.29.0, )"
+          "Tasselli.Kernel": "[0.29.1, )"
         }
       },
       "tasselli.observability": {

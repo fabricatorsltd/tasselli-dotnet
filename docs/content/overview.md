@@ -22,7 +22,10 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.29.0**. It renames the product to Tasselli: every
+This bundle describes **0.29.1**. It fixes one-time token parsing: a
+non-canonical [one-time intent](doc:one-time-intents) token is refused instead
+of throwing.
+Version 0.29.0 renames the product to Tasselli: every
 package, namespace, type, extension method, tool, wire name and telemetry name
 that carried `Fabricators` or `Foundation` now carries `Tasselli`, and stored
 format labels keep their old bytes. Versions 0.28.0 and earlier shipped as

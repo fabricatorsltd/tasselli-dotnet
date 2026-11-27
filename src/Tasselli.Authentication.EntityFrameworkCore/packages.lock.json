@@ -111,13 +111,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.29.0, )"
+          "Tasselli.Kernel": "[0.29.1, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.29.0, )"
+          "Tasselli.Application": "[0.29.1, )"
         }
       },
       "tasselli.authentication": {
@@ -125,7 +125,7 @@
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.15, )",
-          "Tasselli.Application": "[0.29.0, )"
+          "Tasselli.Application": "[0.29.1, )"
         }
       },
       "tasselli.kernel": {

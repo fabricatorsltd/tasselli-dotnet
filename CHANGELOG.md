@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.29.1 (unreleased)
+
+- Fix one-time token parsing: a token whose selector or secret ends in a
+  non-canonical base64url character no longer throws `FormatException` from
+  `OneTimeIntentService.TryParse`. Password reset completion and email-link
+  login completion answered 500 for such a link; they now answer the same 400
+  `Authentication.InvalidProof` as an unknown token, and a valid link stays
+  redeemable. `ConsumeAsync`, `IsWellFormed`, the OIDC registration handle and
+  the login continuation token are covered by the same change. No state
+  changed and no secret was exposed by the 500.
+- Fix product routes that call `OneTimeIntentService.ConsumeAsync` or
+  `IsWellFormed` directly: they no longer need to catch `FormatException`; both
+  return `Invalid` or false for any input.
+
 ## 0.29.0 (2026-11-26)
 
 - Rename: the product is now Tasselli, a product by fabricators. Every package,
