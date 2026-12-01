@@ -3,6 +3,36 @@
 Release candidate: **0.29.1**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
+## SQL Server verification
+
+Verified on 2026-12-01 against a live **SQL Server 2022** (RTM-CU28, 16.0.4325.4,
+official `mcr.microsoft.com/mssql/server:2022-latest` image, x64 under Rosetta
+on a macOS arm64 host): all 107 `Category=Postgres` integration tests pass on
+it, unchanged apart from provider selection. Counts by area: authentication,
+sessions, step-up, impersonation, login continuation and access chain 36;
+password credentials, limits and the write participant 11; one-time intents,
+OIDC native and external intents and the primitive tables 7; subject erasure 5;
+operation audit trail 5; intrusion detection (decoy registry, signal store,
+alert dispatcher, retention and sweep) 22; mail outbox, templates and erasure
+17; secret protection key rings and module persistence 4.
+Run them with
+`TASSELLI_TEST_SQLSERVER=<connection string> ./scripts/verify.sh sqlserver`.
+The same 107 still pass on PostgreSQL 16.
+
+Scope and limits: the local server ran with delayed durability forced on the
+`model` database (`ALTER DATABASE model SET DELAYED_DURABILITY = FORCED`),
+because the emulated log flush is slow; without it two login-race tests fail
+under the parallel run. The default collation is case-insensitive, so a revocation
+by user id also matches an uppercase legacy spelling (the test accepts either
+outcome). The 5 second commit budget of the account commit loop is sized for a
+native database; on an emulated server with slow log flushes the parallel
+first-login test can exhaust it, which is a throughput limit and not a
+correctness failure (it passes with a larger budget). Three PostgreSQL-specific assertions (array
+parameter counts, one chunk size, the legacy spelling count) branch on the
+provider. Other editions,
+collations and Azure SQL are not verified. CI confirmation happens on the
+first push of the `sqlserver` job; until then only the local run above counts.
+
 Version **0.29.1** (unreleased) fixes one-time token parsing: password reset
 and email-link login completion answer 400 `Authentication.InvalidProof`
 instead of 500 for a token with a non-canonical base64url character, and

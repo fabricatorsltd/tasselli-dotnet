@@ -22,6 +22,12 @@
 - Fix the action limiter on SQL Server: a deadlock victim's insert error is no
   longer masked by the failed rollback to its savepoint, so a retrying
   execution strategy retries it.
+- Verification: the PostgreSQL integration suites also run against a live SQL
+  Server. `TASSELLI_TEST_SQLSERVER` names a disposable server, the build
+  command `sqlserver` runs the same `Category=Postgres` tests on it, and a
+  `sqlserver` CI job does so with the official SQL Server 2022 container on
+  the triggers of the `postgres` job. See the capability status for the
+  verified scope.
 
 ## 0.29.1 (2026-11-27)
 

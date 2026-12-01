@@ -26,18 +26,21 @@ ignored. Tests and build fixtures may use raw SQL.
 Stores ship `IEntityTypeConfiguration` classes with an optional schema and
 snake_case table names, and store instants as UTC ticks. Consumers apply the
 mappings and generate their own migrations; Tasselli ships none. Each store's
-guide names the providers it runs against in tests.
+guide names the providers it runs against in tests. The `Category=Postgres`
+suites also run against a live SQL Server 2022 (see the [capability
+status](../feature-status.md#sql-server-verification)); a row that says "live
+SQL Server" below means those tests cover it.
 
 | Store | Package | SQLite and PostgreSQL | SQL Server |
 | --- | --- | --- | --- |
-| `EfOneTimeIntentStore` | Authentication.EntityFrameworkCore | Run in tests | DDL checked, no live server |
-| `EfActionLimiter` | Authentication.EntityFrameworkCore | Run in tests, with concurrency | DDL checked, no live server |
-| `EfMailTemplateStore` | Infrastructure | Run in tests | DDL and commands checked, no live server |
-| `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, no live server |
+| `EfOneTimeIntentStore` | Authentication.EntityFrameworkCore | Run in tests | DDL checked, run live on SQL Server 2022 |
+| `EfActionLimiter` | Authentication.EntityFrameworkCore | Run in tests, with concurrency | DDL checked, run live on SQL Server 2022 |
+| `EfMailTemplateStore` | Infrastructure | Run in tests | DDL and commands checked, run live on SQL Server 2022 |
+| `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, run live on SQL Server 2022 |
 | `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
 | `EfMailPreviewStore` | Infrastructure | SQLite in tests | DDL checked, no live server |
-| Password store (`EfStrongAuthenticationStore` password operations) and `EfAuthenticationAttemptLimiter` | Authentication.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent logins, writes and an account-row race | DDL checked, no live server |
-| `EfDecoyRegistryStore` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent first starts, writers racing one shard CAS and two provisioner nodes | DDL and the CAS command checked, no live server |
-| `EfSignalStore`, signal flush and markers | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two and four concurrent stores on the same counter rows and a 10,000-signal flood | DDL checked; `Contains` parameter counts checked against the padded size; no live server |
-| `SecurityAlertDispatcher` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two concurrent dispatchers (no row delivered twice) | DDL and the claim command checked, no live server |
-| `SignalRetentionService`, `EfSecuritySignalEraser`, `DecoySweep` | Detection.EntityFrameworkCore | Run in tests, including key lists beyond one batch and 1,000-key chunks | DDL and command parameter counts checked (at most 1,003 against the 2,100 limit), no live server |
+| Password store (`EfStrongAuthenticationStore` password operations) and `EfAuthenticationAttemptLimiter` | Authentication.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent logins, writes and an account-row race | DDL checked, run live on SQL Server 2022 |
+| `EfDecoyRegistryStore` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with concurrent first starts, writers racing one shard CAS and two provisioner nodes | DDL and the CAS command checked, run live on SQL Server 2022 |
+| `EfSignalStore`, signal flush and markers | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two and four concurrent stores on the same counter rows and a 10,000-signal flood | DDL checked; `Contains` parameter counts checked against the padded size; run live on SQL Server 2022 |
+| `SecurityAlertDispatcher` | Detection.EntityFrameworkCore | Run in tests; PostgreSQL also with two concurrent dispatchers (no row delivered twice) | DDL and the claim command checked, run live on SQL Server 2022 |
+| `SignalRetentionService`, `EfSecuritySignalEraser`, `DecoySweep` | Detection.EntityFrameworkCore | Run in tests, including key lists beyond one batch and 1,000-key chunks | DDL and command parameter counts checked (at most 1,003 against the 2,100 limit), run live on SQL Server 2022 |

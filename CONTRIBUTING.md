@@ -84,8 +84,9 @@ Keep it to that line: no raw prompts or transcripts. Commit messages carry no AI
 Run the full gate before opening a pull request: `./scripts/verify.sh` on Linux and macOS,
 `scripts\verify.cmd` on Windows. The [Build](README.md#build) section describes what it checks and how CI
 splits the documentation export across platforms. Changes to EF stores also run against PostgreSQL in
-the `postgres` job of [CI](.github/workflows/ci.yaml); say in the pull request whether you ran it
-locally.
+the `postgres` job of [CI](.github/workflows/ci.yaml), and against SQL Server in the `sqlserver` job
+(`TASSELLI_TEST_SQLSERVER=<connection string> ./scripts/verify.sh sqlserver`); say in the pull request
+whether you ran them locally.
 
 Code under `src/` follows the [persistence rules](docs/engineering/persistence-rules.md): no hand-written
 SQL, and consumers generate their own migrations.
