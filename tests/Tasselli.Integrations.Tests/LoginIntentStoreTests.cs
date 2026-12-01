@@ -1,0 +1,580 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
+using Tasselli.Application.Security.OpenIdConnect;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// EfOidcLoginIntentStore and EfExternalLoginIntentStore: one-use consumption,
+// exact matching, expiry and purge on SQLite; the same with concurrent
+// consumers on PostgreSQL; the DDL each provider generates.
+public sealed class LoginIntentStoreTests
+{
+    private static readonly DateTimeOffset Now =
+        DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+
+    private static readonly ExternalProviderBinding Provider = new(
+        new("tenant-a", "same"),
+        "trusted-driver",
+        "client-instance-a",
+        "1",
+        new string('f', 64)
+    );
+
+    [Fact]
+    public async Task AnOidcIntentIsConsumedOnceAndOnlyByItsExactBinding()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfOidcLoginIntentStore<IntentContext>(db.Factory);
+        OidcLoginIntent intent = OidcIntent("intent-a");
+        await store.CreateAsync(intent, CancellationToken.None);
+
+        // A mismatch consumes nothing, including a case variant that a
+        // case-insensitive collation would match.
+        foreach (
+            (string id, string provider, string browser) in new[]
+            {
+                ("intent-a", "other", intent.BrowserBindingHash),
+                ("intent-a", "google", "other-browser"),
+                ("intent-a", "GOOGLE", intent.BrowserBindingHash),
+                ("INTENT-A", "google", intent.BrowserBindingHash),
+                ("intent-a", "google", new string('a', 64)),
+            }
+        )
+        {
+            Assert.Null(
+                await store.TryConsumeAsync(
+                    id,
+                    provider,
+                    browser,
+                    Now,
+                    CancellationToken.None
+                )
+            );
+        }
+        Assert.Null(
+            await store.TryConsumeAsync(
+                intent.Id,
+                "google",
+                intent.BrowserBindingHash,
+                intent.CreatedAt.AddSeconds(-1),
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal(
+            intent,
+            await store.TryConsumeAsync(
+                intent.Id,
+                "google",
+                intent.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+        Assert.Null(
+            await store.TryConsumeAsync(
+                intent.Id,
+                "google",
+                intent.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnExternalIntentMatchesTheWholeBindingBeforeItIsConsumed()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfExternalLoginIntentStore<IntentContext>(db.Factory);
+        ExternalLoginIntent intent = ExternalIntent("intent-b");
+        await store.CreateAsync(intent, CancellationToken.None);
+
+        foreach (
+            ExternalProviderBinding wrong in new[]
+            {
+                Provider with
+                {
+                    Key = new("tenant-b", "same"),
+                },
+                Provider with
+                {
+                    Key = new("TENANT-A", "same"),
+                },
+                Provider with
+                {
+                    Key = new("tenant-a", "other"),
+                },
+                Provider with
+                {
+                    DriverId = "other-driver",
+                },
+                Provider with
+                {
+                    ClientNamespace = "recreated-client",
+                },
+                Provider with
+                {
+                    Revision = "2",
+                },
+                Provider with
+                {
+                    Fingerprint = new string('e', 64),
+                },
+            }
+        )
+        {
+            Assert.Null(
+                await store.TryConsumeAsync(
+                    intent.Id,
+                    wrong,
+                    intent.BrowserBindingHash,
+                    Now,
+                    CancellationToken.None
+                )
+            );
+        }
+        Assert.Null(
+            await store.TryConsumeAsync(
+                intent.Id,
+                Provider,
+                "other-browser",
+                Now,
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal(
+            intent,
+            await store.TryConsumeAsync(
+                intent.Id,
+                Provider,
+                intent.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+        Assert.Null(
+            await store.TryConsumeAsync(
+                intent.Id,
+                Provider,
+                intent.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AnExpiredIntentIsNeverConsumedAndPurgeRemovesIt()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var oidc = new EfOidcLoginIntentStore<IntentContext>(db.Factory)
+        {
+            PurgeBatchSize = 1,
+        };
+        var external = new EfExternalLoginIntentStore<IntentContext>(db.Factory)
+        {
+            PurgeBatchSize = 1,
+        };
+        await oidc.CreateAsync(OidcIntent("oidc-1"), CancellationToken.None);
+        await oidc.CreateAsync(OidcIntent("oidc-2"), CancellationToken.None);
+        await external.CreateAsync(
+            ExternalIntent("external-1"),
+            CancellationToken.None
+        );
+        DateTimeOffset expiry = Now.AddMinutes(5);
+
+        Assert.Null(
+            await oidc.TryConsumeAsync(
+                "oidc-1",
+                "google",
+                OidcIntent("oidc-1").BrowserBindingHash,
+                expiry,
+                CancellationToken.None
+            )
+        );
+        Assert.Null(
+            await external.TryConsumeAsync(
+                "external-1",
+                Provider,
+                ExternalIntent("external-1").BrowserBindingHash,
+                expiry,
+                CancellationToken.None
+            )
+        );
+
+        Assert.Equal(0, await oidc.PurgeAsync(expiry, CancellationToken.None));
+        Assert.Equal(
+            2,
+            await oidc.PurgeAsync(expiry.AddTicks(1), CancellationToken.None)
+        );
+        Assert.Equal(
+            1,
+            await external.PurgeAsync(
+                expiry.AddTicks(1),
+                CancellationToken.None
+            )
+        );
+        await using IntentContext context = db.Factory.CreateDbContext();
+        Assert.Equal(
+            0,
+            await context.Set<OidcLoginIntentRecord>().CountAsync()
+        );
+        Assert.Equal(
+            0,
+            await context.Set<ExternalLoginIntentRecord>().CountAsync()
+        );
+    }
+
+    [Fact]
+    public async Task AReauthenticationContextRoundTripsWithItsSubjectKey()
+    {
+        await using Sqlite db = await Sqlite.StartAsync();
+        var store = new EfExternalLoginIntentStore<IntentContext>(db.Factory);
+        AuthenticationSubject subject = new("cloud", TestUserIds.Of("user-1"));
+        ExternalLoginIntent intent = ExternalIntent("reauth") with
+        {
+            Context = new("product", OidcLoginPurpose.Reauthenticate, "/done")
+            {
+                Reauthentication = new(
+                    subject,
+                    Guid.NewGuid(),
+                    new string('a', 64),
+                    "https://issuer.example.test",
+                    "external-subject",
+                    new string('b', 64),
+                    TimeSpan.FromMinutes(5)
+                ),
+            },
+        };
+        await store.CreateAsync(intent, CancellationToken.None);
+        await using (IntentContext context = db.Factory.CreateDbContext())
+        {
+            ExternalLoginIntentRecord row = await context
+                .Set<ExternalLoginIntentRecord>()
+                .SingleAsync();
+            Assert.Equal(
+                AuthenticationRules.SubjectKey(subject),
+                row.AccountKey
+            );
+            Assert.Null(row.ConsumedUtcTicks);
+        }
+        Assert.Equal(
+            intent,
+            await store.TryConsumeAsync(
+                intent.Id,
+                Provider,
+                intent.BrowserBindingHash,
+                Now,
+                CancellationToken.None
+            )
+        );
+    }
+
+    [Fact]
+    public async Task ConcurrentConsumersHaveOneWinnerOnSqlite()
+    {
+        await using Sqlite db = await Sqlite.StartAsync(file: true);
+        await ConcurrentAsync(db.Factory);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task ConcurrentConsumersInTwoProcessesHaveOneWinnerOnPostgres()
+    {
+        var connection = new NpgsqlConnectionStringBuilder(
+            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
+        )
+        {
+            Database = "tasselli_login_intents_" + Guid.NewGuid().ToString("N"),
+        };
+        var factory = new IntentFactory(
+            new DbContextOptionsBuilder<IntentContext>()
+                .UseNpgsql(connection.ConnectionString)
+                .Options
+        );
+        try
+        {
+            await using (IntentContext setup = factory.CreateDbContext())
+            {
+                await setup.Database.EnsureCreatedAsync();
+            }
+            await ConcurrentAsync(factory);
+        }
+        finally
+        {
+            await using IntentContext cleanup = factory.CreateDbContext();
+            await cleanup.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public void GeneratedDdlHasTheStatedColumnsAndIndexes(string provider)
+    {
+        using var context = new IntentContext(Options(provider));
+        IModel model = context.GetService<IDesignTimeModel>().Model;
+        string sql = string.Join(
+            "\n",
+            context
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    context
+                        .GetService<IMigrationsModelDiffer>()
+                        .GetDifferences(null, model.GetRelationalModel()),
+                    model
+                )
+                .Select(command => command.CommandText)
+        );
+        (string q, string c, string text, string optional) =
+            provider == "sqlserver"
+                ? ("[", "]", "nvarchar", " NULL")
+                : ("\"", "\"", "character varying", ",");
+
+        foreach (
+            string table in new[]
+            {
+                "authentication_oidc_login_intents",
+                "authentication_external_login_intents",
+            }
+        )
+        {
+            Assert.Contains(
+                provider == "sqlserver"
+                    ? "CREATE TABLE [security].[" + table + "]"
+                    : "CREATE TABLE security." + table + " (",
+                sql
+            );
+            Assert.Contains("IX_" + table + "_ExpiresUtcTicks", sql);
+            Assert.Contains("IX_" + table + "_AccountKey", sql);
+        }
+        Assert.Contains(q + "Id" + c + " " + text + "(64) NOT NULL", sql);
+        Assert.Contains(
+            q + "Context" + c + " " + text + "(4000) NOT NULL",
+            sql
+        );
+        Assert.Contains(
+            q + "TenantId" + c + " " + text + "(128) NOT NULL",
+            sql
+        );
+        Assert.Contains(
+            q + "Fingerprint" + c + " " + text + "(128) NOT NULL",
+            sql
+        );
+        Assert.Contains(
+            q + "AccountKey" + c + " " + text + "(64)" + optional,
+            sql
+        );
+        Assert.Contains(q + "ConsumedUtcTicks" + c + " bigint" + optional, sql);
+        Assert.DoesNotContain("CHECK", sql);
+        Assert.DoesNotContain("FOREIGN KEY", sql);
+    }
+
+    // Two store instances (two processes) and eight concurrent consumers of
+    // each intent: exactly one gets it, and the row stays consumed.
+    private static async Task ConcurrentAsync(
+        IDbContextFactory<IntentContext> factory
+    )
+    {
+        var firstOidc = new EfOidcLoginIntentStore<IntentContext>(factory);
+        var secondOidc = new EfOidcLoginIntentStore<IntentContext>(factory);
+        var firstExternal = new EfExternalLoginIntentStore<IntentContext>(
+            factory
+        );
+        var secondExternal = new EfExternalLoginIntentStore<IntentContext>(
+            factory
+        );
+        OidcLoginIntent oidc = OidcIntent("concurrent-oidc");
+        ExternalLoginIntent external = ExternalIntent("concurrent-external");
+        await firstOidc.CreateAsync(oidc, CancellationToken.None);
+        await firstExternal.CreateAsync(external, CancellationToken.None);
+
+        OidcLoginIntent?[] oidcResults = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(index =>
+                    (index % 2 == 0 ? firstOidc : secondOidc).TryConsumeAsync(
+                        oidc.Id,
+                        "google",
+                        oidc.BrowserBindingHash,
+                        Now,
+                        CancellationToken.None
+                    )
+                )
+        );
+        ExternalLoginIntent?[] externalResults = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(index =>
+                    (
+                        index % 2 == 0 ? firstExternal : secondExternal
+                    ).TryConsumeAsync(
+                        external.Id,
+                        Provider,
+                        external.BrowserBindingHash,
+                        Now,
+                        CancellationToken.None
+                    )
+                )
+        );
+
+        Assert.Equal(
+            oidc,
+            Assert.Single(oidcResults, value => value is not null)
+        );
+        Assert.Equal(
+            external,
+            Assert.Single(externalResults, value => value is not null)
+        );
+        await using IntentContext context =
+            await factory.CreateDbContextAsync();
+        Assert.NotNull(
+            (
+                await context.Set<OidcLoginIntentRecord>().SingleAsync()
+            ).ConsumedUtcTicks
+        );
+        Assert.NotNull(
+            (
+                await context.Set<ExternalLoginIntentRecord>().SingleAsync()
+            ).ConsumedUtcTicks
+        );
+    }
+
+    private static OidcLoginIntent OidcIntent(string id) =>
+        new(
+            id,
+            "google",
+            new string('A', 64),
+            new("product", OidcLoginPurpose.Login, "/done"),
+            Now.AddMinutes(-1),
+            Now.AddMinutes(5)
+        );
+
+    private static ExternalLoginIntent ExternalIntent(string id) =>
+        new(
+            id,
+            Provider,
+            new string('c', 64),
+            new("product", OidcLoginPurpose.Link, "/done"),
+            Now.AddMinutes(-1),
+            Now.AddMinutes(5)
+        );
+
+    private static DbContextOptions<IntentContext> Options(string provider)
+    {
+        var builder = new DbContextOptionsBuilder<IntentContext>();
+        return provider == "postgres"
+            ? builder
+                .UseNpgsql("Host=postgres.invalid;Database=tasselli")
+                .Options
+            : builder
+                .UseSqlServer(
+                    "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                )
+                .Options;
+    }
+
+    internal sealed class IntentContext(DbContextOptions<IntentContext> options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new OidcLoginIntentConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new ExternalLoginIntentConfiguration("security")
+            );
+        }
+    }
+
+    internal sealed class IntentFactory(DbContextOptions<IntentContext> options)
+        : IDbContextFactory<IntentContext>
+    {
+        public IntentContext CreateDbContext() => new(options);
+    }
+
+    private sealed class Sqlite : IAsyncDisposable
+    {
+        private readonly SqliteConnection? _connection;
+        private readonly string? _path;
+
+        private Sqlite(
+            IntentFactory factory,
+            SqliteConnection? connection,
+            string? path
+        )
+        {
+            Factory = factory;
+            _connection = connection;
+            _path = path;
+        }
+
+        public IntentFactory Factory { get; }
+
+        // In memory by default; a file when concurrent connections must
+        // contend for the same database.
+        public static async Task<Sqlite> StartAsync(bool file = false)
+        {
+            Sqlite db;
+            if (file)
+            {
+                string path = Path.Combine(
+                    Path.GetTempPath(),
+                    "tasselli-intents-" + Guid.NewGuid().ToString("N") + ".db"
+                );
+                db = new(
+                    new IntentFactory(
+                        new DbContextOptionsBuilder<IntentContext>()
+                            .UseSqlite(
+                                "Data Source="
+                                    + path
+                                    + ";Pooling=False;Default Timeout=30"
+                            )
+                            .Options
+                    ),
+                    null,
+                    path
+                );
+            }
+            else
+            {
+                var connection = new SqliteConnection("Data Source=:memory:");
+                await connection.OpenAsync();
+                db = new(
+                    new IntentFactory(
+                        new DbContextOptionsBuilder<IntentContext>()
+                            .UseSqlite(connection)
+                            .Options
+                    ),
+                    connection,
+                    null
+                );
+            }
+            await using IntentContext context = db.Factory.CreateDbContext();
+            await context.Database.EnsureCreatedAsync();
+            return db;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_connection is not null)
+            {
+                await _connection.DisposeAsync();
+            }
+            if (_path is not null)
+            {
+                SqliteConnection.ClearAllPools();
+                File.Delete(_path);
+            }
+        }
+    }
+}

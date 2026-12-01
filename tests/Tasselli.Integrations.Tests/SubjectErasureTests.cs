@@ -847,6 +847,8 @@ public sealed class SubjectErasureTests
         Assert.Equal(seed.Sessions, Deleted("interactive_sessions"));
         Assert.Equal(seed.Tokens, Deleted("interactive_session_tokens"));
         Assert.Equal(1, Deleted("authentication_login_continuations"));
+        Assert.Equal(1, Deleted("authentication_oidc_login_intents"));
+        Assert.Equal(1, Deleted("authentication_external_login_intents"));
         Assert.Equal(1, Deleted("authentication_passwords"));
         Assert.Equal(1, Deleted("authentication_credentials"));
         Assert.Equal(seed.Challenges, Deleted("authentication_challenges"));
@@ -1272,6 +1274,8 @@ internal sealed class ErasureContext(DbContextOptions<ErasureContext> options)
             new InteractiveSessionTokenConfiguration()
         );
         modelBuilder.ApplyConfiguration(new LoginContinuationConfiguration());
+        modelBuilder.ApplyConfiguration(new OidcLoginIntentConfiguration());
+        modelBuilder.ApplyConfiguration(new ExternalLoginIntentConfiguration());
         modelBuilder.ApplyConfiguration(new OneTimeIntentConfiguration());
         modelBuilder.ApplyConfiguration(new ActionLimitConfiguration());
         modelBuilder.ApplyConfiguration(
@@ -1403,6 +1407,36 @@ internal sealed class ErasureHarness : IAsyncDisposable
                         CreatedUtcTicks = now,
                         ExpiresUtcTicks = later,
                         ProtectedPayload = "payload",
+                    }
+                );
+                // Reauthentication intents carry the subject's key.
+                context.Add(
+                    new OidcLoginIntentRecord
+                    {
+                        Id = "oidc-" + key[..8],
+                        ProviderId = "google",
+                        BrowserBindingHash = "browser",
+                        AccountKey = key,
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = later,
+                        Context = "{}",
+                    }
+                );
+                context.Add(
+                    new ExternalLoginIntentRecord
+                    {
+                        Id = "external-" + key[..8],
+                        TenantId = "tenant",
+                        ProviderId = "provider",
+                        DriverId = "driver",
+                        ClientNamespace = "client",
+                        Revision = "1",
+                        Fingerprint = "fingerprint",
+                        BrowserBindingHash = "browser",
+                        AccountKey = key,
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = later,
+                        Context = "{}",
                     }
                 );
             }
@@ -1590,6 +1624,16 @@ internal sealed class ErasureHarness : IAsyncDisposable
                 .ToListAsync(),
             await context
                 .Set<LoginContinuationRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<OidcLoginIntentRecord>()
+                .AsNoTracking()
+                .Where(row => row.AccountKey == KeyB)
+                .ToListAsync(),
+            await context
+                .Set<ExternalLoginIntentRecord>()
                 .AsNoTracking()
                 .Where(row => row.AccountKey == KeyB)
                 .ToListAsync(),

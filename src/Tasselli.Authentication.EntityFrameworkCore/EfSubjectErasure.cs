@@ -160,6 +160,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     counts.Continuations
                 ),
                 Report(
+                    "authentication_oidc_login_intents",
+                    map.OidcLoginIntents,
+                    counts.OidcLoginIntents
+                ),
+                Report(
+                    "authentication_external_login_intents",
+                    map.ExternalLoginIntents,
+                    counts.ExternalLoginIntents
+                ),
+                Report(
                     "authentication_passwords",
                     map.Passwords,
                     counts.Passwords
@@ -387,6 +397,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             counts.Continuations = await context
                 .Set<LoginContinuationRecord>()
+                .Where(row => row.AccountKey == key)
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+        if (map.OidcLoginIntents && !scope.Probe)
+        {
+            counts.OidcLoginIntents = await context
+                .Set<OidcLoginIntentRecord>()
+                .Where(row => row.AccountKey == key)
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+        if (map.ExternalLoginIntents && !scope.Probe)
+        {
+            counts.ExternalLoginIntents = await context
+                .Set<ExternalLoginIntentRecord>()
                 .Where(row => row.AccountKey == key)
                 .ExecuteDeleteAsync(cancellationToken);
         }
@@ -700,6 +724,8 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         public int Tokens { get; set; }
         public int Sessions { get; set; }
         public int Continuations { get; set; }
+        public int OidcLoginIntents { get; set; }
+        public int ExternalLoginIntents { get; set; }
         public int Passwords { get; set; }
         public int Credentials { get; set; }
         public int Challenges { get; set; }
@@ -721,6 +747,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             && Maps(context, typeof(InteractiveSessionTokenRecord));
         public bool Continuations { get; } =
             Maps(context, typeof(LoginContinuationRecord));
+        public bool OidcLoginIntents { get; } =
+            Maps(context, typeof(OidcLoginIntentRecord));
+        public bool ExternalLoginIntents { get; } =
+            Maps(context, typeof(ExternalLoginIntentRecord));
         public bool Passwords { get; } =
             Maps(context, typeof(AuthenticationPasswordRecord));
         public bool Challenges { get; } =

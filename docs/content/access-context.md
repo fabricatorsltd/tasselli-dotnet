@@ -236,6 +236,7 @@ store is read. So does an `ErasureId` that already names another audit event.
 | Data | Action |
 | --- | --- |
 | Account, factors, password, passkey credential ids, continuations | Deleted |
+| OIDC and runtime provider login intents that carry the subject in a Reauthenticate context (unreleased), when the identity context maps them | Deleted |
 | Sessions and tokens of the subject, and impersonation sessions it held on other accounts | Deleted |
 | Challenges | Each payload decrypted and matched; the subject's deleted |
 | One-time intents, consumed or not | Deleted; `Failed` with `Erasure.StoreUnreachable` when the registered intent store keeps them outside the identity context |
