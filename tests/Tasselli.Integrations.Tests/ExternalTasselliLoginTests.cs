@@ -377,6 +377,45 @@ public sealed class ExternalTasselliLoginTests
         );
     }
 
+    // The link key is stored by products: these values never change.
+    [Theory]
+    [InlineData(
+        ExternalLoginProtocol.OAuth2,
+        "oauth",
+        "tenant-\u00e4+<1>",
+        "discord",
+        "app-1",
+        "external.UBlJtWDJlyeu4TowuAb3UlfFUadHWZIJaGoJGO_O1A4"
+    )]
+    [InlineData(
+        ExternalLoginProtocol.OpenIdConnect,
+        "oidc",
+        "",
+        "same",
+        "client",
+        "external.9aSJt1ZnlbAz9jQht-WAMrW_MxjtqIg8VRCBlPeEfGg"
+    )]
+    public void TheLinkProviderIdIsFrozen(
+        ExternalLoginProtocol protocol,
+        string driver,
+        string tenant,
+        string provider,
+        string clientNamespace,
+        string expected
+    )
+    {
+        Assert.Equal(
+            expected,
+            new ExternalAccountNamespace(
+                protocol,
+                driver,
+                tenant,
+                provider,
+                clientNamespace
+            ).LinkProviderId
+        );
+    }
+
     private static async Task RejectedAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);

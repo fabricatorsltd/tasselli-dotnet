@@ -1,6 +1,6 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Tasselli.Application.Security.OpenIdConnect;
@@ -46,28 +46,51 @@ public sealed record ExternalAccountNamespace(
     /// provider id cannot contain '.', so the two never collide.
     /// </summary>
     [JsonIgnore]
-    public string LinkProviderId =>
-        LinkPrefix
-        + Convert
-            .ToBase64String(
-                SHA256.HashData(
-                    Encoding.UTF8.GetBytes(
-                        JsonSerializer.Serialize(
-                            new[]
-                            {
-                                Protocol.ToString(),
-                                DriverId,
-                                TenantId,
-                                ProviderId,
-                                ClientNamespace,
-                            }
-                        )
-                    )
-                )
+    public string LinkProviderId
+    {
+        get
+        {
+            // Frozen: a stored account key. The protocol is a fixed label and
+            // each part is a 4-byte big-endian length and its UTF-8 bytes.
+            string protocol = Protocol switch
+            {
+                ExternalLoginProtocol.OpenIdConnect => "oidc",
+                ExternalLoginProtocol.OAuth2 => "oauth2",
+                _ => throw new InvalidOperationException(
+                    "Invalid external login protocol."
+                ),
+            };
+            using var canonical = new MemoryStream();
+            Span<byte> length = stackalloc byte[4];
+            foreach (
+                string part in new[]
+                {
+                    protocol,
+                    DriverId,
+                    TenantId,
+                    ProviderId,
+                    ClientNamespace,
+                }
             )
-            .TrimEnd('=')
-            .Replace('+', '-')
-            .Replace('/', '_');
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(
+                    part
+                        ?? throw new InvalidOperationException(
+                            "Invalid external account namespace."
+                        )
+                );
+                BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
+                canonical.Write(length);
+                canonical.Write(bytes);
+            }
+            return LinkPrefix
+                + Convert
+                    .ToBase64String(SHA256.HashData(canonical.ToArray()))
+                    .TrimEnd('=')
+                    .Replace('+', '-')
+                    .Replace('/', '_');
+        }
+    }
 
     /// <summary>The namespace of a bound runtime provider.</summary>
     public static ExternalAccountNamespace Of(
