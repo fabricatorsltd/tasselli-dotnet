@@ -68,9 +68,9 @@ switching traffic; Tasselli cannot configure the product's BFF routes.
 
 | Port/state | Responsibility |
 | --- | --- |
-| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas |
+| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas; `AddTasselliOidcLoginIntentStore<TContext>()` provides an EF store (unreleased) |
 | `IOidcLoginCompletion` | Current user/linking admission, stable external key, audit and local MFA/session handoff |
-| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT |
+| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT; `AddTasselliOidcClientSecrets(section)` reads the others from configuration (unreleased) |
 | BFF pending state | Original client/session binding and safe return context, not an anonymous UserId from JSON |
 | Shared Data Protection | Correlation/state readability across API instances |
 
@@ -97,6 +97,34 @@ the product completion port. Record a local client-bound result; the BFF redeems
 that result and sets its own session cookies. Never put a provider token or unbound
 ContextId into a redirect as a completion credential. Do not sign the upstream
 provider principal directly into the application's session.
+
+## Forward the runtime provider callback
+
+Unreleased. A runtime provider (see
+[sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli))
+redirects the browser to one fixed callback for every tenant, driver and
+provider. Register `https://<public origin><PublicPathBase>/auth/external/callback`
+with the provider, for example `https://app.example.test/api/auth/external/callback`
+when `OidcBffOptions` is `("https://app.example.test", "/api")`. The BFF, such as
+a SvelteKit server route on a Worker that reaches the API over a private service
+binding, forwards it as follows:
+
+| Step | Contract |
+| --- | --- |
+| Public route | `GET <PublicPathBase>/auth/external/callback` with the query unchanged; `POST` with `application/x-www-form-urlencoded` only for a provider configured with `UseFormPost` |
+| Upstream route | `/auth/external/callback`, with `PublicPathBase` removed, over the authenticated server-to-server transport that `UseTasselliOidcBff` admits and maps to the public origin; never a forwarded browser `Host` or `Origin` |
+| Parameters | `state` and exactly one of `code` or `error`, plus whatever else the provider sends (`iss`, `scope`, `error_description`); forward them all unchanged. At most 16 single-valued parameters, 16,384 characters each, `code` at most 4,096 and the query or body at most 32,768. A request with `id_token` or `access_token`, a `GET` with a body or a `POST` with a query is refused |
+| Request cookies | Every `__Host-tasselli.external.*` cookie: the intent cookie `__Host-tasselli.external.<intent>` and the `correlation.` and `nonce.` cookies the begin call set. They are `SameSite=None`, so the browser sends them on the provider's cross-site redirect or form POST |
+| Success | 302 with a local `Location` (the `returnPath` of `CreateContext`, such as `/dashboard`) and `Set-Cookie` for `__Host-tasselli-continuation` (`SameSite=Lax`, 5 minutes) plus the deletions of the flow cookies. Return the 302 to the browser as it is, resolved against the public origin, with each `Set-Cookie` header kept separate |
+| Failure | 401 JSON `{ "code": "Authentication.ExternalRejected", "traceId": ... }` with `Cache-Control: no-store`. The BFF may show its own page, but still forwards the `Set-Cookie` headers |
+
+The callback runs before product authorization and needs no session cookie: the
+client binding travels in the protected state and the sealed continuation cookie.
+After the redirect, the SPA posts `{requestId}` to
+`<PublicPathBase>/auth/identity/login/browser/oidc/complete` with
+`X-Session-CSRF`, the session cookies and the continuation cookie, exactly as for
+a fixed provider; the answer is the session, the second-factor prompt, or 403
+`Authentication.AccountNotLinked` with a registration handle.
 
 ## Forward the Tasselli cookies and headers
 

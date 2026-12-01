@@ -63,6 +63,49 @@
   un'altra richiesta risponde 409 `Authentication.Conflict`. API: overload di `RevokeAsync` e
   `RevokeOtherSessionsAsync` che accettano la `VerifiedAuthentication`
   riscattata.
+- Aggiunto il login tramite Tasselli per i provider esterni runtime:
+  `AddTasselliIdentityExternalLogin()` registra
+  `TasselliExternalLoginCompletion` come `IExternalLoginCompletion` se l'host
+  non ne ha registrato uno, e la callback `/auth/external/callback` termina
+  nella stessa continuazione di login, risoluzione con `ILoginProviderLinks`,
+  gestione dell'account bloccato e del secondo fattore, handle di
+  registrazione e finish `POST /login/browser/oidc/complete` di un provider
+  fisso, per qualsiasi driver OIDC o OAuth2. I contesti Link e Reauthenticate
+  restano del prodotto e rispondono `Authentication.ExternalRejected`. Un
+  completamento di prodotto delega i contesti Login con
+  `TasselliExternalLogin.AuthorizeLogin` e
+  `TasselliExternalLogin.CompleteLoginAsync`.
+- API: `ExternalAccountNamespace` (protocollo, driver, tenant, provider,
+  namespace del client) con il suo `LinkProviderId`, e
+  `OidcExternalIdentity.ExternalAccount`. Un'identità runtime arriva a
+  `ILoginProviderLinks` con `ProviderId` uguale a `LinkProviderId`
+  (`external.` e uno SHA-256), così i collegamenti indicizzati per id del
+  provider, issuer e subject separano tenant e namespace del client e non
+  coincidono mai con l'id di un provider fisso; la rotazione li conserva. Mai
+  collegare per email.
+- Aggiunti `EfOidcLoginIntentStore` (`IOidcLoginIntentStore`) ed
+  `EfExternalLoginIntentStore` (`IExternalLoginIntentStore`) con
+  `AddTasselliOidcLoginIntentStore<TContext>()` e
+  `AddTasselliExternalLoginIntentStore<TContext>()`: confronto ordinale esatto
+  del binding del provider e del browser, poi un solo `UPDATE` condizionale,
+  così un intento consumato o scaduto non viene mai restituito due volte,
+  anche in concorrenza; `PurgeAsync` elimina le righe scadute.
+- Aggiunti `ConfigurationOidcClientSecretSource` e
+  `ConfigurationExternalProviderSecretSource` con
+  `AddTasselliOidcClientSecrets(section)` e
+  `AddTasselliExternalProviderSecrets(section)`: segreti per id di provider
+  fisso, o per tenant, provider, namespace del client e revisione esatti senza
+  fallback; un segreto mancante, vuoto o ambiguo fallisce in modo chiuso e
+  nessun segreto finisce in un errore, in un log o in `ToString`. Apple
+  richiede ancora una sorgente di prodotto che firmi il suo JWT.
+- Schema: due nuove tabelle per gli host che le mappano,
+  `authentication_oidc_login_intents` (`OidcLoginIntentConfiguration`) e
+  `authentication_external_login_intents`
+  (`ExternalLoginIntentConfiguration`). Genera una migrazione con gli
+  strumenti EF dell'host; contiene solo le due operazioni `CreateTable` e i
+  loro indici. Nessuna tabella esistente cambia.
+- La cancellazione del soggetto elimina gli intenti di login di un contesto
+  Reauthenticate che nomina il soggetto e riporta le due tabelle.
 
 ## 0.29.1 (2026-11-27)
 

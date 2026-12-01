@@ -63,6 +63,47 @@
   request answers 409 `Authentication.Conflict`. API: `RevokeAsync` and
   `RevokeOtherSessionsAsync` overloads that take the redeemed
   `VerifiedAuthentication`.
+- Add login through Tasselli for runtime external providers:
+  `AddTasselliIdentityExternalLogin()` registers
+  `TasselliExternalLoginCompletion` as `IExternalLoginCompletion` unless the
+  host registered one, and the callback `/auth/external/callback` then ends in
+  the same login continuation, `ILoginProviderLinks` resolution, blocked
+  account and second-factor handling, registration handle and
+  `POST /login/browser/oidc/complete` finish as a fixed provider, for any OIDC
+  or OAuth2 driver. Link and Reauthenticate contexts stay product-owned and
+  answer `Authentication.ExternalRejected`. A product completion delegates
+  Login contexts with `TasselliExternalLogin.AuthorizeLogin` and
+  `TasselliExternalLogin.CompleteLoginAsync`.
+- API: `ExternalAccountNamespace` (protocol, driver, tenant, provider, client
+  namespace) and its `LinkProviderId`, and
+  `OidcExternalIdentity.ExternalAccount`. A runtime identity reaches
+  `ILoginProviderLinks` with `ProviderId` set to `LinkProviderId`
+  (`external.` and a SHA-256), so links keyed by provider id, issuer and
+  subject separate tenants and client namespaces and never collide with a
+  fixed provider id; rotation keeps them. Never link by email.
+- Add `EfOidcLoginIntentStore` (`IOidcLoginIntentStore`) and
+  `EfExternalLoginIntentStore` (`IExternalLoginIntentStore`) with
+  `AddTasselliOidcLoginIntentStore<TContext>()` and
+  `AddTasselliExternalLoginIntentStore<TContext>()`: exact ordinal match of
+  the provider binding and browser binding, then one conditional `UPDATE`, so
+  a consumed or expired intent is never returned twice, also under
+  concurrency; `PurgeAsync` deletes expired rows.
+- Add `ConfigurationOidcClientSecretSource` and
+  `ConfigurationExternalProviderSecretSource` with
+  `AddTasselliOidcClientSecrets(section)` and
+  `AddTasselliExternalProviderSecrets(section)`: secrets per fixed provider id,
+  or per exact tenant, provider, client namespace and revision with no
+  fallback; a missing, blank or ambiguous secret fails closed and no secret
+  reaches an error, log or `ToString`. Apple still needs a product source that
+  signs its client-secret JWT.
+- Schema: two new tables for hosts that map them,
+  `authentication_oidc_login_intents` (`OidcLoginIntentConfiguration`) and
+  `authentication_external_login_intents`
+  (`ExternalLoginIntentConfiguration`). Generate a migration with the host's
+  own EF tooling; it holds only the two `CreateTable` operations and their
+  indexes. No existing table changes.
+- Subject erasure deletes the login intents of a Reauthenticate context that
+  names the subject, and reports the two tables.
 
 ## 0.29.1 (2026-11-27)
 

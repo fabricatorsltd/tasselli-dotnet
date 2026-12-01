@@ -75,6 +75,11 @@ trusted product context and a five-minute lifetime. TryConsumeAsync atomically
 checks all of those fields, creation/expiry and unused state across instances.
 Mismatches must not consume another intent. Prune expired data using host policy.
 The bridge independently checks the returned intent before product completion.
+Unreleased: `AddTasselliOidcLoginIntentStore<TContext>()` registers an EF store
+with this contract, and `AddTasselliOidcClientSecrets(section)` reads client
+secrets from configuration (not for Apple, whose secret is a signed JWT); see
+[store the intents](doc:runtime-external-login#store-the-intents) and
+[read the client secrets](doc:runtime-external-login#read-the-client-secrets-from-configuration).
 
 Consumption happens before product effects. CompleteAsync rechecks current product
 authority and records linking/login, audit and the next local handoff/MFA step in
@@ -101,7 +106,9 @@ product's, and a product that wrote its own `IOidcLoginCompletion` keeps it:
 `AddTasselliIdentityOidcLogin()` registers `TasselliOidcLoginCompletion` only
 when the host registered none, and a product completion calls
 `TasselliOidcLogin.CompleteLoginAsync` for the Login contexts it does not
-handle itself. Link and Reauthenticate contexts stay product-owned. The call
+handle itself. Link and Reauthenticate contexts stay product-owned. Runtime providers have the
+same flow through `AddTasselliIdentityExternalLogin()` (unreleased): see
+[sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli). The call
 needs `AddTasselliIdentity`, a host `ILoginProviderLinks` and an
 `ILoginContinuationStore`; a missing port fails start with
 `OptionsValidationException`, and `MapTasselliLogin` throws

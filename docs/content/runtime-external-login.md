@@ -143,6 +143,124 @@ OAuth cannot satisfy this purpose: use the account's local passkey/TOTP or anoth
 approved fresh-authentication method instead. Provider `amr`/`acr` does not confer
 local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
+## Sign in through Tasselli
+
+Unreleased. A runtime provider can end in the same Tasselli login as the
+[fixed providers](doc:oidc-login#sign-in-through-tasselli): the same
+`ILoginProviderLinks`, login continuation, blocked-account and second-factor
+handling, registration handle and finish route. It works for every registered
+driver, OIDC with discovery or plain OAuth2 with pinned endpoints.
+
+```csharp
+services.AddTasselliExternalProviders(publicOptions, drivers);
+services.AddSingleton<IExternalProviderSource, ProductProviderSource>();
+services.AddTasselliExternalProviderSecrets(configuration.GetSection("Tasselli:ExternalProviders"));
+services.AddTasselliExternalLoginIntentStore<ProductDbContext>();
+services.AddTasselliIdentityExternalLogin();
+services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>();
+
+app.UseTasselliExternalLoginCallbacks();
+app.MapTasselliLogin();   // POST /auth/identity/login/browser/oidc/complete
+
+app.MapPost("/auth/external/{provider}/begin", async (
+    HttpContext http, string provider, ExternalLoginBridge bridge) =>
+{
+    ExternalProviderKey key = await AdmitAsync(http, provider); // product admission
+    await bridge.BeginAsync(http, key, TasselliOidcLogin.CreateContext(http, "/dashboard"));
+    // Turn the 302 into { authorizationUrl } as on the fixed path.
+});
+```
+
+`AddTasselliIdentityExternalLogin()` calls `AddTasselliIdentityOidcLogin()` and
+registers `TasselliExternalLoginCompletion` as `IExternalLoginCompletion` unless
+the host registered its own. It handles Login contexts made by
+`TasselliOidcLogin.CreateContext` and refuses every other context with
+`Authentication.ExternalRejected`: Link and Reauthenticate stay product-owned,
+as on the fixed path. A product completion that owns Link calls
+`TasselliExternalLogin.AuthorizeLogin(context)` from `AuthorizeAsync` and
+`TasselliExternalLogin.CompleteLoginAsync(http, login)` from `CompleteAsync`
+for the Login contexts it does not handle itself. A refused context at begin
+writes no audit row, because no provider identity exists yet; a refused context
+at completion writes one `Authentication.ExternalLoginRejected` row, as the fixed
+path does.
+
+The begin, callback and finish steps are those of the fixed path. The callback is
+`/auth/external/callback`; the completion turns the validated identity into an
+`OidcExternalIdentity` and calls `ILoginProviderLinks.ResolveAsync`:
+
+| Member | Value |
+| --- | --- |
+| `ProviderId` | `ExternalAccount.LinkProviderId`: `external.` and 43 base64url characters |
+| `ExternalAccount` | `ExternalAccountNamespace(Protocol, DriverId, TenantId, ProviderId, ClientNamespace)` |
+| `Issuer`, `Subject` | the configured issuer and the stable provider subject |
+| `Email`, `EmailVerified`, `DisplayName`, `PictureUrl` | presentation only |
+| `ProviderAuthenticatedAt` | signed `auth_time` for OIDC; always null for OAuth |
+
+Key the link by `ProviderId`, `Issuer` and `Subject`, never by email. The
+`LinkProviderId` is a SHA-256 of protocol, driver, tenant, provider and client
+namespace, so a product that already keys fixed links by provider id, issuer and
+subject separates tenants and client namespaces without a new column, and a fixed
+provider id (lowercase letters, digits and `-`) can never equal it. It carries no
+revision or fingerprint: configuration and secret rotation keep the links, and a
+new client namespace starts new ones. `ListLinkedProvidersAsync`, `UnlinkAsync`
+and `DELETE /login-providers/{providerId}` take the same `LinkProviderId`. A
+subject that is not linked answers 403 `Authentication.AccountNotLinked` with a
+registration handle; the registered identity keeps `ExternalAccount`, so the
+product links it under the same key.
+
+### Store the intents
+
+`AddTasselliExternalLoginIntentStore<TContext>()` registers
+`EfExternalLoginIntentStore` on `authentication_external_login_intents`, and
+`AddTasselliOidcLoginIntentStore<TContext>()` registers `EfOidcLoginIntentStore`
+on `authentication_oidc_login_intents` for the fixed providers. Apply
+`ExternalLoginIntentConfiguration` and `OidcLoginIntentConfiguration` (each takes
+an optional schema) and generate the migration with the EF tools, for example
+`dotnet ef migrations add TasselliLoginIntents`; Tasselli ships no migration.
+Consumption reads the row by id, compares the provider binding, the browser
+binding and the lifetime with ordinal comparisons, and then marks it consumed in
+one conditional `UPDATE`: a mismatch consumes nothing, a case-insensitive
+collation never widens the match, and concurrent callers on any instance have one
+winner. A consumed or expired intent never returns again. Call `PurgeAsync` on a
+schedule to delete expired rows. A Reauthenticate intent records the subject key,
+and [subject erasure](doc:access-context#erase-a-data-subject) deletes those rows.
+
+### Read the client secrets from configuration
+
+`AddTasselliExternalProviderSecrets(section)` registers
+`ConfigurationExternalProviderSecretSource`. Each entry names `TenantId` (empty
+for host-wide), `ProviderId`, `ClientNamespace`, `Revision` and `Secret`; the
+lookup needs exactly one entry for the binding's exact revision, with no fallback
+to another one. `AddTasselliOidcClientSecrets(section)` registers
+`ConfigurationOidcClientSecretSource` with a `ClientSecrets` object keyed by fixed
+provider id. Both read the current options on every token exchange, fail closed
+when a secret is missing, blank or ambiguous, and never put it in an error,
+log or `ToString`. Keep the values in a secret store or environment variables.
+Apple needs a signed client-secret JWT: implement `IOidcClientSecretSource` with
+`AppleClientSecret.Create` for it.
+
+```json
+{
+  "Tasselli": {
+    "ExternalProviders": {
+      "ClientSecrets": [
+        { "TenantId": "", "ProviderId": "discord", "ClientNamespace": "app-1", "Revision": "3", "Secret": "<from a secret store>" }
+      ]
+    }
+  }
+}
+```
+
+### Provider disable between callback and finish
+
+The bridge rechecks the provider's enablement and revision before it consumes the
+intent and before the completion runs. The Tasselli completion then writes only
+the login continuation; the session is issued by the finish route, which does not
+read the provider configuration again. A provider disabled after the callback can
+therefore still finish a login whose continuation was already written, for at
+most the 5-minute lifetime of the continuation cookie. A product that needs a
+hard cut-off revokes the sessions of the disabled provider's links.
+
 ## Network and supported-protocol boundaries
 
 From **0.21.1**, consumers can reuse the same HTTP protections outside Tasselli
