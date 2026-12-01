@@ -611,6 +611,36 @@ public static class SessionEndpoints
                 }
             );
         group
+            .MapGet(
+                "/sessions",
+                (
+                    HttpContext http,
+                    InteractiveSessionService sessions,
+                    SessionHttpTransport transport
+                ) => HandleAsync(http, async () =>
+                    {
+                        SessionClient client = transport.ReadClient(
+                            http,
+                            profile
+                        );
+                        IReadOnlyList<SessionListEntry> listed =
+                            await sessions.ListSessionsAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                http.RequestAborted
+                            );
+                        return Results.Ok(
+                            new { sessions = listed.Select(Listed).ToArray() }
+                        );
+                    })
+            )
+            .RequireAuthorization(
+                new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
+                {
+                    AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
+                }
+            );
+        group
             .MapPost(
                 "/revoke/{sessionId:guid}",
                 (
@@ -686,6 +716,36 @@ public static class SessionEndpoints
                 ElevatedUntil = state.Elevation?.ExpiresAt,
                 ElevatedAssurance = state.Elevation?.Assurance,
             };
+
+    // Explicit camelCase names, whatever the host JSON options. The IP address
+    // and the client-reported location are never listed: only /me shows them,
+    // and only for the caller's own session.
+    private static object Listed(SessionListEntry entry) =>
+        new
+        {
+            id = entry.Id,
+            profile = entry.Profile == SessionProfile.Browser
+                ? "browser"
+                : "native",
+            clientId = entry.ClientId,
+            createdAt = entry.CreatedAt,
+            lastRefreshedAt = entry.LastRefreshedAt,
+            absoluteExpiresAt = entry.AbsoluteExpiresAt,
+            refreshExpiresAt = entry.RefreshExpiresAt,
+            persistent = entry.Persistent,
+            current = entry.Current,
+            impersonation = entry.Impersonation,
+            loginInformation = entry.LoginInformation
+                is { UserAgent: null, DeviceName: null, ClientVersion: null }
+                    or null
+                ? null
+                : new
+                {
+                    userAgent = entry.LoginInformation.UserAgent,
+                    deviceName = entry.LoginInformation.DeviceName,
+                    clientVersion = entry.LoginInformation.ClientVersion,
+                },
+        };
 
     private static async Task<IResult> HandleAsync(
         HttpContext http,

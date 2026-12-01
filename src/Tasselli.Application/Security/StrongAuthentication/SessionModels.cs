@@ -154,6 +154,32 @@ public sealed record SessionState(
     public SessionActor? Actor { get; init; }
 }
 
+/// <summary>One live session of a subject, as IInteractiveSessionStore.ListSessionsAsync returns it. LastRefreshedAt is the instant the session last issued credentials: its creation, or its latest refresh.</summary>
+public sealed record SessionListEntry(
+    Guid Id,
+    SessionProfile Profile,
+    string ClientId,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset LastRefreshedAt,
+    DateTimeOffset AbsoluteExpiresAt,
+    DateTimeOffset RefreshExpiresAt
+)
+{
+    /// <summary>True for the session that asked for the list.</summary>
+    public bool Current { get; init; }
+
+    /// <summary>False for a "do not remember me" login.</summary>
+    public bool Persistent { get; init; } = true;
+
+    /// <summary>True for an impersonation session that staff holds on this account; the staff subject is not disclosed.</summary>
+    public bool Impersonation { get; init; }
+
+    /// <summary>The login information stored with the session, null when none was captured or it cannot be read.</summary>
+    public SessionLoginInformation? LoginInformation { get; init; }
+
+    public override string ToString() => "[session list entry]";
+}
+
 public sealed record SessionGrant(
     string AccessToken,
     string RefreshToken,
@@ -453,6 +479,25 @@ public interface IInteractiveSessionStore
         await RevokeOtherSessionsAsync(initiator, now, cancellationToken);
         return [];
     }
+
+    /// <summary>
+    /// The live sessions of the initiator's account in the initiator's
+    /// application: not revoked, within both the idle and the absolute
+    /// lifetime, on the account's current security and session versions, and
+    /// for an impersonation session with the staff account still current.
+    /// The initiator comes first, then the others newest first; at most limit
+    /// (1 to 100) entries. A row whose login information cannot be read is
+    /// listed without it.
+    /// </summary>
+    Task<IReadOnlyList<SessionListEntry>> ListSessionsAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        int limit,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement session listing."
+        );
 
     /// <summary>Trusted transition that removes a persisted restriction without extending the session lifetime. False when none was stored.</summary>
     Task<bool> LiftSessionRestrictionAsync(

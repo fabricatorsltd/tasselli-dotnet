@@ -591,6 +591,90 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             cancellationToken
         );
 
+    public async Task<IReadOnlyList<SessionListEntry>> ListSessionsAsync(
+        SessionState initiator,
+        DateTimeOffset now,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        if (limit is < 1 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        }
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        string key = AuthenticationRules.SubjectKey(
+            initiator.Authentication.Subject
+        );
+        long ticks = now.UtcTicks;
+        // The liveness rule of ReadSessionAsync: an epoch bump ends a session
+        // without touching its row, so the versions are compared here too.
+        var rows = await (
+            from family in context.Set<InteractiveSessionRecord>()
+            join account in context.Set<AuthenticationAccountRecord>()
+                on family.AccountKey equals account.Key
+            where
+                family.AccountKey == key
+                && family.ApplicationId == initiator.ApplicationId
+                && family.RevokedUtcTicks == null
+                && family.CreatedUtcTicks <= ticks
+                && family.AbsoluteExpiresUtcTicks > ticks
+                && family.RefreshExpiresUtcTicks > ticks
+                && family.SecurityVersion == account.SecurityVersion
+                && family.SessionVersion == account.SessionVersion
+            orderby family.Id
+                == initiator.Id descending, family.CreatedUtcTicks descending, family.Id
+            select new
+            {
+                family,
+                Refreshed = context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .Where(token =>
+                        token.SessionId == family.Id
+                        && token.Kind == RefreshTokenKind
+                    )
+                    .Max(token => (long?)token.CreatedUtcTicks),
+            }
+        )
+            .AsNoTracking()
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+        List<SessionListEntry> entries = [];
+        foreach (var row in rows)
+        {
+            InteractiveSessionRecord family = row.family;
+            if (!await ActorCurrentAsync(context, family, cancellationToken))
+            {
+                continue;
+            }
+            entries.Add(
+                new(
+                    family.Id,
+                    (SessionProfile)family.Profile,
+                    family.ClientId,
+                    Instant(family.CreatedUtcTicks),
+                    Instant(
+                        Math.Max(
+                            row.Refreshed ?? family.CreatedUtcTicks,
+                            family.CreatedUtcTicks
+                        )
+                    ),
+                    Instant(family.AbsoluteExpiresUtcTicks),
+                    Instant(family.RefreshExpiresUtcTicks)
+                )
+                {
+                    Current = family.Id == initiator.Id,
+                    Persistent = family.Persistent ?? true,
+                    Impersonation = family.ActorAccountKey is not null,
+                    LoginInformation = ListedLoginInformation(family),
+                }
+            );
+        }
+        return entries;
+    }
+
     public async Task<int> PruneSessionsAsync(
         DateTimeOffset now,
         int batchSize,
@@ -1665,6 +1749,34 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             where token.Hash == hash
             select session.AccountKey
         ).SingleOrDefaultAsync(cancellationToken);
+
+    // One unreadable snapshot must not hide the account's other sessions.
+    private SessionLoginInformation? ListedLoginInformation(
+        InteractiveSessionRecord row
+    )
+    {
+        if (row.ProtectedLoginInformation is null)
+        {
+            return null;
+        }
+        try
+        {
+            return Unprotect<SessionLoginInformation>(
+                "session-login:" + row.Id.ToString("N"),
+                row.ProtectedLoginInformation
+            );
+        }
+        catch (Exception error)
+            when (error
+                    is CryptographicException
+                        or FormatException
+                        or JsonException
+                        or StrongAuthenticationException
+            )
+        {
+            return null;
+        }
+    }
 
     private static void RequireSession(
         InteractiveSessionRecord session,

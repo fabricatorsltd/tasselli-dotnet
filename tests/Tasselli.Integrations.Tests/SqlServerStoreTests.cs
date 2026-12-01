@@ -1,10 +1,13 @@
 using System.Data;
 using System.Data.Common;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Authentication.AspNetCore;
 using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Infrastructure.Mailing;
 
@@ -221,6 +224,60 @@ public sealed class SqlServerStoreTests
         );
     }
 
+    [Fact]
+    public async Task SqlServerSessionListIsOneQueryWithPlainParameters()
+    {
+        var recorder = new SuppressedCommands();
+        var store = new EfStrongAuthenticationStore<SessionContext>(
+            new SessionFactory(
+                new DbContextOptionsBuilder<SessionContext>()
+                    .UseSqlServer(
+                        "Server=sqlserver.invalid;Database=tasselli;Encrypt=True"
+                    )
+                    .AddInterceptors(recorder)
+                    .Options
+            ),
+            new DataProtectionAuthenticationStateProtector(
+                new EphemeralDataProtectionProvider()
+            )
+        );
+        var now = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var initiator = new SessionState(
+            Guid.NewGuid(),
+            "test-product",
+            SessionProfile.Browser,
+            "browser",
+            new string('a', 64),
+            new(
+                new("cloud", TestUserIds.Of("user-1")),
+                StrongAuthenticationMethods.Primary,
+                AuthenticationAssurance.Primary,
+                now,
+                0,
+                0
+            ),
+            now,
+            now.AddDays(30),
+            now.AddDays(14),
+            null
+        );
+
+        Assert.Empty(
+            await store.ListSessionsAsync(initiator, now, 100, default)
+        );
+
+        string sql = Assert.Single(recorder.Commands);
+        Assert.Contains(
+            "FROM [security].[interactive_sessions]",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.Contains("MAX(", sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY CASE", sql, StringComparison.Ordinal);
+        Assert.Contains("[SecurityVersion]", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("json", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static DbContextOptions<SqlServerContext> Options(
         params IInterceptor[] interceptors
     ) =>
@@ -265,6 +322,31 @@ public sealed class SqlServerStoreTests
     ) : IDbContextFactory<SqlServerContext>
     {
         public SqlServerContext CreateDbContext() => new(options);
+    }
+
+    private sealed class SessionContext(
+        DbContextOptions<SessionContext> options
+    ) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.ApplyConfiguration(
+                new AuthenticationAccountConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionConfiguration("security")
+            );
+            modelBuilder.ApplyConfiguration(
+                new InteractiveSessionTokenConfiguration("security")
+            );
+        }
+    }
+
+    private sealed class SessionFactory(
+        DbContextOptions<SessionContext> options
+    ) : IDbContextFactory<SessionContext>
+    {
+        public SessionContext CreateDbContext() => new(options);
     }
 
     private sealed class SuppressedCommands

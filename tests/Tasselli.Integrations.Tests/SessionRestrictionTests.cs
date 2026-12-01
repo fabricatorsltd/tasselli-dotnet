@@ -46,6 +46,7 @@ public sealed partial class SessionHttpTests
                 ("/restricted/setup", null),
                 ("/restricted/strict", null),
                 ("/auth/session/" + caller.Path + "/revoke-all", new { }),
+                ("/auth/session/" + caller.Path + "/sessions", null),
             }
         )
         {

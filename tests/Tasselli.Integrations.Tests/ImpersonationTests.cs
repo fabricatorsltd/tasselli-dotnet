@@ -483,6 +483,12 @@ public sealed partial class SessionHttpTests
                 )
             );
         }
+        Assert.Equal(
+            (HttpStatusCode.Conflict, (string?)null),
+            await RefusalAsync(
+                await caller.SendAsync("/auth/session/" + path + "/sessions")
+            )
+        );
         // A step-up proof is never accepted inside impersonation.
         Assert.Equal(
             (HttpStatusCode.Conflict, ImpersonationActions.StepUp),

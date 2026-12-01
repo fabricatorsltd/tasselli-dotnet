@@ -53,6 +53,9 @@ public sealed partial class InteractiveSessionService(
     TimeProvider clock
 )
 {
+    /// <summary>Upper bound of ListSessionsAsync, the largest MaximumSessions.</summary>
+    public const int MaximumListedSessions = 100;
+
     // The Authentication package has no logging dependency; operators read
     // these through the "Tasselli.Authentication" meter.
     private static readonly Meter Telemetry = new("Tasselli.Authentication");
@@ -628,6 +631,39 @@ public sealed partial class InteractiveSessionService(
                 cancellationToken
             );
         await EmitEndedAsync(ended, cancellationToken);
+    }
+
+    /// <summary>
+    /// The live sessions of the caller's account in this application, the
+    /// caller's own first and marked Current, then the others newest first, at
+    /// most MaximumListedSessions. Requires an unrestricted session and the
+    /// current session policy, but no revocation step-up: revoking a listed
+    /// session still asks for it. Refused inside an impersonation.
+    /// </summary>
+    public async Task<IReadOnlyList<SessionListEntry>> ListSessionsAsync(
+        string accessToken,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        if (identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.SessionListing
+            );
+        }
+        identity.RequireUnrestricted();
+        return await store.ListSessionsAsync(
+            identity.Session,
+            clock.GetUtcNow(),
+            MaximumListedSessions,
+            cancellationToken
+        );
     }
 
     /// <summary>
@@ -1231,6 +1267,7 @@ public static class ImpersonationActions
     public const string FactorManagement = "tasselli.factor-management";
     public const string Password = "tasselli.password";
     public const string SessionRevocation = "tasselli.session-revocation";
+    public const string SessionListing = "tasselli.session-listing";
     public const string LoginProviderUnlink = "tasselli.login-provider-unlink";
     public const string EmailConfirmation = "tasselli.email-confirmation";
 
