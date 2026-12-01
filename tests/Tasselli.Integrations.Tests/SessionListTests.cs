@@ -7,7 +7,7 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class SessionListTests
 {
-    private static readonly AuthenticationSubject Other = new(
+    internal static readonly AuthenticationSubject Other = new(
         "cloud",
         TestUserIds.Of("user-2")
     );
@@ -118,6 +118,92 @@ public sealed class SessionListTests
             ).Select(entry => entry.Id)
         );
         Assert.NotEqual(caller.Session.Id, other.Session.Id);
+    }
+
+    // Staff (a store session of staffSubject) impersonating the fixture subject.
+    internal static async Task<SessionGrant> ImpersonateAsync(
+        SessionFixture f,
+        AuthenticationSubject staffSubject
+    )
+    {
+        SessionGrant staff = await LoginAsync(f, staffSubject);
+        SessionClient client = f.NewClient();
+        return await f.Base.Store.StartImpersonationAsync(
+            new(
+                staff.Session with
+                {
+                    Authentication = staff.Session.Authentication with
+                    {
+                        Assurance = AuthenticationAssurance.MultiFactor,
+                    },
+                },
+                f.Base.Subject,
+                "test-product",
+                client,
+                AuthenticationRules.Hash(
+                    InteractiveSessionService.NewRequestId()
+                ),
+                new(
+                    AuthenticationRules.Token(),
+                    AuthenticationRules.Token(),
+                    client.Binding
+                ),
+                f.Principals.Policy,
+                f.Base.Clock.GetUtcNow(),
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromHours(1),
+                TimeSpan.FromSeconds(30)
+            )
+            {
+                ReasonCode = "support",
+            },
+            CancellationToken.None
+        );
+    }
+
+    // A session for another subject through the store, as in ImpersonationTests.
+    internal static async Task<SessionGrant> LoginAsync(
+        SessionFixture f,
+        AuthenticationSubject subject
+    )
+    {
+        SessionClient client = f.NewClient();
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            Subject = subject,
+            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
+        };
+        AuthenticationTicket proof =
+            await f.Primary.CompletePrimaryLoginAsync();
+        SessionGrant grant = await f.Base.Store.StartSessionAsync(
+            new(
+                subject,
+                "test-product",
+                client,
+                AuthenticationRules.Hash(proof.Token),
+                AuthenticationRules.Hash(
+                    InteractiveSessionService.NewRequestId()
+                ),
+                new(
+                    AuthenticationRules.Token(),
+                    AuthenticationRules.Token(),
+                    client.Binding
+                ),
+                f.Principals.Policy,
+                f.Base.Clock.GetUtcNow(),
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromDays(14),
+                TimeSpan.FromDays(30),
+                TimeSpan.FromSeconds(30),
+                10
+            ),
+            CancellationToken.None
+        );
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            Subject = f.Base.Subject,
+        };
+        return grant;
     }
 
     private static async Task LiveSessionsAsync(bool postgres)
@@ -242,39 +328,10 @@ public sealed class SessionListTests
         await using var f = new SessionFixture(postgres);
         await f.InitializeAsync();
         SessionGrant own = await f.LoginAsync();
-        SessionGrant staff = await LoginAsync(f, Other);
-        SessionClient client = f.NewClient();
-        SessionGrant started = await f.Base.Store.StartImpersonationAsync(
-            new(
-                staff.Session with
-                {
-                    Authentication = staff.Session.Authentication with
-                    {
-                        Assurance = AuthenticationAssurance.MultiFactor,
-                    },
-                },
-                f.Base.Subject,
-                "test-product",
-                client,
-                AuthenticationRules.Hash(
-                    InteractiveSessionService.NewRequestId()
-                ),
-                new(
-                    AuthenticationRules.Token(),
-                    AuthenticationRules.Token(),
-                    client.Binding
-                ),
-                f.Principals.Policy,
-                f.Base.Clock.GetUtcNow(),
-                TimeSpan.FromMinutes(5),
-                TimeSpan.FromHours(1),
-                TimeSpan.FromSeconds(30)
-            )
-            {
-                ReasonCode = "support",
-            },
-            CancellationToken.None
-        );
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(1));
+        SessionGrant older = await f.LoginAsync(SessionProfile.Native);
+        f.Base.Clock.Advance(TimeSpan.FromSeconds(1));
+        SessionGrant started = await ImpersonateAsync(f, Other);
 
         IReadOnlyList<SessionListEntry> listed =
             await f.Base.Store.ListSessionsAsync(
@@ -284,7 +341,7 @@ public sealed class SessionListTests
                 CancellationToken.None
             );
         Assert.Equal(
-            [own.Session.Id, started.Session.Id],
+            [own.Session.Id, started.Session.Id, older.Session.Id],
             listed.Select(entry => entry.Id)
         );
         Assert.True(listed[1].Impersonation);
@@ -301,12 +358,25 @@ public sealed class SessionListTests
             row.SetProperty(value => value.RevokedUtcTicks, (long?)null)
         );
         Assert.Equal(
-            [own.Session.Id],
+            [own.Session.Id, older.Session.Id],
             (
                 await f.Base.Store.ListSessionsAsync(
                     own.Session,
                     f.Base.Clock.GetUtcNow(),
                     InteractiveSessionService.MaximumListedSessions,
+                    CancellationToken.None
+                )
+            ).Select(entry => entry.Id)
+        );
+        // The stale impersonation is filtered before the limit, so it does
+        // not take the slot of the older live session.
+        Assert.Equal(
+            [own.Session.Id, older.Session.Id],
+            (
+                await f.Base.Store.ListSessionsAsync(
+                    own.Session,
+                    f.Base.Clock.GetUtcNow(),
+                    2,
                     CancellationToken.None
                 )
             ).Select(entry => entry.Id)
@@ -341,50 +411,5 @@ public sealed class SessionListTests
                 .Where(row => row.Id == id)
                 .ExecuteUpdateAsync(update)
         );
-    }
-
-    // A session for another subject through the store, as in ImpersonationTests.
-    private static async Task<SessionGrant> LoginAsync(
-        SessionFixture f,
-        AuthenticationSubject subject
-    )
-    {
-        SessionClient client = f.NewClient();
-        f.Base.Authority.Actor = f.Base.Authority.Actor with
-        {
-            Subject = subject,
-            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
-        };
-        AuthenticationTicket proof =
-            await f.Primary.CompletePrimaryLoginAsync();
-        SessionGrant grant = await f.Base.Store.StartSessionAsync(
-            new(
-                subject,
-                "test-product",
-                client,
-                AuthenticationRules.Hash(proof.Token),
-                AuthenticationRules.Hash(
-                    InteractiveSessionService.NewRequestId()
-                ),
-                new(
-                    AuthenticationRules.Token(),
-                    AuthenticationRules.Token(),
-                    client.Binding
-                ),
-                f.Principals.Policy,
-                f.Base.Clock.GetUtcNow(),
-                TimeSpan.FromMinutes(5),
-                TimeSpan.FromDays(14),
-                TimeSpan.FromDays(30),
-                TimeSpan.FromSeconds(30),
-                10
-            ),
-            CancellationToken.None
-        );
-        f.Base.Authority.Actor = f.Base.Authority.Actor with
-        {
-            Subject = f.Base.Subject,
-        };
-        return grant;
     }
 }

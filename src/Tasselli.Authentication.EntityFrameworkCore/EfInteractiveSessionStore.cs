@@ -624,15 +624,34 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 && family.RefreshExpiresUtcTicks > ticks
                 && family.SecurityVersion == account.SecurityVersion
                 && family.SessionVersion == account.SessionVersion
+                // ActorCurrentAsync in the query, so the limit counts only
+                // listed rows: the staff account still on the versions the
+                // impersonation recorded.
+                && (
+                    family.ActorAccountKey == null
+                    || context
+                        .Set<AuthenticationAccountRecord>()
+                        .Any(staff =>
+                            staff.Key == family.ActorAccountKey
+                            && staff.SecurityVersion
+                                == family.ActorSecurityVersion
+                            && staff.SessionVersion
+                                == family.ActorSessionVersion
+                        )
+                )
             orderby family.Id
                 == initiator.Id descending, family.CreatedUtcTicks descending, family.Id
             select new
             {
                 family,
+                // The unconsumed refresh token expires exactly at the
+                // session's idle expiry, so the ExpiresUtcTicks index finds
+                // it without reading every rotated token of the session.
                 Refreshed = context
                     .Set<InteractiveSessionTokenRecord>()
                     .Where(token =>
-                        token.SessionId == family.Id
+                        token.ExpiresUtcTicks == family.RefreshExpiresUtcTicks
+                        && token.SessionId == family.Id
                         && token.Kind == RefreshTokenKind
                     )
                     .Max(token => (long?)token.CreatedUtcTicks),
@@ -645,10 +664,6 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         foreach (var row in rows)
         {
             InteractiveSessionRecord family = row.family;
-            if (!await ActorCurrentAsync(context, family, cancellationToken))
-            {
-                continue;
-            }
             entries.Add(
                 new(
                     family.Id,

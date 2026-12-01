@@ -629,8 +629,9 @@ public static class SessionEndpoints
                                 client,
                                 http.RequestAborted
                             );
-                        return Results.Ok(
-                            new { sessions = listed.Select(Listed).ToArray() }
+                        return Results.Json(
+                            new { sessions = listed.Select(Listed).ToArray() },
+                            Json
                         );
                     })
             )
@@ -717,16 +718,22 @@ public static class SessionEndpoints
                 ElevatedAssurance = state.Elevation?.Assurance,
             };
 
-    // Explicit camelCase names, whatever the host JSON options. The IP address
-    // and the client-reported location are never listed: only /me shows them,
-    // and only for the caller's own session.
+    // Serialized with the fixed Json options, as the identity routes do, so a
+    // host naming policy cannot rename these members. The IP address and the
+    // client-reported location are never listed: only /me shows them, and
+    // only for the caller's own session.
     private static object Listed(SessionListEntry entry) =>
         new
         {
             id = entry.Id,
-            profile = entry.Profile == SessionProfile.Browser
-                ? "browser"
-                : "native",
+            profile = entry.Profile switch
+            {
+                SessionProfile.Browser => "browser",
+                SessionProfile.Native => "native",
+                _ => throw new InvalidOperationException(
+                    "Unknown session profile."
+                ),
+            },
             clientId = entry.ClientId,
             createdAt = entry.CreatedAt,
             lastRefreshedAt = entry.LastRefreshedAt,

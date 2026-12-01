@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 
 namespace Tasselli.Integrations.Tests;
@@ -124,9 +125,116 @@ public sealed partial class SessionHttpTests
         using HttpResponseMessage mixed = await caller.SendAsync(
             "/auth/session/native/sessions"
         );
-        Assert.False(mixed.IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, mixed.StatusCode);
+        using var rejected = JsonDocument.Parse(
+            await mixed.Content.ReadAsStringAsync()
+        );
+        Assert.Equal(
+            "Authentication.ClientRejected",
+            rejected.RootElement.GetProperty("code").GetString()
+        );
+    }
+
+    [Fact]
+    public async Task AListedImpersonationNamesNoStaffAndTheNamesIgnoreTheHostPolicy()
+    {
+        await using var host = new HttpFixture();
+        await host.StartAsync(services: services =>
+            services.ConfigureHttpJsonOptions(options =>
+                options.SerializerOptions.PropertyNamingPolicy =
+                    new ListNamesPolicy()
+            )
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Browser);
+        SessionGrant started = await SessionListTests.ImpersonateAsync(
+            host.State,
+            SessionListTests.Other
+        );
+        SessionGrant stranger = await SessionListTests.LoginAsync(
+            host.State,
+            SessionListTests.Other
+        );
+
+        using HttpResponseMessage listed = await caller.SendAsync(
+            "/auth/session/browser/sessions"
+        );
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        string text = await listed.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(
+            stranger.Session.Id.ToString(),
+            text,
+            StringComparison.OrdinalIgnoreCase
+        );
+        using var json = JsonDocument.Parse(text);
+        JsonElement[] entries =
+        [
+            .. json.RootElement.GetProperty("sessions").EnumerateArray(),
+        ];
+        Assert.Equal(2, entries.Length);
+        JsonElement impersonation = entries[1];
+        Assert.Equal(
+            started.Session.Id,
+            impersonation.GetProperty("id").GetGuid()
+        );
+        Assert.True(impersonation.GetProperty("impersonation").GetBoolean());
+        Assert.False(impersonation.GetProperty("persistent").GetBoolean());
+        Assert.Equal(
+            JsonValueKind.Null,
+            impersonation.GetProperty("loginInformation").ValueKind
+        );
+        string[] members =
+        [
+            "id",
+            "profile",
+            "clientId",
+            "createdAt",
+            "lastRefreshedAt",
+            "absoluteExpiresAt",
+            "refreshExpiresAt",
+            "persistent",
+            "current",
+            "impersonation",
+            "loginInformation",
+        ];
+        foreach (JsonElement entry in entries)
+        {
+            Assert.Equal(
+                members,
+                entry.EnumerateObject().Select(member => member.Name)
+            );
+        }
+        Assert.DoesNotContain(
+            "actor",
+            text,
+            StringComparison.OrdinalIgnoreCase
+        );
+        Assert.DoesNotContain(
+            TestUserIds.Text("user-2"),
+            text,
+            StringComparison.OrdinalIgnoreCase
+        );
     }
 
     private static Guid SessionId(JsonElement grant) =>
         grant.GetProperty("session").GetProperty("id").GetGuid();
+
+    // Renames only list members, so the fixture login replies, which follow
+    // the host policy, stay readable.
+    private sealed class ListNamesPolicy : JsonNamingPolicy
+    {
+        private static readonly HashSet<string> Renamed =
+        [
+            "sessions",
+            "clientId",
+            "createdAt",
+            "lastRefreshedAt",
+            "impersonation",
+        ];
+
+        public override string ConvertName(string name)
+        {
+            string camel = CamelCase.ConvertName(name);
+            return Renamed.Contains(camel) ? "host_" + camel : camel;
+        }
+    }
 }
