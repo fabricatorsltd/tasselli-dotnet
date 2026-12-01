@@ -87,6 +87,8 @@ internal static class PostgresChecks
                 "--no-restore",
                 "--filter",
                 "Category=Postgres",
+                "--",
+                "RunConfiguration.TreatNoTestsAsError=true",
             ],
             environment: new Dictionary<string, string>(StringComparer.Ordinal)
             {
