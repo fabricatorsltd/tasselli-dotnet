@@ -556,11 +556,27 @@ public sealed partial class InteractiveSessionService(
         }
     }
 
-    public async Task RevokeAsync(
+    public Task RevokeAsync(
         string accessToken,
         SessionClient client,
         Guid? target = null,
         bool all = false,
+        CancellationToken cancellationToken = default
+    ) => RevokeAsync(accessToken, client, target, all, null, cancellationToken);
+
+    /// <summary>
+    /// RevokeAsync that also accepts stepUp, a step-up proof redeemed for this
+    /// request on this session's binding, in place of a recent sign-in; it
+    /// must meet SessionRevocationPolicy (assurance and age). An elevation
+    /// window is never accepted. Without a recent sign-in or such a proof the
+    /// call answers Authentication.StepUpRequired.
+    /// </summary>
+    public async Task RevokeAsync(
+        string accessToken,
+        SessionClient client,
+        Guid? target,
+        bool all,
+        VerifiedAuthentication? stepUp,
         CancellationToken cancellationToken = default
     )
     {
@@ -593,7 +609,13 @@ public sealed partial class InteractiveSessionService(
             return;
         }
         identity.RequireUnrestricted();
-        await RequireRevocationAsync(identity, false, all, cancellationToken);
+        await RequireRevocationAsync(
+            identity,
+            false,
+            all,
+            stepUp,
+            cancellationToken
+        );
         IReadOnlyList<EndedImpersonation> ended =
             await store.RevokeSessionReportingAsync(
                 identity.Session,
@@ -605,9 +627,17 @@ public sealed partial class InteractiveSessionService(
         await EmitEndedAsync(ended, cancellationToken);
     }
 
+    public Task RevokeOtherSessionsAsync(
+        string accessToken,
+        SessionClient client,
+        CancellationToken cancellationToken = default
+    ) => RevokeOtherSessionsAsync(accessToken, client, null, cancellationToken);
+
+    /// <summary>RevokeOtherSessionsAsync that accepts a step-up proof as RevokeAsync does.</summary>
     public async Task RevokeOtherSessionsAsync(
         string accessToken,
         SessionClient client,
+        VerifiedAuthentication? stepUp,
         CancellationToken cancellationToken = default
     )
     {
@@ -623,7 +653,13 @@ public sealed partial class InteractiveSessionService(
             );
         }
         identity.RequireUnrestricted();
-        await RequireRevocationAsync(identity, true, false, cancellationToken);
+        await RequireRevocationAsync(
+            identity,
+            true,
+            false,
+            stepUp,
+            cancellationToken
+        );
         IReadOnlyList<EndedImpersonation> ended =
             await store.RevokeOtherSessionsReportingAsync(
                 identity.Session,
@@ -995,6 +1031,7 @@ public sealed partial class InteractiveSessionService(
         SessionIdentity identity,
         bool others,
         bool all,
+        VerifiedAuthentication? stepUp,
         CancellationToken token
     )
     {
@@ -1019,12 +1056,44 @@ public sealed partial class InteractiveSessionService(
                 "Authentication.RevocationDenied"
             );
         }
-        identity.RequireAssurance(
-            policy.RequiredAssurance,
-            policy.MaximumAuthenticationAge,
-            clock.GetUtcNow()
-        );
+        DateTimeOffset now = clock.GetUtcNow();
+        try
+        {
+            identity.RequireAssurance(
+                policy.RequiredAssurance,
+                policy.MaximumAuthenticationAge,
+                now
+            );
+        }
+        catch (StrongAuthenticationException)
+            when (RecentlyProven(identity.Session, stepUp, policy, now)) { }
     }
+
+    // The sign-in is too old: a step-up proof of this subject at the session's
+    // security version may stand in for it when it meets the same assurance
+    // and age. An elevation window never does, as for the other management
+    // operations.
+    private static bool RecentlyProven(
+        SessionState session,
+        VerifiedAuthentication? stepUp,
+        SessionRevocationPolicy policy,
+        DateTimeOffset now
+    ) =>
+        stepUp is { } proof
+        && proof.Subject == session.Authentication.Subject
+        && proof.SecurityVersion == session.Authentication.SecurityVersion
+        && Recent(proof.Assurance, proof.AuthenticatedAt, policy, now);
+
+    private static bool Recent(
+        AuthenticationAssurance assurance,
+        DateTimeOffset authenticatedAt,
+        SessionRevocationPolicy policy,
+        DateTimeOffset now
+    ) =>
+        policy.MaximumAuthenticationAge > TimeSpan.Zero
+        && authenticatedAt <= now
+        && now - authenticatedAt <= policy.MaximumAuthenticationAge
+        && AuthenticationRules.Meets(assurance, policy.RequiredAssurance);
 
     // The staff member must still resolve in the product (not deactivated).
     private async Task<SessionPrincipal> ActorPrincipalAsync(

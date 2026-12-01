@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Kernel.AspNetCore;
 using Tasselli.Kernel.Common;
@@ -29,6 +30,14 @@ public static class SessionEndpoints
     [
         "Authentication.InvalidProof",
         "Authentication.InvalidInput",
+    ];
+
+    // A step-up proof the revocation routes could not redeem.
+    private static readonly string[] RevocationInputErrors =
+    [
+        "Authentication.InvalidProof",
+        "Authentication.InvalidInput",
+        "Authentication.MethodUnavailable",
     ];
     private static readonly string[] CredentialRelations =
     [
@@ -556,25 +565,32 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) => HandleAsync(http, async () =>
-                    {
-                        SessionClient client = ClientForWrite(
-                            http,
-                            transport,
-                            profile
-                        );
-                        await sessions.RevokeAsync(
-                            transport.AccessToken(http, client),
-                            client,
-                            all: true,
-                            cancellationToken: http.RequestAborted
-                        );
-                        if (profile == SessionProfile.Browser)
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
                         {
-                            ClearBrowser(http, transport);
-                        }
-                        return Results.NoContent();
-                    })
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
+                            );
+                            await sessions.RevokeAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                null,
+                                true,
+                                await RevocationStepUpAsync(http),
+                                http.RequestAborted
+                            );
+                            if (profile == SessionProfile.Browser)
+                            {
+                                ClearBrowser(http, transport);
+                            }
+                            return Results.NoContent();
+                        },
+                        RevocationInputErrors
+                    )
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -589,20 +605,26 @@ public static class SessionEndpoints
                     HttpContext http,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) => HandleAsync(http, async () =>
-                    {
-                        SessionClient client = ClientForWrite(
-                            http,
-                            transport,
-                            profile
-                        );
-                        await sessions.RevokeOtherSessionsAsync(
-                            transport.AccessToken(http, client),
-                            client,
-                            http.RequestAborted
-                        );
-                        return Results.NoContent();
-                    })
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
+                        {
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
+                            );
+                            await sessions.RevokeOtherSessionsAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                await RevocationStepUpAsync(http),
+                                http.RequestAborted
+                            );
+                            return Results.NoContent();
+                        },
+                        RevocationInputErrors
+                    )
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -649,21 +671,28 @@ public static class SessionEndpoints
                     Guid sessionId,
                     InteractiveSessionService sessions,
                     SessionHttpTransport transport
-                ) => HandleAsync(http, async () =>
-                    {
-                        SessionClient client = ClientForWrite(
-                            http,
-                            transport,
-                            profile
-                        );
-                        await sessions.RevokeAsync(
-                            transport.AccessToken(http, client),
-                            client,
-                            sessionId,
-                            cancellationToken: http.RequestAborted
-                        );
-                        return Results.NoContent();
-                    })
+                ) =>
+                    HandleAsync(
+                        http,
+                        async () =>
+                        {
+                            SessionClient client = ClientForWrite(
+                                http,
+                                transport,
+                                profile
+                            );
+                            await sessions.RevokeAsync(
+                                transport.AccessToken(http, client),
+                                client,
+                                sessionId,
+                                false,
+                                await RevocationStepUpAsync(http),
+                                http.RequestAborted
+                            );
+                            return Results.NoContent();
+                        },
+                        RevocationInputErrors
+                    )
             )
             .RequireAuthorization(
                 new Microsoft.AspNetCore.Authorization.AuthorizeAttribute
@@ -671,6 +700,62 @@ public static class SessionEndpoints
                     AuthenticationSchemes = InteractiveSessionDefaults.Scheme,
                 }
             );
+    }
+
+    // The revocation routes redeem a step-up proof sent in the step-up header,
+    // after CSRF and with the same checks as AcceptTasselliStepUp: the
+    // session's binding and subject, the StepUp purpose, single use, expiry
+    // and the host step-up policy. None sent: null.
+    private static async Task<VerifiedAuthentication?> RevocationStepUpAsync(
+        HttpContext http
+    )
+    {
+        IServiceProvider services = http.RequestServices;
+        string header = services
+            .GetService<IOptions<TasselliAssuranceOptions>>()
+            ?.Value.StepUpHeader
+            ?? "X-Tasselli-Step-Up";
+        StringValues values = http.Request.Headers[header];
+        if (values.Count == 0)
+        {
+            return null;
+        }
+        if (values.Count > 1 || string.IsNullOrEmpty(values[0]))
+        {
+            throw new BadHttpRequestException(
+                "Send at most one step-up proof."
+            );
+        }
+        SessionHttpIdentityFeature feature =
+            http.Features.Get<SessionHttpIdentityFeature>()
+            ?? throw new StrongAuthenticationException(
+                "Authentication.InvalidSession"
+            );
+        if (feature.Identity.Session.Actor is not null)
+        {
+            throw StrongAuthenticationException.ImpersonationRefused(
+                ImpersonationActions.StepUp
+            );
+        }
+        SessionAuthentication login = feature.Identity.Session.Authentication;
+        AuthenticationActorScope scope =
+            services.GetService<AuthenticationActorScope>() ?? new();
+        StrongAuthenticationService authentication = TasselliAssurance.Service(
+            services,
+            null,
+            scope
+        );
+        return await scope.RunAsAsync(
+            TasselliAssurance.SessionActor(feature, http),
+            () =>
+                authentication.RedeemStepUpAsync(
+                    values[0]!,
+                    login.Subject,
+                    null,
+                    login.Assurance,
+                    http.RequestAborted
+                )
+        );
     }
 
     private static async Task<IResult> ReplyAsync(

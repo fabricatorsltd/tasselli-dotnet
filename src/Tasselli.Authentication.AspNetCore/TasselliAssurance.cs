@@ -195,6 +195,17 @@ public static class TasselliAssurance
         IServiceProvider services,
         IPasskeyVerifier? passkeys
     ) =>
+        Service(
+            services,
+            passkeys,
+            services.GetRequiredService<AuthenticationActorScope>()
+        );
+
+    internal static StrongAuthenticationService Service(
+        IServiceProvider services,
+        IPasskeyVerifier? passkeys,
+        AuthenticationActorScope scope
+    ) =>
         new(
             services.GetRequiredService<IStrongAuthenticationStore>(),
             services.GetRequiredService<IStrongAuthenticationAuthority>(),
@@ -202,7 +213,7 @@ public static class TasselliAssurance
                 IOptions<StrongAuthenticationOptions>
             >(),
             services.GetRequiredService<TimeProvider>(),
-            services.GetRequiredService<AuthenticationActorScope>(),
+            scope,
             services.GetServices<ISecurityEventObserver>(),
             services.GetService<IAccountDisplayNameSource>(),
             passkeys
