@@ -248,7 +248,7 @@ identifica già un altro evento di audit.
 | Dati | Azione |
 | --- | --- |
 | Account, fattori, password, id delle credenziali passkey, continuazioni | Eliminati |
-| Intenti di login OIDC e dei provider runtime che portano il soggetto in un contesto Reauthenticate (non rilasciato), quando il contesto di identità li mappa | Eliminati |
+| Intenti di login OIDC e dei provider runtime che portano il soggetto in un contesto Reauthenticate (non rilasciato) | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando l'`IOidcLoginIntentStore` o l'`IExternalLoginIntentStore` registrato li tiene fuori dal contesto di identità |
 | Sessioni e token del soggetto, e sessioni di impersonificazione che aveva su altri account | Eliminati |
 | Challenge | Ogni payload decifrato e confrontato; quelli del soggetto eliminati |
 | Intent monouso, consumati o no | Eliminati; `Failed` con `Erasure.StoreUnreachable` quando lo store di intent registrato li tiene fuori dal contesto di identità |

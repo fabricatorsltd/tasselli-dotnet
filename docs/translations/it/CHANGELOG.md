@@ -105,7 +105,12 @@
   strumenti EF dell'host; contiene solo le due operazioni `CreateTable` e i
   loro indici. Nessuna tabella esistente cambia.
 - La cancellazione del soggetto elimina gli intenti di login di un contesto
-  Reauthenticate che nomina il soggetto e riporta le due tabelle.
+  Reauthenticate che nomina il soggetto e riporta le due tabelle. Cambio di
+  comportamento: un host che registra un proprio `IOidcLoginIntentStore` o
+  `IExternalLoginIntentStore`, o quello EF su un altro contesto, ora riceve
+  quelle tabelle `Failed` con `Erasure.StoreUnreachable` e un'esecuzione
+  `Incomplete`, come per gli intenti monouso, perché Tasselli non può
+  cancellare righe che non raggiunge.
 
 ## 0.29.1 (2026-11-27)
 

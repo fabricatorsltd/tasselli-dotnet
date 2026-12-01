@@ -103,7 +103,11 @@
   own EF tooling; it holds only the two `CreateTable` operations and their
   indexes. No existing table changes.
 - Subject erasure deletes the login intents of a Reauthenticate context that
-  names the subject, and reports the two tables.
+  names the subject, and reports the two tables. Behavior change: a host that
+  registers its own `IOidcLoginIntentStore` or `IExternalLoginIntentStore`, or
+  the EF one over another context, now gets those tables `Failed` with
+  `Erasure.StoreUnreachable` and an `Incomplete` run, as for one-time intents,
+  because Tasselli cannot erase rows it does not reach.
 
 ## 0.29.1 (2026-11-27)
 

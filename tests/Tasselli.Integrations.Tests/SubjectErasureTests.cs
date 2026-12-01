@@ -9,6 +9,7 @@ using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.EntityFrameworkCore;
@@ -214,13 +215,25 @@ public sealed class SubjectErasureTests
             )
             .AddSingleton<IActionLimiter>(new OtherLimiter())
             .AddSingleton<IAccessContextStore>(h.F.Store)
+            .AddSingleton<IOidcLoginIntentStore>(
+                new EfOidcLoginIntentStore<DbContext>(null!)
+            )
+            .AddSingleton<IExternalLoginIntentStore>(new OtherIntentStore())
             .BuildServiceProvider();
 
         SubjectErasureReport report = await h.Eraser(services: elsewhere)
             .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
 
         Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
-        foreach (string store in new[] { "one_time_intents", "action_limits" })
+        foreach (
+            string store in new[]
+            {
+                "one_time_intents",
+                "action_limits",
+                "authentication_oidc_login_intents",
+                "authentication_external_login_intents",
+            }
+        )
         {
             SubjectErasureStoreReport failed = report.Stores.Single(item =>
                 item.Store == store
@@ -243,6 +256,12 @@ public sealed class SubjectErasureTests
         await using ServiceProvider own = new ServiceCollection()
             .AddSingleton<IOneTimeIntentStore>(
                 new EfOneTimeIntentStore<ErasureContext>(null!)
+            )
+            .AddSingleton<IOidcLoginIntentStore>(
+                new EfOidcLoginIntentStore<ErasureContext>(null!)
+            )
+            .AddSingleton<IExternalLoginIntentStore>(
+                new EfExternalLoginIntentStore<ErasureContext>(null!)
             )
             .BuildServiceProvider();
         SubjectErasureReport retry = await h.Eraser(services: own)
@@ -1010,6 +1029,22 @@ public sealed class SubjectErasureTests
                 new(Name, "test_legacy", SubjectErasureOutcome.Done),
             ]);
         }
+    }
+
+    private sealed class OtherIntentStore : IExternalLoginIntentStore
+    {
+        public Task CreateAsync(
+            ExternalLoginIntent intent,
+            CancellationToken cancellationToken
+        ) => Task.CompletedTask;
+
+        public Task<ExternalLoginIntent?> TryConsumeAsync(
+            string intentId,
+            ExternalProviderBinding provider,
+            string browserBindingHash,
+            DateTimeOffset now,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ExternalLoginIntent?>(null);
     }
 
     private sealed class OtherLimiter : IActionLimiter

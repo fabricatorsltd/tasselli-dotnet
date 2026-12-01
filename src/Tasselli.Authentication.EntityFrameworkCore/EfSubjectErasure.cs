@@ -10,6 +10,7 @@ using Tasselli.Application.Auditing;
 using Tasselli.Application.Security.ActionLimits;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.OneTimeIntents;
+using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Auditing;
@@ -943,6 +944,18 @@ internal sealed class EfIdentityErasure<TContext>(
                     services.GetService<IOneTimeIntentStore>();
                 registered = intents is not null;
                 own = intents is EfOneTimeIntentStore<TContext>;
+                break;
+            case "authentication_oidc_login_intents":
+                IOidcLoginIntentStore? oidc =
+                    services.GetService<IOidcLoginIntentStore>();
+                registered = oidc is not null;
+                own = oidc is EfOidcLoginIntentStore<TContext>;
+                break;
+            case "authentication_external_login_intents":
+                IExternalLoginIntentStore? external =
+                    services.GetService<IExternalLoginIntentStore>();
+                registered = external is not null;
+                own = external is EfExternalLoginIntentStore<TContext>;
                 break;
             case "action_limits":
                 IActionLimiter? limiter = services.GetService<IActionLimiter>();
