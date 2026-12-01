@@ -5,33 +5,44 @@ explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
 
-Verified on 2026-12-01 against a live **SQL Server 2022** (RTM-CU28, 16.0.4325.4,
-official `mcr.microsoft.com/mssql/server:2022-latest` image, x64 under Rosetta
-on a macOS arm64 host): all 107 `Category=Postgres` integration tests pass on
-it, unchanged apart from provider selection. Counts by area: authentication,
-sessions, step-up, impersonation, login continuation and access chain 36;
-password credentials, limits and the write participant 11; one-time intents,
-OIDC native and external intents and the primitive tables 7; subject erasure 5;
-operation audit trail 5; intrusion detection (decoy registry, signal store,
-alert dispatcher, retention and sweep) 22; mail outbox, templates and erasure
-17; secret protection key rings and module persistence 4.
-Run them with
-`TASSELLI_TEST_SQLSERVER=<connection string> ./scripts/verify.sh sqlserver`.
-The same 107 still pass on PostgreSQL 16.
+Verified locally on 2026-12-01 against a live **SQL Server 2022** (RTM-CU28,
+16.0.4325.4, official `mcr.microsoft.com/mssql/server:2022-latest` image, x64
+under Rosetta on a macOS arm64 host) with the default durability (delayed
+durability off): all 107 `Category=Postgres` integration tests pass on it.
+Counts by area: authentication, sessions, step-up, impersonation, login
+continuation and access chain 36; password credentials, limits and the write
+participant 11; one-time intents, OIDC native and external intents and the
+primitive tables 7; subject erasure 5; operation audit trail 5; intrusion
+detection (decoy registry, signal store, alert dispatcher, retention and sweep)
+22; mail outbox, templates and erasure 17; secret protection key rings and
+module persistence 4. The same 107 pass on PostgreSQL 16.
 
-Scope and limits: the local server ran with delayed durability forced on the
-`model` database (`ALTER DATABASE model SET DELAYED_DURABILITY = FORCED`),
-because the emulated log flush is slow; without it two login-race tests fail
-under the parallel run. The default collation is case-insensitive, so a revocation
-by user id also matches an uppercase legacy spelling (the test accepts either
-outcome). The 5 second commit budget of the account commit loop is sized for a
-native database; on an emulated server with slow log flushes the parallel
-first-login test can exhaust it, which is a throughput limit and not a
-correctness failure (it passes with a larger budget). Three PostgreSQL-specific assertions (array
-parameter counts, one chunk size, the legacy spelling count) branch on the
-provider. Other editions,
-collations and Azure SQL are not verified. CI confirmation happens on the
-first push of the `sqlserver` job; until then only the local run above counts.
+Run them from a clean checkout with a locked restore and a disposable server:
+
+```sh
+TASSELLI_TEST_SQLSERVER='<connection string>' ./scripts/verify.sh sqlserver
+```
+
+The command restores the integration test project in locked mode, runs the
+`Category=Postgres` tests with the SQL Server provider and fails when the
+filter selects no test. If `TASSELLI_TEST_POSTGRES` is also set, the command
+ignores it. Each test creates its own database, so the login needs the right to
+create databases.
+
+Provider differences: the tests are the PostgreSQL tests with the provider
+chosen by environment variable, plus these provider-specific changes: the
+detection tests that pinned PostgreSQL array parameter counts and the sweep
+chunk size expect the padded SQL Server counts; the legacy user id spelling
+test expects the case-insensitive default collation to revoke the uppercase
+spelling (one row) on SQL Server and none on PostgreSQL; the module persistence
+test model sets a key to `ValueGeneratedNever`. The two racing-login tests
+freeze the retry clock so a slow database cannot spend the 5 second commit
+budget; the attempt cap still bounds them and the budget has its own test.
+Other editions, case-sensitive collations and Azure SQL are not verified.
+
+CI status: the `sqlserver` job is configured but has not run. It runs on
+pushes to `main`, pull requests and manual dispatch, so a branch push alone
+does not start it; confirmation is the first successful run of that job.
 
 Version **0.29.1** (unreleased) fixes one-time token parsing: password reset
 and email-link login completion answer 400 `Authentication.InvalidProof`
