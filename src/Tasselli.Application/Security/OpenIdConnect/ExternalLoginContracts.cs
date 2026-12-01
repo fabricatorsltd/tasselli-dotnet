@@ -111,6 +111,20 @@ public sealed record ExternalAccountNamespace(
     public override string ToString() => "[external account namespace]";
 }
 
+/// <summary>
+/// Whether a runtime provider namespace may still complete a login: rechecked
+/// when Tasselli issues the session and when a registration handle is redeemed,
+/// so a provider disabled after its callback cannot finish.
+/// AddTasselliExternalProviders registers one over IExternalProviderSource.
+/// </summary>
+public interface IExternalAccountAdmission
+{
+    Task<bool> IsActiveAsync(
+        ExternalAccountNamespace account,
+        CancellationToken cancellationToken
+    );
+}
+
 public sealed record ExternalLoginIntent(
     string Id,
     ExternalProviderBinding Provider,

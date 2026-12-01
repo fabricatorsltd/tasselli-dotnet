@@ -43,12 +43,18 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         IServiceCollection
     >? _services;
     private readonly Action<ExternalRuntimeFixture, WebApplication>? _map;
+    private readonly Action<WebApplication>? _pipeline;
 
     public Uri Origin { get; private set; } = new("https://127.0.0.1");
     public OidcClock Clock { get; } = new();
+
+    /// <summary>Headers a trusted BFF adds to the begin and callback requests.</summary>
+    public Dictionary<string, string> ProxyHeaders { get; } = [];
     public string OidcSubject { get; set; } = "oidc-subject";
     public string OAuthSubject { get; set; } = "oauth-subject";
     public Uri PublicOrigin { get; set; } = new("https://login.example.test");
+    public IServiceProvider Services =>
+        _product?.Services ?? throw new InvalidOperationException();
     public HttpClient Browser =>
         _browser ?? throw new InvalidOperationException();
     public RuntimeCompletion Completion => CompletionStore;
@@ -85,11 +91,13 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         bool oidcFormPost,
         bool multipleOrigins,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
-        Action<ExternalRuntimeFixture, WebApplication>? map = null
+        Action<ExternalRuntimeFixture, WebApplication>? map = null,
+        Action<WebApplication>? pipeline = null
     )
     {
         _services = services;
         _map = map;
+        _pipeline = pipeline;
         _clientAuthentication = clientAuthentication;
         _oidcReauthentication = oidcReauthentication;
         _oidcFormPost = oidcFormPost;
@@ -185,7 +193,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         bool oidcFormPost = false,
         bool multipleOrigins = false,
         Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
-        Action<ExternalRuntimeFixture, WebApplication>? map = null
+        Action<ExternalRuntimeFixture, WebApplication>? map = null,
+        Action<WebApplication>? pipeline = null
     )
     {
         var fixture = new ExternalRuntimeFixture(
@@ -194,7 +203,8 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             oidcFormPost,
             multipleOrigins,
             services,
-            map
+            map,
+            pipeline
         );
         try
         {
@@ -290,6 +300,10 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             "Origin",
             PublicOrigin.GetLeftPart(UriPartial.Authority)
         );
+        foreach ((string name, string value) in ProxyHeaders)
+        {
+            request.Headers.Add(name, value);
+        }
         return await Browser.SendAsync(request);
     }
 
@@ -396,6 +410,10 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         using (request)
         {
             request.Headers.Add("Cookie", cookies);
+            foreach ((string name, string value) in ProxyHeaders)
+            {
+                request.Headers.Add(name, value);
+            }
             return await Browser.SendAsync(request);
         }
     }
@@ -481,6 +499,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             )
         );
         _product = productBuilder.Build();
+        _pipeline?.Invoke(_product);
         _product.UseTasselliExternalLoginCallbacks();
         _map?.Invoke(this, _product);
         _product.MapPost(

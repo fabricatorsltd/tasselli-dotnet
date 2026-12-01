@@ -113,6 +113,9 @@ public sealed class LoginFlowService
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; }
 
+    // Rechecks a runtime provider before a session is issued.
+    internal IExternalAccountAdmission? ExternalAccounts { get; init; }
+
     internal LoginFlowService(
         ILoginContinuationStore? continuations,
         IAuthenticationAttemptLimiter? limiter,
@@ -733,6 +736,13 @@ public sealed class LoginFlowService
         );
     }
 
+    // No admission registered for a runtime identity: refused.
+    internal static async Task<bool> IsActiveAsync(
+        IExternalAccountAdmission? admission,
+        ExternalAccountNamespace account,
+        CancellationToken ct
+    ) => admission is not null && await admission.IsActiveAsync(account, ct);
+
     // Check order as for continuations (token, binding, application,
     // unconsumed, unexpired): a caller without the handle or the client
     // binding spends nothing. One reserve with a limit of one attempt is the
@@ -1127,6 +1137,21 @@ public sealed class LoginFlowService
         if (proof is null)
         {
             throw Error("Authentication.InvalidProof");
+        }
+        // A runtime provider disabled or changed since its callback ends
+        // the login, after a second factor as well.
+        if (
+            current.ExternalIdentity?.ExternalAccount is { } account
+            && !await IsActiveAsync(ExternalAccounts, account, ct)
+        )
+        {
+            await Continuations()
+                .DiscardAsync(
+                    current.Id,
+                    _clock.GetUtcNow(),
+                    CancellationToken.None
+                );
+            throw Error("Authentication.MethodUnavailable");
         }
         DateTimeOffset now = _clock.GetUtcNow();
         if (

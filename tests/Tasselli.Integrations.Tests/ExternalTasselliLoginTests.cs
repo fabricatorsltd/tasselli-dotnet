@@ -377,6 +377,181 @@ public sealed class ExternalTasselliLoginTests
         );
     }
 
+    [Fact]
+    public async Task AReauthenticationContextIsRefusedByTheTasselliCompletion()
+    {
+        // The provider allows reauthentication, so the bridge passes the
+        // context on and the Tasselli completion refuses it.
+        await using Harness h = await Harness.StartAsync(
+            oidcReauthentication: true
+        );
+        RuntimeBrowser browser = await h.BrowserAsync();
+        using HttpResponseMessage begin = await browser.PostAsync(
+            "/tasselli/other/reauthenticate/tenant-a/same",
+            new { },
+            record: false
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, begin.StatusCode);
+        Assert.Equal(
+            "Authentication.ExternalRejected",
+            await begin.Content.ReadAsStringAsync()
+        );
+        Assert.Equal(0, await h.PendingIntentsAsync(all: true));
+    }
+
+    [Fact]
+    public async Task AProviderDisabledAfterTheCallbackCannotFinish()
+    {
+        await using Harness h = await Harness.StartAsync();
+        h.Link("tenant-a", "same", "oidc-subject", h.Host.F.Subject);
+        RuntimeBrowser browser = await h.BrowserAsync();
+        (await h.SignInAsync(browser, "tenant-a", "same")).Dispose();
+
+        h.Runtime.Source.Set(
+            h.Runtime.Oidc("tenant-a", "same") with
+            {
+                Enabled = false,
+            }
+        );
+        await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.MethodUnavailable"
+        );
+
+        // Enabled again, but under another client namespace: a new one.
+        h.Runtime.Source.Set(
+            h.Runtime.Oidc("tenant-a", "same") with
+            {
+                ClientNamespace = "recreated-client",
+            }
+        );
+        Assert.False(
+            await h.AdmitAsync(
+                new(
+                    ExternalLoginProtocol.OpenIdConnect,
+                    "oidc",
+                    "tenant-a",
+                    "same",
+                    "client-tenant-a"
+                )
+            )
+        );
+    }
+
+    [Fact]
+    public async Task AProviderDisabledBeforeTheSecondFactorCannotFinish()
+    {
+        await using Harness h = await Harness.StartAsync();
+        string secret = await h.Host.SeedFactorsAsync();
+        h.Link("tenant-a", "oauth", "oauth-subject", h.Host.F.Subject);
+        RuntimeBrowser browser = await h.BrowserAsync();
+        (await h.SignInAsync(browser, "tenant-a", "oauth")).Dispose();
+        JsonElement prompt = await LoginHost.ValueAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId())
+        );
+        Assert.Equal(
+            "secondFactorRequired",
+            prompt.GetProperty("status").GetString()
+        );
+
+        h.Runtime.Source.Remove(new("tenant-a", "oauth"));
+        await ErrorAsync(
+            await browser.PostAsync(
+                "/auth/identity/login/browser/second-factor/totp",
+                new
+                {
+                    continuation = prompt
+                        .GetProperty("continuation")
+                        .GetString(),
+                    code = Totp.Compute(
+                        secret,
+                        h.Runtime.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+                    ),
+                    requestId = InteractiveSessionService.NewRequestId(),
+                }
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.MethodUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task AProviderDisabledBeforeRegistrationRegistersNothing()
+    {
+        await using Harness h = await Harness.StartAsync();
+        RuntimeBrowser browser = await h.BrowserAsync();
+        (await h.SignInAsync(browser, "tenant-a", "same")).Dispose();
+        JsonElement notLinked = await ErrorAsync(
+            await browser.FinishAsync(InteractiveSessionService.NewRequestId()),
+            HttpStatusCode.Forbidden,
+            "Authentication.AccountNotLinked"
+        );
+
+        h.Runtime.Source.Remove(new("tenant-a", "same"));
+        await ErrorAsync(
+            await browser.PostAsync(
+                "/tasselli/register",
+                new
+                {
+                    handle = notLinked.GetProperty("registration").GetString(),
+                }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.MethodUnavailable"
+        );
+        Assert.Empty(h.Links.Created);
+    }
+
+    [Fact]
+    public async Task TheCallbackWorksThroughTheTrustedBffAndRefusesAnUnadmittedProxy()
+    {
+        var options = new OidcBffOptions(new Uri(PublicOrigin));
+        await using ExternalRuntimeFixture f =
+            await ExternalRuntimeFixture.StartAsync(pipeline: app =>
+                app.UseTasselliOidcBff(options, (http, _) =>
+                    ValueTask.FromResult(
+                        http.Request.Headers["X-Bff-Proof"] == "bff-proof"
+                    )
+                )
+            );
+        f.ProxyHeaders["X-Bff-Proof"] = "bff-proof";
+        ExternalStart start = await f.BeginAsync("tenant-a", "same");
+        ExternalCallback callback = await f.AuthorizeAsync(start);
+
+        // Without the proxy credential: 403 before the bridge runs.
+        f.ProxyHeaders.Clear();
+        using (
+            HttpResponseMessage refused = await f.CallbackAsync(
+                callback,
+                start.Cookies
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            using var json = JsonDocument.Parse(
+                await refused.Content.ReadAsStringAsync()
+            );
+            Assert.Equal(
+                "Authentication.BffRejected",
+                json.RootElement.GetProperty("code").GetString()
+            );
+        }
+        Assert.Empty(f.Completion.Logins);
+
+        // The admitted BFF reaches the API on its private host; the public
+        // origin comes from the admission, not from the request.
+        f.ProxyHeaders["X-Bff-Proof"] = "bff-proof";
+        f.PublicOrigin = new Uri("https://api.internal.test");
+        using HttpResponseMessage admitted = await f.CallbackAsync(
+            callback,
+            start.Cookies
+        );
+        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Equal("/done", admitted.Headers.Location!.OriginalString);
+        Assert.Single(f.Completion.Logins);
+    }
+
     // The link key is stored by products: these values never change.
     [Theory]
     [InlineData(
@@ -471,7 +646,8 @@ public sealed class ExternalTasselliLoginTests
         } = null!;
 
         public static async Task<Harness> StartAsync(
-            IPostLoginHook? hook = null
+            IPostLoginHook? hook = null,
+            bool oidcReauthentication = false
         )
         {
             Harness harness = new();
@@ -488,7 +664,7 @@ public sealed class ExternalTasselliLoginTests
                         }
                     }
                 );
-                await harness.StartRuntimeAsync();
+                await harness.StartRuntimeAsync(oidcReauthentication);
                 return harness;
             }
             catch
@@ -586,6 +762,15 @@ public sealed class ExternalTasselliLoginTests
             return callback;
         }
 
+        public async Task<bool> AdmitAsync(ExternalAccountNamespace account)
+        {
+            await using AsyncServiceScope scope =
+                Runtime.Services.CreateAsyncScope();
+            return await scope
+                .ServiceProvider.GetRequiredService<IExternalAccountAdmission>()
+                .IsActiveAsync(account, CancellationToken.None);
+        }
+
         public async Task<int> PendingIntentsAsync(bool all = false)
         {
             await using LoginIntentStoreTests.IntentContext context =
@@ -608,7 +793,7 @@ public sealed class ExternalTasselliLoginTests
             await Intents.DisposeAsync();
         }
 
-        private async Task StartRuntimeAsync()
+        private async Task StartRuntimeAsync(bool oidcReauthentication)
         {
             LoginHost host = Host;
             KeyedLinks links = Links;
@@ -649,6 +834,7 @@ public sealed class ExternalTasselliLoginTests
                 )
                 .Build();
             Runtime = await ExternalRuntimeFixture.StartAsync(
+                oidcReauthentication: oidcReauthentication,
                 services: (fixture, services) =>
                 {
                     host.AddServices(services);

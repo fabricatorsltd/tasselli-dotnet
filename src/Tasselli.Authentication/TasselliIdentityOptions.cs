@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
+using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.Passwords;
 using Tasselli.Application.Security.StrongAuthentication;
 
@@ -340,7 +341,10 @@ public static class TasselliIdentityRegistration
             provider.GetService<IAuthenticationAccountResolver>(),
             provider.GetService<IDecoyCatalog>(),
             provider.GetServices<IAuthenticationAttemptObserver>()
-        ));
+        )
+        {
+            ExternalAccounts = provider.GetService<IExternalAccountAdmission>(),
+        });
         // Resolved only by the email link routes, which MapTasselliLogin
         // maps when an IEmailLinkLoginMailer is registered and checks the
         // other dependencies of.

@@ -113,6 +113,12 @@ public static class ExternalLoginRegistration
             provider.GetRequiredService<IDataProtectionProvider>()
         ));
         services.AddSingleton<ExternalProviderTransport>();
+        services.TryAddScoped<IExternalAccountAdmission>(
+            provider => new ExternalProviderAdmission(
+                provider.GetRequiredService<ExternalLoginHost>(),
+                provider.GetRequiredService<IExternalProviderSource>()
+            )
+        );
         services.AddScoped(provider => new ExternalLoginBridge(
             provider.GetRequiredService<ExternalLoginHost>(),
             provider.GetRequiredService<ExternalProviderTransport>(),
@@ -152,4 +158,38 @@ public static class ExternalLoginRegistration
             }
         );
     }
+}
+
+/// <summary>
+/// The default IExternalAccountAdmission: the namespace's provider is still
+/// configured, enabled, under the same driver, protocol and client namespace.
+/// </summary>
+internal sealed class ExternalProviderAdmission(
+    ExternalLoginHost host,
+    IExternalProviderSource source
+) : IExternalAccountAdmission
+{
+    public async Task<bool> IsActiveAsync(
+        ExternalAccountNamespace account,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        var key = new ExternalProviderKey(account.TenantId, account.ProviderId);
+        ExternalProviderDefinition? definition = await source.GetAsync(
+            key,
+            cancellationToken
+        );
+        return definition is { Enabled: true }
+            && definition.Key == key
+            && definition.DriverId == account.DriverId
+            && definition.ClientNamespace == account.ClientNamespace
+            && host.Drivers.TryGetValue(
+                definition.DriverId,
+                out ExternalProviderDriver? driver
+            )
+            && driver.Protocol == account.Protocol;
+    }
+
+    public override string ToString() => "[external provider admission]";
 }

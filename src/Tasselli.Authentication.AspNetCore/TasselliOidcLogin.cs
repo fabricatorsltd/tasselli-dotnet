@@ -353,6 +353,20 @@ public static class TasselliOidcRegistration
         OidcExternalIdentity identity = await services
             .GetRequiredService<LoginFlowService>()
             .RedeemRegistrationAsync(handle, client, ct);
+        // A runtime provider disabled since the callback registers nothing.
+        if (
+            identity.ExternalAccount is { } account
+            && !await LoginFlowService.IsActiveAsync(
+                services.GetService<IExternalAccountAdmission>(),
+                account,
+                ct
+            )
+        )
+        {
+            throw new StrongAuthenticationException(
+                "Authentication.MethodUnavailable"
+            );
+        }
         return new(identity, AuthenticationRules.Hash(client.Binding));
     }
 
