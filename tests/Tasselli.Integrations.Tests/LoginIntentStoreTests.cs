@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Npgsql;
 using Tasselli.Application.Security.OpenIdConnect;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -292,18 +291,11 @@ public sealed class LoginIntentStoreTests
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task ConcurrentConsumersOfTwoStoreInstancesHaveOneWinnerOnPostgres()
     {
-        var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
-        )
-        {
-            Database = "tasselli_login_intents_" + Guid.NewGuid().ToString("N"),
-        };
         var barrier = new ConsumeBarrier();
+        var options = new DbContextOptionsBuilder<IntentContext>();
+        TestServer.Use(options, "login_intents");
         var factory = new IntentFactory(
-            new DbContextOptionsBuilder<IntentContext>()
-                .UseNpgsql(connection.ConnectionString)
-                .AddInterceptors(barrier)
-                .Options
+            options.AddInterceptors(barrier).Options
         );
         try
         {
