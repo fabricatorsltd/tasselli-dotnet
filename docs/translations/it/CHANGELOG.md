@@ -10,10 +10,15 @@
   Richieste concorrenti lasciano aperta una sola conferma, e un link di un altro
   account risponde `Invalid` che sia attivo, scaduto o consumato.
 - Aggiunta del membro predefinito `IOneTimeIntentStore.ReplaceForSubjectAsync`,
-  che revoca gli intenti aperti di un soggetto per una famiglia di scopi e
-  aggiunge il nuovo in un'unica transazione. La conferma email lo richiede; lo
-  store EF lo implementa senza modifiche allo schema, e uno store di terze parti
-  lancia `NotSupportedException` finché non lo implementa.
+  che aggiunge un intento ed elimina quello aggiunto dalla sostituzione
+  precedente per lo stesso soggetto e scopo, in un'unica transazione. La
+  conferma email lo richiede; uno store di terze parti lancia
+  `NotSupportedException` finché non lo implementa. Lo store EF lo implementa
+  senza modifiche allo schema tramite una riga slot consumata per soggetto e
+  famiglia di scopi in `one_time_intents`, raggiunta solo per chiave primaria,
+  così le sostituzioni di soggetti diversi non si attendono mai a vicenda. Lo
+  slot viene eliminato con l'ultima conferma e contato dalla cancellazione
+  dell'interessato.
 
 ## 0.29.1 (2026-11-27)
 

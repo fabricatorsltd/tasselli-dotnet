@@ -9,10 +9,14 @@
   on resend. Concurrent requests leave one confirmation outstanding, and a link
   of another account answers `Invalid` whether it is active, expired or spent.
 - Add the default member `IOneTimeIntentStore.ReplaceForSubjectAsync`, which
-  revokes a subject's outstanding intents of a purpose family and adds the new
-  one in one transaction. Email confirmation needs it; the EF store implements
-  it without a schema change, and a third-party store throws
-  `NotSupportedException` until it does.
+  adds an intent and deletes the one the previous replacement for the same
+  subject and purpose added, in one transaction. Email confirmation needs it;
+  a third-party store throws `NotSupportedException` until it implements it.
+  The EF store implements it without a schema change through one consumed slot
+  row per subject and purpose family in `one_time_intents`, reached only by
+  primary key, so replacements of different subjects never wait for each other.
+  The slot is purged with the latest confirmation and counted by the subject
+  erasure.
 
 ## 0.29.1 (2026-11-27)
 

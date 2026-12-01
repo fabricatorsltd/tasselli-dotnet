@@ -145,17 +145,27 @@ Passano per due membri predefiniti di `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` e `TryRevokeAsync`, che lanciano
 `NotSupportedException` finché uno store di terze parti non li implementa. Lo
 store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server.
-L'eliminazione per soggetto usa l'indice per soggetto su `Authority` e
-`UserId`.
+L'eliminazione per soggetto è pensata per usare l'indice per soggetto su
+`Authority` e `UserId`; su una tabella piccola SQL Server può invece fare una
+scansione.
 
 La conferma email richiede anche il membro predefinito
-`ReplaceForSubjectAsync`, che lancia allo stesso modo. Elimina gli intenti non
-consumati del soggetto per una famiglia di scopi e aggiunge il nuovo intento in
-un'unica transazione, e le sostituzioni per lo stesso soggetto e scopo vengono
-eseguite una dopo l'altra. Lo store EF le mette in coda su una riga di blocco
-con chiave per soggetto e scopo, inserita per prima ed eliminata prima del
-commit, così la tabella non conserva righe in più e non serve alcuna modifica
-allo schema.
+`ReplaceForSubjectAsync`. Aggiunge il nuovo intento ed elimina quello aggiunto
+dalla sostituzione precedente per lo stesso soggetto e scopo, in un'unica
+transazione read committed, e le sostituzioni per lo stesso soggetto e scopo
+vengono eseguite una dopo l'altra. L'implementazione predefinita lancia
+`NotSupportedException`: revocare e aggiungere con due chiamate lascerebbe in
+silenzio due conferme aperte a richieste concorrenti. Lo store EF mette in coda
+le sostituzioni su una riga slot per soggetto e famiglia di scopi in
+`one_time_intents`, e ogni istruzione di una sostituzione passa dalla chiave
+primaria, così le sostituzioni di soggetti diversi non si attendono mai a
+vicenda, con qualsiasi provider. Lo slot non richiede modifiche allo schema. È
+salvato come consumato, quindi revoca e riscatto non lo vedono, non conserva
+indirizzi, scade con l'ultima conferma per `PurgeAsync`, e la cancellazione
+dell'interessato lo elimina e lo conta con le altre righe del soggetto. Un host
+con un isolamento predefinito di PostgreSQL più severo di read committed ottiene
+comunque read committed qui; le altre scritture degli intenti richiedono allora
+una strategia di esecuzione con nuovi tentativi.
 
 ## Pulizia
 

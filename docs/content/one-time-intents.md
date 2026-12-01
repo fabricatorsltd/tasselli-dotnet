@@ -140,15 +140,25 @@ use since 0.29.0 needs the migration described above.
 They run through two default members of `IOneTimeIntentStore`,
 `RevokeForSubjectAsync` and `TryRevokeAsync`, which throw
 `NotSupportedException` until a third-party store implements them. The EF store
-implements both on SQLite, PostgreSQL and SQL Server. The subject delete uses
-the subject index on `Authority` and `UserId`.
+implements both on SQLite, PostgreSQL and SQL Server. The subject delete is
+meant to use the subject index on `Authority` and `UserId`; on a small table SQL
+Server may scan instead.
 
-Email confirmation also needs the default member `ReplaceForSubjectAsync`,
-which throws the same way. It deletes the subject's unconsumed intents of a
-purpose family and adds the new intent in one transaction, and replacements for
-the same subject and purpose run one after the other. The EF store queues them
-on a lock row keyed by subject and purpose, inserted first and deleted before
-the commit, so the table keeps no extra row and needs no schema change.
+Email confirmation also needs the default member `ReplaceForSubjectAsync`. It
+adds the new intent and deletes the one the previous replacement for the same
+subject and purpose added, in one read committed transaction, and replacements
+for the same subject and purpose run one after the other. The default throws
+`NotSupportedException`: revoking and adding in two calls would silently let
+concurrent requests leave two confirmations. The EF store queues replacements
+on a slot row per subject and purpose family in `one_time_intents`, and every
+statement of a replacement goes through the primary key, so replacements for
+different subjects never wait for each other on any provider. The slot needs no
+schema change. It is stored consumed, so revocation and redemption never see
+it, keeps no address, expires with the latest confirmation for `PurgeAsync`,
+and the subject erasure deletes and counts it with the subject's other rows.
+A host whose PostgreSQL default isolation is stricter than read committed
+still gets read committed here; other one-time intent writes then need a
+retrying execution strategy.
 
 ## Clean up
 
@@ -276,8 +286,8 @@ A link that another account requested for the reader's address then answers
 `Invalid` and stays unspent, so a reader who clicks a link they did not ask for
 never confirms someone else's account. The subject is checked before the
 state, so an expired or spent link of another account answers the same
-`Invalid` and tells the reader nothing about it. `ConfirmLinkAsync(token)` without a
-subject is the exception for products that must confirm on another device
+`Invalid` and tells the reader nothing about it. `ConfirmLinkAsync(token)`
+without a subject is the exception for products that must confirm on another device
 without a session: the token carries the subject, so anyone who opens the link
 confirms the address for the account that requested it.
 
