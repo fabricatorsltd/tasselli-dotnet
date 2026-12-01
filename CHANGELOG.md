@@ -52,12 +52,15 @@
   `revoke/{sessionId}`, `revoke-others` and `revoke-all` could only be passed
   with a new sign-in, because they redeemed no step-up proof. Past the sign-in
   age a client now sends one fresh step-up proof per revocation in the
-  `X-Tasselli-Step-Up` header (redeemed once, bound to the session, after the
-  CSRF check, without requiring `AddTasselliAssurance`), held to the revocation
-  policy's assurance and age. An elevation window is still never accepted for
-  revocation. Without a recent sign-in or a proof the answer is still 401
-  `Authentication.StepUpRequired`; a bad proof answers 400
-  `Authentication.InvalidProof`. API: `RevokeAsync` and
+  `X-Tasselli-Step-Up` header. The proof comes from the identity step-up routes
+  and is redeemed by the route itself (no `AcceptTasselliStepUp` on it), once,
+  bound to the session, after the CSRF check. It must meet both the step-up
+  policy and the revocation policy's assurance and age, and it is spent even
+  when the revocation is then refused. An elevation window is still never
+  accepted for revocation. Without a recent sign-in or a proof the answer is
+  still 401 `Authentication.StepUpRequired`; a bad proof answers 400
+  `Authentication.InvalidProof`, and a proof redeemed concurrently by another
+  request answers 409 `Authentication.Conflict`. API: `RevokeAsync` and
   `RevokeOtherSessionsAsync` overloads that take the redeemed
   `VerifiedAuthentication`.
 

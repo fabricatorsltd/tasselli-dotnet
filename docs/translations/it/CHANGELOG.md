@@ -51,13 +51,16 @@
   `revoke-others` e `revoke-all` si potevano superare solo con un nuovo
   accesso, perché non riscattavano alcuna prova di verifica rafforzata. Oltre
   l'età dell'accesso il client ora invia una prova di verifica rafforzata nuova
-  per ogni revoca nell'header `X-Tasselli-Step-Up` (riscattata una sola volta,
-  legata alla sessione, dopo il controllo CSRF, senza richiedere
-  `AddTasselliAssurance`), tenuta all'assurance e all'età della policy di
-  revoca. Una finestra di elevazione resta sempre esclusa per la revoca. Senza
-  un accesso recente o una prova la risposta resta 401
-  `Authentication.StepUpRequired`; una prova non valida risponde 400
-  `Authentication.InvalidProof`. API: overload di `RevokeAsync` e
+  per ogni revoca nell'header `X-Tasselli-Step-Up`. La prova viene dalle route
+  di verifica rafforzata dell'identità ed è riscattata dalla route stessa
+  (senza `AcceptTasselliStepUp`), una sola volta, legata alla sessione, dopo il
+  controllo CSRF. Deve soddisfare sia la policy di verifica rafforzata sia
+  l'assurance e l'età della policy di revoca, e viene consumata anche quando
+  la revoca viene poi rifiutata. Una finestra di elevazione resta sempre
+  esclusa per la revoca. Senza un accesso recente o una prova la risposta
+  resta 401 `Authentication.StepUpRequired`; una prova non valida risponde 400
+  `Authentication.InvalidProof`, e una prova riscattata nello stesso momento da
+  un'altra richiesta risponde 409 `Authentication.Conflict`. API: overload di `RevokeAsync` e
   `RevokeOtherSessionsAsync` che accettano la `VerifiedAuthentication`
   riscattata.
 

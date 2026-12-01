@@ -169,16 +169,31 @@ available through the refresh credential even after access/freshness expiry.
 Past that age, the three revocation routes (revoke/{sessionId}, revoke-others,
 revoke-all) also accept a fresh step-up proof instead of a new sign-in: the
 client sends one proof per revocation in the X-Tasselli-Step-Up header
-(TasselliAssuranceOptions.StepUpHeader). It is redeemed once with the checks of
-AcceptTasselliStepUp: the session's binding and subject, the StepUp purpose,
-single use, expiry and the host step-up policy, and it must meet
-SessionRevocationPolicy's assurance and maximum age. It is redeemed after the
-CSRF check, and AddTasselliAssurance is not required. A rejected, replayed or
-foreign proof answers 400 Authentication.InvalidProof; more than one header
-answers 400 Authentication.InvalidInput; inside an impersonation any proof
+(TasselliAssuranceOptions.StepUpHeader). The proof comes from the identity
+step-up routes of MapTasselliIdentity (TOTP or passkey), bound to this session.
+The route redeems it once with the checks of AcceptTasselliStepUp, without
+that convention on the route: the session's binding and subject, the StepUp
+purpose, single use, expiry and the age and assurance of the host's step-up
+policy (AuthenticationOperation.StepUp). It is redeemed after the CSRF check.
+
+The proof must also reach SessionRevocationPolicy.RequiredAssurance, and at
+least the session's own assurance, within SessionRevocationPolicy's
+MaximumAuthenticationAge. Keep the step-up policy at least as strict as the
+revocation policy: a proof that passes the first but not the second answers
+401 Authentication.StepUpRequired. The proof is spent as soon as it is
+redeemed, so it is gone even when the revocation is then refused (401
+Authentication.StepUpRequired, 403 Authentication.RevocationDenied or 403
+Authentication.SessionRestricted); a retry needs a new step-up.
+
+A rejected, expired, replayed or foreign proof answers 400
+Authentication.InvalidProof; more than one header, or a blank one, answers 400
+Authentication.InvalidInput; a proof that another request redeemed at the same
+moment answers 409 Authentication.Conflict; inside an impersonation any proof
 answers 409 Impersonation.ActorRefused. A session elevation window is never
 accepted for revocation. Without a recent sign-in or a valid proof the route
-answers 401 Authentication.StepUpRequired as before. The non-HTTP API takes the
+answers 401 Authentication.StepUpRequired as before. An account with neither
+TOTP nor a passkey cannot mint a step-up proof, so past the age it signs in
+again to revoke. The non-HTTP API takes the
 redeemed proof as the VerifiedAuthentication stepUp argument of
 InteractiveSessionService.RevokeAsync and RevokeOtherSessionsAsync.
 
