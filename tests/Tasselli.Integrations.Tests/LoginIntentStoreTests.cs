@@ -1,5 +1,7 @@
+using System.Data.Common;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -282,12 +284,13 @@ public sealed class LoginIntentStoreTests
     [Fact]
     public async Task ConcurrentConsumersHaveOneWinnerOnSqlite()
     {
-        await using Sqlite db = await Sqlite.StartAsync(file: true);
-        await ConcurrentAsync(db.Factory);
+        var barrier = new ConsumeBarrier();
+        await using Sqlite db = await Sqlite.StartAsync(file: true, barrier);
+        await ConcurrentAsync(db.Factory, barrier);
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
-    public async Task ConcurrentConsumersInTwoProcessesHaveOneWinnerOnPostgres()
+    public async Task ConcurrentConsumersOfTwoStoreInstancesHaveOneWinnerOnPostgres()
     {
         var connection = new NpgsqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
@@ -295,9 +298,11 @@ public sealed class LoginIntentStoreTests
         {
             Database = "tasselli_login_intents_" + Guid.NewGuid().ToString("N"),
         };
+        var barrier = new ConsumeBarrier();
         var factory = new IntentFactory(
             new DbContextOptionsBuilder<IntentContext>()
                 .UseNpgsql(connection.ConnectionString)
+                .AddInterceptors(barrier)
                 .Options
         );
         try
@@ -306,7 +311,7 @@ public sealed class LoginIntentStoreTests
             {
                 await setup.Database.EnsureCreatedAsync();
             }
-            await ConcurrentAsync(factory);
+            await ConcurrentAsync(factory, barrier);
         }
         finally
         {
@@ -378,10 +383,13 @@ public sealed class LoginIntentStoreTests
         Assert.DoesNotContain("FOREIGN KEY", sql);
     }
 
-    // Two store instances (two processes) and eight concurrent consumers of
-    // each intent: exactly one gets it, and the row stays consumed.
+    // Two store instances and eight concurrent consumers of each intent.
+    // The barrier holds every UPDATE until all eight reads matched the row,
+    // so every consumer reaches the conditional UPDATE: exactly one gets the
+    // intent, and the row stays consumed.
     private static async Task ConcurrentAsync(
-        IDbContextFactory<IntentContext> factory
+        IDbContextFactory<IntentContext> factory,
+        ConsumeBarrier barrier
     )
     {
         var firstOidc = new EfOidcLoginIntentStore<IntentContext>(factory);
@@ -397,6 +405,7 @@ public sealed class LoginIntentStoreTests
         await firstOidc.CreateAsync(oidc, CancellationToken.None);
         await firstExternal.CreateAsync(external, CancellationToken.None);
 
+        barrier.Arm(8);
         OidcLoginIntent?[] oidcResults = await Task.WhenAll(
             Enumerable
                 .Range(0, 8)
@@ -410,6 +419,8 @@ public sealed class LoginIntentStoreTests
                     )
                 )
         );
+        Assert.Equal(8, barrier.Updates);
+        barrier.Arm(8);
         ExternalLoginIntent?[] externalResults = await Task.WhenAll(
             Enumerable
                 .Range(0, 8)
@@ -426,6 +437,8 @@ public sealed class LoginIntentStoreTests
                 )
         );
 
+        Assert.Equal(8, barrier.Updates);
+        barrier.Disarm();
         Assert.Equal(
             oidc,
             Assert.Single(oidcResults, value => value is not null)
@@ -522,7 +535,10 @@ public sealed class LoginIntentStoreTests
 
         // In memory by default; a file when concurrent connections must
         // contend for the same database.
-        public static async Task<Sqlite> StartAsync(bool file = false)
+        public static async Task<Sqlite> StartAsync(
+            bool file = false,
+            ConsumeBarrier? barrier = null
+        )
         {
             Sqlite db;
             if (file)
@@ -539,6 +555,7 @@ public sealed class LoginIntentStoreTests
                                     + path
                                     + ";Pooling=False;Default Timeout=30"
                             )
+                            .AddInterceptors(barrier ?? new ConsumeBarrier())
                             .Options
                     ),
                     null,
@@ -575,6 +592,83 @@ public sealed class LoginIntentStoreTests
                 SqliteConnection.ClearAllPools();
                 File.Delete(_path);
             }
+        }
+    }
+
+    // Counts the consume reads of an armed round and holds each consume
+    // UPDATE until the expected number of reads completed.
+    private sealed class ConsumeBarrier : DbCommandInterceptor
+    {
+        private TaskCompletionSource? _reads;
+        private int _expected;
+        private int _seen;
+        private int _updates;
+
+        public int Updates => Volatile.Read(ref _updates);
+
+        public void Arm(int expected)
+        {
+            _expected = expected;
+            _seen = 0;
+            _updates = 0;
+            _reads = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public void Disarm() => _reads = null;
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                _reads is { } reads
+                && command
+                    .CommandText.TrimStart()
+                    .StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                && Interlocked.Increment(ref _seen) == _expected
+            )
+            {
+                reads.TrySetResult();
+            }
+            return await base.ReaderExecutedAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
+        }
+
+        public override async ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                _reads is { } reads
+                && command
+                    .CommandText.TrimStart()
+                    .StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
+            )
+            {
+                Interlocked.Increment(ref _updates);
+                await reads.Task.WaitAsync(
+                    TimeSpan.FromSeconds(30),
+                    cancellationToken
+                );
+            }
+            return await base.NonQueryExecutingAsync(
+                command,
+                eventData,
+                result,
+                cancellationToken
+            );
         }
     }
 }
