@@ -25,6 +25,27 @@
 - Correzione del limitatore di azioni su SQL Server: l'errore di inserimento di
   una vittima di deadlock non viene più nascosto dal rollback fallito al suo
   savepoint, così una strategia di esecuzione con nuovi tentativi lo ripete.
+- Aggiunto l'elenco delle sessioni: `GET /auth/session/browser/sessions` e
+  `/auth/session/native/sessions` restituiscono `{ sessions: [...] }`, le
+  sessioni attive del soggetto autenticato in questa applicazione (non
+  revocate, entro la durata di inattività e quella assoluta, sulle versioni
+  correnti dell'account), prima quella del chiamante con `current: true`, poi
+  dalla più recente, al massimo 100. Ogni voce porta `id`, `profile`,
+  `clientId`, `createdAt`, `lastRefreshedAt`, `absoluteExpiresAt`,
+  `refreshExpiresAt`, `persistent`, `impersonation` e `loginInformation` (solo
+  user agent, nome del dispositivo e versione del client; mai l'indirizzo IP o
+  la posizione). Una sessione ristretta risponde 403
+  `Authentication.SessionRestricted`; dentro un'impersonificazione risponde 409
+  `Impersonation.ActorRefused` con la nuova azione
+  `ImpersonationActions.SessionListing` (`tasselli.session-listing`). Non è
+  richiesta alcuna verifica rafforzata; revocare una sessione elencata applica
+  ancora `SessionRevocationPolicy`.
+- API: `InteractiveSessionService.ListSessionsAsync`,
+  `InteractiveSessionService.MaximumListedSessions`, `SessionListEntry` e
+  `IInteractiveSessionStore.ListSessionsAsync`. Lo store EF la implementa senza
+  modifiche allo schema; un altro store deve implementarla per servire la
+  route, perché l'implementazione predefinita dell'interfaccia solleva
+  `NotSupportedException`.
 
 ## 0.29.1 (2026-11-27)
 

@@ -30,6 +30,24 @@
   that job has not run in CI yet. The PostgreSQL and SQL Server commands now
   fail when the test filter selects nothing. See the capability status for the
   verified scope.
+- Add session listing: `GET /auth/session/browser/sessions` and
+  `/auth/session/native/sessions` return `{ sessions: [...] }`, the
+  authenticated subject's live sessions in this application (not revoked,
+  within the idle and the absolute lifetime, on the account's current
+  versions), the caller's own first with `current: true`, then newest first, at
+  most 100. Each entry carries `id`, `profile`, `clientId`, `createdAt`,
+  `lastRefreshedAt`, `absoluteExpiresAt`, `refreshExpiresAt`, `persistent`,
+  `impersonation` and `loginInformation` (user agent, device name and client
+  version only; never the IP address or location). A restricted session answers
+  403 `Authentication.SessionRestricted`; inside an impersonation it answers 409
+  `Impersonation.ActorRefused` with the new action
+  `ImpersonationActions.SessionListing` (`tasselli.session-listing`). No step-up
+  is asked; revoking a listed session still applies `SessionRevocationPolicy`.
+- API: `InteractiveSessionService.ListSessionsAsync`,
+  `InteractiveSessionService.MaximumListedSessions`, `SessionListEntry` and
+  `IInteractiveSessionStore.ListSessionsAsync`. The EF store implements it with
+  no schema change; another store must implement it to serve the route, as the
+  default interface implementation throws `NotSupportedException`.
 
 ## 0.29.1 (2026-11-27)
 

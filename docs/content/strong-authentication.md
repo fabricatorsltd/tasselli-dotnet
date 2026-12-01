@@ -970,7 +970,10 @@ the response signs in again. The impersonation session:
   `IdentityPolicyContext.Actor`; the product reads `SessionIdentity.Session.Actor`
   for its own rules, such as hiding billing pages;
 - writes `Authentication.ImpersonationStarted` on both accounts, and every
-  audit row written inside it carries the staff `ActorKey`.
+  audit row written inside it carries the staff `ActorKey`;
+- appears in the target's [session list](doc:mobile-authentication) with
+  `impersonation: true` and without the staff member, so the target can revoke
+  it by id.
 
 The session stays valid only while all of these hold, checked on every request:
 the staff account keeps its security and session versions, the staff principal
@@ -995,6 +998,7 @@ and the error names the action from `ImpersonationActions`:
 | `tasselli.factor-management` | Factor enrollment and removal, recovery codes |
 | `tasselli.password` | Password reauthentication and change |
 | `tasselli.session-revocation` | Revoke-all, revoke-others and revoking another session |
+| `tasselli.session-listing` | `/auth/session/{profile}/sessions` |
 | `tasselli.login-provider-unlink` | Unlink |
 | `tasselli.login-provider-link` | An OIDC link begin |
 | `tasselli.impersonation.nested` | Starting another impersonation |

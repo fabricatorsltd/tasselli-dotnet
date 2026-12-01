@@ -1065,7 +1065,10 @@ accede di nuovo. La sessione di impersonificazione:
   `IdentityPolicyContext.Actor`; il prodotto legge `SessionIdentity.Session.Actor`
   per le proprie regole, come nascondere le pagine di fatturazione;
 - scrive `Authentication.ImpersonationStarted` su entrambi gli account, e ogni
-  riga di audit scritta al suo interno porta l'`ActorKey` dello staff.
+  riga di audit scritta al suo interno porta l'`ActorKey` dello staff;
+- compare nell'[elenco delle sessioni](doc:mobile-authentication) del
+  destinatario con `impersonation: true` e senza il membro dello staff, così il
+  destinatario può revocarla per id.
 
 La sessione resta valida solo finché tutte queste condizioni valgono, verificate
 a ogni richiesta: l'account dello staff mantiene le versioni di sicurezza e di
@@ -1094,6 +1097,7 @@ All'interno della sessione queste operazioni rispondono 409
 | `tasselli.factor-management` | Registrazione e rimozione dei fattori, codici di recupero |
 | `tasselli.password` | Riautenticazione e cambio della password |
 | `tasselli.session-revocation` | Revoke-all, revoke-others e revoca di un'altra sessione |
+| `tasselli.session-listing` | `/auth/session/{profile}/sessions` |
 | `tasselli.login-provider-unlink` | Scollegamento |
 | `tasselli.login-provider-link` | L'avvio di un collegamento OIDC |
 | `tasselli.impersonation.nested` | Avvio di un'altra impersonificazione |

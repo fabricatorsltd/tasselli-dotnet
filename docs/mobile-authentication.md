@@ -92,6 +92,7 @@ Successful responses and authentication errors use Cache-Control: no-store.
 | POST /browser/revoke-others or /native/revoke-others | Requires active access and management policy; retains the authenticated caller's family and credentials, revokes all other families for the same authority/subject and clears outstanding completion proofs |
 | POST /browser/elevate or /native/elevate | Body: proof; requires active access, rejects restricted sessions; opens an elevation window when SessionPolicy.ElevationLifetime is set (403 Authentication.ElevationUnavailable otherwise); a missing or rejected proof answers 400 |
 | POST /browser/revoke/{sessionId} or /native/revoke/{sessionId} | Requires active access; only the owner's session can be revoked |
+| GET /browser/sessions or /native/sessions | Requires active access and an unrestricted session; lists the subject's live sessions in this application (see below) |
 | GET /me | Requires the TasselliSession scheme; returns bounded session metadata |
 
 Browser responses set access/refresh cookies without returning credentials in
@@ -177,6 +178,76 @@ Refresh and revocation share the account-row lock and commit with audit. Provide
 implementing IInteractiveSessionStore must implement the new operation; the
 default interface implementation throws rather than silently skipping revocation.
 
+## List the subject's sessions
+
+GET /auth/session/browser/sessions (cookies, no X-Session-CSRF) or
+/auth/session/native/sessions (X-Session-Binding and Authorization: Bearer)
+returns the live sessions of the authenticated subject in this application, so
+a security page can show them and revoke one through revoke/{sessionId}. The
+non-HTTP API is InteractiveSessionService.ListSessionsAsync(accessToken, client).
+
+A session is listed while it is not revoked, is within both the idle (refresh)
+and the absolute lifetime, and carries the account's current security and
+session versions, the same rule that admits its tokens. The subject comes from
+the validated access token only; no request input selects another subject,
+application or session. The caller's own session comes first with
+`current: true`, then the others newest first, at most 100
+(InteractiveSessionService.MaximumListedSessions); the per-user session cap is
+at most 100, so the list is complete in practice.
+
+```json
+{
+  "sessions": [
+    {
+      "id": "6f1c0a6e-0f7b-4a53-9a43-6a2a1c3f2b10",
+      "profile": "browser",
+      "clientId": "browser",
+      "createdAt": "2026-12-01T09:00:00+00:00",
+      "lastRefreshedAt": "2026-12-01T09:40:00+00:00",
+      "absoluteExpiresAt": "2026-12-31T09:00:00+00:00",
+      "refreshExpiresAt": "2026-12-15T09:40:00+00:00",
+      "persistent": true,
+      "current": true,
+      "impersonation": false,
+      "loginInformation": {
+        "userAgent": "Mozilla/5.0 ...",
+        "deviceName": null,
+        "clientVersion": null
+      }
+    }
+  ]
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `id` | Session id (UUID), the value revoke/{sessionId} takes |
+| `profile` | `browser` or `native` |
+| `clientId` | `browser`, or the configured native client id |
+| `createdAt`, `lastRefreshedAt` | Login instant, and the instant the session last issued credentials (its creation until the first refresh) |
+| `absoluteExpiresAt`, `refreshExpiresAt` | Absolute end, and the idle end that each refresh moves |
+| `persistent` | False for a "do not remember me" login |
+| `current` | True for the session that asked |
+| `impersonation` | True for a staff impersonation of this account; the staff member is not named |
+| `loginInformation` | The captured user agent, device name and client version, or null when none was captured |
+
+The list never carries an IP address or a client-reported location: those stay
+on the caller's own snapshot in /me and the login response. `lastRefreshedAt`
+comes from the stored token rows; listing writes nothing, and there is still no
+per-request last-seen write.
+
+Admission matches the revocation routes except for step-up: the session must
+be unrestricted (403 Authentication.SessionRestricted) and meet the current
+session policy, and inside an impersonation the list answers 409
+Impersonation.ActorRefused (action `tasselli.session-listing`). Reading needs no
+fresh authentication; revoking a listed session still applies
+SessionRevocationPolicy. Errors use the flat `{code, traceId}` body of the
+other session routes, and the response is `Cache-Control: no-store`.
+
+Stores implementing IInteractiveSessionStore must implement ListSessionsAsync
+to serve the route; the default interface implementation throws
+NotSupportedException.
+
 ## Optional login information
 
 All capture is disabled by default. SessionHttpOptions independently enables
@@ -206,8 +277,10 @@ Information is saved only in a successful initial-login transaction, encrypted
 in nullable ProtectedLoginInformation with a session-specific protection purpose.
 Audit failure rolls it back. Login retries return the original committed snapshot;
 refresh does not overwrite it or renew the GPS timestamp. The authenticated /me
-response and login response expose the caller's own snapshot. There is no public
-user/session directory. Metadata-bearing models redact their ToString output.
+response and login response expose the caller's own snapshot. The session list
+shows the subject's own sessions with the user agent, device name and client
+version only; there is no directory of other users' sessions.
+Metadata-bearing models redact their ToString output.
 
 Products own purpose, disclosure, access and retention policy. Bounded session
 pruning deletes metadata with the expired family; schedule it and select suitable
