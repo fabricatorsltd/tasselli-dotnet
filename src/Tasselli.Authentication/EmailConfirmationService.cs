@@ -316,7 +316,8 @@ public sealed class EmailConfirmationService
     /// <summary>
     /// As ConfirmLinkAsync(token), and with subject set the link redeems only
     /// for that subject, for example the signed-in session that opens it: a
-    /// link of another subject answers Invalid and stays unspent. Use it when
+    /// link of another subject answers Invalid, whether it is active, expired
+    /// or spent, and an active one stays unspent. Use it when
     /// someone else could have requested a confirmation of the reader's
     /// address for their own account.
     /// </summary>
@@ -326,18 +327,17 @@ public sealed class EmailConfirmationService
         CancellationToken cancellationToken = default
     )
     {
+        // The subject is checked before the state, so a link of another
+        // subject answers Invalid whether it is active, expired or spent.
         OneTimeIntentRedemption pending = await _intents.FindRedeemableAsync(
             token,
             Purpose,
+            subject,
             cancellationToken
         );
         if (pending.Intent is not { } found)
         {
             return new(Map(pending.Status));
-        }
-        if (subject is not null && found.Subject != subject)
-        {
-            return new(EmailConfirmationStatus.Invalid);
         }
         OneTimeIntentRedemption redemption = await _intents.ConsumeAsync(
             token,

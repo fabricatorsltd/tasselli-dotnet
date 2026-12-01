@@ -244,12 +244,20 @@ public sealed partial class OneTimeIntentService(
     /// <summary>
     /// Reads without writing: Redeemed carries the intent while the secret and
     /// purpose match and it is unconsumed and unexpired, so a caller can check
-    /// a per-subject rule before ConsumeAsync spends it. The credential version
-    /// is checked only by ConsumeAsync.
+    /// a per-subject rule before ConsumeAsync spends it. With subject, an
+    /// intent of another subject answers Invalid whatever its state. The
+    /// credential version is checked only by ConsumeAsync.
     /// </summary>
     internal Task<OneTimeIntentRedemption> FindRedeemableAsync(
         string token,
         string purpose,
+        CancellationToken cancellationToken
+    ) => FindRedeemableAsync(token, purpose, null, cancellationToken);
+
+    internal Task<OneTimeIntentRedemption> FindRedeemableAsync(
+        string token,
+        string purpose,
+        AuthenticationSubject? subject,
         CancellationToken cancellationToken
     )
     {
@@ -257,15 +265,23 @@ public sealed partial class OneTimeIntentService(
         return FindRedeemableAsync(
             token,
             value => value == purpose,
+            subject,
             cancellationToken
         );
     }
 
     // As above for a family of purposes; the caller consumes with the stored
     // Intent.Purpose.
+    internal Task<OneTimeIntentRedemption> FindRedeemableAsync(
+        string token,
+        Func<string, bool> purposeAccepted,
+        CancellationToken cancellationToken
+    ) => FindRedeemableAsync(token, purposeAccepted, null, cancellationToken);
+
     internal async Task<OneTimeIntentRedemption> FindRedeemableAsync(
         string token,
         Func<string, bool> purposeAccepted,
+        AuthenticationSubject? subject,
         CancellationToken cancellationToken
     )
     {
@@ -281,6 +297,7 @@ public sealed partial class OneTimeIntentService(
                 Encoding.ASCII.GetBytes(Hash(secret))
             )
             || !purposeAccepted(intent.Purpose)
+            || subject is not null && intent.Subject != subject
         )
         {
             return new(OneTimeIntentStatus.Invalid, null);

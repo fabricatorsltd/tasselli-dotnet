@@ -377,6 +377,16 @@ public sealed class EmailConfirmationHttpTests
                 HttpStatusCode.Conflict
             )
         );
+        // A spent link of another account tells no more than an active one.
+        Assert.Equal(
+            "Authentication.InvalidProof",
+            await c.FailAsync(
+                stranger,
+                "/link",
+                new { token },
+                HttpStatusCode.BadRequest
+            )
+        );
         // A code challenge is no link and the other way around.
         Assert.Equal(
             "Authentication.InvalidProof",

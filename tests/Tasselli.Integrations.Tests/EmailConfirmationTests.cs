@@ -503,6 +503,51 @@ public sealed class EmailConfirmationTests
     }
 
     [Fact]
+    public async Task ALinkOfAnotherSubjectAnswersInvalidWhateverItsState()
+    {
+        await using var f = new ConfirmationFixture(options =>
+            options.Mode = EmailConfirmationMode.Link
+        );
+        await f.InitializeAsync();
+        var invalid = new EmailConfirmationResult(
+            EmailConfirmationStatus.Invalid
+        );
+        await f.Service.RequestAsync(Other, Address);
+        string used = f.Mailer.Sent[0].Token!;
+
+        Assert.Equal(invalid, await f.Service.ConfirmLinkAsync(used, Subject));
+        Assert.Equal(
+            EmailConfirmationStatus.Confirmed,
+            (await f.Service.ConfirmLinkAsync(used, Other)).Status
+        );
+        Assert.Equal(invalid, await f.Service.ConfirmLinkAsync(used, Subject));
+        Assert.Equal(
+            EmailConfirmationStatus.AlreadyUsed,
+            (await f.Service.ConfirmLinkAsync(used, Other)).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.AlreadyUsed,
+            (await f.Service.ConfirmLinkAsync(used)).Status
+        );
+
+        await f.Service.RequestAsync(Other, Address);
+        string expired = f.Mailer.Sent[1].Token!;
+        f.Clock.Now += TimeSpan.FromDays(1);
+        Assert.Equal(
+            invalid,
+            await f.Service.ConfirmLinkAsync(expired, Subject)
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Expired,
+            (await f.Service.ConfirmLinkAsync(expired, Other)).Status
+        );
+        Assert.Equal(
+            EmailConfirmationStatus.Expired,
+            (await f.Service.ConfirmLinkAsync(expired)).Status
+        );
+    }
+
+    [Fact]
     public async Task LinkModeRejectsExpiredAndRevokedLinks()
     {
         await using var f = new ConfirmationFixture(options =>
