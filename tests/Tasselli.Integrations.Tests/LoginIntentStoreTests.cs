@@ -507,6 +507,8 @@ public sealed class LoginIntentStoreTests
         private readonly SqliteConnection? _connection;
         private readonly string? _path;
 
+        public IntentFactory Factory { get; }
+
         private Sqlite(
             IntentFactory factory,
             SqliteConnection? connection,
@@ -517,8 +519,6 @@ public sealed class LoginIntentStoreTests
             _connection = connection;
             _path = path;
         }
-
-        public IntentFactory Factory { get; }
 
         // In memory by default; a file when concurrent connections must
         // contend for the same database.
