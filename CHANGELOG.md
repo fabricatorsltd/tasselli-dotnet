@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.30.0 (2026-12-01)
 
 - Add subject-bound email confirmation links and grouped six-character codes
   (numeric or uppercase alphanumeric). Hosts can map the session-protected

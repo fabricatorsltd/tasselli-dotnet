@@ -4,8 +4,8 @@ These authored Markdown snapshots supply the English and Italian portal content
 for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1, 0.21.2, 0.21.3, 0.21.4, 0.22.0, 0.22.1, 0.23.0, 0.24.0, 0.25.0, 0.26.0, 0.27.0 and 0.28.0. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
-The Tasselli 0.29.0 release and the 0.29.1 release candidate each have their own
-English and Italian snapshot.
+The Tasselli 0.29.0 and 0.29.1 releases and the 0.30.0 release candidate each
+have their own English and Italian snapshot.
 
 English sources originated in the official versioned release documentation
 archives. The 0.19.0 snapshots also include the reviewed integration tutorials

@@ -1,0 +1,956 @@
+# Tenere un audit trail a prova di manomissione
+
+Usa l'audit trail per registrare chi ha creato, modificato o eliminato un record
+designato, quando, perché, e quali erano i valori prima e dopo. Le voci vengono
+scritte nel tuo `SaveChanges`, quindi una modifica e la sua voce di audit si
+confermano o si annullano insieme. Tasselli concatena le voci in una hash
+chain e firma dei checkpoint, così una modifica fatta in seguito nel database
+viene rilevata. Disponibile dalla **0.27.0**.
+
+Ogni parte è facoltativa. Un host che non registra nulla mantiene il proprio
+schema. L'audit trail ha due stream:
+
+- `Records`: le voci delle entità che contrassegni, descritte di seguito.
+- `Access`: le righe esistenti di `authentication_audit` (accesso, uscita,
+  fallimenti, step-up, impersonificazione), concatenate quando abiliti la
+  access chain (vedi sotto). I dati del client di quegli eventi sono una
+  funzione separata, l'[access context](/tasselli-dotnet/0.30.0/en/access-context), che funziona senza
+  l'audit trail.
+
+## Cosa fornisce Tasselli
+
+Una libreria non può rendere un sistema conforme al 21 CFR Part 11. La
+conformità è una proprietà di un sistema validato e gestito con procedure.
+Questa tabella indica quali controlli Tasselli fornisce come meccanismi
+testati e quali restano al prodotto e all'operatore. Le firme elettroniche
+(sottoparte C della Part 11) sono fuori ambito: nella 0.27.0 Tasselli non ha
+alcun supporto per le firme.
+
+| Clausola | Tasselli fornisce | Prodotto | Operatore |
+| --- | --- | --- | --- |
+| 11.10(a) Validazione, rilevare record alterati | Evidenze di test per ogni release, il verificatore della chain | Validare il sistema configurato, valutare Tasselli come fornitore | Eseguire la validazione |
+| 11.10(b) Copie per l'ispezione | Export per chain e intervallo in JSON Lines e CSV, con un manifest | Decidere chi esporta, presentare la copia | Nessuno |
+| 11.10(c) Protezione dei record | Nessuna API di update o delete sulle tabelle di audit | Periodo di conservazione per tipo di record | Backup, test di ripristino, permessi del database (vedi "Concedere i permessi del database") |
+| 11.10(d) Limitare l'accesso | Sessioni, policy MFA, limiti sui tentativi, permission router | Chi è autorizzato | Provisioning degli account |
+| 11.10(e) Audit trail delle modifiche ai record | Cattura, hash chain, checkpoint firmati, export | Contrassegnare le entità, non scriverle mai fuori dal percorso di cattura | Sincronizzazione degli orologi |
+| 11.10(f) Sequenza dei passi | Nessuno: l'audit registra la sequenza che hai imposto | Regole di workflow | Nessuno |
+| 11.10(g) Controlli di autorità | Permission router; una voce può portare il permesso che ha ammesso la modifica | Definizione dei permessi | Nessuno |
+| 11.10(h) Controlli sul dispositivo | Id di sessione su ogni voce; user agent e versione del client nell'access context | Identità dello strumento o del terminale dove richiesta | Nessuno |
+| 11.30 Sistemi aperti | Checkpoint firmati, ancoraggio esterno facoltativo, campi protetti | Nessuno | TLS e controlli di rete |
+| Da 11.50 a 11.300 Firme elettroniche | Fuori ambito | Implementarle fuori da Tasselli se servono | Procedure |
+
+Le altre clausole 11.10 (formazione, policy scritte, controllo della
+documentazione) sono organizzative. Le sezioni 9 e 12 dell'Allegato 11 delle
+GMP dell'UE corrispondono agli stessi meccanismi.
+
+## Registrare l'audit trail
+
+Referenzia `Tasselli.Auditing.EntityFrameworkCore`, applica le tabelle al
+tuo `DbContext` e genera la migrazione con il tuo tooling EF. Tasselli non
+fornisce né migrazioni né SQL:
+
+```csharp
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.ApplyTasselliAuditTables("audit");
+}
+```
+
+La chiamata mappa cinque tabelle: `audit_entries`, `audit_pending`,
+`audit_seals`, `audit_chain_heads` e `audit_checkpoints`. Non hanno chiavi
+esterne verso le tue tabelle. Poi registra l'interceptor e indica a Tasselli
+chi agisce:
+
+```csharp
+builder.Services.AddDbContextFactory<AppDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddScoped(provider =>
+    provider.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
+builder.Services.AddTasselliAuditTrail<AppDbContext>(options =>
+{
+    options.DisconnectedUpdates = AuditDisconnectedUpdates.Reload;
+});
+builder.Services.AddTasselliAuditSessionActor();
+```
+
+- `AddTasselliAuditTrail<TContext>` aggiunge l'interceptor di `SaveChanges` ad
+  `AddDbContext`, alle factory di contesto e ai pool, e registra `IAuditScope`,
+  `IAuditTrail` e il resolver di partizioni predefinito. Sealer, export e
+  verifica leggono tramite un `IDbContextFactory<TContext>` registrato, quindi
+  registrane uno (`AddDbContextFactory`) come sopra, oppure accanto ad
+  `AddDbContext` con durata singleton delle opzioni.
+- Il sigillo è separato: vedi "Sigillare la chain e firmare i checkpoint" più
+  avanti.
+- Le sorgenti di attore, i resolver di partizioni e `IAuditScope` sono
+  singleton. Leggi i dati della richiesta tramite un accessor che segue il
+  flusso async, mai da uno scope catturato.
+- I campi protetti richiedono un `ISecretProtector` nel container.
+  `AddTasselliDataProtection` ne registra uno.
+
+## Contrassegnare i record
+
+Contrassegna ogni entità che è un record elettronico due volte: con l'attributo
+`[AuditedRecord]` e con `IsAuditedRecord` nel modello. L'avvio lancia
+un'eccezione se ne è presente uno solo.
+
+```csharp
+[AuditedRecord]
+public sealed class Batch
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Tenant { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Secret { get; set; }
+    public string? Note { get; set; }
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+modelBuilder.Entity<Batch>(batch =>
+{
+    batch.Property(row => row.Version).IsConcurrencyToken();
+    batch.IsAuditedRecord(options =>
+        options
+            .EntityType("batch")
+            .ReasonRequired(AuditReasonRequirement.OnModifyAndDelete)
+            .Exclude(row => row.Secret)
+            .Protect(row => row.Note)
+    );
+});
+```
+
+| Opzione | Effetto |
+| --- | --- |
+| `EntityType(name)` | Il nome stabile salvato su ogni voce. Il valore predefinito è il nome completo del tipo CLR: impostalo, perché una ridenominazione spezza altrimenti lo storico del record |
+| `ReasonRequired(requirement)` | `None`, `OnModifyAndDelete` oppure `Always`: senza un motivo il salvataggio fallisce con `Audit.ReasonRequired` |
+| `Protect(property)` | Il valore è cifrato con `ISecretProtector`; la chain calcola l'hash sul testo cifrato |
+| `Exclude(property)` | Viene registrato solo il fatto che il campo è cambiato |
+
+Cosa contiene una voce:
+
+| Modifica | Catturato |
+| --- | --- |
+| Created | Ogni proprietà scalare mappata con il suo nuovo valore |
+| Modified | Ogni proprietà cambiata, vecchio e nuovo valore; le proprietà invariate non si ripetono |
+| Deleted | Ogni proprietà scalare mappata con il suo vecchio valore, così il contenuto eliminato resta nel trail |
+| Tipi owned e colonne JSON | Inglobati nella voce del proprietario con nomi puntati (`Address.City`) |
+| Navigazioni | Solo gli scalari delle chiavi esterne |
+| Valori generati dallo store | Marcati `storeGenerated`, valore omesso |
+
+Non escludere un campo che fa parte del record che devi conservare; la tua
+validazione dichiara quali campi sono esclusi e perché. I tipi owned non si
+possono sottoporre ad audit da soli: sottoponi ad audit il proprietario. Un
+tipo derivato (TPH, TPT o TPC) di un record sottoposto ad audit viene
+sottoposto ad audit con le impostazioni del tipo base più vicino che lo è, con
+l'`EntityType` di quella base, a meno che tu non lo configuri a sé; marca solo
+la base. Le voci di un `SaveChanges` condividono un id di transazione. Una voce può
+contenere al massimo 262.144 caratteri di modifiche serializzate; un valore più
+grande fallisce con `Audit.PayloadTooLarge`, quindi registra i documenti grandi
+come digest più il tuo riferimento di archiviazione.
+
+### Aggiornamenti di entità scollegate
+
+L'audit trail conosce i vecchi valori di un'entità solo quando il lease
+corrente del contesto l'ha caricata con una query con tracking, l'ha inserita
+o ha salvato un aggiornamento che ha scritto tutte le sue proprietà. Ogni altra
+entità sottoposta ad audit e modificata è scollegata: una collegata con
+`Update`, una collegata con `Attach` e poi modificata (per esempio uno stub con
+solo la chiave e il token), una scollegata e collegata di nuovo, e una il cui
+salvataggio precedente ha scritto solo alcune proprietà, perché gli altri suoi
+valori sono ancora quelli che hai collegato. Un contesto in pool inizia ogni
+lease senza conoscere nulla. Decide `DisconnectedUpdates`: `Reload` (il
+predefinito) legge la riga una volta e ne prende i vecchi valori delle
+proprietà che vengono salvate, comprese quelle dei complex type, così le proprietà invariate di uno stub non
+vengono scritte; richiede un concurrency token sull'entità, che l'avvio
+controlla. `Refuse` fallisce con `Audit.DisconnectedUpdate`. Le entità caricate
+e modificate nello stesso contesto, il percorso normale, non costano letture
+aggiuntive.
+
+Una cancellazione registra ogni vecchio valore e ne ricava la partizione,
+quindi un'entità sottoposta ad audit rimossa senza essere stata caricata (uno
+stub passato a `Remove`, o uno collegato e poi rimosso) segue la stessa regola:
+`Reload` ne legge la riga e `Refuse` fallisce. Uno stub rimosso che non porta
+con sé i suoi valori owned fallisce con `Audit.DisconnectedUpdate` in entrambe
+le modalità, perché la lettura copre solo le colonne del proprietario: carica
+il record con una query con tracking prima di rimuoverlo.
+
+Con `Refuse`, un'entità caricata nello stesso contesto non richiede né letture
+né concurrency token, quindi i suoi vecchi valori sono quelli con cui è stata
+caricata. Se un altro writer modifica la riga nel frattempo, la voce registra
+come vecchio il valore caricato, non quello sovrascritto dall'aggiornamento.
+Dai alle entità sottoposte ad audit un concurrency token in entrambe le
+modalità, così un salvataggio del genere fallisce.
+
+`Entry(entity).Reload()` e `GetDatabaseValues()` chiamati dal tuo codice non
+vengono visti: l'entità resta sconosciuta, quindi la sua modifica successiva
+costa una lettura in più con `Reload` e fallisce con `Refuse`. Ricaricala
+invece con una query con tracking.
+
+Dentro una transazione aperta da te, le entità scritte da un salvataggio
+diventano note solo quando la transazione esegue il commit. Un rollback (o un
+rollback a un savepoint) fa dimenticare al contesto tutto ciò che conosceva,
+perché i suoi valori tracciati potrebbero non essere più quelli del database:
+la modifica successiva di un'entità sottoposta ad audit viene ricaricata, o
+rifiutata con `Refuse`. Una transazione eliminata senza commit né rollback
+lascia sconosciute le entità salvate al suo interno. Con un `TransactionScope`
+ambient vale la stessa regola: le entità scritte da un salvataggio diventano
+note quando lo scope esegue il commit, e uno scope eliminato senza `Complete`
+fa dimenticare al contesto tutto ciò che conosceva.
+
+### Chiavi generate
+
+Tasselli non può conoscere una chiave generata dal database prima
+dell'inserimento. Per un'entità di questo tipo salva dentro una transazione
+esplicita; senza, il salvataggio lancia `Audit.TransactionRequired` prima di
+scrivere qualsiasi cosa. Le chiavi generate dal client (`Guid`) non richiedono
+transazione e sono la scelta consigliata. Racchiudi l'unità di lavoro in
+`CreateExecutionStrategy().ExecuteAsync` quando il tuo provider ritenta.
+
+## Dare un motivo a ogni modifica
+
+Apri un `IAuditScope` attorno al caso d'uso:
+
+```csharp
+using (scope.Begin(
+    new AuditReason("data-correction", "Wrong batch size entered"),
+    authority: "batch.edit"))
+{
+    batch.Name = "B-1042";
+    await context.SaveChangesAsync(cancellationToken);
+}
+```
+
+`AuditReason(Code, Text)` prende un codice dal tuo catalogo (al massimo 100
+caratteri) e un testo libero (al massimo 2000). `authority` registra il
+permesso che ha ammesso la modifica e `correlationId` collega le voci a una
+richiesta. Gli scope si annidano e seguono il flusso async, quindi casi d'uso
+paralleli mantengono ciascuno il proprio.
+
+## Indicare l'attore
+
+Ogni voce indica la persona che ha agito, come `SubjectKey` e, in una sessione
+di impersonificazione, l'account a cui appartiene la sessione come
+`OnBehalfOfKey`.
+
+- Richieste: `AddTasselliAuditSessionActor()` (in
+  `Tasselli.Authentication.AspNetCore`) legge l'attore dalla sessione
+  Tasselli autenticata. In una sessione di impersonificazione l'attore è il
+  membro dello staff e l'account impersonificato è `OnBehalfOfKey`.
+- Job e servizi: la sorgente di attore predefinita non restituisce nessun
+  attore, e un salvataggio senza attore fallisce con `Audit.ActorMissing`.
+  Esegui il job come attore con nome:
+
+```csharp
+using (scope.RunAs(new AuditActor("job:nightly-import", AuditActorKind.Service)))
+{
+    await context.SaveChangesAsync(cancellationToken);
+}
+```
+
+`AuditActorKind` è `User`, `Service` oppure `System`. `DisplayName` salva un
+nome in chiaro come istantanea, quindi non può mai essere cancellato con una
+chiave. Per risolvere gli attori in un altro modo, registra il tuo
+`IAuditActorSource`.
+
+## Partizioni e multi-tenancy
+
+Una chain è identificata dal suo stream e da una chiave di partizione, per
+esempio `Records:default`. Ogni partizione ha la propria sequenza, i propri
+checkpoint e il proprio export. Una chiave di partizione è lunga da 1 a 128
+caratteri tra `[a-z0-9._-]`, così nessuna collation del database cambia il
+confronto delle chiavi; qualsiasi altra cosa fallisce con
+`Audit.InvalidPartition`.
+
+| Forma del prodotto | Cosa fai |
+| --- | --- |
+| Tenant singolo | Niente: tutto va nella partizione `default` |
+| Schema condiviso con colonna del tenant | Registra un `IAuditPartitionResolver` che restituisce la chiave del tenant dai valori del record |
+| Database per tenant | Ogni database del tenant contiene le proprie tabelle di audit; sigilla ciascuno con la sua factory di contesto |
+| Schema per tenant | Passa lo schema a `ApplyTasselliAuditTables`; come per il database per tenant |
+
+```csharp
+public sealed class TenantPartitions : IAuditPartitionResolver
+{
+    public ValueTask<string> ResolveAsync(AuditPartitionRequest request, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(request.Values?.GetValueOrDefault("Tenant") as string ?? "default");
+
+    public ValueTask<string?> ResolveActorPartitionAsync(
+        AuditActor actor, string? actorContextKey, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(actorContextKey);
+}
+```
+
+- Ricava la partizione di un record dal record stesso
+  (`AuditPartitionRequest.Values`), mai dalla richiesta. Il record finisce così
+  sempre nella chain del proprio tenant.
+- Quando è registrato un resolver, un salvataggio fallisce anche con
+  `Audit.InvalidPartition` se il contesto selezionato dall'attore corrisponde a
+  un'altra partizione (`ResolveActorPartitionAsync`). Un utente interattivo
+  senza un contesto selezionato viene rifiutato. Gli attori di tipo service e
+  system senza contesto non vengono controllati. Imposta
+  `AuditTrailOptions.RequireContextMatch` per cambiare questo comportamento.
+- Lo staff che lavora su più tenant apre lo scope con
+  `Begin(..., authority: "...", crossPartition: true)`. Il flag non è
+  un'autorizzazione: il tuo codice deve aver già preso una decisione di
+  permesso.
+- Un record modificato i cui valori vecchi e nuovi risolvono in partizioni
+  diverse fallisce con `Audit.PartitionChanged`. Sposta un record come
+  un'eliminazione più una creazione.
+- Per il database per tenant, sigilla ogni tenant con la sua factory:
+
+```csharp
+await sealer.SealAsync(tenantContextFactory, "Records:default", cancellationToken);
+```
+
+`AuditSealer.SealAsync<TContext>(factory, chainId, ...)` sigilla una chain
+Records tramite una factory. Chiamalo dal tuo scheduler per ogni tenant. Il
+database delle identità tiene la access chain.
+
+## Cosa non viene catturato
+
+La cattura avviene in `SaveChanges` tramite il change tracker di EF. Queste
+modifiche lo aggirano e non vengono sottoposte ad audit:
+
+- `ExecuteUpdate` e `ExecuteDelete` su un'entità sottoposta ad audit;
+- SQL grezzo;
+- modifiche dirette nel database;
+- righe che il database stesso cancella o modifica, con `ON DELETE CASCADE` o
+  `SET NULL`, per dipendenti non caricati: carica i dipendenti sottoposti ad
+  audit prima di cancellare il loro principale, oppure configura per loro
+  `DeleteBehavior.ClientCascade` o `Restrict`;
+- modifiche many-to-many tramite skip navigation: le righe di join non sono
+  record sottoposti ad audit e i proprietari non risultano modificati. Mappa il
+  join come entità a sé e marcala quando l'associazione fa parte del record;
+- modifiche fatte da un interceptor di `SaveChanges` che viene eseguito dopo
+  quello dell'audit (soft delete o timestamp, per esempio): la voce contiene i
+  valori precedenti a quell'interceptor. Imposta quei valori nel tuo codice, o
+  in un override di `SaveChanges` prima che chiami il metodo base.
+
+Non usare operazioni bulk sui tipi sottoposti ad audit, oppure registra ogni
+record interessato nella stessa transazione con `IAuditTrail.AppendAsync`:
+
+```csharp
+await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(cancellationToken);
+List<Batch> open = await context.Batches
+    .AsNoTracking()
+    .Where(b => b.Tenant == tenant && b.Status == "open")
+    .ToListAsync(cancellationToken);
+#pragma warning disable TAS0101 // Each changed batch is recorded with AppendAsync below.
+await context.Batches
+    .Where(b => b.Tenant == tenant && b.Status == "open")
+    .ExecuteUpdateAsync(set => set.SetProperty(b => b.Status, "closed"), cancellationToken);
+#pragma warning restore TAS0101
+foreach (Batch batch in open)
+{
+    await trail.AppendAsync(
+        context,
+        new AuditEntryDraft(AuditAction.Modified, "batch", JsonSerializer.Serialize(new[] { batch.Id }))
+        {
+            Changes =
+            [
+                new(
+                    "Status",
+                    JsonSerializer.SerializeToElement(batch.Status),
+                    JsonSerializer.SerializeToElement("closed"),
+                    AuditFieldCapture.Plain
+                ),
+            ],
+            Reason = new AuditReason("bulk-close"),
+            PartitionValues = new Dictionary<string, object?> { ["Tenant"] = tenant },
+        },
+        cancellationToken);
+}
+await context.SaveChangesAsync(cancellationToken);
+await transaction.CommitAsync(cancellationToken);
+```
+
+L'analyzer `TAS0101`, distribuito in `Tasselli.Authoring`, segnala con un avviso
+un `ExecuteUpdate`, `ExecuteUpdateAsync`, `ExecuteDelete` o `ExecuteDeleteAsync`
+su un insieme di un tipo marcato `[AuditedRecord]`, o di un tipo che ne deriva.
+L'SQL grezzo non è controllato. In una build di validazione trasforma l'avviso
+in errore in un `.editorconfig` (in un globalconfig metti prima
+`is_global = true` e togli la riga di sezione):
+
+```text
+[*.cs]
+dotnet_diagnostic.TAS0101.severity = error
+```
+
+Una scrittura bulk registrata con `AppendAsync`, come nell'esempio sopra,
+genera comunque `TAS0101`. Sopprimilo solo per quell'istruzione, con
+`#pragma warning disable TAS0101` e `#pragma warning restore TAS0101` attorno,
+oppure per un metodo con
+`[SuppressMessage("Tasselli.Auditing", "TAS0101", Justification = "...")]`
+(`System.Diagnostics.CodeAnalysis`). Funzionano entrambi anche quando la
+severità è `error`. Non abbassare la severità per tutto il progetto per fare
+posto a una sola scrittura bulk registrata.
+
+Leggi le righe prima dell'update bulk, nella stessa transazione, così le voci
+contengono i vecchi valori reali. In un sistema concorrente blocca le righe o
+filtra per concurrency token, altrimenti una riga può cambiare tra la lettura e
+l'update.
+
+`AppendAsync` aggiunge la voce al contesto; viene confermata con il
+`SaveChanges` successivo. `EntityKey` è l'array JSON dei valori della chiave
+primaria, costruito come lo costruisce l'interceptor (`["3f2504e0-..."]` per un
+`Guid`, `[42]` per un `int`), così lo storico di un record resta sotto un'unica
+chiave.
+Tasselli non può rilevare una voce mancante per una modifica che nessuno ha
+registrato. Se devi chiudere questo vuoto, riconcilia periodicamente le tue
+tabelle con il trail. `AuditAction.Annotated` con `TargetEntryId` allega una
+nota a una voce precedente senza modificarla.
+
+## Sigillare la chain e firmare i checkpoint
+
+Una transazione del prodotto non tocca mai la chain: inserisce una voce e una
+riga pending. Un sealer assegna poi numeri di sequenza e hash di chain poco
+dopo, a lotti. Una voce è quindi protetta dalla chain dal momento in cui viene
+sigillata, non da quello in cui viene confermata. Mantieni il ritardo breve e
+fai in modo che il principal del database dell'applicazione non possa
+modificare le voci (vedi "Concedere i permessi del database").
+
+```csharp
+builder.Services.AddTasselliAuditSealer<AppDbContext>(
+    options =>
+    {
+        options.Signing.Keys = [new AuditSigningKey("2026-11", pemFromVault)];
+        options.CheckpointEvery = 10_000;
+        options.CheckpointInterval = TimeSpan.FromHours(1);
+    },
+    sealerContextFactory: provider => sealerFactory
+);
+```
+
+- `AddTasselliAuditSealer` registra un sealer ospitato. Prende il lease di una
+  chain alla volta (più nodi possono eseguirlo), sigilla fino a `BatchSize`
+  (500) voci pending per passata ogni `PollInterval` (1 secondo), ricalcola ogni
+  hash di contenuto e scrive un checkpoint ogni `CheckpointEvery` voci (10.000)
+  o `CheckpointInterval` (1 ora).
+- Se l'hash salvato di una voce differisce da quello ricalcolato, il sealer la
+  sigilla comunque, la marca `ContentMismatch`, collega l'hash ricalcolato e
+  incrementa `tasselli.audit.content_mismatches`. Lo stato del sigillo fa
+  parte dell'hash di chain, quindi trasformare un sigillo `ContentMismatch` in
+  `Sealed` rompe la chain, e il verificatore confronta da sé l'hash salvato con
+  quello ricalcolato.
+- Ogni passata sigilla per prime le chain con le voci pending più vecchie, e
+  scrive i checkpoint a intervallo prima per le chain mai sottoposte a
+  checkpoint, poi per quelle con l'ultimo checkpoint più vecchio, così le
+  partizioni più attive non bloccano le altre.
+- `sealerContextFactory` dovrebbe connettersi come principal del database del
+  sealer. Senza, il sealer usa la factory dell'applicazione e registra un
+  warning all'avvio, perché allora anche il principal dell'applicazione può
+  scrivere sigilli.
+- Un checkpoint è firmato con ES256 (P-256, SHA-256). Il signer predefinito
+  legge chiavi PEM da `Signing.Keys`; leggile dal tuo secret store, mai da una
+  configurazione nel controllo di versione. Firma un checkpoint la prima chiave
+  valida in quel momento (`ValidFrom` incluso, `ValidUntil` escluso), quindi
+  elenca la chiave successiva con il suo `ValidFrom` prima che scada quella
+  attuale. Quando nessuna chiave è valida, un checkpoint dovuto viene saltato e
+  contato su `tasselli.audit.checkpoints_skipped`; l'avvio rifiuta una
+  configurazione senza chiavi valide in quel momento. Tieni una
+  chiave ritirata nell'elenco (o la sua metà pubblica in `RetiredKeys`) perché i
+  vecchi checkpoint restino verificabili. Registra il tuo
+  `IAuditCheckpointSigner` per un key vault o un HSM.
+- Registra un `IAuditCheckpointAnchor` per salvare ogni checkpoint firmato fuori
+  dal database, per esempio su un'autorità di marcatura temporale o su uno
+  storage write-once. La ricevuta viene salvata in `ExternalReceipt`. Tasselli
+  non fornisce nessun anchor. Senza, la rimozione delle voci più recenti e della
+  testa non è rilevabile oltre l'ultimo checkpoint che qualcuno ha conservato
+  altrove.
+- Il sealer ospitato esegue anche la manutenzione ogni `MaintenanceInterval` (1
+  giorno): segnala le voci orfane (`tasselli.audit.orphan_entries`) e rimuove
+  le righe pending che non corrispondono a nessuna voce
+  (`tasselli.audit.pending_rejected`). Dopo che una riga pending è stata
+  cancellata a mano, chiama `AuditTrailMaintenance<TContext>.RequeueOrphansAsync`
+  per reinserirla.
+- Per gestire tu il sigillo, risolvi `AuditSealer` e chiama `SealPendingAsync`.
+
+Cosa rileva la chain: una voce modificata, una voce eliminata (un buco), una
+voce inserita e una chain ricalcolata dopo una modifica (il checkpoint firmato
+non corrisponde più). Cosa non rileva: una voce falsa inserita con hash validi
+da chi possiede le credenziali del database dell'applicazione, e un orologio di
+server sbagliato. Proteggi le credenziali e tieni database e host applicativi
+su NTP.
+
+## Concatenare gli eventi di accesso
+
+Per concatenare gli eventi di accesso e di sicurezza, mappa le tabelle della
+access chain e collegale al sealer:
+
+```csharp
+modelBuilder.ApplyConfiguration(new AuthenticationAuditConfiguration("security"));
+modelBuilder.ApplyTasselliAccessChainTables("security");
+modelBuilder.ApplyConfiguration(new AuthenticationAuditInspectionConfiguration("security"));
+```
+
+Le tabelle delle identità e quelle delle operazioni possono stare in contesti
+diversi. Questo esempio sigilla i record di `AuditDbContext` e gli eventi di
+accesso di `IdentityDbContext`:
+
+```csharp
+builder.Services.AddTasselliAuditSealer<AuditDbContext>(configureSealer);
+builder.Services.AddTasselliAccessChain<IdentityDbContext>(
+    options => options.ChainRefreshEvents = true,
+    sealerContextFactory: provider => identitySealerFactory
+);
+```
+
+- Una volta mappate le tabelle, lo store di autenticazione forte scrive una
+  riga di chain e una riga pending accanto a ogni riga `authentication_audit`,
+  nella stessa transazione, con o senza `AddTasselliAccessChain`. Quella
+  chiamata collega lo stream al sealer e all'export, e richiede
+  `AddTasselliAuditSealer`. Passa `sealerContextFactory` anche qui: lo stream
+  degli accessi sigilla con una factory propria, quella di
+  `AddTasselliAuditSealer` serve solo lo stream dei record, e senza questo
+  argomento la access chain sigilla con la factory dell'applicazione senza
+  alcun warning, cosa che i grant qui sotto non consentono.
+- Gli eventi di accesso vanno nella partizione `default`. Un
+  `IAuditPartitionResolver` registrato può restituirne un'altra dal soggetto o
+  dal contesto selezionato della sessione.
+- La chain copre la riga dell'evento, l'id di sessione e un commitment sui dati
+  del client, mai i dati del client stessi. Eliminare o cancellare l'[access
+  context](/tasselli-dotnet/0.30.0/en/access-context) non rompe quindi la verifica.
+- `ChainRefreshEvents` (predefinito `true`) controlla se gli eventi di refresh
+  entrano nella chain. I conflitti di refresh e le revoche per replay sono
+  sempre concatenati.
+- Gli export e le verifiche fatti tramite `MapTasselliAuditExport`, e gli
+  export fatti tramite `IAuditExporter` mentre è registrato un
+  `IAuditInspectionRecorder`, sono registrati come eventi `Audit.Exported` e
+  `Audit.Verified`, con chain, intervallo, formato, se sono stati inclusi
+  valori protetti, chi ha ispezionato (`PerformedByKey`) e, in una sessione di
+  impersonificazione, l'account impersonificato (`OnBehalfOfKey`), in
+  `authentication_audit_inspection` quando quella tabella è mappata. Questi
+  dettagli fanno parte dell'hash di chain dell'evento. L'evento è registrato
+  nella chain di accesso della partizione ispezionata: un export di
+  `Records:tenant-b` finisce in `Access:tenant-b`, chiunque l'abbia fatto. Chi ha ispezionato è
+  conservato così come arriva (fino a 128 caratteri), quindi è registrato anche
+  quando non è una chiave soggetto Tasselli. Una chiamata a
+  `AuditChainVerifier` dal tuo codice non registra nulla.
+- Il sealer in hosting controlla anche lo stream di accesso come quello delle
+  operazioni: gli eventi concatenati senza sigillo né riga pending sono contati
+  su `tasselli.audit.orphan_entries`, e le righe pending che non
+  corrispondono ad alcun evento concatenato, o a uno già sigillato, sono
+  cancellate e contate su `tasselli.audit.pending_rejected`. Entrambi i
+  controlli guardano indietro di `OrphanWindow` (7 giorni) e ignorano le righe
+  più recenti di `OrphanAge` (1 ora), impostati su `AccessChainOptions`.
+  `AccessChainMaintenance.RequeueOrphansAsync` rimette in coda gli orfani.
+
+### Abilitarla su ogni nodo, poi eseguire il backfill
+
+Un nodo senza la access chain scrive eventi senza riga di chain, che quindi non
+sono concatenati. Abilita prima la chain su ogni nodo, poi esegui il backfill
+una sola volta, fuori dagli orari di punta. Legge `authentication_audit` per
+tempo senza un indice dedicato:
+
+```csharp
+AccessChainBackfillResult result = await maintenance.BackfillAccessChainAsync(
+    before: null,
+    cancellationToken
+);
+```
+
+Risolvi `AccessChainMaintenance<IdentityDbContext>`. Concatena le righe senza
+riga di chain e più vecchie di `BackfillMargin` (1 ora per impostazione
+predefinita, così non entra mai in competizione con un login in corso) e di
+`before` quando lo passi, dalla più vecchia, a pagine di `BackfillBatchSize`, e
+registra l'esecuzione come evento `Audit.AccessChainBackfilled` concatenato
+subito dopo. Un ispettore può così vedere che le righe precedenti sono state
+concatenate retroattivamente. Il risultato riporta il numero e i tempi
+dell'evento più vecchio e più recente concatenati; conservalo nei registri
+operativi, perché la riga dell'evento non ha colonne per questi dati. Allo stesso modo, un
+nodo senza interceptor scrive modifiche ai record senza voce: abilita l'audit
+delle operazioni su ogni nodo prima di trattare un'entità come record
+elettronico.
+
+## Verificare la chain
+
+`AddTasselliAuditExport` registra `AuditChainVerifier`. Pianifica una
+verifica e imposta un avviso su `tasselli.audit.verification_failures`. Una
+verifica eseguita dal tuo codice non scrive nessun evento `Audit.Verified`; lo
+registra solo la route di verifica:
+
+```csharp
+AuditVerificationReport report = await verifier.VerifySourceAsync(
+    source,
+    AuditChains.ChainId(AuditStream.Records, "default"),
+    keys.Keys,
+    cancellationToken: cancellationToken
+);
+if (report.Issues.Any(issue => issue.Kind != AuditVerificationIssueKind.Unauthenticated))
+{
+    logger.LogError("Audit chain broken at {Sequence}.", report.FirstBreak);
+}
+```
+
+`source` è l'`IAuditChainSource` dello stream e `keys` è
+l'`AuditVerificationKeys` registrato. Il verificatore ricalcola gli hash di
+contenuto e gli hash di chain, controlla la densità della sequenza e ogni firma
+di checkpoint, e riporta ogni problema anziché solo il primo
+(`tasselli.audit.verification_failures` conta i report con un problema di
+integrità; `Unauthenticated` da solo non lo è): `SequenceGap`,
+`MissingEntry`, `ContentAltered`, `ContentMismatch`, `ChainBroken`,
+`CheckpointSignatureInvalid`, `CheckpointMismatch`, `Truncated`,
+`HeadMismatch` e `Unauthenticated`. `UnsignedTail` è il numero di voci dopo
+l'ultimo checkpoint. Una chiave verifica solo i checkpoint creati tra il suo
+`ValidFrom` e il suo `ValidUntil`.
+
+Verificare dal database prova che la chain è coerente e che i checkpoint che vi
+trova sono firmati. Non può provare che nessun checkpoint sia stato cancellato:
+chi ha accesso in scrittura al database può modificare una voce, ricalcolare i
+sigilli e la head da lì in poi e cancellare i checkpoint successivi. Per questo
+le voci dopo l'ultimo checkpoint verificato sono riportate come
+`Unauthenticated`, e una chain senza checkpoint verificati non è mai valida: un
+report è valido solo quando un checkpoint firmato copre la sua ultima sequenza.
+Tra due checkpoint quel problema è atteso; imposta un avviso quando
+`UnsignedTail` supera il tuo intervallo di checkpoint.
+
+Senza un anchor esterno, la cancellazione dei checkpoint non è rilevabile.
+Conserva i checkpoint fuori dal database (un `IAuditCheckpointAnchor`, o i
+checkpoint di export precedenti) e passali come `TrustedCheckpoints`: un
+checkpoint fidato a cui la chain non corrisponde più viene riportato, e uno
+oltre la head riporta `Truncated`, anche quando `ToSequence` chiude
+l'intervallo prima di esso. Anche un intervallo con `ToSequence` le cui voci
+finiscono prima della head (o prima di `ToSequence`, quando la head è più
+avanti) riporta `Truncated`. Una riscrittura precedente all'ultimo
+checkpoint è riportata dal verificatore come `CheckpointMismatch`; una
+riscrittura successiva, con i checkpoint seguenti cancellati, è rilevata solo
+da un checkpoint fidato.
+
+Il sealer non firma mai una head che non discende dall'ultimo checkpoint
+firmato: la firma dell'ultimo checkpoint deve essere valida, e ogni sigillo
+successivo deve collegarsi a esso con il proprio hash di contenuto ricalcolato.
+Un rifiuto è contato in `tasselli.audit.checkpoints_refused`, e quella chain
+non viene ricontrollata prima che sia passato `CheckpointInterval`, quindi le
+sue voci successive restano non firmate finché la causa non è rimossa. La
+firma è controllata con le chiavi pubbliche del signer e con le chiavi di
+verifica registrate (`AuditExportOptions.PublicKeys`): conserva in una delle
+due la chiave pubblica di ogni chiave che ha firmato un checkpoint
+(`RetiredKeys` per il signer PEM), altrimenti una rotazione ferma i
+checkpoint.
+
+Quando `checkpoints_refused` cresce:
+
+1. Verifica la chain dal database e con i checkpoint che conservi fuori da esso
+   come `TrustedCheckpoints`. I problemi indicano la sequenza.
+2. `CheckpointSignatureInvalid` sull'ultimo checkpoint, il cui `KeyId` è una
+   delle tue chiavi di firma, senza altri problemi: manca la sua chiave
+   pubblica. Aggiungila e riavvia il sealer.
+3. `CheckpointSignatureInvalid` su una riga di checkpoint che nessuna delle
+   tue chiavi ha firmato: non l'ha scritta il sealer. Conservane una copia come
+   prova, poi cancellala con il principal proprietario delle migrazioni (il
+   sealer può solo inserire e leggere i checkpoint), come passo manuale che
+   registri.
+4. `ContentAltered`, `ChainBroken` o `CheckpointMismatch`: trattalo come un
+   incidente. Ripristina le righe alterate da un backup o da un export,
+   verifica di nuovo, e registra cosa è successo e cosa è stato ripristinato.
+
+I checkpoint riprendono al tentativo successivo dopo `CheckpointInterval`, o
+subito dopo un riavvio del sealer.
+
+`VerifyBundleAsync` verifica un file di export senza il database. Passa le
+chiavi pubbliche di cui ti fidi: un bundle risulta valido solo quando un
+checkpoint firmato da una di esse copre la sua ultima sequenza. Senza chiavi
+fidate (quelle del manifest viaggiano con il file) o con voci dopo l'ultimo
+checkpoint, aggiunge un problema `Unauthenticated`: il file è coerente, ma la
+sua origine non è dimostrata. Un bundle senza voci non è mai valido. Voci che
+finiscono prima del `toSequence` del manifest riportano `Truncated`, e così un
+checkpoint fidato della chain oltre l'ultima voce, anche oltre l'intervallo del
+manifest: il manifest non è firmato, quindi un intervallo accorciato non prova
+nulla. Passa solo i checkpoint fidati fino alla fine dell'intervallo esportato
+quando l'export copre una parte della chain. Esporta fino a un checkpoint
+(`to`) per consegnare una copia interamente firmata.
+
+## Esportare per l'ispezione
+
+```csharp
+builder.Services.AddTasselliAuditExport();
+
+var result = await exporter.ExportAsync(
+    output,
+    AuditExportRequest.For(AuditStream.Records, "default", AuditExportFormat.JsonLines),
+    cancellationToken
+);
+```
+
+Un export trasmette una chain e un intervallo con memoria costante. Quando è
+registrato un `IAuditInspectionRecorder`, registra `Audit.Exported` prima di
+trasmettere, e se la registrazione fallisce l'export si ferma; senza recorder,
+un export programmatico non viene registrato. Scegli un intervallo con `FromSequence` e `ToSequence`, oppure con
+`FromUtc` (incluso) e `ToUtc` (escluso).
+
+- `JsonLines` scrive ogni riga di voce seguita dalla sua riga di sigillo, poi
+  una riga per checkpoint, poi una riga di manifest con chain, intervallo, hash
+  della testa, chiavi pubbliche con validità, istante dell'export, esportatore
+  e versione di Tasselli.
+- `Csv` è la copia leggibile: UTC del server in una colonna a parte e un'ora
+  locale nel fuso orario di presentazione quando è registrato un `IZonedClock`.
+- `IncludeProtectedValues = true` decifra i campi protetti in un membro separato
+  e richiede un `ISecretProtector`. Lo stream degli accessi non contiene valori
+  protetti e lo rifiuta.
+
+### Mappare le route
+
+`MapTasselliAuditExport` in `Tasselli.Auditing.AspNetCore` mappa
+`GET /audit/{stream}/export` e `POST /audit/{stream}/verify`, dove `stream` è
+`records` oppure `access`. Per impostazione predefinita non viene mappato nulla
+e nessun permesso ha un valore predefinito:
+
+```csharp
+builder.Services.AddTasselliAssurance();
+builder.Services.AddTasselliAuditExport();
+builder.Services.AddTasselliAuditInspectionRecorder<IdentityDbContext>();
+
+app.MapTasselliAuditExport(options =>
+{
+    options.ExportPermission = "audit.export";
+    options.VerifyPermission = "audit.verify";
+    options.ProtectedValuesPermission = "audit.export-protected";
+    options.RequireStepUp = routes =>
+        routes.RequireTasselliAssurance(
+            AuthenticationAssurance.MultiFactor,
+            TimeSpan.FromMinutes(5)
+        );
+});
+```
+
+- Servono tutti e tre i permessi, e serve un `IAuditInspectionRecorder`
+  (`AddTasselliAuditInspectionRecorder<TContext>`, oppure
+  `AddTasselliAccessChain`), altrimenti la mappatura lancia un'eccezione
+  all'avvio indicando la chiamata mancante.
+- Lo step-up è obbligatorio. `RequireStepUp` viene applicato alle route, la
+  mappatura lancia un'eccezione senza di esso e ogni richiesta fallisce se il
+  suo endpoint non porta un requisito di assurance, quindi una convenzione che
+  non ne aggiunge nessuno non può aprire le route.
+- L'ispettore registrato è l'`IAuditActorSource` registrato quando indica un
+  utente. Con `AddTasselliAuditSessionActor`, un export fatto in una sessione
+  di impersonificazione indica come attore il membro dello staff presente e
+  come per conto di l'account impersonificato. Senza, viene registrato il
+  soggetto autenticato.
+- L'export accetta `partition`, `format` (`jsonl` oppure `csv`), `from` e `to`
+  (sequenze), `fromUtc` e `toUtc`, e `protected=true`. La verifica accetta
+  `partition` nella query e un corpo JSON facoltativo con `fromSequence`,
+  `toSequence` e `trustedCheckpoints` (checkpoint conservati fuori dal
+  database, come li scrive un export, al massimo 256; di più fallisce con
+  400). Non esiste una route "tutte le partizioni".
+- Entrambe le route portano la partizione nella query string, quindi il tuo
+  permission binder la legge dall'`HttpContext` che riceve
+  (`Request.Query["partition"]`) e decide per partizione prima che venga
+  eseguito l'handler: scrivi tu quella decisione.
+
+## Verificare un'esportazione
+
+`tasselli-audit` verifica un export JSON Lines su qualsiasi macchina, senza
+l'applicazione, il suo database o la rete. Serve a un ispettore che ha ricevuto
+il file. Esegue lo stesso `AuditChainVerifier` di `VerifyBundleAsync`:
+
+```sh
+dotnet tool install --global Tasselli.Auditing.Tool
+tasselli-audit verify records-default.jsonl --keys keys.json
+```
+
+`keys.json` contiene le chiavi pubbliche di cui ti fidi, pubblicate dal sistema
+che ha prodotto l'export, come array JSON. `validFrom` e `validUntil` sono
+facoltativi:
+
+```json
+[
+  {
+    "keyId": "audit-2026",
+    "algorithm": "ES256",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+  }
+]
+```
+
+`--checkpoints anchors.jsonl` aggiunge i checkpoint che conservi fuori dal
+database: un oggetto JSON per riga, nel formato scritto da un export. Una riga
+che non è un checkpoint viene ignorata, quindi come file va bene un export
+precedente. Un checkpoint così, oltre l'ultima voce dell'export, riporta
+`Truncated`, anche oltre l'intervallo dichiarato dal manifest, perché il
+manifest non è firmato: quando l'export copre solo una parte della chain, passa
+solo i checkpoint fino alla sua fine. Anche voci che finiscono prima del
+`toSequence` del manifest riportano `Truncated`, e un export senza voci non è
+mai valido. `--json` stampa il
+risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`
+o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
+problema con `kind`, `sequence` ed `entryId`.
+
+| Codice di uscita | Significato |
+| --- | --- |
+| 0 | L'export è coerente e un checkpoint firmato da una chiave fidata copre la sua ultima voce. |
+| 1 | Il verificatore ha segnalato almeno un problema, compreso `Unauthenticated`. |
+| 2 | Argomenti errati, oppure il file manca, non è leggibile o è malformato. Non è stato verificato nulla. |
+
+Leggi il codice di uscita 1 dallo stato. `unauthenticated` non è una
+manomissione: l'export è coerente, ma nessuna chiave fidata ha firmato un
+checkpoint sulla sua ultima voce, quindi la sua origine non è dimostrata. Succede
+quando non passi `--keys` (le chiavi dentro il file non provano nulla, e
+l'output lo dice) oppure quando ci sono voci dopo l'ultimo checkpoint. `broken`
+indica un problema diverso da `Unauthenticated`: una voce alterata, un buco,
+un legame rotto, una firma errata o una coda rimossa.
+
+Lo strumento verifica gli stream `Records` e `Access`. L'export di uno stream di
+audit definito dal tuo prodotto richiede un hasher proprio, quindi lo strumento
+lo rifiuta con codice di uscita 2; verificalo con `VerifyBundleAsync` e il tuo
+hasher. Lo strumento legge solo gli export e non ha una modalità database.
+
+## Distribuirlo in sicurezza
+
+La chain dimostra l'integrità dopo il sigillo. I permessi del database qui
+sotto impediscono all'applicazione di riscrivere la storia fin dall'inizio, e
+spetta all'operatore applicarli. Tasselli non fornisce SQL; questi script sono
+esempi da adattare.
+
+1. Crea tre principal del database: l'applicazione, il sealer e un proprietario
+   delle migrazioni che esegue il DDL e non viene usato a runtime.
+2. Applica i grant per il tuo provider, poi passa una `sealerContextFactory`
+   con la connessione del principal del sealer sia ad `AddTasselliAuditSealer`
+   sia ad `AddTasselliAccessChain`. Solo la prima registra un warning quando la
+   factory manca.
+3. Attiva `READ_COMMITTED_SNAPSHOT` su SQL Server.
+4. Tieni ogni host su NTP e monitora lo scarto: la chain non può rilevare un
+   orologio sbagliato.
+5. Fai il backup delle chiavi di firma e delle tabelle di audit, e prova un
+   ripristino.
+
+### Concedere i permessi del database
+
+Gli script presuppongono i nomi di tabella predefiniti e uno schema `audit` per
+le tabelle delle operazioni e `security` per quelle delle identità; adattali se
+passi altri nomi (le configurazioni accettano un argomento `table`) o usi una
+naming convention. Le colonne mantengono i nomi delle proprietà EF.
+
+| Principal | Tabelle | Diritti |
+| --- | --- | --- |
+| Applicazione | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
+| Applicazione | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
+| Applicazione | `authentication_access_context` | anche `DELETE`, per pulizia e cancellazione |
+| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain` | `SELECT` |
+| Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
+| Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |
+| Sealer | `audit_chain_heads`, `access_chain_heads` | `SELECT`, `INSERT`, `UPDATE`: il sealer crea una testa alla genesi |
+| Sealer | `audit_checkpoints`, `access_checkpoints` | `UPDATE` solo sulla colonna `ExternalReceipt` |
+
+Nessun principal ottiene `UPDATE` o `DELETE` su voci, sigilli o
+`authentication_audit`. L'applicazione ha bisogno anche dei tuoi diritti
+abituali sulle altre tabelle delle identità; verificali sul tuo carico di
+lavoro.
+
+PostgreSQL. Racchiudi i nomi delle colonne tra virgolette, perché PostgreSQL
+converte in minuscolo i nomi senza virgolette. I test di Tasselli non
+eseguono questo script, quindi rivedilo prima su una copia:
+
+```sql
+-- Give the LOGIN roles a password, or grant audit_app and audit_sealer to your
+-- existing login users instead.
+CREATE ROLE audit_app LOGIN;
+CREATE ROLE audit_sealer LOGIN;
+
+GRANT USAGE ON SCHEMA audit, security TO audit_app, audit_sealer;
+
+GRANT INSERT, SELECT ON audit.audit_entries, audit.audit_pending,
+    security.authentication_audit, security.authentication_audit_chain,
+    security.authentication_audit_inspection, security.authentication_access_context,
+    security.access_pending TO audit_app;
+GRANT SELECT ON audit.audit_seals, audit.audit_chain_heads, audit.audit_checkpoints,
+    security.access_seals, security.access_chain_heads,
+    security.access_checkpoints TO audit_app;
+GRANT DELETE ON security.authentication_access_context TO audit_app;
+
+GRANT SELECT ON audit.audit_entries, security.authentication_audit,
+    security.authentication_audit_chain TO audit_sealer;
+GRANT SELECT, DELETE ON audit.audit_pending, security.access_pending TO audit_sealer;
+GRANT INSERT, SELECT ON audit.audit_seals, security.access_seals,
+    audit.audit_checkpoints, security.access_checkpoints TO audit_sealer;
+GRANT SELECT, INSERT, UPDATE ON audit.audit_chain_heads,
+    security.access_chain_heads TO audit_sealer;
+GRANT UPDATE ("ExternalReceipt") ON audit.audit_checkpoints TO audit_sealer;
+GRANT UPDATE ("ExternalReceipt") ON security.access_checkpoints TO audit_sealer;
+```
+
+SQL Server. **Non verificato su un SQL Server reale.** Provalo prima su una
+copia del tuo database:
+
+```sql
+CREATE ROLE audit_app;
+CREATE ROLE audit_sealer;
+ALTER ROLE audit_app ADD MEMBER [app_user];
+ALTER ROLE audit_sealer ADD MEMBER [sealer_user];
+
+GRANT INSERT, SELECT ON OBJECT::audit.audit_entries TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::audit.audit_pending TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_chain TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_audit_inspection TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.authentication_access_context TO audit_app;
+GRANT INSERT, SELECT ON OBJECT::security.access_pending TO audit_app;
+GRANT SELECT ON OBJECT::audit.audit_seals TO audit_app;
+GRANT SELECT ON OBJECT::audit.audit_chain_heads TO audit_app;
+GRANT SELECT ON OBJECT::audit.audit_checkpoints TO audit_app;
+GRANT SELECT ON OBJECT::security.access_seals TO audit_app;
+GRANT SELECT ON OBJECT::security.access_chain_heads TO audit_app;
+GRANT SELECT ON OBJECT::security.access_checkpoints TO audit_app;
+GRANT DELETE ON OBJECT::security.authentication_access_context TO audit_app;
+
+GRANT SELECT ON OBJECT::audit.audit_entries TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit_chain TO audit_sealer;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_sealer;
+GRANT SELECT, DELETE ON OBJECT::security.access_pending TO audit_sealer;
+GRANT INSERT, SELECT ON OBJECT::audit.audit_seals TO audit_sealer;
+GRANT INSERT, SELECT ON OBJECT::security.access_seals TO audit_sealer;
+GRANT INSERT, SELECT ON OBJECT::audit.audit_checkpoints TO audit_sealer;
+GRANT INSERT, SELECT ON OBJECT::security.access_checkpoints TO audit_sealer;
+GRANT SELECT, INSERT, UPDATE ON OBJECT::audit.audit_chain_heads TO audit_sealer;
+GRANT SELECT, INSERT, UPDATE ON OBJECT::security.access_chain_heads TO audit_sealer;
+GRANT UPDATE (ExternalReceipt) ON OBJECT::audit.audit_checkpoints TO audit_sealer;
+GRANT UPDATE (ExternalReceipt) ON OBJECT::security.access_checkpoints TO audit_sealer;
+
+ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+```
+
+L'isolamento `READ COMMITTED` predefinito fa attendere la lettura del sealer
+sugli inserimenti non confermati del prodotto in `audit_pending`.
+`READ_COMMITTED_SNAPSHOT ON` elimina l'attesa; Tasselli non può usare un hint
+di tabella, perché non fornisce SQL. `WITH ROLLBACK IMMEDIATE` disconnette le
+altre sessioni, quindi eseguilo in una finestra di manutenzione.
+
+SQLite non ha grant. L'audit trail funziona su SQLite e la chain rileva
+comunque le modifiche, ma l'applicazione e il sealer condividono un solo file
+di database, quindi nulla impedisce all'applicazione di scrivere sigilli.
+Considera SQLite solo come integrità per rilevazione, adatta a test e
+installazioni a nodo singolo. Preferisci la modalità WAL. PostgreSQL non
+richiede altre impostazioni.
+
+Funzioni facoltative del database come le ledger table di SQL Server, la
+row-level security di PostgreSQL e i backup write-once sono una tua scelta e non
+sono richieste.
+
+## Errori e metriche
+
+`AuditException` porta uno di questi codici. Un salvataggio o un append che
+fallisce non scrive nulla:
+
+| Codice | Causa |
+| --- | --- |
+| `Audit.ActorMissing` | Nessun attore: registra una sorgente di attore o usa `RunAs` |
+| `Audit.ReasonRequired` | Il record richiede un motivo e nessuno scope lo ha fornito |
+| `Audit.DisconnectedUpdate` | Un aggiornamento scollegato con `DisconnectedUpdates.Refuse` |
+| `Audit.TransactionRequired` | Una chiave generata dal database senza transazione esplicita |
+| `Audit.PayloadTooLarge` | Le modifiche serializzate superano i 262.144 caratteri |
+| `Audit.InvalidPartition` | Una partizione fuori da `[a-z0-9._-]{1,128}`, o un contesto non corrispondente |
+| `Audit.PartitionChanged` | Un record modificato è stato spostato tra partizioni |
+| `Audit.InvalidValue` | Una stringa malformata, un carattere NUL o un motivo non valido |
+
+`Audit.ReasonRequired`, `Audit.PayloadTooLarge` e `Audit.InvalidValue`
+rispondono come errori di validazione; gli altri sono problemi di
+configurazione e restano inattesi.
+
+Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
+`tasselli.audit.seal_lag` (secondi, istogramma),
+`tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
+`tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`
+e `tasselli.audit.observer_failures`. Imposta avvisi su
+`content_mismatches`, `orphan_entries` o `verification_failures` diversi da
+zero, e su un `seal_lag` in crescita.
+
+Avanti: l'[access context](/tasselli-dotnet/0.30.0/en/access-context) e l'[autenticazione
+forte](/tasselli-dotnet/0.30.0/en/strong-authentication).

@@ -2,7 +2,7 @@
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
-uses Tasselli 0.29.1; the exact API contract is in [external login](doc:oidc-login).
+uses Tasselli 0.30.0; the exact API contract is in [external login](doc:oidc-login).
 
 A signed session assertion never authorizes an API call. Since 0.26.0 Tasselli
 can give a stateless BFF a signed statement of who the session belongs to, but
@@ -68,9 +68,9 @@ switching traffic; Tasselli cannot configure the product's BFF routes.
 
 | Port/state | Responsibility |
 | --- | --- |
-| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas; `AddTasselliOidcLoginIntentStore<TContext>()` provides an EF store (unreleased) |
+| `IOidcLoginIntentStore` | Durable, expiring, provider/client-bound intent and atomic one-use consumption across replicas; `AddTasselliOidcLoginIntentStore<TContext>()` provides an EF store (since 0.30.0) |
 | `IOidcLoginCompletion` | Current user/linking admission, stable external key, audit and local MFA/session handoff |
-| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT; `AddTasselliOidcClientSecrets(section)` reads the others from configuration (unreleased) |
+| `IOidcClientSecretSource` | Runtime confidential-client secret; Apple uses its signed client-secret JWT; `AddTasselliOidcClientSecrets(section)` reads the others from configuration (since 0.30.0) |
 | BFF pending state | Original client/session binding and safe return context, not an anonymous UserId from JSON |
 | Shared Data Protection | Correlation/state readability across API instances |
 
@@ -100,7 +100,7 @@ provider principal directly into the application's session.
 
 ## Forward the runtime provider callback
 
-Unreleased. A runtime provider (see
+Available since **0.30.0**. A runtime provider (see
 [sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli))
 redirects the browser to one fixed callback for every tenant, driver and
 provider. Register `https://<public origin><PublicPathBase>/auth/external/callback`

@@ -2,7 +2,7 @@
 
 Give approved modules a shared EF model without hiding context ownership,
 transactions or tenant admission. The optional composition APIs arrived in 0.18.0
-and are available in the 0.29.1 package family.
+and are available in the 0.30.0 package family.
 
 ## Choose the ownership boundary
 

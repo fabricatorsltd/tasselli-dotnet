@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.29.1**. Consumer upgrades and product deployment remain
+Release candidate: **0.30.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -45,7 +45,20 @@ CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
 
-Version **0.29.1** (unreleased) fixes one-time token parsing: password reset
+Version **0.30.0** adds email confirmation by a subject-bound link or a grouped
+six-character code (`MapTasselliEmailConfirmation`, with
+`IOneTimeIntentStore.ReplaceForSubjectAsync` for atomic resend), session
+listing next to session revocation and a step-up proof for revocation past the
+sign-in age, and login through Tasselli for runtime external providers with
+`IExternalAccountAdmission`, EF login intent stores and configuration client
+secret sources. Breaking: subject erasure fails a run whose registered OIDC or
+runtime login intent store its context does not map. SQL Server 2022 is
+verified locally as described above. Hosts that map the new login intent tables
+generate a migration. See [the changelog](../CHANGELOG.md). Local candidate
+verification covers 255 unit tests, 2984 integration tests (123 skipped in the
+default run), and 116 tests on each of PostgreSQL 16 and SQL Server 2022.
+
+Version **0.29.1** fixes one-time token parsing: password reset
 and email-link login completion answer 400 `Authentication.InvalidProof`
 instead of 500 for a token with a non-canonical base64url character, and
 `OneTimeIntentService.ConsumeAsync` and `IsWellFormed` no longer throw

@@ -22,7 +22,17 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.29.1**. It fixes one-time token parsing: a
+This bundle describes **0.30.0**. It adds
+[email confirmation](doc:identity-http#confirm-an-email-address) by a
+subject-bound link or a grouped six-character code,
+[session listing](doc:mobile-authentication#list-the-subjects-sessions) next to
+session revocation, which also accepts a step-up proof, and
+[login through Tasselli](doc:runtime-external-login#sign-in-through-tasselli)
+for runtime external providers, with EF stores for the login intents and client
+secrets read from configuration. Subject erasure now fails a run whose
+registered login intent store it cannot reach. The PostgreSQL integration
+suites also run against SQL Server 2022.
+Version 0.29.1 fixes one-time token parsing: a
 non-canonical [one-time intent](doc:one-time-intents) token is refused instead
 of throwing.
 Version 0.29.0 renames the product to Tasselli: every

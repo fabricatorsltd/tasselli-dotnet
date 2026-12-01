@@ -113,7 +113,7 @@ conferiscono MFA locale. Consensi e token per mailbox/CRM restano separati.
 
 ## Accedere tramite Tasselli
 
-Non rilasciato. Un provider runtime può terminare nello stesso login Tasselli dei
+Disponibile dalla **0.30.0**. Un provider runtime può terminare nello stesso login Tasselli dei
 [provider fissi](doc:oidc-login#sign-in-through-tasselli): stesso
 `ILoginProviderLinks`, stessa continuazione di login, gestione dell'account
 bloccato e del secondo fattore, handle di registrazione e route di finish. Vale

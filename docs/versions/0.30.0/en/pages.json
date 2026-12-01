@@ -1,0 +1,3130 @@
+[
+  {
+    "id": "overview",
+    "title": "Build a product with Tasselli",
+    "summary": "Start from your goal and understand the ownership boundaries.",
+    "group": "Start here",
+    "kind": "concept",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/overview",
+    "content": "pages/overview.md",
+    "source": "docs/content/overview.md",
+    "sha256": "34f844cabda5a92241bafb96c7aa42ecd2fa6b01d90bf3d52cefbc9f87582498",
+    "headings": [
+      {
+        "id": "build-a-product-with-tasselli",
+        "title": "Build a product with Tasselli",
+        "level": 1
+      },
+      {
+        "id": "choose-your-path",
+        "title": "Choose your path",
+        "level": 2
+      },
+      {
+        "id": "release-and-scope",
+        "title": "Release and scope",
+        "level": 2
+      },
+      {
+        "id": "what-you-get",
+        "title": "What you get",
+        "level": 2
+      },
+      {
+        "id": "follow-a-complete-integration-path",
+        "title": "Follow a complete integration path",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "architecture",
+      "overview"
+    ]
+  },
+  {
+    "id": "getting-started",
+    "title": "Install your first Tasselli packages",
+    "summary": "Install from nuget.org or the prerelease feed and run a verified package consumer.",
+    "group": "Start here",
+    "kind": "tutorial",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/getting-started",
+    "content": "pages/getting-started.md",
+    "source": "docs/content/getting-started.md",
+    "sha256": "e9e06bb5ae285d2561330fa24b495a9c84593a85b6746d05f51ac169fac978f5",
+    "headings": [
+      {
+        "id": "install-your-first-tasselli-packages",
+        "title": "Install your first Tasselli packages",
+        "level": 1
+      },
+      {
+        "id": "prerequisites",
+        "title": "Prerequisites",
+        "level": 2
+      },
+      {
+        "id": "configure-package-sources",
+        "title": "Configure package sources",
+        "level": 2
+      },
+      {
+        "id": "create-and-restore-the-consumer",
+        "title": "Create and restore the consumer",
+        "level": 2
+      },
+      {
+        "id": "move-into-a-real-host",
+        "title": "Move into a real host",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "quickstart",
+      "NuGet",
+      "install"
+    ]
+  },
+  {
+    "id": "first-api",
+    "title": "Create your first API",
+    "summary": "Run a real .NET HTTP service with invariant JSON, structured logs, OpenAPI and Scalar.",
+    "group": "Start here",
+    "kind": "tutorial",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/first-api",
+    "content": "pages/first-api.md",
+    "source": "docs/content/first-api.md",
+    "sha256": "5eba51d53ac6a586cbd4ff82b84006844cc199166b208c7845709ebcac3656e6",
+    "headings": [
+      {
+        "id": "create-your-first-api",
+        "title": "Create your first API",
+        "level": 1
+      },
+      {
+        "id": "before-you-start",
+        "title": "Before you start",
+        "level": 2
+      },
+      {
+        "id": "create-the-application",
+        "title": "Create the application",
+        "level": 2
+      },
+      {
+        "id": "run-and-exercise-it",
+        "title": "Run and exercise it",
+        "level": 2
+      },
+      {
+        "id": "understand-the-production-difference",
+        "title": "Understand the production difference",
+        "level": 2
+      },
+      {
+        "id": "add-one-capability-at-a-time",
+        "title": "Add one capability at a time",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "quickstart",
+      "HTTP",
+      "OpenAPI"
+    ]
+  },
+  {
+    "id": "packages",
+    "title": "Choose packages by responsibility",
+    "summary": "Select provider-neutral ports and optional host adapters.",
+    "group": "Start here",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/packages",
+    "content": "pages/packages.md",
+    "source": "docs/content/packages.md",
+    "sha256": "0d4b3b28d6684bb15598df6b9fd93c69ee98a988ca2b2ecd9a65a272e0db0503",
+    "headings": [
+      {
+        "id": "choose-packages-by-responsibility",
+        "title": "Choose packages by responsibility",
+        "level": 1
+      },
+      {
+        "id": "start-with-the-codes-role",
+        "title": "Start with the code's role",
+        "level": 2
+      },
+      {
+        "id": "add-a-capability",
+        "title": "Add a capability",
+        "level": 2
+      },
+      {
+        "id": "keep-product-ownership-visible",
+        "title": "Keep product ownership visible",
+        "level": 2
+      },
+      {
+        "id": "upgrade-deliberately",
+        "title": "Upgrade deliberately",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "dependencies",
+      "packages"
+    ]
+  },
+  {
+    "id": "authentication-paths",
+    "title": "Choose an authentication path",
+    "summary": "Choose browser, native, provider, passkey and machine flows with explicit product ownership.",
+    "group": "Start here",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/authentication-paths",
+    "content": "pages/authentication-paths.md",
+    "source": "docs/content/authentication-paths.md",
+    "sha256": "3db50646090f0c0dda187122281da14527041f78306e3073550b901bb85f29e9",
+    "headings": [
+      {
+        "id": "choose-an-authentication-path",
+        "title": "Choose an authentication path",
+        "level": 1
+      },
+      {
+        "id": "pick-the-first-proof",
+        "title": "Pick the first proof",
+        "level": 2
+      },
+      {
+        "id": "plan-the-complete-lifecycle",
+        "title": "Plan the complete lifecycle",
+        "level": 2
+      },
+      {
+        "id": "put-a-bff-in-front-of-browser-clients",
+        "title": "Put a BFF in front of browser clients",
+        "level": 2
+      },
+      {
+        "id": "decide-sensitive-operation-policy-explicitly",
+        "title": "Decide sensitive-operation policy explicitly",
+        "level": 2
+      },
+      {
+        "id": "validate-the-boundaries",
+        "title": "Validate the boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "request-security",
+    "title": "Protect browser and machine requests",
+    "summary": "Enforce antiforgery, trusted forwarding, key scopes and session revocation.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/request-security",
+    "content": "pages/request-security.md",
+    "source": "docs/content/request-security.md",
+    "sha256": "7e4aa992d829fd6d7d8fb433501c4b6d89fd0c1bda3d5cc4ad2c37ce370c991d",
+    "headings": [
+      {
+        "id": "protect-browser-and-machine-requests",
+        "title": "Protect browser and machine requests",
+        "level": 1
+      },
+      {
+        "id": "browser-writes",
+        "title": "Browser writes",
+        "level": 2
+      },
+      {
+        "id": "trusted-client-address",
+        "title": "Trusted client address",
+        "level": 2
+      },
+      {
+        "id": "api-keys",
+        "title": "API keys",
+        "level": 2
+      },
+      {
+        "id": "human-sessions",
+        "title": "Human sessions",
+        "level": 2
+      },
+      {
+        "id": "verify-the-boundary",
+        "title": "Verify the boundary",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "API keys",
+      "sessions",
+      "antiforgery"
+    ]
+  },
+  {
+    "id": "authorization",
+    "title": "Authorize product capabilities",
+    "summary": "Compose current actor/resource authorization, endpoint assurance and explicitly gated diagnostic timing.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/authorization",
+    "content": "pages/authorization.md",
+    "source": "docs/content/authorization.md",
+    "sha256": "be745253c7442fc72b7b29bae22c11669cb0aa4f91cd8199e5547944c3a06fa7",
+    "headings": [
+      {
+        "id": "authorize-capabilities-without-imposing-a-product-identity-model",
+        "title": "Authorize capabilities without imposing a product identity model",
+        "level": 1
+      },
+      {
+        "id": "ownership",
+        "title": "Ownership",
+        "level": 2
+      },
+      {
+        "id": "product-adapters",
+        "title": "Product adapters",
+        "level": 2
+      },
+      {
+        "id": "several-modules-one-host",
+        "title": "Several modules, one host",
+        "level": 2
+      },
+      {
+        "id": "combine-permission-and-assurance",
+        "title": "Combine permission and assurance",
+        "level": 2
+      },
+      {
+        "id": "gate-diagnostic-timing",
+        "title": "Gate diagnostic timing",
+        "level": 2
+      },
+      {
+        "id": "existing-permission-binding",
+        "title": "Existing permission binding",
+        "level": 2
+      },
+      {
+        "id": "acceptance",
+        "title": "Acceptance",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "permissions",
+      "authorization",
+      "diagnostics",
+      "roles",
+      "assurance"
+    ]
+  },
+  {
+    "id": "module-persistence",
+    "title": "Compose persistence across modules",
+    "summary": "Own contexts, transactions, variable EF models and immutable schema history.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/module-persistence",
+    "content": "pages/module-persistence.md",
+    "source": "docs/content/module-persistence.md",
+    "sha256": "042b4f6d646584b1c2107ae8da089d39f47251227a3fd398cbf41efc4c5b1104",
+    "headings": [
+      {
+        "id": "compose-persistence-across-modules",
+        "title": "Compose persistence across modules",
+        "level": 1
+      },
+      {
+        "id": "choose-the-ownership-boundary",
+        "title": "Choose the ownership boundary",
+        "level": 2
+      },
+      {
+        "id": "register-the-context-factory",
+        "title": "Register the context factory",
+        "level": 2
+      },
+      {
+        "id": "describe-a-variable-model-explicitly",
+        "title": "Describe a variable model explicitly",
+        "level": 2
+      },
+      {
+        "id": "apply-migrations-through-the-owner",
+        "title": "Apply migrations through the owner",
+        "level": 2
+      },
+      {
+        "id": "prove-the-composition-you-will-ship",
+        "title": "Prove the composition you will ship",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "runtime-defaults",
+    "title": "Keep technical values UTC and invariant",
+    "summary": "Configure explicit process and JSON defaults independent of deployment culture and timezone.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/runtime-defaults",
+    "content": "pages/runtime-defaults.md",
+    "source": "docs/content/runtime-defaults.md",
+    "sha256": "8908fafa49637fc877e53f2f6a8f48128107e5b1dae44f71fbc0aa44818ca311",
+    "headings": [
+      {
+        "id": "utc-instants-and-invariant-technical-culture",
+        "title": "UTC instants and invariant technical culture",
+        "level": 1
+      },
+      {
+        "id": "additional-explicit-policies-0190",
+        "title": "Additional explicit policies (0.19.0)",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "UTC",
+      "culture",
+      "decimal",
+      "timestamps"
+    ]
+  },
+  {
+    "id": "presentation-localization",
+    "title": "Localize presentation and app catalogs",
+    "summary": "Resolve scoped locale/timezone preferences and compose tenant-specific app translation catalogs.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/presentation-localization",
+    "content": "pages/presentation-localization.md",
+    "source": "docs/content/presentation-localization.md",
+    "sha256": "6d119c05893bf96ac024b0cd9e917819031343ce14a81d37cb5397ade0bde182",
+    "headings": [
+      {
+        "id": "request-presentation-and-runtime-app-translations",
+        "title": "Request presentation and runtime app translations",
+        "level": 1
+      },
+      {
+        "id": "httpbff-contract",
+        "title": "HTTP/BFF contract",
+        "level": 2
+      },
+      {
+        "id": "response-controls",
+        "title": "Response controls",
+        "level": 2
+      },
+      {
+        "id": "runtime-catalog-contract",
+        "title": "Runtime catalog contract",
+        "level": 2
+      },
+      {
+        "id": "catalog-bounds",
+        "title": "Catalog bounds",
+        "level": 3
+      },
+      {
+        "id": "request-zone-json-and-hostbackground-controls-0190",
+        "title": "Request-zone JSON and host/background controls (0.19.0)",
+        "level": 2
+      },
+      {
+        "id": "calendar-days-in-a-zone",
+        "title": "Calendar days in a zone",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "locale",
+      "timezone",
+      "translations",
+      "tenant"
+    ]
+  },
+  {
+    "id": "pagination",
+    "title": "Paginate by page, range or cursor",
+    "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",
+    "group": "Application contracts",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/pagination",
+    "content": "pages/pagination.md",
+    "source": "docs/content/pagination.md",
+    "sha256": "e9f7759856e023e933c60370c24efaa78f966bfec7731684d35df87d1573ed4c",
+    "headings": [
+      {
+        "id": "paginate-by-page-positional-range-or-cursor",
+        "title": "Paginate by page, positional range or cursor",
+        "level": 1
+      },
+      {
+        "id": "contracts-and-endpoint-policy",
+        "title": "Contracts and endpoint policy",
+        "level": 2
+      },
+      {
+        "id": "query-and-result-construction",
+        "title": "Query and result construction",
+        "level": 2
+      },
+      {
+        "id": "ordering-cursor-ownership-and-freshness",
+        "title": "Ordering, cursor ownership and freshness",
+        "level": 2
+      },
+      {
+        "id": "verification-and-adoption",
+        "title": "Verification and adoption",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "pagination",
+      "cursor",
+      "offset",
+      "range"
+    ]
+  },
+  {
+    "id": "action-confirmation",
+    "title": "Reauthenticate before a sensitive action",
+    "summary": "Use released OIDC reauthentication and fresh-factor proofs with product-owned action enforcement.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/action-confirmation",
+    "content": "pages/action-confirmation.md",
+    "source": "docs/content/action-confirmation.md",
+    "sha256": "780de0152e52834f1345a5e44e6bf555dbee800a4ce96959ade4e164e5a4ccc5",
+    "headings": [
+      {
+        "id": "reauthenticate-before-a-sensitive-action",
+        "title": "Reauthenticate before a sensitive action",
+        "level": 1
+      },
+      {
+        "id": "current-source-boundaries",
+        "title": "Current source boundaries",
+        "level": 2
+      },
+      {
+        "id": "oidc-only-users-dedicated-reauthentication",
+        "title": "OIDC-only users: dedicated reauthentication",
+        "level": 3
+      },
+      {
+        "id": "bind-authentication-to-the-actual-action",
+        "title": "Bind authentication to the actual action",
+        "level": 2
+      },
+      {
+        "id": "integration-checks",
+        "title": "Integration checks",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "confirmation",
+      "step-up",
+      "reauthentication",
+      "danger"
+    ]
+  },
+  {
+    "id": "strong-authentication",
+    "title": "Integrate strong authentication",
+    "summary": "Understand passkey, TOTP, recovery and host assurance responsibilities, post-login hooks and staff impersonation.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/strong-authentication",
+    "content": "pages/strong-authentication.md",
+    "source": "docs/content/strong-authentication.md",
+    "sha256": "05dc38ef65f41cb7614e3982f2b8265932090fe9309f5be73d784e4eb35a127e",
+    "headings": [
+      {
+        "id": "integrate-strong-authentication-and-sessions",
+        "title": "Integrate strong authentication and sessions",
+        "level": 1
+      },
+      {
+        "id": "methods-and-assurance",
+        "title": "Methods and assurance",
+        "level": 2
+      },
+      {
+        "id": "register-and-protect-the-lifecycle",
+        "title": "Register and protect the lifecycle",
+        "level": 2
+      },
+      {
+        "id": "user-ids",
+        "title": "User ids",
+        "level": 2
+      },
+      {
+        "id": "issue-user-ids",
+        "title": "Issue user ids",
+        "level": 3
+      },
+      {
+        "id": "non-reuse-is-your-products-duty",
+        "title": "Non-reuse is your product's duty",
+        "level": 3
+      },
+      {
+        "id": "authority-identity-providers-and-what-to-store",
+        "title": "Authority, identity providers and what to store",
+        "level": 3
+      },
+      {
+        "id": "upgrade-from-028",
+        "title": "Upgrade from 0.28",
+        "level": 3
+      },
+      {
+        "id": "native-identity-and-acceptance",
+        "title": "Native identity and acceptance",
+        "level": 2
+      },
+      {
+        "id": "new-session-admission-in-0110",
+        "title": "New-session admission in 0.11.0",
+        "level": 2
+      },
+      {
+        "id": "replace-a-lost-factor-from-a-recovery-session-0290",
+        "title": "Replace a lost factor from a recovery session (0.29.0)",
+        "level": 2
+      },
+      {
+        "id": "realtime-connections-in-0213",
+        "title": "Realtime connections in 0.21.3",
+        "level": 2
+      },
+      {
+        "id": "trusted-factor-operations",
+        "title": "Trusted factor operations",
+        "level": 2
+      },
+      {
+        "id": "audit-actor",
+        "title": "Audit actor",
+        "level": 3
+      },
+      {
+        "id": "reset-a-subjects-factors",
+        "title": "Reset a subject's factors",
+        "level": 3
+      },
+      {
+        "id": "read-factor-summaries-in-bulk",
+        "title": "Read factor summaries in bulk",
+        "level": 3
+      },
+      {
+        "id": "restricted-sessions",
+        "title": "Restricted sessions",
+        "level": 2
+      },
+      {
+        "id": "carry-a-session-policy-with-the-restriction",
+        "title": "Carry a session policy with the restriction",
+        "level": 3
+      },
+      {
+        "id": "session-elevation",
+        "title": "Session elevation",
+        "level": 2
+      },
+      {
+        "id": "handle-elevate-responses",
+        "title": "Handle /elevate responses",
+        "level": 3
+      },
+      {
+        "id": "endpoint-assurance-and-the-actor-seam",
+        "title": "Endpoint assurance and the actor seam",
+        "level": 2
+      },
+      {
+        "id": "start-a-transient-session",
+        "title": "Start a transient session",
+        "level": 2
+      },
+      {
+        "id": "name-the-account-in-authenticators",
+        "title": "Name the account in authenticators",
+        "level": 2
+      },
+      {
+        "id": "react-to-logins-and-security-events",
+        "title": "React to logins and security events",
+        "level": 2
+      },
+      {
+        "id": "impersonate-a-user-as-staff",
+        "title": "Impersonate a user as staff",
+        "level": 2
+      },
+      {
+        "id": "upgrade-from-021x",
+        "title": "Upgrade from 0.21.x",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "passkey",
+      "MFA",
+      "WebAuthn",
+      "biometric",
+      "impersonation",
+      "post-login hook"
+    ]
+  },
+  {
+    "id": "identity-http",
+    "title": "Map the Tasselli identity routes",
+    "summary": "Evaluate MFA rules over product facts and map factor, step-up, reauthentication, passkey, password, email-link and OIDC login, reset and unlink routes, and upgrade from 0.25.0.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/identity-http",
+    "content": "pages/identity-http.md",
+    "source": "docs/content/identity-http.md",
+    "sha256": "4f8e13f3e5f4cad9c76fa8085da3cfd000a0c060a206d7fabbf0349a4a78d802",
+    "headings": [
+      {
+        "id": "map-the-tasselli-identity-routes",
+        "title": "Map the Tasselli identity routes",
+        "level": 1
+      },
+      {
+        "id": "register-the-identity",
+        "title": "Register the identity",
+        "level": 2
+      },
+      {
+        "id": "supply-the-facts",
+        "title": "Supply the facts",
+        "level": 2
+      },
+      {
+        "id": "set-the-mfa-and-reauthentication-policy",
+        "title": "Set the MFA and reauthentication policy",
+        "level": 2
+      },
+      {
+        "id": "resolve-the-policy-from-the-product",
+        "title": "Resolve the policy from the product",
+        "level": 3
+      },
+      {
+        "id": "re-read-the-principal-facts-within-a-request",
+        "title": "Re-read the principal facts within a request",
+        "level": 3
+      },
+      {
+        "id": "enforce-tenant-mfa",
+        "title": "Enforce tenant MFA",
+        "level": 2
+      },
+      {
+        "id": "routes",
+        "title": "Routes",
+        "level": 2
+      },
+      {
+        "id": "choose-the-restriction-kinds-per-route",
+        "title": "Choose the restriction kinds per route",
+        "level": 3
+      },
+      {
+        "id": "step-up-and-enroll-a-factor",
+        "title": "Step up and enroll a factor",
+        "level": 3
+      },
+      {
+        "id": "conventions-on-the-returned-group",
+        "title": "Conventions on the returned group",
+        "level": 3
+      },
+      {
+        "id": "passkey-login",
+        "title": "Passkey login",
+        "level": 3
+      },
+      {
+        "id": "map-the-login-routes",
+        "title": "Map the login routes",
+        "level": 2
+      },
+      {
+        "id": "how-the-continuation-works",
+        "title": "How the continuation works",
+        "level": 3
+      },
+      {
+        "id": "read-the-login-answers",
+        "title": "Read the login answers",
+        "level": 3
+      },
+      {
+        "id": "sign-in-by-email-link",
+        "title": "Sign in by email link",
+        "level": 2
+      },
+      {
+        "id": "confirm-an-email-address",
+        "title": "Confirm an email address",
+        "level": 2
+      },
+      {
+        "id": "sign-in-through-an-external-provider",
+        "title": "Sign in through an external provider",
+        "level": 2
+      },
+      {
+        "id": "map-the-password-routes",
+        "title": "Map the password routes",
+        "level": 2
+      },
+      {
+        "id": "unlink-a-login-provider",
+        "title": "Unlink a login provider",
+        "level": 2
+      },
+      {
+        "id": "share-a-session-with-a-bff-and-start-impersonation",
+        "title": "Share a session with a BFF and start impersonation",
+        "level": 2
+      },
+      {
+        "id": "read-the-authentication-state",
+        "title": "Read the authentication state",
+        "level": 2
+      },
+      {
+        "id": "send-a-step-up-proof-with-a-request",
+        "title": "Send a step-up proof with a request",
+        "level": 2
+      },
+      {
+        "id": "upgrade-from-0250",
+        "title": "Upgrade from 0.25.0",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "MFA",
+      "step-up",
+      "tenant",
+      "passkey login",
+      "authentication state",
+      "login continuation",
+      "email link",
+      "upgrade"
+    ]
+  },
+  {
+    "id": "passwords",
+    "title": "Verify and store passwords",
+    "summary": "Store protected Argon2id hashes, verify logins without enumeration, set the password policy at runtime, enforce it without lockout, reauthenticate, import, reset and issue staff resets.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/passwords",
+    "content": "pages/passwords.md",
+    "source": "docs/content/passwords.md",
+    "sha256": "4f906afc4256ac12100ebf088cb43c0ebabe68d6a44a034e7db6c56d4c98ed28",
+    "headings": [
+      {
+        "id": "verify-and-store-passwords",
+        "title": "Verify and store passwords",
+        "level": 1
+      },
+      {
+        "id": "register-the-password-services",
+        "title": "Register the password services",
+        "level": 2
+      },
+      {
+        "id": "storage-and-hashing",
+        "title": "Storage and hashing",
+        "level": 2
+      },
+      {
+        "id": "verify-a-login",
+        "title": "Verify a login",
+        "level": 2
+      },
+      {
+        "id": "report-a-blocked-account",
+        "title": "Report a blocked account",
+        "level": 2
+      },
+      {
+        "id": "limits-and-the-client-ip",
+        "title": "Limits and the client IP",
+        "level": 2
+      },
+      {
+        "id": "reauthenticate-with-a-password",
+        "title": "Reauthenticate with a password",
+        "level": 2
+      },
+      {
+        "id": "set-the-password-policy",
+        "title": "Set the password policy",
+        "level": 2
+      },
+      {
+        "id": "tighten-the-policy-without-locking-anyone-out",
+        "title": "Tighten the policy without locking anyone out",
+        "level": 2
+      },
+      {
+        "id": "set-a-password",
+        "title": "Set a password",
+        "level": 2
+      },
+      {
+        "id": "import-existing-hashes",
+        "title": "Import existing hashes",
+        "level": 2
+      },
+      {
+        "id": "reset-a-password",
+        "title": "Reset a password",
+        "level": 2
+      },
+      {
+        "id": "tell-the-mail-who-asked-and-pass-product-data",
+        "title": "Tell the mail who asked and pass product data",
+        "level": 3
+      },
+      {
+        "id": "issue-a-staff-reset",
+        "title": "Issue a staff reset",
+        "level": 2
+      },
+      {
+        "id": "write-product-rows-with-the-password",
+        "title": "Write product rows with the password",
+        "level": 2
+      },
+      {
+        "id": "audit-and-telemetry",
+        "title": "Audit and telemetry",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "password",
+      "Argon2id",
+      "lockout",
+      "password reset",
+      "import",
+      "password policy",
+      "blocked account"
+    ]
+  },
+  {
+    "id": "one-time-intents",
+    "title": "Send single-use emailed links",
+    "summary": "Issue and atomically redeem recovery, magic login and security reset tokens stored only as digests.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/one-time-intents",
+    "content": "pages/one-time-intents.md",
+    "source": "docs/content/one-time-intents.md",
+    "sha256": "42f3280fbffebc7042db20cb4a24b1afdea421383211ad3e211f84d94bb37741",
+    "headings": [
+      {
+        "id": "send-single-use-emailed-links",
+        "title": "Send single-use emailed links",
+        "level": 1
+      },
+      {
+        "id": "register-the-service-and-store",
+        "title": "Register the service and store",
+        "level": 2
+      },
+      {
+        "id": "issue-a-link",
+        "title": "Issue a link",
+        "level": 2
+      },
+      {
+        "id": "token-format",
+        "title": "Token format",
+        "level": 2
+      },
+      {
+        "id": "redeem-a-link",
+        "title": "Redeem a link",
+        "level": 2
+      },
+      {
+        "id": "finish-the-follow-up",
+        "title": "Finish the follow-up",
+        "level": 2
+      },
+      {
+        "id": "revoke-outstanding-links",
+        "title": "Revoke outstanding links",
+        "level": 2
+      },
+      {
+        "id": "clean-up",
+        "title": "Clean up",
+        "level": 2
+      },
+      {
+        "id": "password-reset-links",
+        "title": "Password reset links",
+        "level": 2
+      },
+      {
+        "id": "confirm-an-email-address",
+        "title": "Confirm an email address",
+        "level": 2
+      },
+      {
+        "id": "request-and-redeem-a-code",
+        "title": "Request and redeem a code",
+        "level": 3
+      },
+      {
+        "id": "redeem-a-link-1",
+        "title": "Redeem a link",
+        "level": 3
+      },
+      {
+        "id": "send-the-mail",
+        "title": "Send the mail",
+        "level": 3
+      },
+      {
+        "id": "resend-limits-and-uniform-answers",
+        "title": "Resend, limits and uniform answers",
+        "level": 3
+      },
+      {
+        "id": "storage-and-audit",
+        "title": "Storage and audit",
+        "level": 3
+      },
+      {
+        "id": "what-stays-product-owned",
+        "title": "What stays product-owned",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "magic link",
+      "password recovery",
+      "tokens",
+      "email confirmation",
+      "verification code"
+    ]
+  },
+  {
+    "id": "action-limits",
+    "title": "Limit security actions durably",
+    "summary": "Apply sliding-window limits inside the caller's transaction with ordered row locks and Retry-After.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/action-limits",
+    "content": "pages/action-limits.md",
+    "source": "docs/content/action-limits.md",
+    "sha256": "364622a9704de5c520d2940f301051117ee658f849e3530187330d3fe3d9f96c",
+    "headings": [
+      {
+        "id": "limit-security-actions-durably",
+        "title": "Limit security actions durably",
+        "level": 1
+      },
+      {
+        "id": "register-the-limiter",
+        "title": "Register the limiter",
+        "level": 2
+      },
+      {
+        "id": "acquire-commit-then-act",
+        "title": "Acquire, commit, then act",
+        "level": 2
+      },
+      {
+        "id": "locking-and-deadlocks",
+        "title": "Locking and deadlocks",
+        "level": 2
+      },
+      {
+        "id": "limits-used-by-tasselli",
+        "title": "Limits used by Tasselli",
+        "level": 2
+      },
+      {
+        "id": "supported-providers",
+        "title": "Supported providers",
+        "level": 2
+      },
+      {
+        "id": "bounds",
+        "title": "Bounds",
+        "level": 2
+      },
+      {
+        "id": "partitions-and-personal-data",
+        "title": "Partitions and personal data",
+        "level": 2
+      },
+      {
+        "id": "clean-up",
+        "title": "Clean up",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "rate limiting",
+      "Retry-After",
+      "throttling"
+    ]
+  },
+  {
+    "id": "access-context",
+    "title": "Record where sign-ins come from",
+    "summary": "Capture IP, user agent and client-reported location of authentication events with consent, precision, retention and erasure.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/access-context",
+    "content": "pages/access-context.md",
+    "source": "docs/content/access-context.md",
+    "sha256": "2002d13769d758d55726cf411c4dcaec10009aa3b2c9d29c8a50b61a3d2ff888",
+    "headings": [
+      {
+        "id": "record-where-sign-ins-come-from",
+        "title": "Record where sign-ins come from",
+        "level": 1
+      },
+      {
+        "id": "register-the-access-context",
+        "title": "Register the access context",
+        "level": 2
+      },
+      {
+        "id": "choose-what-to-capture",
+        "title": "Choose what to capture",
+        "level": 2
+      },
+      {
+        "id": "relation-to-the-session-capture-flags",
+        "title": "Relation to the session capture flags",
+        "level": 3
+      },
+      {
+        "id": "location-and-consent",
+        "title": "Location and consent",
+        "level": 2
+      },
+      {
+        "id": "reduce-the-precision",
+        "title": "Reduce the precision",
+        "level": 2
+      },
+      {
+        "id": "retention-and-pruning",
+        "title": "Retention and pruning",
+        "level": 2
+      },
+      {
+        "id": "erase-on-request",
+        "title": "Erase on request",
+        "level": 2
+      },
+      {
+        "id": "erase-a-data-subject",
+        "title": "Erase a data subject",
+        "level": 2
+      },
+      {
+        "id": "before-you-call-it",
+        "title": "Before you call it",
+        "level": 3
+      },
+      {
+        "id": "what-happens-to-each-table",
+        "title": "What happens to each table",
+        "level": 3
+      },
+      {
+        "id": "order-retries-and-the-report",
+        "title": "Order, retries and the report",
+        "level": 3
+      },
+      {
+        "id": "your-participants",
+        "title": "Your participants",
+        "level": 3
+      },
+      {
+        "id": "decoys",
+        "title": "Decoys",
+        "level": 3
+      },
+      {
+        "id": "what-remains",
+        "title": "What remains",
+        "level": 3
+      },
+      {
+        "id": "schedule-a-reversible-deletion",
+        "title": "Schedule a reversible deletion",
+        "level": 2
+      },
+      {
+        "id": "erase-rows-left-under-a-pre-029-user-id",
+        "title": "Erase rows left under a pre-0.29 user id",
+        "level": 2
+      },
+      {
+        "id": "read-the-history",
+        "title": "Read the history",
+        "level": 2
+      },
+      {
+        "id": "react-to-events",
+        "title": "React to events",
+        "level": 2
+      },
+      {
+        "id": "legal-basis-for-keeping-the-data",
+        "title": "Legal basis for keeping the data",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "IP address",
+      "user agent",
+      "geolocation",
+      "GDPR",
+      "retention",
+      "recent activity"
+    ]
+  },
+  {
+    "id": "audit-trail",
+    "title": "Keep a tamper-evident audit trail",
+    "summary": "Record who changed which record and why in your own SaveChanges, chain and sign the entries, and export them for inspection.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/audit-trail",
+    "content": "pages/audit-trail.md",
+    "source": "docs/content/audit-trail.md",
+    "sha256": "a2bf748d2932569315640415dca10c3789063e3d4be41b805ac11215c88f1091",
+    "headings": [
+      {
+        "id": "keep-a-tamper-evident-audit-trail",
+        "title": "Keep a tamper-evident audit trail",
+        "level": 1
+      },
+      {
+        "id": "what-tasselli-supplies",
+        "title": "What Tasselli supplies",
+        "level": 2
+      },
+      {
+        "id": "register-the-audit-trail",
+        "title": "Register the audit trail",
+        "level": 2
+      },
+      {
+        "id": "mark-the-records",
+        "title": "Mark the records",
+        "level": 2
+      },
+      {
+        "id": "updates-of-detached-entities",
+        "title": "Updates of detached entities",
+        "level": 3
+      },
+      {
+        "id": "generated-keys",
+        "title": "Generated keys",
+        "level": 3
+      },
+      {
+        "id": "give-each-change-a-reason",
+        "title": "Give each change a reason",
+        "level": 2
+      },
+      {
+        "id": "name-the-actor",
+        "title": "Name the actor",
+        "level": 2
+      },
+      {
+        "id": "partitions-and-tenancy",
+        "title": "Partitions and tenancy",
+        "level": 2
+      },
+      {
+        "id": "what-is-not-captured",
+        "title": "What is not captured",
+        "level": 2
+      },
+      {
+        "id": "seal-the-chain-and-sign-checkpoints",
+        "title": "Seal the chain and sign checkpoints",
+        "level": 2
+      },
+      {
+        "id": "chain-the-access-events",
+        "title": "Chain the access events",
+        "level": 2
+      },
+      {
+        "id": "enable-it-on-every-node-then-backfill",
+        "title": "Enable it on every node, then backfill",
+        "level": 3
+      },
+      {
+        "id": "verify-the-chain",
+        "title": "Verify the chain",
+        "level": 2
+      },
+      {
+        "id": "export-for-inspection",
+        "title": "Export for inspection",
+        "level": 2
+      },
+      {
+        "id": "map-the-routes",
+        "title": "Map the routes",
+        "level": 3
+      },
+      {
+        "id": "verify-an-export",
+        "title": "Verify an export",
+        "level": 2
+      },
+      {
+        "id": "deploy-it-safely",
+        "title": "Deploy it safely",
+        "level": 2
+      },
+      {
+        "id": "grant-database-permissions",
+        "title": "Grant database permissions",
+        "level": 3
+      },
+      {
+        "id": "errors-and-metrics",
+        "title": "Errors and metrics",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "audit",
+      "21 CFR Part 11",
+      "hash chain",
+      "checkpoint",
+      "export",
+      "tasselli-audit",
+      "GMP"
+    ]
+  },
+  {
+    "id": "intrusion-detection",
+    "title": "Detect an intrusion with decoys and alerts",
+    "summary": "Plant decoy accounts and credentials, add honeypot routes and deliver sealed alerts to a webhook or a mailbox, with keys, rotation, escrow, privacy and a threat model.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/intrusion-detection",
+    "content": "pages/intrusion-detection.md",
+    "source": "docs/content/intrusion-detection.md",
+    "sha256": "f3b608e5c57f8706433e59558887c4e7733b64d3c8c94e09c1cf7d9d703f501d",
+    "headings": [
+      {
+        "id": "detect-an-intrusion-with-decoys-and-alerts",
+        "title": "Detect an intrusion with decoys and alerts",
+        "level": 1
+      },
+      {
+        "id": "what-you-get",
+        "title": "What you get",
+        "level": 2
+      },
+      {
+        "id": "choose-your-packages",
+        "title": "Choose your packages",
+        "level": 2
+      },
+      {
+        "id": "create-the-keys",
+        "title": "Create the keys",
+        "level": 2
+      },
+      {
+        "id": "map-the-detection-tables",
+        "title": "Map the detection tables",
+        "level": 2
+      },
+      {
+        "id": "register-alerts-and-sinks",
+        "title": "Register alerts and sinks",
+        "level": 2
+      },
+      {
+        "id": "how-an-alert-travels",
+        "title": "How an alert travels",
+        "level": 3
+      },
+      {
+        "id": "set-the-host-shutdown-timeout",
+        "title": "Set the host shutdown timeout",
+        "level": 3
+      },
+      {
+        "id": "webhook-sink",
+        "title": "Webhook sink",
+        "level": 3
+      },
+      {
+        "id": "mail-sink",
+        "title": "Mail sink",
+        "level": 3
+      },
+      {
+        "id": "routing",
+        "title": "Routing",
+        "level": 3
+      },
+      {
+        "id": "register-decoys",
+        "title": "Register decoys",
+        "level": 2
+      },
+      {
+        "id": "start-gates",
+        "title": "Start gates",
+        "level": 3
+      },
+      {
+        "id": "mixed-fleets",
+        "title": "Mixed fleets",
+        "level": 3
+      },
+      {
+        "id": "implement-the-account-writer",
+        "title": "Implement the account writer",
+        "level": 3
+      },
+      {
+        "id": "implement-the-persona-source",
+        "title": "Implement the persona source",
+        "level": 3
+      },
+      {
+        "id": "choose-a-domain-mode",
+        "title": "Choose a domain mode",
+        "level": 3
+      },
+      {
+        "id": "provision-decoys-and-plant-credentials",
+        "title": "Provision decoys and plant credentials",
+        "level": 2
+      },
+      {
+        "id": "make-your-product-skip-decoys",
+        "title": "Make your product skip decoys",
+        "level": 2
+      },
+      {
+        "id": "observers-that-mail-or-notify",
+        "title": "Observers that mail or notify",
+        "level": 3
+      },
+      {
+        "id": "what-fires",
+        "title": "What fires",
+        "level": 2
+      },
+      {
+        "id": "add-honeypots",
+        "title": "Add honeypots",
+        "level": 2
+      },
+      {
+        "id": "test-with-the-drill",
+        "title": "Test with the drill",
+        "level": 2
+      },
+      {
+        "id": "operate",
+        "title": "Operate",
+        "level": 2
+      },
+      {
+        "id": "handle-an-alert",
+        "title": "Handle an alert",
+        "level": 3
+      },
+      {
+        "id": "deduplication-and-caps",
+        "title": "Deduplication and caps",
+        "level": 3
+      },
+      {
+        "id": "what-a-database-dump-shows",
+        "title": "What a database dump shows",
+        "level": 3
+      },
+      {
+        "id": "rotate-the-detection-key",
+        "title": "Rotate the detection key",
+        "level": 3
+      },
+      {
+        "id": "rotate-the-decoy-key",
+        "title": "Rotate the decoy key",
+        "level": 3
+      },
+      {
+        "id": "export-the-escrow-and-recover-from-a-lost-key",
+        "title": "Export the escrow and recover from a lost key",
+        "level": 3
+      },
+      {
+        "id": "retire-a-decoy",
+        "title": "Retire a decoy",
+        "level": 3
+      },
+      {
+        "id": "the-decoy-sweep",
+        "title": "The decoy sweep",
+        "level": 3
+      },
+      {
+        "id": "database-per-tenant",
+        "title": "Database per tenant",
+        "level": 3
+      },
+      {
+        "id": "retention",
+        "title": "Retention",
+        "level": 3
+      },
+      {
+        "id": "erase-a-persons-data",
+        "title": "Erase a person's data",
+        "level": 3
+      },
+      {
+        "id": "run-several-nodes",
+        "title": "Run several nodes",
+        "level": 3
+      },
+      {
+        "id": "privacy-and-legal",
+        "title": "Privacy and legal",
+        "level": 2
+      },
+      {
+        "id": "threat-model",
+        "title": "Threat model",
+        "level": 2
+      },
+      {
+        "id": "residual-weaknesses",
+        "title": "Residual weaknesses",
+        "level": 3
+      },
+      {
+        "id": "residual-tells",
+        "title": "Residual tells",
+        "level": 3
+      },
+      {
+        "id": "errors-and-metrics",
+        "title": "Errors and metrics",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "intrusion detection",
+      "decoy",
+      "honeypot",
+      "alerts",
+      "webhook",
+      "deception",
+      "threat model"
+    ]
+  },
+  {
+    "id": "security-drill",
+    "title": "Prove your alerts with a security drill",
+    "summary": "Fire every drillable detection rule in a test environment and check that each alert reaches your sinks, in process or with tasselli-drill.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/security-drill",
+    "content": "pages/security-drill.md",
+    "source": "docs/content/security-drill.md",
+    "sha256": "9792e03dc532e35ac5f635d8fb9398212fdb3123bced925d4a6b65db6c7e4f67",
+    "headings": [
+      {
+        "id": "prove-your-alerts-with-a-security-drill",
+        "title": "Prove your alerts with a security drill",
+        "level": 1
+      },
+      {
+        "id": "what-the-drill-does",
+        "title": "What the drill does",
+        "level": 2
+      },
+      {
+        "id": "know-the-gate",
+        "title": "Know the gate",
+        "level": 2
+      },
+      {
+        "id": "register-the-drill",
+        "title": "Register the drill",
+        "level": 2
+      },
+      {
+        "id": "the-route",
+        "title": "The route",
+        "level": 3
+      },
+      {
+        "id": "add-the-staff-steps",
+        "title": "Add the staff steps",
+        "level": 3
+      },
+      {
+        "id": "run-the-drill-in-a-test",
+        "title": "Run the drill in a test",
+        "level": 2
+      },
+      {
+        "id": "run-the-drill-from-the-command-line",
+        "title": "Run the drill from the command line",
+        "level": 2
+      },
+      {
+        "id": "read-the-report",
+        "title": "Read the report",
+        "level": 2
+      },
+      {
+        "id": "how-a-request-is-authenticated",
+        "title": "How a request is authenticated",
+        "level": 2
+      },
+      {
+        "id": "source-addresses",
+        "title": "Source addresses",
+        "level": 2
+      },
+      {
+        "id": "what-a-run-leaves-behind",
+        "title": "What a run leaves behind",
+        "level": 2
+      },
+      {
+        "id": "disable-the-drill",
+        "title": "Disable the drill",
+        "level": 3
+      },
+      {
+        "id": "errors",
+        "title": "Errors",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "drill",
+      "tasselli-drill",
+      "CI",
+      "alerts",
+      "test environment"
+    ]
+  },
+  {
+    "id": "mobile-authentication",
+    "title": "Integrate browser and Capacitor sessions",
+    "summary": "Configure login, protected requests, atomic refresh, revocation and native associations.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/mobile-authentication",
+    "content": "pages/mobile-authentication.md",
+    "source": "docs/mobile-authentication.md",
+    "sha256": "22eadb7e74e380243409cdeac7384bb605248352efd102fb3e3c5104cdb01733",
+    "headings": [
+      {
+        "id": "browser-and-capacitor-authentication",
+        "title": "Browser and Capacitor authentication",
+        "level": 1
+      },
+      {
+        "id": "one-lifecycle-two-transports",
+        "title": "One lifecycle, two transports",
+        "level": 2
+      },
+      {
+        "id": "required-host-composition",
+        "title": "Required host composition",
+        "level": 2
+      },
+      {
+        "id": "http-flow",
+        "title": "HTTP flow",
+        "level": 2
+      },
+      {
+        "id": "transactions-replay-and-revocation",
+        "title": "Transactions, replay and revocation",
+        "level": 2
+      },
+      {
+        "id": "explicit-authentication-and-revocation-policy",
+        "title": "Explicit authentication and revocation policy",
+        "level": 2
+      },
+      {
+        "id": "list-the-subjects-sessions",
+        "title": "List the subject's sessions",
+        "level": 2
+      },
+      {
+        "id": "optional-login-information",
+        "title": "Optional login information",
+        "level": 2
+      },
+      {
+        "id": "upgrade-from-070",
+        "title": "Upgrade from 0.7.0",
+        "level": 2
+      },
+      {
+        "id": "native-association-and-acceptance",
+        "title": "Native association and acceptance",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "sessions",
+      "Capacitor",
+      "CSRF",
+      "refresh",
+      "revocation"
+    ]
+  },
+  {
+    "id": "mail-setup",
+    "title": "Configure outgoing email",
+    "summary": "Choose SMTP, Graph or the Gmail API, protect runtime credentials and preserve provider outcomes.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/mail-setup",
+    "content": "pages/mail-setup.md",
+    "source": "docs/content/mail-setup.md",
+    "sha256": "2904c428995ab19056dba5d082680164ca1bf6c99926e52c741bafdb9a2b841f",
+    "headings": [
+      {
+        "id": "configure-outgoing-email",
+        "title": "Configure outgoing email",
+        "level": 1
+      },
+      {
+        "id": "select-the-connection-model",
+        "title": "Select the connection model",
+        "level": 2
+      },
+      {
+        "id": "store-configuration-not-live-clients",
+        "title": "Store configuration, not live clients",
+        "level": 2
+      },
+      {
+        "id": "register-authority-and-sending",
+        "title": "Register authority and sending",
+        "level": 2
+      },
+      {
+        "id": "choose-tls-and-size-policy-deliberately",
+        "title": "Choose TLS and size policy deliberately",
+        "level": 2
+      },
+      {
+        "id": "submit-from-a-durable-product-workflow",
+        "title": "Submit from a durable product workflow",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  },
+  {
+    "id": "mail-templates",
+    "title": "Store localized mail templates",
+    "summary": "Resolve database templates through an allowlisted locale fallback chain and render them into OutgoingMail.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/mail-templates",
+    "content": "pages/mail-templates.md",
+    "source": "docs/content/mail-templates.md",
+    "sha256": "231e4b5f42256834c9b013c5f362a897deca1b26c84a9327639f885c69b77292",
+    "headings": [
+      {
+        "id": "store-localized-mail-templates",
+        "title": "Store localized mail templates",
+        "level": 1
+      },
+      {
+        "id": "register-templates-and-the-store",
+        "title": "Register templates and the store",
+        "level": 2
+      },
+      {
+        "id": "ship-templates-with-the-application",
+        "title": "Ship templates with the application",
+        "level": 2
+      },
+      {
+        "id": "serve-them-read-only",
+        "title": "Serve them read-only",
+        "level": 3
+      },
+      {
+        "id": "seed-them-into-the-database",
+        "title": "Seed them into the database",
+        "level": 3
+      },
+      {
+        "id": "choose-the-locale",
+        "title": "Choose the locale",
+        "level": 2
+      },
+      {
+        "id": "render-a-mail",
+        "title": "Render a mail",
+        "level": 2
+      },
+      {
+        "id": "reference-inline-images",
+        "title": "Reference inline images",
+        "level": 2
+      },
+      {
+        "id": "wrap-mail-in-a-layout",
+        "title": "Wrap mail in a layout",
+        "level": 2
+      },
+      {
+        "id": "derive-the-text-from-html",
+        "title": "Derive the text from HTML",
+        "level": 2
+      },
+      {
+        "id": "edit-templates-and-revisions",
+        "title": "Edit templates and revisions",
+        "level": 2
+      },
+      {
+        "id": "bounds",
+        "title": "Bounds",
+        "level": 2
+      },
+      {
+        "id": "move-an-existing-template-table",
+        "title": "Move an existing template table",
+        "level": 2
+      },
+      {
+        "id": "supported-providers",
+        "title": "Supported providers",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "templates",
+      "localization",
+      "Scriban"
+    ]
+  },
+  {
+    "id": "connected-mail",
+    "title": "Submit mail through authorized connections",
+    "summary": "Compose SMTP and Graph sending, current authority, token sources and explicit outcomes.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/connected-mail",
+    "content": "pages/connected-mail.md",
+    "source": "docs/connected-mail.md",
+    "sha256": "6159ff7d5789ad07ecdd1b67163ed9b3b0aca59eb1ed734b05c98b3a44946395",
+    "headings": [
+      {
+        "id": "connected-smtp-and-microsoft-graph-mail",
+        "title": "Connected SMTP and Microsoft Graph mail",
+        "level": 1
+      },
+      {
+        "id": "smtp-certificate-policy",
+        "title": "SMTP certificate policy",
+        "level": 2
+      },
+      {
+        "id": "packages-and-compatibility",
+        "title": "Packages and compatibility",
+        "level": 2
+      },
+      {
+        "id": "rendering-and-message-size-policy",
+        "title": "Rendering and message size policy",
+        "level": 2
+      },
+      {
+        "id": "inline-images",
+        "title": "Inline images",
+        "level": 2
+      },
+      {
+        "id": "product-authority-and-credentials",
+        "title": "Product authority and credentials",
+        "level": 2
+      },
+      {
+        "id": "app-only-microsoft-graph-sender",
+        "title": "App-only Microsoft Graph sender",
+        "level": 2
+      },
+      {
+        "id": "authorization-modes",
+        "title": "Authorization modes",
+        "level": 3
+      },
+      {
+        "id": "entra-app-registration",
+        "title": "Entra app registration",
+        "level": 3
+      },
+      {
+        "id": "restrict-the-app-to-one-mailbox",
+        "title": "Restrict the app to one mailbox",
+        "level": 3
+      },
+      {
+        "id": "certificate-credential",
+        "title": "Certificate credential",
+        "level": 3
+      },
+      {
+        "id": "configuration",
+        "title": "Configuration",
+        "level": 3
+      },
+      {
+        "id": "token-cache-and-outcomes",
+        "title": "Token cache and outcomes",
+        "level": 3
+      },
+      {
+        "id": "endpoint-tls-and-error-behavior",
+        "title": "Endpoint, TLS and error behavior",
+        "level": 2
+      },
+      {
+        "id": "reader-contracts-only",
+        "title": "Reader contracts only",
+        "level": 2
+      },
+      {
+        "id": "verification-boundaries",
+        "title": "Verification boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SMTP",
+      "Graph",
+      "OAuth",
+      "mail",
+      "mailboxes",
+      "outbox"
+    ]
+  },
+  {
+    "id": "transactional-mail",
+    "title": "Send transactional mail from Microsoft 365 or Google Workspace",
+    "summary": "Fix relay authentication failures, prepare SPF, DKIM and DMARC, and configure the app-only Graph or Gmail API sender.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/transactional-mail",
+    "content": "pages/transactional-mail.md",
+    "source": "docs/content/transactional-mail.md",
+    "sha256": "fa4e08f7e2db51b1379d8f303b969d782da78a90d89ff6f63211f67cd8ddc421",
+    "headings": [
+      {
+        "id": "send-transactional-mail-from-microsoft-365-or-google-workspace",
+        "title": "Send transactional mail from Microsoft 365 or Google Workspace",
+        "level": 1
+      },
+      {
+        "id": "why-relayed-mail-lands-in-junk",
+        "title": "Why relayed mail lands in junk",
+        "level": 2
+      },
+      {
+        "id": "why-adding-the-backend-ip-to-spf-is-the-wrong-fix",
+        "title": "Why adding the backend IP to SPF is the wrong fix",
+        "level": 3
+      },
+      {
+        "id": "why-sending-from-inside-the-tenant-fixes-it",
+        "title": "Why sending from inside the tenant fixes it",
+        "level": 3
+      },
+      {
+        "id": "prepare-dns",
+        "title": "Prepare DNS",
+        "level": 2
+      },
+      {
+        "id": "spf",
+        "title": "SPF",
+        "level": 3
+      },
+      {
+        "id": "dkim-for-microsoft-365",
+        "title": "DKIM for Microsoft 365",
+        "level": 3
+      },
+      {
+        "id": "dkim-for-google-workspace",
+        "title": "DKIM for Google Workspace",
+        "level": 3
+      },
+      {
+        "id": "dmarc",
+        "title": "DMARC",
+        "level": 3
+      },
+      {
+        "id": "read-the-headers",
+        "title": "Read the headers",
+        "level": 3
+      },
+      {
+        "id": "microsoft-365-step-by-step",
+        "title": "Microsoft 365 step by step",
+        "level": 2
+      },
+      {
+        "id": "choose-an-authorization-mode",
+        "title": "Choose an authorization mode",
+        "level": 3
+      },
+      {
+        "id": "register-the-application",
+        "title": "Register the application",
+        "level": 3
+      },
+      {
+        "id": "create-and-upload-the-certificate",
+        "title": "Create and upload the certificate",
+        "level": 3
+      },
+      {
+        "id": "mode-a-restrict-the-app-with-rbac-for-applications",
+        "title": "Mode A restrict the app with RBAC for Applications",
+        "level": 3
+      },
+      {
+        "id": "mode-b-grant-tenant-wide-mailsend",
+        "title": "Mode B grant tenant-wide Mail.Send",
+        "level": 3
+      },
+      {
+        "id": "legacy-application-access-policy",
+        "title": "Legacy Application Access Policy",
+        "level": 3
+      },
+      {
+        "id": "move-from-mode-b-to-mode-a",
+        "title": "Move from Mode B to Mode A",
+        "level": 3
+      },
+      {
+        "id": "configure-tasselli-for-microsoft-365",
+        "title": "Configure Tasselli for Microsoft 365",
+        "level": 3
+      },
+      {
+        "id": "google-workspace-step-by-step",
+        "title": "Google Workspace step by step",
+        "level": 2
+      },
+      {
+        "id": "create-a-project-and-enable-the-gmail-api",
+        "title": "Create a project and enable the Gmail API",
+        "level": 3
+      },
+      {
+        "id": "create-the-service-account-and-key",
+        "title": "Create the service account and key",
+        "level": 3
+      },
+      {
+        "id": "authorize-domain-wide-delegation",
+        "title": "Authorize domain-wide delegation",
+        "level": 3
+      },
+      {
+        "id": "prepare-the-sender-mailbox-and-aliases",
+        "title": "Prepare the sender mailbox and aliases",
+        "level": 3
+      },
+      {
+        "id": "configure-tasselli-for-google-workspace",
+        "title": "Configure Tasselli for Google Workspace",
+        "level": 3
+      },
+      {
+        "id": "gmail-api-or-smtp-relay",
+        "title": "Gmail API or SMTP relay",
+        "level": 3
+      },
+      {
+        "id": "add-a-list-unsubscribe-header",
+        "title": "Add a List-Unsubscribe header",
+        "level": 2
+      },
+      {
+        "id": "list-unsubscribe-through-microsoft-365",
+        "title": "List-Unsubscribe through Microsoft 365",
+        "level": 3
+      },
+      {
+        "id": "verify-delivery",
+        "title": "Verify delivery",
+        "level": 2
+      },
+      {
+        "id": "security-notes",
+        "title": "Security notes",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Microsoft 365",
+      "Google Workspace",
+      "Gmail",
+      "Graph",
+      "SPF",
+      "DKIM",
+      "DMARC",
+      "ARC"
+    ]
+  },
+  {
+    "id": "api-credentials",
+    "title": "Authorize personal tokens and machine clients",
+    "summary": "Enforce live ownership, bounded credentials and trusted per-request IP allowlists.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/api-credentials",
+    "content": "pages/api-credentials.md",
+    "source": "docs/api-credentials.md",
+    "sha256": "f72fa7b4bdf098b1be4234e824981ced3d745baeb37848ea4018fcad331836c8",
+    "headings": [
+      {
+        "id": "personal-api-tokens-and-machine-clients",
+        "title": "Personal API tokens and machine clients",
+        "level": 1
+      },
+      {
+        "id": "choose-a-credential",
+        "title": "Choose a credential",
+        "level": 2
+      },
+      {
+        "id": "compose-the-host",
+        "title": "Compose the host",
+        "level": 2
+      },
+      {
+        "id": "trusted-address-and-network-policy",
+        "title": "Trusted address and network policy",
+        "level": 2
+      },
+      {
+        "id": "lifecycle-and-acceptance",
+        "title": "Lifecycle and acceptance",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "PAT",
+      "M2M",
+      "OAuth",
+      "CIDR",
+      "IP",
+      "credentials"
+    ]
+  },
+  {
+    "id": "bff-authentication",
+    "title": "Integrate OIDC behind a BFF",
+    "summary": "Bind public callbacks, trusted proxy transport, native SDK challenges, local completion and signed session assertions.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/bff-authentication",
+    "content": "pages/bff-authentication.md",
+    "source": "docs/content/bff-authentication.md",
+    "sha256": "7dd8d74c5ce9fb129afc783ef569556d387d7595c5d35757f5f70b7fc92ee691",
+    "headings": [
+      {
+        "id": "integrate-oidc-behind-a-bff",
+        "title": "Integrate OIDC behind a BFF",
+        "level": 1
+      },
+      {
+        "id": "establish-the-topology-first",
+        "title": "Establish the topology first",
+        "level": 2
+      },
+      {
+        "id": "authenticate-the-bff-to-api-transport",
+        "title": "Authenticate the BFF-to-API transport",
+        "level": 2
+      },
+      {
+        "id": "serve-several-public-frontends",
+        "title": "Serve several public frontends",
+        "level": 2
+      },
+      {
+        "id": "implement-the-product-ports",
+        "title": "Implement the product ports",
+        "level": 2
+      },
+      {
+        "id": "complete-browser-login",
+        "title": "Complete browser login",
+        "level": 2
+      },
+      {
+        "id": "forward-the-runtime-provider-callback",
+        "title": "Forward the runtime provider callback",
+        "level": 2
+      },
+      {
+        "id": "forward-the-tasselli-cookies-and-headers",
+        "title": "Forward the Tasselli cookies and headers",
+        "level": 2
+      },
+      {
+        "id": "verify-the-session-assertion-in-the-bff",
+        "title": "Verify the session assertion in the BFF",
+        "level": 2
+      },
+      {
+        "id": "keep-the-signing-keys",
+        "title": "Keep the signing keys",
+        "level": 3
+      },
+      {
+        "id": "elevate-the-session-through-the-proxy",
+        "title": "Elevate the session through the proxy",
+        "level": 2
+      },
+      {
+        "id": "add-native-sdk-sign-in",
+        "title": "Add native SDK sign-in",
+        "level": 2
+      },
+      {
+        "id": "test-before-switching-traffic",
+        "title": "Test before switching traffic",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "BFF",
+      "session assertion",
+      "JWKS"
+    ]
+  },
+  {
+    "id": "oidc-login",
+    "title": "Validate external login before product admission",
+    "summary": "Configure Google, Apple and explicit Microsoft directory or multi-tenant profiles with durable intent and product completion ports, or let Tasselli complete a browser login.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/oidc-login",
+    "content": "pages/oidc-login.md",
+    "source": "docs/oidc-login.md",
+    "sha256": "673d02d0f73568c34933a43c0fa440006f802dbfeb43c01d047ef32cfe93a809",
+    "headings": [
+      {
+        "id": "external-login-with-product-owned-admission",
+        "title": "External login with product-owned admission",
+        "level": 1
+      },
+      {
+        "id": "ownership",
+        "title": "Ownership",
+        "level": 2
+      },
+      {
+        "id": "register-the-bridge",
+        "title": "Register the bridge",
+        "level": 2
+      },
+      {
+        "id": "durable-consumption-and-local-completion",
+        "title": "Durable consumption and local completion",
+        "level": 2
+      },
+      {
+        "id": "sign-in-through-tasselli",
+        "title": "Sign in through Tasselli",
+        "level": 2
+      },
+      {
+        "id": "register-an-identity-that-is-not-linked",
+        "title": "Register an identity that is not linked",
+        "level": 3
+      },
+      {
+        "id": "provider-profiles",
+        "title": "Provider profiles",
+        "level": 2
+      },
+      {
+        "id": "evidence-and-limits",
+        "title": "Evidence and limits",
+        "level": 2
+      },
+      {
+        "id": "native-token-exchange-and-authenticated-bffs-0190",
+        "title": "Native token exchange and authenticated BFFs (0.19.0)",
+        "level": 2
+      },
+      {
+        "id": "private-api-origin-public-bff-cookies-and-callbacks",
+        "title": "Private API origin, public BFF cookies and callbacks",
+        "level": 3
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "Google",
+      "Apple",
+      "Microsoft",
+      "login",
+      "PKCE",
+      "ILoginProviderLinks"
+    ]
+  },
+  {
+    "id": "oidc-scopes-profile",
+    "title": "Configure OIDC scopes and optional profile data",
+    "summary": "Choose exact provider scopes and consume optional signed names and picture URLs in web and native login.",
+    "group": "Security",
+    "kind": "concept",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/oidc-scopes-profile",
+    "content": "pages/oidc-scopes-profile.md",
+    "source": "docs/content/oidc-scopes-profile.md",
+    "sha256": "13f6b903e925138a71415c3ee8cbae61f397e3e1feacaba3b2d754d195d95a8f",
+    "headings": [
+      {
+        "id": "oidc-scopes-and-optional-profile-data",
+        "title": "OIDC scopes and optional profile data",
+        "level": 1
+      },
+      {
+        "id": "configure-exact-scopes",
+        "title": "Configure exact scopes",
+        "level": 2
+      },
+      {
+        "id": "read-optional-profile-claims",
+        "title": "Read optional profile claims",
+        "level": 2
+      },
+      {
+        "id": "read-optional-email-claims",
+        "title": "Read optional email claims",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "scopes",
+      "profile",
+      "Google",
+      "Apple",
+      "Microsoft"
+    ]
+  },
+  {
+    "id": "runtime-external-login",
+    "title": "Configure external login providers at runtime",
+    "summary": "Integrate generic OIDC/OAuth drivers with tenant-isolated runtime definitions and current product admission.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/runtime-external-login",
+    "content": "pages/runtime-external-login.md",
+    "source": "docs/content/runtime-external-login.md",
+    "sha256": "ac33c0bce9f0ddd90d91e0cf57f45a72a6dc103866b5702ee4cd478f7ded75e1",
+    "headings": [
+      {
+        "id": "configure-external-login-providers-at-runtime",
+        "title": "Configure external login providers at runtime",
+        "level": 1
+      },
+      {
+        "id": "separate-trusted-host-policy-from-tenant-configuration",
+        "title": "Separate trusted host policy from tenant configuration",
+        "level": 2
+      },
+      {
+        "id": "register-a-reusable-oauth-driver",
+        "title": "Register a reusable OAuth driver",
+        "level": 2
+      },
+      {
+        "id": "bind-the-bff-flow-and-complete-locally",
+        "title": "Bind the BFF flow and complete locally",
+        "level": 2
+      },
+      {
+        "id": "sign-in-through-tasselli",
+        "title": "Sign in through Tasselli",
+        "level": 2
+      },
+      {
+        "id": "store-the-intents",
+        "title": "Store the intents",
+        "level": 3
+      },
+      {
+        "id": "read-the-client-secrets-from-configuration",
+        "title": "Read the client secrets from configuration",
+        "level": 3
+      },
+      {
+        "id": "disable-a-provider-during-a-login",
+        "title": "Disable a provider during a login",
+        "level": 3
+      },
+      {
+        "id": "network-and-supported-protocol-boundaries",
+        "title": "Network and supported-protocol boundaries",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "OAuth",
+      "runtime",
+      "tenant",
+      "GitHub",
+      "Discord",
+      "LinkedIn"
+    ]
+  },
+  {
+    "id": "identity-mailing-roadmap",
+    "title": "Separate identity login and connected mail",
+    "summary": "Integrate released login and sending capabilities while keeping mailbox authorization and incoming synchronization explicit.",
+    "group": "Integrations",
+    "kind": "concept",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/identity-mailing-roadmap",
+    "content": "pages/identity-mailing-roadmap.md",
+    "source": "docs/identity-mailing-roadmap.md",
+    "sha256": "cc7e0ba6c023162119cf763d8d655d71480d50b9153af61a0314d8a9aeebea9d",
+    "headings": [
+      {
+        "id": "identity-providers-and-connected-mailboxes",
+        "title": "Identity providers and connected mailboxes",
+        "level": 1
+      },
+      {
+        "id": "current-reusable-implementation",
+        "title": "Current reusable implementation",
+        "level": 2
+      },
+      {
+        "id": "tasselli-responsibilities",
+        "title": "Tasselli responsibilities",
+        "level": 2
+      },
+      {
+        "id": "identity-and-mailbox-authorization-are-separate",
+        "title": "Identity and mailbox authorization are separate",
+        "level": 2
+      },
+      {
+        "id": "sending-now-and-integrating-incoming-mail-later",
+        "title": "Sending now and integrating incoming mail later",
+        "level": 2
+      },
+      {
+        "id": "required-evidence",
+        "title": "Required evidence",
+        "level": 2
+      },
+      {
+        "id": "primary-references-checked-2026-11-15",
+        "title": "Primary references checked 2026-11-15",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OIDC",
+      "Google",
+      "Apple",
+      "Microsoft",
+      "Graph",
+      "SMTP",
+      "mailboxes"
+    ]
+  },
+  {
+    "id": "caching",
+    "title": "Cache without weakening data guarantees",
+    "summary": "Use trusted scopes and define cross-replica invalidation.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/caching",
+    "content": "pages/caching.md",
+    "source": "docs/content/caching.md",
+    "sha256": "99b9973bf533b9b001f533d4d11b6d05300e04ba57aaabf7022f83853f01a49b",
+    "headings": [
+      {
+        "id": "cache-without-weakening-data-guarantees",
+        "title": "Cache without weakening data guarantees",
+        "level": 1
+      },
+      {
+        "id": "define-trusted-scope",
+        "title": "Define trusted scope",
+        "level": 2
+      },
+      {
+        "id": "select-the-adapter",
+        "title": "Select the adapter",
+        "level": 2
+      },
+      {
+        "id": "do-not-cache-ambient-execution-state",
+        "title": "Do not cache ambient execution state",
+        "level": 2
+      },
+      {
+        "id": "default-metadata-and-template-caches",
+        "title": "Default metadata and template caches",
+        "level": 2
+      },
+      {
+        "id": "related-integration-guides",
+        "title": "Related integration guides",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "cache",
+      "FusionCache"
+    ]
+  },
+  {
+    "id": "observability",
+    "title": "Explain backend request time",
+    "summary": "Compose structured logs, telemetry and controlled server timing.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/observability",
+    "content": "pages/observability.md",
+    "source": "docs/content/observability.md",
+    "sha256": "ae9cfe41b68aff001aeb8b2a0ee3dc3dbef284ffec698334545436c1c23d02b8",
+    "headings": [
+      {
+        "id": "explain-backend-request-time",
+        "title": "Explain backend request time",
+        "level": 1
+      },
+      {
+        "id": "configure-the-host",
+        "title": "Configure the host",
+        "level": 2
+      },
+      {
+        "id": "correlate-requests",
+        "title": "Correlate requests",
+        "level": 2
+      },
+      {
+        "id": "trust-incoming-trace-context",
+        "title": "Trust incoming trace context",
+        "level": 2
+      },
+      {
+        "id": "response-timing-contract",
+        "title": "Response timing contract",
+        "level": 2
+      },
+      {
+        "id": "disclosure-is-intentional",
+        "title": "Disclosure is intentional",
+        "level": 2
+      },
+      {
+        "id": "verify-your-deployment",
+        "title": "Verify your deployment",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "OpenTelemetry",
+      "Serilog",
+      "Server-Timing"
+    ]
+  },
+  {
+    "id": "background-work",
+    "title": "Schedule work and submit mail reliably",
+    "summary": "Separate cron calculation, durable jobs, templates and SMTP acceptance.",
+    "group": "Integrations",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/background-work",
+    "content": "pages/background-work.md",
+    "source": "docs/content/background-work.md",
+    "sha256": "1ee1fa8560b8649f5cddca97d867a790fdd3310726660e4b1f934d3aa68ad820",
+    "headings": [
+      {
+        "id": "schedule-work-and-submit-mail-reliably",
+        "title": "Schedule work and submit mail reliably",
+        "level": 1
+      },
+      {
+        "id": "calculate-an-occurrence",
+        "title": "Calculate an occurrence",
+        "level": 2
+      },
+      {
+        "id": "persist-before-delivery",
+        "title": "Persist before delivery",
+        "level": 2
+      },
+      {
+        "id": "map-the-outbox-and-register-it",
+        "title": "Map the outbox and register it",
+        "level": 3
+      },
+      {
+        "id": "enqueue-inside-your-transaction",
+        "title": "Enqueue inside your transaction",
+        "level": 3
+      },
+      {
+        "id": "deduplicate-and-supersede",
+        "title": "Deduplicate and supersede",
+        "level": 3
+      },
+      {
+        "id": "what-the-dispatcher-does",
+        "title": "What the dispatcher does",
+        "level": 3
+      },
+      {
+        "id": "classify-failures",
+        "title": "Classify failures",
+        "level": 3
+      },
+      {
+        "id": "handle-unknown-outcomes",
+        "title": "Handle unknown outcomes",
+        "level": 3
+      },
+      {
+        "id": "observe-failures",
+        "title": "Observe failures",
+        "level": 3
+      },
+      {
+        "id": "read-and-map-the-delivery-log",
+        "title": "Read and map the delivery log",
+        "level": 3
+      },
+      {
+        "id": "store-redacted-previews",
+        "title": "Store redacted previews",
+        "level": 3
+      },
+      {
+        "id": "erase-a-subjects-mail",
+        "title": "Erase a subject's mail",
+        "level": 3
+      },
+      {
+        "id": "options",
+        "title": "Options",
+        "level": 3
+      },
+      {
+        "id": "isolation-and-connection-pools",
+        "title": "Isolation and connection pools",
+        "level": 3
+      },
+      {
+        "id": "render-reviewed-templates",
+        "title": "Render reviewed templates",
+        "level": 2
+      },
+      {
+        "id": "understand-smtp-success",
+        "title": "Understand SMTP success",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Cronos",
+      "Scriban",
+      "MailKit",
+      "outbox"
+    ]
+  },
+  {
+    "id": "mcp",
+    "title": "Expose capabilities through MCP",
+    "summary": "Separate developer documentation from authorized application operations.",
+    "group": "Extensibility",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/mcp",
+    "content": "pages/mcp.md",
+    "source": "docs/content/mcp.md",
+    "sha256": "ef1ae7059e31cc4fd7118098f7156e5b11ee2a58aca55299cb51f127e1cb011f",
+    "headings": [
+      {
+        "id": "expose-capabilities-through-mcp",
+        "title": "Expose capabilities through MCP",
+        "level": 1
+      },
+      {
+        "id": "developer-documentation-server",
+        "title": "Developer documentation server",
+        "level": 2
+      },
+      {
+        "id": "application-server",
+        "title": "Application server",
+        "level": 2
+      },
+      {
+        "id": "transport",
+        "title": "Transport",
+        "level": 2
+      },
+      {
+        "id": "contribution-contract",
+        "title": "Contribution contract",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "MCP",
+      "discovery",
+      "tools"
+    ]
+  },
+  {
+    "id": "authoring",
+    "title": "Apply the same rules to every app",
+    "summary": "Use source conventions, analyzers and package-consumer verification.",
+    "group": "Extensibility",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/authoring",
+    "content": "pages/authoring.md",
+    "source": "docs/content/authoring.md",
+    "sha256": "d6d1f36cff13d67cb01a5cff95aec25f2efc775c4cc56502a08b22b601e8e42e",
+    "headings": [
+      {
+        "id": "apply-the-same-rules-to-every-app",
+        "title": "Apply the same rules to every app",
+        "level": 1
+      },
+      {
+        "id": "source-layout",
+        "title": "Source layout",
+        "level": 2
+      },
+      {
+        "id": "audited-records",
+        "title": "Audited records",
+        "level": 2
+      },
+      {
+        "id": "explicit-integration",
+        "title": "Explicit integration",
+        "level": 2
+      },
+      {
+        "id": "verify-a-contribution",
+        "title": "Verify a contribution",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SDK",
+      "StyleCop",
+      "formatting"
+    ]
+  },
+  {
+    "id": "documentation",
+    "title": "Consume and contribute documentation",
+    "summary": "Export verified Markdown/JSON and publish the versioned docsp portal.",
+    "group": "Extensibility",
+    "kind": "reference",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/documentation",
+    "content": "pages/documentation.md",
+    "source": "docs/content/documentation.md",
+    "sha256": "518ea5a1e2749e77835bafbe2d552a7387c7d14403e4fc9b279b3ab105c4c3eb",
+    "headings": [
+      {
+        "id": "consume-and-contribute-documentation",
+        "title": "Consume and contribute documentation",
+        "level": 1
+      },
+      {
+        "id": "content-sources",
+        "title": "Content sources",
+        "level": 2
+      },
+      {
+        "id": "generate-a-bundle",
+        "title": "Generate a bundle",
+        "level": 2
+      },
+      {
+        "id": "frontend-contract",
+        "title": "Frontend contract",
+        "level": 2
+      },
+      {
+        "id": "rendering-and-trust",
+        "title": "Rendering and trust",
+        "level": 2
+      },
+      {
+        "id": "editorial-structure",
+        "title": "Editorial structure",
+        "level": 2
+      },
+      {
+        "id": "extension-boundaries",
+        "title": "Extension boundaries",
+        "level": 2
+      },
+      {
+        "id": "public-portal-publication",
+        "title": "Public portal publication",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "docs",
+      "Cloudflare",
+      "Stripe",
+      "frontend"
+    ]
+  },
+  {
+    "id": "troubleshooting",
+    "title": "Diagnose an integration failure",
+    "summary": "Resolve restore, SDK, documentation, security and scheduling failures.",
+    "group": "Operate",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/troubleshooting",
+    "content": "pages/troubleshooting.md",
+    "source": "docs/content/troubleshooting.md",
+    "sha256": "b69f01d29c258ea428d7896a1dff1e7e80636000f4be65157e1625897b28c97d",
+    "headings": [
+      {
+        "id": "diagnose-an-integration-failure",
+        "title": "Diagnose an integration failure",
+        "level": 1
+      },
+      {
+        "id": "restore-cannot-authenticate",
+        "title": "Restore cannot authenticate",
+        "level": 2
+      },
+      {
+        "id": "the-sdk-is-missing",
+        "title": "The SDK is missing",
+        "level": 2
+      },
+      {
+        "id": "imports-look-unused-in-the-editor",
+        "title": "Imports look unused in the editor",
+        "level": 2
+      },
+      {
+        "id": "documentation-export-rejects-the-version",
+        "title": "Documentation export rejects the version",
+        "level": 2
+      },
+      {
+        "id": "documentation-export-rejects-a-link",
+        "title": "Documentation export rejects a link",
+        "level": 2
+      },
+      {
+        "id": "openapi-or-timing-is-absent-in-production",
+        "title": "OpenAPI or timing is absent in production",
+        "level": 2
+      },
+      {
+        "id": "a-scheduled-task-ran-twice",
+        "title": "A scheduled task ran twice",
+        "level": 2
+      },
+      {
+        "id": "upgrading-a-consumer",
+        "title": "Upgrading a consumer",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "troubleshooting",
+      "upgrade",
+      "migration"
+    ]
+  },
+  {
+    "id": "host-compatibility",
+    "title": "Adapt existing API and worker hosts",
+    "summary": "Make relay trust, template encoding, timing disclosure and product migration explicit.",
+    "group": "Guides",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/host-compatibility",
+    "content": "pages/host-compatibility.md",
+    "source": "docs/host-compatibility.md",
+    "sha256": "13018f6a9e69135f677a75df45339984d3c3476a493510cc9ea3a8e39f4a5da3",
+    "headings": [
+      {
+        "id": "adapt-existing-hosts-without-hiding-migration-decisions",
+        "title": "Adapt existing hosts without hiding migration decisions",
+        "level": 1
+      },
+      {
+        "id": "existing-encrypted-records-belong-to-the-consumer",
+        "title": "Existing encrypted records belong to the consumer",
+        "level": 2
+      },
+      {
+        "id": "explicit-plaintext-smtp-relay",
+        "title": "Explicit plaintext SMTP relay",
+        "level": 2
+      },
+      {
+        "id": "templates-that-already-escape-their-values",
+        "title": "Templates that already escape their values",
+        "level": 2
+      },
+      {
+        "id": "named-timing-phases-and-existing-developer-panels",
+        "title": "Named timing phases and existing developer panels",
+        "level": 2
+      },
+      {
+        "id": "openapi-paths-and-consumer-filters",
+        "title": "OpenAPI paths and consumer filters",
+        "level": 2
+      },
+      {
+        "id": "logging-in-apis-and-classic-workers",
+        "title": "Logging in APIs and classic workers",
+        "level": 2
+      },
+      {
+        "id": "evidence-and-remaining-adoption-work",
+        "title": "Evidence and remaining adoption work",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "SMTP",
+      "templates",
+      "timing",
+      "OpenAPI",
+      "logging",
+      "migration"
+    ]
+  },
+  {
+    "id": "secret-protection",
+    "title": "Protect persisted secrets and verify SMTP connections",
+    "summary": "Share an encrypted key ring and resolve mailbox settings at runtime without restarting.",
+    "group": "Security",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/secret-protection",
+    "content": "pages/secret-protection.md",
+    "source": "docs/secret-protection.md",
+    "sha256": "c8a03fb0e386aa55dff85dfeaeeee774b44a80ce0122098b4d78ad09baf8f1ba",
+    "headings": [
+      {
+        "id": "protect-secrets-and-verify-runtime-smtp-settings",
+        "title": "Protect secrets and verify runtime SMTP settings",
+        "level": 1
+      },
+      {
+        "id": "responsibilities",
+        "title": "Responsibilities",
+        "level": 2
+      },
+      {
+        "id": "register-a-persistent-key-ring",
+        "title": "Register a persistent key ring",
+        "level": 2
+      },
+      {
+        "id": "protect-records-with-explicit-scope",
+        "title": "Protect records with explicit scope",
+        "level": 2
+      },
+      {
+        "id": "protect-binary-payloads",
+        "title": "Protect binary payloads",
+        "level": 3
+      },
+      {
+        "id": "read-data-protected-before-tasselli",
+        "title": "Read data protected before Tasselli",
+        "level": 3
+      },
+      {
+        "id": "verify-and-submit-without-restarting",
+        "title": "Verify and submit without restarting",
+        "level": 2
+      },
+      {
+        "id": "verification-boundary",
+        "title": "Verification boundary",
+        "level": 2
+      }
+    ],
+    "keywords": [
+      "Data Protection",
+      "key ring",
+      "PostgreSQL",
+      "SMTP",
+      "secrets",
+      "rotation"
+    ]
+  },
+  {
+    "id": "api-reference",
+    "title": "Read the API reference",
+    "summary": "Find compiled public contracts and connect them to task guides and versioned downloads.",
+    "group": "API reference",
+    "kind": "guide",
+    "status": "released",
+    "route": "/tasselli-dotnet/0.30.0/en/api-reference",
+    "content": "pages/api-reference.md",
+    "source": "docs/content/api-reference.md",
+    "sha256": "3a3e66e6c656224f3847e62b30539647465b3769e62d5c2aa29ca6149b3b1130",
+    "headings": [
+      {
+        "id": "read-the-api-reference",
+        "title": "Read the API reference",
+        "level": 1
+      },
+      {
+        "id": "find-the-right-package",
+        "title": "Find the right package",
+        "level": 2
+      },
+      {
+        "id": "interpret-what-is-generated",
+        "title": "Interpret what is generated",
+        "level": 2
+      },
+      {
+        "id": "keep-versions-aligned",
+        "title": "Keep versions aligned",
+        "level": 2
+      }
+    ],
+    "keywords": []
+  }
+]

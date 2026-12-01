@@ -145,7 +145,7 @@ local MFA. Keep mail/CRM consent and stored grants separate from login consent.
 
 ## Sign in through Tasselli
 
-Unreleased. A runtime provider can end in the same Tasselli login as the
+Available since **0.30.0**. A runtime provider can end in the same Tasselli login as the
 [fixed providers](doc:oidc-login#sign-in-through-tasselli): the same
 `ILoginProviderLinks`, login continuation, blocked-account and second-factor
 handling, registration handle and finish route. It works for every registered

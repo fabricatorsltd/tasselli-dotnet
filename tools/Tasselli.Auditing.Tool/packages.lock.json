@@ -11,13 +11,13 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.29.1, )"
+          "Tasselli.Kernel": "[0.30.0, )"
         }
       },
       "tasselli.auditing": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Application": "[0.29.1, )"
+          "Tasselli.Application": "[0.30.0, )"
         }
       },
       "tasselli.kernel": {

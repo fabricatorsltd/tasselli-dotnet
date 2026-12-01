@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.30.0 (2026-12-01)
 
 - Aggiunta della conferma email tramite link vincolato al soggetto e codici
   raggruppati di sei caratteri (numerici o alfanumerici maiuscoli). Gli host
