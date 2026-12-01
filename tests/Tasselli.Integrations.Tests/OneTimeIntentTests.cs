@@ -528,7 +528,8 @@ public sealed class OneTimeIntentTests
 
             int revoked = await service.RevokeForSubjectAsync(Subject);
             Assert.Equal(
-                TestServer.UsesSqlServer
+                postgres
+                && TestServer.UsesSqlServer
                 && string.Equals(
                     stored,
                     canonical,

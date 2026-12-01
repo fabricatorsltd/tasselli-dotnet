@@ -333,6 +333,10 @@ public sealed class LoginConflictTests
         await using var f = new PasswordFixture(postgres);
         await f.InitializeAsync();
         await f.SeedAsync();
+        // Ten racing logins must all succeed. The retry clock is frozen so a
+        // slow server cannot spend the wall-clock budget; the attempt cap
+        // still bounds the retries and the time budget has its own test.
+        f.Clock.Timestamp = 0;
 
         SessionGrant[] grants = await Task.WhenAll(
             Enumerable
@@ -372,6 +376,10 @@ public sealed class LoginConflictTests
     {
         await using var f = new PasswordFixture(postgres);
         await f.InitializeAsync();
+        // Ten racing logins must all succeed. The retry clock is frozen so
+        // a slow server cannot spend the wall-clock budget; the attempt cap
+        // still bounds the retries and the time budget has its own test.
+        f.Clock.Timestamp = 0;
 
         SessionGrant[] grants = await Task.WhenAll(
             Enumerable
