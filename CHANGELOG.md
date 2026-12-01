@@ -122,15 +122,20 @@
   3. Generate and apply the migration with the host's EF tooling.
   4. Deploy, and drain the old store: intents live 5 minutes, so logins started
      before the switch fail once and restart. Then remove the old table.
-  A host that keeps its own store accepts `Incomplete` runs and erases that
-  store's rows for the subject by hand before retrying with the same
-  `ErasureId`.
+  A host that keeps its own store gets `Incomplete` on every run, retries
+  included, because the table stays `StoreUnreachable` while that store is
+  registered: it erases that store's rows for the subject by hand and records
+  that it did.
 - Add `IExternalAccountAdmission`: right before Tasselli issues the session of a
   runtime provider login (finish route and second factor) and when a
   registration handle is redeemed, it checks that the provider is still
   configured and enabled under the same driver, protocol and client namespace.
-  Otherwise the route answers 403 `Authentication.MethodUnavailable` and the
-  continuation ends. `AddTasselliExternalProviders` registers the default over
+  Otherwise the finish and second-factor routes answer 403
+  `Authentication.MethodUnavailable` and the continuation ends, and
+  `TasselliOidcRegistration.RedeemAsync` throws
+  `StrongAuthenticationException` with that code (the product route chooses
+  the status, 403 recommended). A product `ILoginContinuationStore` must
+  round-trip `OidcExternalIdentity.ExternalAccount`, or the recheck is skipped. `AddTasselliExternalProviders` registers the default over
   `IExternalProviderSource`; a host registers its own first to change the rule.
 
 ## 0.29.1 (2026-11-27)

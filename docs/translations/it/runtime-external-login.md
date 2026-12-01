@@ -244,9 +244,22 @@ namespace sia configurato, abilitato, con lo stesso driver, protocollo e
 namespace del client; un host può registrarne una propria prima. Un provider
 disattivato o ricreato nel frattempo risponde 403
 `Authentication.MethodUnavailable` alla route di finish o del secondo fattore e
-chiude la continuazione; un riscatto risponde lo stesso codice e non registra
-nulla. Una sessione già emessa resta valida: revoca le sessioni dei collegamenti
-del provider quando una disattivazione deve chiudere anche quelle.
+chiude la continuazione. `TasselliOidcRegistration.RedeemAsync` solleva
+`StrongAuthenticationException` con lo stesso codice e non registra nulla; lo
+stato lo sceglie la route del prodotto (403 consigliato). Due casi sono voluti:
+- Quando il finish passa a un secondo fattore, il provider viene controllato
+  solo al completamento del fattore, quindi l'utente può inserire il fattore ed
+  essere rifiutato allora. Nessuna sessione viene emessa; costa solo quel passo.
+- Un nuovo tentativo dopo una risposta di finish persa, entro `RetryWindow` (al
+  massimo 1 minuto), restituisce la sessione già emessa senza un nuovo
+  controllo. Quella sessione ha superato il controllo quando è stata emessa, e
+  la ripetizione non crea nulla di nuovo.
+
+Una sessione già emessa resta valida: revoca le sessioni dei collegamenti del
+provider quando una disattivazione deve chiudere anche quelle. Un
+`ILoginContinuationStore` di prodotto deve conservare per intero
+`OidcExternalIdentity.ExternalAccount`, come fa lo store EF; uno store che lo
+perde salta il controllo.
 
 ## Rete e limiti
 

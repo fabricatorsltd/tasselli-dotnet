@@ -126,15 +126,21 @@
   4. Rilascia e svuota il vecchio store: gli intenti durano 5 minuti, quindi i
      login avviati prima del cambio falliscono una volta e ripartono. Poi
      rimuovi la vecchia tabella.
-  Un host che tiene il proprio store accetta esecuzioni `Incomplete` e cancella
-  a mano le righe del soggetto in quello store prima di riprovare con lo stesso
-  `ErasureId`.
+  Un host che tiene il proprio store ottiene `Incomplete` a ogni esecuzione,
+  anche nei tentativi successivi, perché la tabella resta `StoreUnreachable`
+  finché quello store è registrato: cancella a mano le righe del soggetto in
+  quello store e registra di averlo fatto.
 - Aggiunto `IExternalAccountAdmission`: subito prima che Tasselli emetta la
   sessione di un login con provider runtime (route di finish e secondo fattore)
   e quando un handle di registrazione viene riscattato, verifica che il
   provider sia ancora configurato e abilitato con lo stesso driver, protocollo
-  e namespace del client. Altrimenti la route risponde 403
-  `Authentication.MethodUnavailable` e la continuazione termina.
+  e namespace del client. Altrimenti le route di finish e del secondo fattore
+  rispondono 403 `Authentication.MethodUnavailable` e la continuazione termina,
+  e `TasselliOidcRegistration.RedeemAsync` solleva
+  `StrongAuthenticationException` con quel codice (lo stato lo sceglie la route
+  del prodotto, 403 consigliato). Un `ILoginContinuationStore` di prodotto deve
+  conservare `OidcExternalIdentity.ExternalAccount`, altrimenti il controllo
+  viene saltato.
   `AddTasselliExternalProviders` registra l'implementazione predefinita su
   `IExternalProviderSource`; un host ne registra una propria prima per cambiare
   la regola.

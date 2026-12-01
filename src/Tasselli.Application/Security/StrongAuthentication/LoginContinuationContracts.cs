@@ -68,7 +68,9 @@ public sealed record LoginContinuation(
 /// <summary>
 /// Durable and shared across instances; there is no in-memory production
 /// fallback. Every Try method is one conditional write that returns false or
-/// null for every loser.
+/// null for every loser. FindAsync returns every field as created, including
+/// ExternalIdentity.ExternalAccount: without it the runtime provider recheck
+/// before the session is skipped.
 /// </summary>
 public interface ILoginContinuationStore
 {
