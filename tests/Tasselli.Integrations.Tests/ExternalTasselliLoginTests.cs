@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -420,6 +421,16 @@ public sealed class ExternalTasselliLoginTests
         public ExternalRuntimeFixture Runtime { get; private set; } = null!;
         public KeyedLinks Links { get; } = new();
 
+        // The runtime intents in their own database, as a product context
+        // that maps ExternalLoginIntentConfiguration.
+        public SqliteConnection Intents { get; } = new("Data Source=:memory:");
+
+        public LoginIntentStoreTests.IntentFactory IntentFactory
+        {
+            get;
+            private set;
+        } = null!;
+
         public static async Task<Harness> StartAsync(
             IPostLoginHook? hook = null
         )
@@ -538,8 +549,8 @@ public sealed class ExternalTasselliLoginTests
 
         public async Task<int> PendingIntentsAsync(bool all = false)
         {
-            await using PasswordContext context =
-                Host.F.Factory.CreateDbContext();
+            await using LoginIntentStoreTests.IntentContext context =
+                IntentFactory.CreateDbContext();
             return await context
                 .Set<ExternalLoginIntentRecord>()
                 .CountAsync(row => all || row.ConsumedUtcTicks == null);
@@ -555,12 +566,27 @@ public sealed class ExternalTasselliLoginTests
             {
                 await Host.DisposeAsync();
             }
+            await Intents.DisposeAsync();
         }
 
         private async Task StartRuntimeAsync()
         {
             LoginHost host = Host;
             KeyedLinks links = Links;
+            await Intents.OpenAsync();
+            IntentFactory = new(
+                new DbContextOptionsBuilder<LoginIntentStoreTests.IntentContext>()
+                    .UseSqlite(Intents)
+                    .Options
+            );
+            await using (
+                LoginIntentStoreTests.IntentContext setup =
+                    IntentFactory.CreateDbContext()
+            )
+            {
+                await setup.Database.EnsureCreatedAsync();
+            }
+            LoginIntentStoreTests.IntentFactory intents = IntentFactory;
             IConfiguration secrets = new ConfigurationBuilder()
                 .AddInMemoryCollection(
                     new Dictionary<string, string?>
@@ -596,7 +622,10 @@ public sealed class ExternalTasselliLoginTests
                         ]
                     );
                     services.AddSingleton<ILoginProviderLinks>(links);
-                    services.AddTasselliExternalLoginIntentStore<PasswordContext>();
+                    services.AddSingleton<
+                        IDbContextFactory<LoginIntentStoreTests.IntentContext>
+                    >(intents);
+                    services.AddTasselliExternalLoginIntentStore<LoginIntentStoreTests.IntentContext>();
                     services.AddTasselliExternalProviderSecrets(secrets);
                     services.AddTasselliIdentityExternalLogin();
                 },
