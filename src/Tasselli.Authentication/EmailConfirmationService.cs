@@ -239,9 +239,10 @@ public sealed class EmailConfirmationService
     }
 
     /// <summary>
-    /// Mails a confirmation of address to subject, after revoking the
-    /// subject's outstanding ones, so a resend invalidates the previous code
-    /// or link. A full account or address key, or a failure to issue or
+    /// Mails a confirmation of address to subject, revoking the subject's
+    /// outstanding ones in the same store transaction, so a resend
+    /// invalidates the previous code or link and concurrent requests leave
+    /// one outstanding. A full account or address key, or a failure to issue or
     /// mail, ends silently: the answer has the same shape (in Code mode a
     /// well-formed challenge id that redeems nothing) and every request takes
     /// at least MinimumDuration. An address that is empty, longer than 256
@@ -418,11 +419,6 @@ public sealed class EmailConfirmationService
                 await AdmittedAsync(subject, normalized, now, cancellationToken)
             )
             {
-                await _store.RevokeForSubjectAsync(
-                    subject,
-                    Purpose,
-                    cancellationToken
-                );
                 EmailConfirmationMessage message;
                 if (mode == EmailConfirmationMode.Code)
                 {
@@ -441,6 +437,7 @@ public sealed class EmailConfirmationService
                         0,
                         _options.LinkLifetime,
                         normalized,
+                        Purpose,
                         cancellationToken
                     );
                     answer = new(mode, issued.ExpiresAt);
@@ -608,7 +605,7 @@ public sealed class EmailConfirmationService
         string secret = Secret();
         string code = OneTimeCodes.Generate(_options.CodeFormat);
         DateTimeOffset expires = now + _options.CodeLifetime;
-        await _store.AddAsync(
+        await _store.ReplaceForSubjectAsync(
             new(
                 id,
                 CodePurpose,
@@ -621,6 +618,7 @@ public sealed class EmailConfirmationService
             {
                 Login = address,
             },
+            Purpose,
             cancellationToken
         );
         return (

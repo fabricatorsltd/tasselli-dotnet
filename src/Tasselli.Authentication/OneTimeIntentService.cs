@@ -195,12 +195,33 @@ public sealed partial class OneTimeIntentService(
         TryParse(token, out _, out _);
 
     // login: email login links only, stored until consumption.
+    internal Task<IssuedOneTimeIntent> IssueAsync(
+        string purpose,
+        AuthenticationSubject subject,
+        long credentialVersion,
+        TimeSpan lifetime,
+        string? login,
+        CancellationToken cancellationToken
+    ) =>
+        IssueAsync(
+            purpose,
+            subject,
+            credentialVersion,
+            lifetime,
+            login,
+            null,
+            cancellationToken
+        );
+
+    // With replacing, the subject's outstanding intents of that purpose and
+    // its family are revoked in the same store transaction as the insert.
     internal async Task<IssuedOneTimeIntent> IssueAsync(
         string purpose,
         AuthenticationSubject subject,
         long credentialVersion,
         TimeSpan lifetime,
         string? login,
+        string? replacing,
         CancellationToken cancellationToken
     )
     {
@@ -217,22 +238,26 @@ public sealed partial class OneTimeIntentService(
         string secret = AuthenticationRules.Token();
         DateTimeOffset now = clock.GetUtcNow();
         DateTimeOffset expires = now + lifetime;
-        await store.AddAsync(
-            new(
-                id,
-                purpose,
-                subject,
-                credentialVersion,
-                Hash(secret),
-                now,
-                expires
-            )
-            {
-                Login = login is null
-                    ? null
-                    : AuthenticationRules.Text(login, 256),
-            },
-            cancellationToken
+        var intent = new OneTimeIntent(
+            id,
+            purpose,
+            subject,
+            credentialVersion,
+            Hash(secret),
+            now,
+            expires
+        )
+        {
+            Login = login is null ? null : AuthenticationRules.Text(login, 256),
+        };
+        await (
+            replacing is null
+                ? store.AddAsync(intent, cancellationToken)
+                : store.ReplaceForSubjectAsync(
+                    intent,
+                    replacing,
+                    cancellationToken
+                )
         );
         return new(
             id,

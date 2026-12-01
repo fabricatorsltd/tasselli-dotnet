@@ -76,6 +76,23 @@ public interface IOneTimeIntentStore
         );
 
     /// <summary>
+    /// Deletes the subject's unconsumed intents of purpose and of the purposes
+    /// that start with it and a dot, as RevokeForSubjectAsync does, and adds
+    /// intent, whose Purpose is in that family, in one transaction.
+    /// Replacements for the same subject and purpose run one after the other,
+    /// so concurrent ones leave one intent outstanding. The default throws
+    /// NotSupportedException.
+    /// </summary>
+    Task ReplaceForSubjectAsync(
+        OneTimeIntent intent,
+        string purpose,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement intent replacement."
+        );
+
+    /// <summary>
     /// Deletes one intent while it is unconsumed; false when it is unknown or
     /// already consumed. The default throws NotSupportedException.
     /// </summary>

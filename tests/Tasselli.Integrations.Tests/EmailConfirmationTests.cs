@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Data.Common;
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -623,6 +625,21 @@ public sealed class EmailConfirmationTests
     public Task PostgresParallelGuessesStayWithinTheAttempts() =>
         ParallelGuessesAsync(postgres: true);
 
+    [Theory]
+    [InlineData(EmailConfirmationMode.Code)]
+    [InlineData(EmailConfirmationMode.Link)]
+    public Task SqliteConcurrentResendsLeaveOneConfirmation(
+        EmailConfirmationMode mode
+    ) => ConcurrentResendAsync(postgres: false, mode);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentCodeResendsLeaveOneChallenge() =>
+        ConcurrentResendAsync(postgres: true, EmailConfirmationMode.Code);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentLinkResendsLeaveOneLink() =>
+        ConcurrentResendAsync(postgres: true, EmailConfirmationMode.Link);
+
     [Fact]
     public async Task ThrottledFailedAndSentRequestsAnswerAlike()
     {
@@ -1117,6 +1134,39 @@ public sealed class EmailConfirmationTests
         );
     }
 
+    // The first request's insert waits until the second request deleted the
+    // outstanding confirmations, or for two seconds when the second waits
+    // for the first. Without one replacement per subject both inserts land.
+    private static async Task ConcurrentResendAsync(
+        bool postgres,
+        EmailConfirmationMode mode
+    )
+    {
+        var gate = new ResendGate();
+        await using var f = new ConfirmationFixture(
+            options => options.Mode = mode,
+            postgres: postgres,
+            gate: gate
+        );
+        await f.InitializeAsync();
+
+        Task<EmailConfirmationChallenge> first = Task.Run(() =>
+        {
+            ResendGate.Role.Value = ResendGate.First;
+            return f.Service.RequestAsync(Subject, Address);
+        });
+        await gate.Holding.WaitAsync(TimeSpan.FromSeconds(30));
+        Task<EmailConfirmationChallenge> second = Task.Run(() =>
+        {
+            ResendGate.Role.Value = ResendGate.Second;
+            return f.Service.RequestAsync(Subject, Address);
+        });
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(2, f.Mailer.Sent.Count);
+        Assert.Equal(1, await f.Service.RevokeAsync(Subject));
+    }
+
     private static async Task ParallelGuessesAsync(bool postgres)
     {
         await using var f = new ConfirmationFixture(postgres: postgres);
@@ -1197,10 +1247,13 @@ public sealed class EmailConfirmationTests
             Action<TasselliEmailConfirmationOptions>? configure = null,
             TimeProvider? clock = null,
             Action<string>? log = null,
-            bool postgres = false
+            bool postgres = false,
+            ResendGate? gate = null
         )
         {
-            Database = new PrimitivesFixture(postgres);
+            Database = gate is null
+                ? new PrimitivesFixture(postgres)
+                : new PrimitivesFixture(postgres, gate);
             Factory = log is null
                 ? Database
                 : new LoggingFactory(Database, log);
@@ -1227,6 +1280,93 @@ public sealed class EmailConfirmationTests
         public Task InitializeAsync() => Database.InitializeAsync();
 
         public ValueTask DisposeAsync() => Database.DisposeAsync();
+    }
+
+    private sealed class ResendGate : DbCommandInterceptor
+    {
+        public const string First = "first";
+        public const string Second = "second";
+
+        public static readonly AsyncLocal<string?> Role = new();
+
+        private readonly TaskCompletionSource _holding = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        private readonly TaskCompletionSource _deleted = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+
+        public Task Holding => _holding.Task;
+
+        public override async ValueTask<
+            InterceptionResult<DbDataReader>
+        > ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await HoldAsync(command);
+            return result;
+        }
+
+        public override async ValueTask<
+            InterceptionResult<int>
+        > NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await HoldAsync(command);
+            return result;
+        }
+
+        public override ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (
+                Role.Value == Second
+                && command.CommandText.Contains(
+                    "DELETE",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+            {
+                _deleted.TrySetResult();
+            }
+            return ValueTask.FromResult(result);
+        }
+
+        private async Task HoldAsync(DbCommand command)
+        {
+            if (
+                Role.Value != First
+                || !command.CommandText.Contains(
+                    "INSERT",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                || !command
+                    .Parameters.Cast<DbParameter>()
+                    .Any(parameter => parameter.Value is Address)
+                || !_holding.TrySetResult()
+            )
+            {
+                return;
+            }
+            try
+            {
+                await _deleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException) { }
+        }
     }
 
     private sealed class LoggingFactory(

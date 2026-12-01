@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Tasselli.Application.Security.OneTimeIntents;
@@ -50,40 +53,74 @@ public sealed class EfOneTimeIntentStore<TContext>(
 ) : IOneTimeIntentStore
     where TContext : DbContext
 {
+    private const string Savepoint = "tasselli_one_time_intent";
+
     public async Task AddAsync(
         OneTimeIntent intent,
         CancellationToken cancellationToken
     )
     {
-        ArgumentNullException.ThrowIfNull(intent);
+        OneTimeIntentRecord row = Record(intent);
+        await using TContext context = await factory.CreateDbContextAsync(
+            cancellationToken
+        );
+        context.Add(row);
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task ReplaceForSubjectAsync(
+        OneTimeIntent intent,
+        string purpose,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentException.ThrowIfNullOrEmpty(purpose);
+        Record(intent);
         if (
-            intent.TokenHash.Length != 64
-            || intent.ExpiresAt <= intent.CreatedAt
-            || intent.ConsumedAt is not null
-            || intent.FinishedAt is not null
-            || intent.Login is { Length: 0 or > 256 }
+            intent.Purpose != purpose
+            && !intent.Purpose.StartsWith(
+                purpose + ".",
+                StringComparison.Ordinal
+            )
         )
         {
             throw new ArgumentException("Invalid one-time intent.");
         }
-        await using TContext context = await factory.CreateDbContextAsync(
+        await using TContext strategy = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        context.Add(
-            new OneTimeIntentRecord
+        await strategy
+            .Database.CreateExecutionStrategy()
+            .ExecuteAsync(async () =>
             {
-                Id = intent.Id,
-                Purpose = intent.Purpose,
-                Authority = intent.Subject.Authority,
-                UserId = AuthenticationRules.UserId(intent.Subject.UserId),
-                CredentialVersion = intent.CredentialVersion,
-                TokenHash = intent.TokenHash,
-                CreatedUtcTicks = intent.CreatedAt.UtcTicks,
-                ExpiresUtcTicks = intent.ExpiresAt.UtcTicks,
-                Login = intent.Login,
-            }
-        );
-        await context.SaveChangesAsync(cancellationToken);
+                await using TContext context =
+                    await factory.CreateDbContextAsync(cancellationToken);
+                await using IDbContextTransaction transaction =
+                    await context.Database.BeginTransactionAsync(
+                        cancellationToken
+                    );
+                Guid lockId = await LockAsync(
+                    context,
+                    transaction,
+                    intent,
+                    purpose,
+                    cancellationToken
+                );
+                await Outstanding(
+                        context,
+                        intent.Subject.Authority,
+                        AuthenticationRules.UserId(intent.Subject.UserId),
+                        purpose
+                    )
+                    .ExecuteDeleteAsync(cancellationToken);
+                context.Add(Record(intent));
+                await context.SaveChangesAsync(cancellationToken);
+                await context
+                    .Set<OneTimeIntentRecord>()
+                    .Where(row => row.Id == lockId)
+                    .ExecuteDeleteAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            });
     }
 
     public async Task<OneTimeIntent?> FindAsync(
@@ -208,26 +245,16 @@ public sealed class EfOneTimeIntentStore<TContext>(
     )
     {
         ArgumentNullException.ThrowIfNull(subject);
-        string authority = subject.Authority;
-        string userId = AuthenticationRules.UserId(subject.UserId);
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        IQueryable<OneTimeIntentRecord> rows = context
-            .Set<OneTimeIntentRecord>()
-            .Where(row =>
-                row.Authority == authority
-                && row.UserId == userId
-                && row.ConsumedUtcTicks == null
-            );
-        if (purpose is not null)
-        {
-            string family = purpose + ".";
-            rows = rows.Where(row =>
-                row.Purpose == purpose || row.Purpose.StartsWith(family)
-            );
-        }
-        return await rows.ExecuteDeleteAsync(cancellationToken);
+        return await Outstanding(
+                context,
+                subject.Authority,
+                AuthenticationRules.UserId(subject.UserId),
+                purpose
+            )
+            .ExecuteDeleteAsync(cancellationToken);
     }
 
     public async Task<bool> TryRevokeAsync(
@@ -246,6 +273,128 @@ public sealed class EfOneTimeIntentStore<TContext>(
     }
 
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
+
+    private static OneTimeIntentRecord Record(OneTimeIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        if (
+            intent.TokenHash.Length != 64
+            || intent.ExpiresAt <= intent.CreatedAt
+            || intent.ConsumedAt is not null
+            || intent.FinishedAt is not null
+            || intent.Login is { Length: 0 or > 256 }
+        )
+        {
+            throw new ArgumentException("Invalid one-time intent.");
+        }
+        return new OneTimeIntentRecord
+        {
+            Id = intent.Id,
+            Purpose = intent.Purpose,
+            Authority = intent.Subject.Authority,
+            UserId = AuthenticationRules.UserId(intent.Subject.UserId),
+            CredentialVersion = intent.CredentialVersion,
+            TokenHash = intent.TokenHash,
+            CreatedUtcTicks = intent.CreatedAt.UtcTicks,
+            ExpiresUtcTicks = intent.ExpiresAt.UtcTicks,
+            Login = intent.Login,
+        };
+    }
+
+    // The subject's unconsumed intents of purpose and its family, or of every
+    // purpose when purpose is null.
+    private static IQueryable<OneTimeIntentRecord> Outstanding(
+        TContext context,
+        string authority,
+        string userId,
+        string? purpose
+    )
+    {
+        IQueryable<OneTimeIntentRecord> rows = context
+            .Set<OneTimeIntentRecord>()
+            .Where(row =>
+                row.Authority == authority
+                && row.UserId == userId
+                && row.ConsumedUtcTicks == null
+            );
+        if (purpose is not null)
+        {
+            string family = purpose + ".";
+            rows = rows.Where(row =>
+                row.Purpose == purpose || row.Purpose.StartsWith(family)
+            );
+        }
+        return rows;
+    }
+
+    // Replacements for one subject and purpose queue on a lock row with a key
+    // of their own, inserted first and deleted before the commit: a
+    // concurrent insert of the key waits for this transaction, then finds no
+    // row. The row never outlives the transaction; it is stored consumed and
+    // with a token hash no secret hashes to, so nothing could redeem it.
+    private static async Task<Guid> LockAsync(
+        TContext context,
+        IDbContextTransaction transaction,
+        OneTimeIntent intent,
+        string purpose,
+        CancellationToken cancellationToken
+    )
+    {
+        string userId = AuthenticationRules.UserId(intent.Subject.UserId);
+        Guid id = new(
+            SHA256.HashData(
+                Encoding.UTF8.GetBytes(
+                    "one-time-intent-lock\0"
+                        + intent.Subject.Authority
+                        + "\0"
+                        + userId
+                        + "\0"
+                        + purpose
+                )
+            )[..16]
+        );
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            // A failed INSERT aborts a PostgreSQL transaction unless it runs
+            // in a savepoint.
+            await transaction.CreateSavepointAsync(
+                Savepoint,
+                cancellationToken
+            );
+            var row = new OneTimeIntentRecord
+            {
+                Id = id,
+                Purpose = purpose,
+                Authority = intent.Subject.Authority,
+                UserId = userId,
+                TokenHash = new string('-', 64),
+                CreatedUtcTicks = intent.CreatedAt.UtcTicks,
+                ExpiresUtcTicks = intent.CreatedAt.UtcTicks + 1,
+                ConsumedUtcTicks = intent.CreatedAt.UtcTicks,
+                FinishedUtcTicks = intent.CreatedAt.UtcTicks,
+            };
+            context.Add(row);
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                return id;
+            }
+            catch (DbUpdateException)
+            {
+                await transaction.RollbackToSavepointAsync(
+                    Savepoint,
+                    cancellationToken
+                );
+            }
+            finally
+            {
+                context.Entry(row).State = EntityState.Detached;
+            }
+        }
+        throw new InvalidOperationException(
+            "One-time intent lock row is unavailable."
+        );
+    }
 }
 
 public static class OneTimeIntentStoreRegistration
