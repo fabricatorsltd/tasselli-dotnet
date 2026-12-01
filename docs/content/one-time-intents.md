@@ -151,14 +151,22 @@ for the same subject and purpose run one after the other. The default throws
 `NotSupportedException`: revoking and adding in two calls would silently let
 concurrent requests leave two confirmations. The EF store queues replacements
 on a slot row per subject and purpose family in `one_time_intents`, and every
-statement of a replacement goes through the primary key, so replacements for
-different subjects never wait for each other on any provider. The slot needs no
-schema change. It is stored consumed, so revocation and redemption never see
+statement of a replacement goes through the primary key, so on PostgreSQL and
+SQL Server replacements for different subjects never wait for each other;
+SQLite runs one writer at a time anyway. The slot needs no schema change. It is stored consumed, so revocation and redemption never see
 it, keeps no address, expires with the latest confirmation for `PurgeAsync`,
 and the subject erasure deletes and counts it with the subject's other rows.
 A host whose PostgreSQL default isolation is stricter than read committed
 still gets read committed here; other one-time intent writes then need a
 retrying execution strategy.
+
+On SQL Server under locking read committed, a `RevokeForSubjectAsync` that
+scans the table can deadlock with a replacement for the same subject. Nothing
+is left half done and never two confirmations stay outstanding. Without a
+retrying execution strategy the replacement retries itself up to three times
+on a provider error; with one, for example `EnableRetryOnFailure()`, the
+strategy retries it. Use a retrying strategy on SQL Server so the revocation
+side is retried too.
 
 ## Clean up
 

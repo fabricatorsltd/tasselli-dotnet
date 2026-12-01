@@ -10,13 +10,18 @@
   of another account answers `Invalid` whether it is active, expired or spent.
 - Add the default member `IOneTimeIntentStore.ReplaceForSubjectAsync`, which
   adds an intent and deletes the one the previous replacement for the same
-  subject and purpose added, in one transaction. Email confirmation needs it;
-  a third-party store throws `NotSupportedException` until it implements it.
-  The EF store implements it without a schema change through one consumed slot
-  row per subject and purpose family in `one_time_intents`, reached only by
-  primary key, so replacements of different subjects never wait for each other.
-  The slot is purged with the latest confirmation and counted by the subject
-  erasure.
+  subject and purpose added, in one transaction. Email confirmation needs it; a
+  third-party store throws `NotSupportedException` until it implements it. The
+  EF store implements it without a schema change through one consumed slot row
+  per subject and purpose family in `one_time_intents`, reached only by primary
+  key, so on PostgreSQL and SQL Server replacements of different subjects never
+  wait for each other. Without a retrying execution strategy a replacement
+  retries a provider error, such as a SQL Server deadlock with a same-subject
+  revocation, up to three times. The slot is purged with the latest confirmation
+  and counted by the subject erasure.
+- Fix the action limiter on SQL Server: a deadlock victim's insert error is no
+  longer masked by the failed rollback to its savepoint, so a retrying
+  execution strategy retries it.
 
 ## 0.29.1 (2026-11-27)
 

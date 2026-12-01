@@ -16,9 +16,15 @@
   `NotSupportedException` finché non lo implementa. Lo store EF lo implementa
   senza modifiche allo schema tramite una riga slot consumata per soggetto e
   famiglia di scopi in `one_time_intents`, raggiunta solo per chiave primaria,
-  così le sostituzioni di soggetti diversi non si attendono mai a vicenda. Lo
-  slot viene eliminato con l'ultima conferma e contato dalla cancellazione
+  così su PostgreSQL e SQL Server le sostituzioni di soggetti diversi non si
+  attendono mai a vicenda. Senza una strategia di esecuzione con nuovi tentativi
+  una sostituzione ripete fino a tre volte un errore del provider, come un
+  deadlock di SQL Server con una revoca dello stesso soggetto. Lo slot viene
+  eliminato con l'ultima conferma e contato dalla cancellazione
   dell'interessato.
+- Correzione del limitatore di azioni su SQL Server: l'errore di inserimento di
+  una vittima di deadlock non viene più nascosto dal rollback fallito al suo
+  savepoint, così una strategia di esecuzione con nuovi tentativi lo ripete.
 
 ## 0.29.1 (2026-11-27)
 

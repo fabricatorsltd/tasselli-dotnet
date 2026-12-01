@@ -668,6 +668,40 @@ public sealed class EmailConfirmationTests
         ConcurrentSubjectsAsync(postgres: true);
 
     [Fact]
+    public async Task ADeadlockVictimReplacementIsRetriedABoundedNumberOfTimes()
+    {
+        var victim = new DeadlockVictim("one_time_intents");
+        await using var database = new PrimitivesFixture(
+            false,
+            victim.Interceptors
+        );
+        await database.InitializeAsync();
+        var store = new EfOneTimeIntentStore<PrimitivesContext>(database);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        DbUpdateException error = await Assert.ThrowsAsync<DbUpdateException>(
+            () =>
+                store.ReplaceForSubjectAsync(
+                    new OneTimeIntent(
+                        Guid.NewGuid(),
+                        EmailConfirmationService.CodePurpose,
+                        Subject,
+                        0,
+                        new string('a', 64),
+                        now,
+                        now.AddMinutes(10)
+                    ),
+                    EmailConfirmationService.Purpose,
+                    CancellationToken.None
+                )
+        );
+
+        // The insert error, not the failed rollback, once per attempt.
+        Assert.IsType<DeadlockVictim.Error>(error.InnerException);
+        Assert.Equal(3, victim.Inserts);
+    }
+
+    [Fact]
     public async Task ThrottledFailedAndSentRequestsAnswerAlike()
     {
         await using var f = new ConfirmationFixture(

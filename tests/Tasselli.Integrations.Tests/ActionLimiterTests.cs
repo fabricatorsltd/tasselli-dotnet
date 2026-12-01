@@ -31,6 +31,31 @@ public sealed class ActionLimiterTests
     };
 
     [Fact]
+    public async Task ADeadlockVictimsInsertErrorIsNotMaskedByTheSavepointRollback()
+    {
+        var victim = new DeadlockVictim("action_limits");
+        await using var f = new PrimitivesFixture(false, victim.Interceptors);
+        await f.InitializeAsync();
+        await using PrimitivesContext db = f.CreateDbContext();
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync();
+
+        DbUpdateException error = await Assert.ThrowsAsync<DbUpdateException>(
+            () =>
+                new EfActionLimiter<PrimitivesContext>(
+                    db,
+                    Options
+                ).TryAcquireAsync(
+                    [new("recovery.address", "ada", TimeSpan.FromHours(1), 3)],
+                    Start
+                )
+        );
+
+        Assert.IsType<DeadlockVictim.Error>(error.InnerException);
+        Assert.Equal(1, victim.Inserts);
+    }
+
+    [Fact]
     public async Task RowKeyIsAnHmacOfThePartitionUnderTheHostKey()
     {
         await using var f = new PrimitivesFixture();

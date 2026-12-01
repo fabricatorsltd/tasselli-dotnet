@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -299,12 +300,22 @@ public sealed class EfActionLimiter<TContext>(
         {
             await context.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException inserted)
         {
-            await transaction.RollbackToSavepointAsync(
-                Savepoint,
-                cancellationToken
-            );
+            // When the transaction itself is gone, for example a deadlock
+            // victim, the rollback throws; the insert error is rethrown
+            // instead, so a retrying execution strategy still sees it.
+            try
+            {
+                await transaction.RollbackToSavepointAsync(
+                    Savepoint,
+                    cancellationToken
+                );
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                ExceptionDispatchInfo.Throw(inserted);
+            }
         }
         finally
         {

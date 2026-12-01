@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -56,6 +57,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
     where TContext : DbContext
 {
     private const string Savepoint = "tasselli_one_time_intent";
+    private const int ReplaceAttempts = 3;
 
     public async Task AddAsync(
         OneTimeIntent intent,
@@ -91,55 +93,79 @@ public sealed class EfOneTimeIntentStore<TContext>(
         await using TContext strategy = await factory.CreateDbContextAsync(
             cancellationToken
         );
-        await strategy
-            .Database.CreateExecutionStrategy()
-            .ExecuteAsync(async () =>
+        IExecutionStrategy execution =
+            strategy.Database.CreateExecutionStrategy();
+        // Without a retrying strategy a deadlock victim, which SQL Server
+        // picks when a revocation of the same subject scans into this
+        // transaction, is retried here: the replacement is idempotent, a
+        // retry after a lost commit deletes the intent it added before.
+        for (int attempt = 1; ; attempt++)
+        {
+            try
             {
-                await using TContext context =
-                    await factory.CreateDbContextAsync(cancellationToken);
-                // Read committed whatever the server default, so a stricter
-                // PostgreSQL default cannot fail the replacement on a
-                // serialization conflict.
-                await using IDbContextTransaction transaction =
-                    await context.Database.BeginTransactionAsync(
-                        IsolationLevel.ReadCommitted,
+                await execution.ExecuteAsync(async () =>
+                {
+                    await using TContext context =
+                        await factory.CreateDbContextAsync(cancellationToken);
+                    // Read committed whatever the server default, so a stricter
+                    // PostgreSQL default cannot fail the replacement on a
+                    // serialization conflict.
+                    await using IDbContextTransaction transaction =
+                        await context.Database.BeginTransactionAsync(
+                            IsolationLevel.ReadCommitted,
+                            cancellationToken
+                        );
+                    Guid slot = await LockAsync(
+                        context,
+                        transaction,
+                        intent,
+                        purpose,
                         cancellationToken
                     );
-                Guid slot = await LockAsync(
-                    context,
-                    transaction,
-                    intent,
-                    purpose,
-                    cancellationToken
-                );
-                string pointer = await context
-                    .Set<OneTimeIntentRecord>()
-                    .AsNoTracking()
-                    .Where(row => row.Id == slot)
-                    .Select(row => row.TokenHash)
-                    .SingleAsync(cancellationToken);
-                if (Guid.TryParseExact(pointer[..32], "N", out Guid previous))
-                {
+                    string pointer = await context
+                        .Set<OneTimeIntentRecord>()
+                        .AsNoTracking()
+                        .Where(row => row.Id == slot)
+                        .Select(row => row.TokenHash)
+                        .SingleAsync(cancellationToken);
+                    if (
+                        Guid.TryParseExact(
+                            pointer[..32],
+                            "N",
+                            out Guid previous
+                        )
+                    )
+                    {
+                        await context
+                            .Set<OneTimeIntentRecord>()
+                            .Where(row =>
+                                row.Id == previous
+                                && row.ConsumedUtcTicks == null
+                            )
+                            .ExecuteDeleteAsync(cancellationToken);
+                    }
+                    context.Add(Record(intent));
+                    await context.SaveChangesAsync(cancellationToken);
+                    string next = intent.Id.ToString("N") + new string('-', 32);
                     await context
                         .Set<OneTimeIntentRecord>()
-                        .Where(row =>
-                            row.Id == previous && row.ConsumedUtcTicks == null
-                        )
-                        .ExecuteDeleteAsync(cancellationToken);
-                }
-                context.Add(Record(intent));
-                await context.SaveChangesAsync(cancellationToken);
-                string next = intent.Id.ToString("N") + new string('-', 32);
-                await context
-                    .Set<OneTimeIntentRecord>()
-                    .Where(row => row.Id == slot)
-                    .ExecuteUpdateAsync(
-                        update =>
-                            update.SetProperty(row => row.TokenHash, next),
-                        cancellationToken
-                    );
-                await transaction.CommitAsync(cancellationToken);
-            });
+                        .Where(row => row.Id == slot)
+                        .ExecuteUpdateAsync(
+                            update =>
+                                update.SetProperty(row => row.TokenHash, next),
+                            cancellationToken
+                        );
+                    await transaction.CommitAsync(cancellationToken);
+                });
+                return;
+            }
+            catch (Exception error)
+                when (!execution.RetriesOnFailure
+                    && attempt < ReplaceAttempts
+                    && IsDatabaseFailure(error)
+                    && !cancellationToken.IsCancellationRequested
+                ) { }
+        }
     }
 
     public async Task<OneTimeIntent?> FindAsync(
@@ -292,6 +318,20 @@ public sealed class EfOneTimeIntentStore<TContext>(
     }
 
     private static DateTimeOffset Utc(long ticks) => new(ticks, TimeSpan.Zero);
+
+    // A provider error, possibly wrapped by EF or by a non-retrying strategy
+    // that recognized it as transient.
+    private static bool IsDatabaseFailure(Exception? error)
+    {
+        for (; error is not null; error = error.InnerException)
+        {
+            if (error is DbException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static OneTimeIntentRecord Record(OneTimeIntent intent)
     {

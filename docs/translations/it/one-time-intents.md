@@ -158,14 +158,23 @@ vengono eseguite una dopo l'altra. L'implementazione predefinita lancia
 silenzio due conferme aperte a richieste concorrenti. Lo store EF mette in coda
 le sostituzioni su una riga slot per soggetto e famiglia di scopi in
 `one_time_intents`, e ogni istruzione di una sostituzione passa dalla chiave
-primaria, così le sostituzioni di soggetti diversi non si attendono mai a
-vicenda, con qualsiasi provider. Lo slot non richiede modifiche allo schema. È
+primaria, così su PostgreSQL e SQL Server le sostituzioni di soggetti diversi
+non si attendono mai a vicenda; SQLite esegue comunque un solo scrittore alla
+volta. Lo slot non richiede modifiche allo schema. È
 salvato come consumato, quindi revoca e riscatto non lo vedono, non conserva
 indirizzi, scade con l'ultima conferma per `PurgeAsync`, e la cancellazione
 dell'interessato lo elimina e lo conta con le altre righe del soggetto. Un host
 con un isolamento predefinito di PostgreSQL più severo di read committed ottiene
 comunque read committed qui; le altre scritture degli intenti richiedono allora
 una strategia di esecuzione con nuovi tentativi.
+
+Su SQL Server con read committed a lock, un `RevokeForSubjectAsync` che scansiona
+la tabella può andare in deadlock con una sostituzione per lo stesso soggetto.
+Nulla resta a metà e non restano mai aperte due conferme. Senza una strategia
+di esecuzione con nuovi tentativi la sostituzione si ripete da sola fino a tre
+volte su un errore del provider; con una strategia, per esempio
+`EnableRetryOnFailure()`, ci pensa la strategia. Su SQL Server usa una
+strategia con nuovi tentativi, così viene ripetuta anche la revoca.
 
 ## Pulizia
 
