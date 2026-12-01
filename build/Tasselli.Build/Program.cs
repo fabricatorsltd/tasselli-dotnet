@@ -6,7 +6,7 @@ internal static class Program
 {
     private const string Usage =
         "Usage: verify [--skip-documentation] [--skip-lint] [--platform-tests|--unit-tests-only]"
-        + "|lint|format|postgres|packages [feed]";
+        + "|lint|format|postgres|sqlserver|packages [feed]";
 
     public static string Root { get; } = FindRoot();
     public static string Dotnet { get; } =
@@ -54,6 +54,9 @@ internal static class Program
                     break;
                 case "postgres":
                     await PostgresChecks.VerifyAsync();
+                    break;
+                case "sqlserver":
+                    await SqlServerChecks.VerifyAsync();
                     break;
                 case "packages":
                     await PackageChecks.VerifyAsync(
