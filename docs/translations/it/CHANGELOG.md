@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Aggiunta della conferma email tramite link vincolato al soggetto e codici
+  raggruppati di sei caratteri (numerici o alfanumerici maiuscoli). Gli host
+  possono registrare le route di richiesta e riscatto protette dalla sessione
+  con `MapTasselliEmailConfirmation`. La modalità con codice richiede una chiave
+  dedicata, limita i tentativi e sostituisce la challenge precedente al reinvio.
+
 ## 0.29.1 (2026-11-27)
 
 - Correzione della lettura dei token monouso: un token il cui selettore o

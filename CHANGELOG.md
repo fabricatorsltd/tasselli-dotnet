@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Add subject-bound email confirmation links and grouped six-character codes
+  (numeric or uppercase alphanumeric). Hosts can map the session-protected
+  request and redemption routes with `MapTasselliEmailConfirmation`. Code mode
+  requires a dedicated key, limits guesses, and replaces the previous challenge
+  on resend.
+
 ## 0.29.1 (2026-11-27)
 
 - Fix one-time token parsing: a token whose selector or secret ends in a
