@@ -70,6 +70,14 @@ public sealed record OidcExternalIdentity(
     /// <summary>Optional signed is_private_email claim, null when absent; meaningful only for an Apple issuer, never account authority.</summary>
     public bool? IsPrivateEmail { get; init; }
 
+    /// <summary>
+    /// Set only for a runtime provider login (TasselliExternalLogin): the stable
+    /// account namespace, whose LinkProviderId is ProviderId. Null for a fixed
+    /// provider. Key the link by ProviderId (or this namespace), Issuer and
+    /// Subject.
+    /// </summary>
+    public ExternalAccountNamespace? ExternalAccount { get; init; }
+
     public override string ToString() => "[OIDC external identity]";
 }
 

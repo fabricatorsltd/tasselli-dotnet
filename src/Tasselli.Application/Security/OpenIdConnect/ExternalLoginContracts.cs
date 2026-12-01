@@ -1,3 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Tasselli.Application.Security.OpenIdConnect;
 
 public enum ExternalLoginProtocol
@@ -17,6 +22,71 @@ public sealed record ExternalProviderBinding(
     string Revision,
     string Fingerprint
 );
+
+/// <summary>
+/// The stable account namespace of a runtime provider: protocol, trusted driver,
+/// tenant, provider and client namespace. It has no revision or fingerprint, so
+/// configuration and secret rotation keep existing links; recreating the client
+/// namespace starts a new one. Accounts are keyed by this namespace, the issuer
+/// and the stable subject, never by email.
+/// </summary>
+public sealed record ExternalAccountNamespace(
+    ExternalLoginProtocol Protocol,
+    string DriverId,
+    string TenantId,
+    string ProviderId,
+    string ClientNamespace
+)
+{
+    private const string LinkPrefix = "external.";
+
+    /// <summary>
+    /// The namespace as one OidcExternalIdentity.ProviderId: "external." and the
+    /// unpadded base64url SHA-256 of the five parts, 52 characters. A fixed
+    /// provider id cannot contain '.', so the two never collide.
+    /// </summary>
+    [JsonIgnore]
+    public string LinkProviderId =>
+        LinkPrefix
+        + Convert
+            .ToBase64String(
+                SHA256.HashData(
+                    Encoding.UTF8.GetBytes(
+                        JsonSerializer.Serialize(
+                            new[]
+                            {
+                                Protocol.ToString(),
+                                DriverId,
+                                TenantId,
+                                ProviderId,
+                                ClientNamespace,
+                            }
+                        )
+                    )
+                )
+            )
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+
+    /// <summary>The namespace of a bound runtime provider.</summary>
+    public static ExternalAccountNamespace Of(
+        ExternalLoginProtocol protocol,
+        ExternalProviderBinding provider
+    )
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return new(
+            protocol,
+            provider.DriverId,
+            provider.Key.TenantId,
+            provider.Key.ProviderId,
+            provider.ClientNamespace
+        );
+    }
+
+    public override string ToString() => "[external account namespace]";
+}
 
 public sealed record ExternalLoginIntent(
     string Id,

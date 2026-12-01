@@ -69,12 +69,26 @@ public static class TasselliOidcLogin
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(login);
+        await CompleteLoginAsync(
+            http,
+            login.Intent.Context,
+            login.Identity,
+            ct
+        );
+    }
+
+    // The fixed and the runtime callback: the same resolution, audit and
+    // continuation for a validated identity.
+    internal static async Task CompleteLoginAsync(
+        HttpContext http,
+        OidcLoginContext context,
+        OidcExternalIdentity identity,
+        CancellationToken ct
+    )
+    {
         // The callback may be a cross-site form POST that carries no session
         // cookie: the client binding comes only from the context made at begin.
-        if (
-            login.Intent.Context.Purpose != OidcLoginPurpose.Login
-            || !BindingHash(login.Intent.Context.ContextId, out string binding)
-        )
+        if (!IsLoginContext(context, out string binding))
         {
             await RecordRejectedAsync(http.RequestServices, ct);
             throw Rejected();
@@ -93,7 +107,6 @@ public static class TasselliOidcLogin
             ?? throw new InvalidOperationException(
                 "Tasselli OIDC login needs an ILoginProviderLinks."
             );
-        OidcExternalIdentity identity = login.Identity;
         AccountResolution? resolution = await links.ResolveAsync(identity, ct);
         if (resolution is null)
         {
@@ -266,6 +279,22 @@ public static class TasselliOidcLogin
         }
     }
 
+    // A Login context made by CreateContext; its binding is the client hash.
+    internal static bool IsLoginContext(
+        OidcLoginContext context,
+        out string binding
+    )
+    {
+        binding = "";
+        return context.Purpose == OidcLoginPurpose.Login
+            && context.Reauthentication is null
+            && BindingHash(context.ContextId, out binding);
+    }
+
+    // The bridge answers this as Authentication.ExternalRejected.
+    internal static InvalidOperationException Rejected() =>
+        new("Authentication.ExternalRejected");
+
     // The host's gate, or the disabled one when no detection is registered.
     private static DecoyGate Gate(IServiceProvider services) =>
         services.GetService<DecoyGate>() ?? DecoyGate.Disabled;
@@ -286,10 +315,6 @@ public static class TasselliOidcLogin
         binding = contextId[ContextPrefix.Length..];
         return true;
     }
-
-    // The bridge answers this as Authentication.ExternalRejected.
-    private static InvalidOperationException Rejected() =>
-        new("Authentication.ExternalRejected");
 }
 
 /// <summary>

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -37,8 +38,16 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
     private readonly bool _oidcReauthentication;
     private readonly bool _oidcFormPost;
     private readonly bool _multipleOrigins;
+    private readonly Action<
+        ExternalRuntimeFixture,
+        IServiceCollection
+    >? _services;
+    private readonly Action<ExternalRuntimeFixture, WebApplication>? _map;
 
     public Uri Origin { get; private set; } = new("https://127.0.0.1");
+    public OidcClock Clock { get; } = new();
+    public string OidcSubject { get; set; } = "oidc-subject";
+    public string OAuthSubject { get; set; } = "oauth-subject";
     public Uri PublicOrigin { get; set; } = new("https://login.example.test");
     public HttpClient Browser =>
         _browser ?? throw new InvalidOperationException();
@@ -74,9 +83,13 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         ExternalClientAuthentication clientAuthentication,
         bool oidcReauthentication,
         bool oidcFormPost,
-        bool multipleOrigins
+        bool multipleOrigins,
+        Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
+        Action<ExternalRuntimeFixture, WebApplication>? map = null
     )
     {
+        _services = services;
+        _map = map;
         _clientAuthentication = clientAuthentication;
         _oidcReauthentication = oidcReauthentication;
         _oidcFormPost = oidcFormPost;
@@ -156,7 +169,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
                 : Results.Json(
                     new
                     {
-                        id = "oauth-subject",
+                        id = OAuthSubject,
                         email = "oauth@example.test",
                         verified = true,
                         name = "OAuth User",
@@ -170,14 +183,18 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
             ExternalClientAuthentication.ClientSecretBasic,
         bool oidcReauthentication = false,
         bool oidcFormPost = false,
-        bool multipleOrigins = false
+        bool multipleOrigins = false,
+        Action<ExternalRuntimeFixture, IServiceCollection>? services = null,
+        Action<ExternalRuntimeFixture, WebApplication>? map = null
     )
     {
         var fixture = new ExternalRuntimeFixture(
             clientAuthentication,
             oidcReauthentication,
             oidcFormPost,
-            multipleOrigins
+            multipleOrigins,
+            services,
+            map
         );
         try
         {
@@ -419,13 +436,16 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         productBuilder.Services.AddSingleton<IExternalProviderSource>(
             SourceStore
         );
-        productBuilder.Services.AddSingleton<IExternalProviderSecretSource>(
+        // A test's own services come first; the fixture's doubles are only
+        // the fallback.
+        _services?.Invoke(this, productBuilder.Services);
+        productBuilder.Services.TryAddSingleton<IExternalProviderSecretSource>(
             new RuntimeSecretSource()
         );
-        productBuilder.Services.AddSingleton<IExternalLoginIntentStore>(
+        productBuilder.Services.TryAddSingleton<IExternalLoginIntentStore>(
             IntentStore
         );
-        productBuilder.Services.AddSingleton<IExternalLoginCompletion>(
+        productBuilder.Services.TryAddSingleton<IExternalLoginCompletion>(
             CompletionStore
         );
         productBuilder.Services.AddTasselliExternalProviders(
@@ -462,6 +482,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         );
         _product = productBuilder.Build();
         _product.UseTasselliExternalLoginCallbacks();
+        _map?.Invoke(this, _product);
         _product.MapPost(
             "/start/{tenant}/{provider}",
             async (
@@ -573,7 +594,7 @@ internal sealed partial class ExternalRuntimeFixture : IAsyncDisposable
         DateTime now = DateTime.UtcNow;
         var claims = new Dictionary<string, object>
         {
-            ["sub"] = "oidc-subject",
+            ["sub"] = OidcSubject,
             ["email"] = "oidc@example.test",
             ["email_verified"] = true,
             ["name"] = "OIDC User",
