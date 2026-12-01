@@ -162,10 +162,24 @@ public sealed class EmailConfirmationTests
         );
         await using PrimitivesContext db = f.Database.CreateDbContext();
         OneTimeIntentRecord row = await db.Set<OneTimeIntentRecord>()
-            .SingleAsync();
-        Assert.Equal(EmailConfirmationService.CodePurpose, row.Purpose);
+            .SingleAsync(value =>
+                value.Purpose == EmailConfirmationService.CodePurpose
+            );
         Assert.Null(row.Login);
         Assert.DoesNotContain(mail.Code!, row.TokenHash);
+        // The replacement slot: consumed, finished, without the address, and
+        // pointing to the challenge with a hash no secret produces.
+        OneTimeIntentRecord slot = await db.Set<OneTimeIntentRecord>()
+            .SingleAsync(value =>
+                value.Purpose == EmailConfirmationService.Purpose
+            );
+        Assert.NotNull(slot.ConsumedUtcTicks);
+        Assert.NotNull(slot.FinishedUtcTicks);
+        Assert.Null(slot.Login);
+        Assert.Equal(
+            row.Id.ToString("N") + new string('-', 32),
+            slot.TokenHash
+        );
     }
 
     [Fact]
@@ -214,7 +228,12 @@ public sealed class EmailConfirmationTests
             f.Audit.Events.Select(value => value.Code)
         );
         await using PrimitivesContext db = f.Database.CreateDbContext();
-        Assert.False(await db.Set<OneTimeIntentRecord>().AnyAsync());
+        Assert.False(
+            await db.Set<OneTimeIntentRecord>()
+                .AnyAsync(value =>
+                    value.Purpose == EmailConfirmationService.CodePurpose
+                )
+        );
     }
 
     [Fact]
@@ -639,6 +658,14 @@ public sealed class EmailConfirmationTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresConcurrentLinkResendsLeaveOneLink() =>
         ConcurrentResendAsync(postgres: true, EmailConfirmationMode.Link);
+
+    [Fact]
+    public Task SqliteConcurrentReplacementsOfManySubjectsLeaveOneEach() =>
+        ConcurrentSubjectsAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresConcurrentReplacementsOfManySubjectsLeaveOneEach() =>
+        ConcurrentSubjectsAsync(postgres: true);
 
     [Fact]
     public async Task ThrottledFailedAndSentRequestsAnswerAlike()
@@ -1165,6 +1192,60 @@ public sealed class EmailConfirmationTests
 
         Assert.Equal(2, f.Mailer.Sent.Count);
         Assert.Equal(1, await f.Service.RevokeAsync(Subject));
+    }
+
+    // A small table, where a subject query may scan every row: replacements
+    // of different subjects must not wait for, or deadlock, each other.
+    private static async Task ConcurrentSubjectsAsync(bool postgres)
+    {
+        await using var f = new ConfirmationFixture(postgres: postgres);
+        await f.InitializeAsync();
+        AuthenticationSubject[] subjects =
+        [
+            .. Enumerable
+                .Range(0, 20)
+                .Select(i => new AuthenticationSubject(
+                    "cloud",
+                    TestUserIds.Of("parallel-" + i)
+                )),
+        ];
+        DateTimeOffset now = f.Clock.GetUtcNow();
+
+        await Task.WhenAll(
+            subjects.SelectMany(subject =>
+                Enumerable
+                    .Range(0, 3)
+                    .Select(_ =>
+                        Task.Run(() =>
+                            f.Store.ReplaceForSubjectAsync(
+                                new OneTimeIntent(
+                                    Guid.NewGuid(),
+                                    EmailConfirmationService.CodePurpose,
+                                    subject,
+                                    0,
+                                    new string('a', 64),
+                                    now,
+                                    now.AddMinutes(10)
+                                ),
+                                EmailConfirmationService.Purpose,
+                                CancellationToken.None
+                            )
+                        )
+                    )
+            )
+        );
+
+        foreach (AuthenticationSubject subject in subjects)
+        {
+            Assert.Equal(
+                1,
+                await f.Store.RevokeForSubjectAsync(
+                    subject,
+                    EmailConfirmationService.Purpose,
+                    CancellationToken.None
+                )
+            );
+        }
     }
 
     private static async Task ParallelGuessesAsync(bool postgres)

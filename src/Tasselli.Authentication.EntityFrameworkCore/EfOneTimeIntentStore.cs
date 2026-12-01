@@ -1,3 +1,5 @@
+using System.Data;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -95,30 +97,47 @@ public sealed class EfOneTimeIntentStore<TContext>(
             {
                 await using TContext context =
                     await factory.CreateDbContextAsync(cancellationToken);
+                // Read committed whatever the server default, so a stricter
+                // PostgreSQL default cannot fail the replacement on a
+                // serialization conflict.
                 await using IDbContextTransaction transaction =
                     await context.Database.BeginTransactionAsync(
+                        IsolationLevel.ReadCommitted,
                         cancellationToken
                     );
-                Guid lockId = await LockAsync(
+                Guid slot = await LockAsync(
                     context,
                     transaction,
                     intent,
                     purpose,
                     cancellationToken
                 );
-                await Outstanding(
-                        context,
-                        intent.Subject.Authority,
-                        AuthenticationRules.UserId(intent.Subject.UserId),
-                        purpose
-                    )
-                    .ExecuteDeleteAsync(cancellationToken);
+                string pointer = await context
+                    .Set<OneTimeIntentRecord>()
+                    .AsNoTracking()
+                    .Where(row => row.Id == slot)
+                    .Select(row => row.TokenHash)
+                    .SingleAsync(cancellationToken);
+                if (Guid.TryParseExact(pointer[..32], "N", out Guid previous))
+                {
+                    await context
+                        .Set<OneTimeIntentRecord>()
+                        .Where(row =>
+                            row.Id == previous && row.ConsumedUtcTicks == null
+                        )
+                        .ExecuteDeleteAsync(cancellationToken);
+                }
                 context.Add(Record(intent));
                 await context.SaveChangesAsync(cancellationToken);
+                string next = intent.Id.ToString("N") + new string('-', 32);
                 await context
                     .Set<OneTimeIntentRecord>()
-                    .Where(row => row.Id == lockId)
-                    .ExecuteDeleteAsync(cancellationToken);
+                    .Where(row => row.Id == slot)
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(row => row.TokenHash, next),
+                        cancellationToken
+                    );
                 await transaction.CommitAsync(cancellationToken);
             });
     }
@@ -327,11 +346,16 @@ public sealed class EfOneTimeIntentStore<TContext>(
         return rows;
     }
 
-    // Replacements for one subject and purpose queue on a lock row with a key
-    // of their own, inserted first and deleted before the commit: a
-    // concurrent insert of the key waits for this transaction, then finds no
-    // row. The row never outlives the transaction; it is stored consumed and
-    // with a token hash no secret hashes to, so nothing could redeem it.
+    // Replacements for one subject and purpose queue on a slot row: locked
+    // by an update of its primary key, or inserted and locked again. Every
+    // statement of a replacement is a primary-key seek or an insert, so
+    // replacements of different subjects never wait for each other, whatever
+    // plan a subject query would get. The slot points to the intent the last
+    // replacement added: its token hash is that id followed by dashes, or
+    // only dashes, which no secret hashes to. It is stored consumed and
+    // finished, so revocation, redemption and FinishAsync never touch it; it
+    // expires with the intent it points to, for PurgeAsync, and the subject
+    // erasure deletes it with the subject's other rows.
     private static async Task<Guid> LockAsync(
         TContext context,
         IDbContextTransaction transaction,
@@ -344,7 +368,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
         Guid id = new(
             SHA256.HashData(
                 Encoding.UTF8.GetBytes(
-                    "one-time-intent-lock\0"
+                    "one-time-intent-slot\0"
                         + intent.Subject.Authority
                         + "\0"
                         + userId
@@ -353,8 +377,21 @@ public sealed class EfOneTimeIntentStore<TContext>(
                 )
             )[..16]
         );
+        long expires = intent.ExpiresAt.UtcTicks;
         for (int attempt = 0; attempt < 3; attempt++)
         {
+            int claimed = await context
+                .Set<OneTimeIntentRecord>()
+                .Where(row => row.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update.SetProperty(row => row.ExpiresUtcTicks, expires),
+                    cancellationToken
+                );
+            if (claimed == 1)
+            {
+                return id;
+            }
             // A failed INSERT aborts a PostgreSQL transaction unless it runs
             // in a savepoint.
             await transaction.CreateSavepointAsync(
@@ -369,7 +406,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
                 UserId = userId,
                 TokenHash = new string('-', 64),
                 CreatedUtcTicks = intent.CreatedAt.UtcTicks,
-                ExpiresUtcTicks = intent.CreatedAt.UtcTicks + 1,
+                ExpiresUtcTicks = expires,
                 ConsumedUtcTicks = intent.CreatedAt.UtcTicks,
                 FinishedUtcTicks = intent.CreatedAt.UtcTicks,
             };
@@ -377,14 +414,26 @@ public sealed class EfOneTimeIntentStore<TContext>(
             try
             {
                 await context.SaveChangesAsync(cancellationToken);
-                return id;
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException inserted)
             {
-                await transaction.RollbackToSavepointAsync(
-                    Savepoint,
-                    cancellationToken
-                );
+                // A concurrent insert of the slot: roll back to the
+                // savepoint and lock it. When the transaction itself is gone,
+                // for example a deadlock victim, the rollback throws; the
+                // insert error is rethrown instead, so a retrying execution
+                // strategy still sees a transient failure.
+                try
+                {
+                    await transaction.RollbackToSavepointAsync(
+                        Savepoint,
+                        cancellationToken
+                    );
+                }
+                catch (Exception)
+                    when (!cancellationToken.IsCancellationRequested)
+                {
+                    ExceptionDispatchInfo.Throw(inserted);
+                }
             }
             finally
             {
@@ -392,7 +441,7 @@ public sealed class EfOneTimeIntentStore<TContext>(
             }
         }
         throw new InvalidOperationException(
-            "One-time intent lock row is unavailable."
+            "One-time intent slot row is unavailable."
         );
     }
 }
