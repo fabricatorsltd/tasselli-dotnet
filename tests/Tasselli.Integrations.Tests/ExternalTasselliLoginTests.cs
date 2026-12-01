@@ -552,6 +552,56 @@ public sealed class ExternalTasselliLoginTests
         Assert.Single(f.Completion.Logins);
     }
 
+    [Fact]
+    public async Task TheDefaultAdmissionRequiresTheSameDriverAndProtocol()
+    {
+        await using Harness h = await Harness.StartAsync();
+        var account = new ExternalAccountNamespace(
+            ExternalLoginProtocol.OpenIdConnect,
+            "oidc",
+            "tenant-a",
+            "same",
+            "client-tenant-a"
+        );
+        Assert.True(await h.AdmitAsync(account));
+        // The namespace names another protocol than its driver's.
+        Assert.False(
+            await h.AdmitAsync(
+                account with
+                {
+                    Protocol = ExternalLoginProtocol.OAuth2,
+                }
+            )
+        );
+        // The provider moved to another registered driver.
+        h.Runtime.Source.Set(
+            h.Runtime.Oidc("tenant-a", "same") with
+            {
+                DriverId = "oauth",
+            }
+        );
+        Assert.False(await h.AdmitAsync(account));
+    }
+
+    [Fact]
+    public async Task ARuntimeIdentityWithoutAnAdmissionIsRefused()
+    {
+        var account = new ExternalAccountNamespace(
+            ExternalLoginProtocol.OAuth2,
+            "oauth",
+            "tenant-a",
+            "oauth",
+            "client-tenant-a"
+        );
+        Assert.False(
+            await LoginFlowService.IsActiveAsync(
+                null,
+                account,
+                CancellationToken.None
+            )
+        );
+    }
+
     // The link key is stored by products: these values never change.
     [Theory]
     [InlineData(
