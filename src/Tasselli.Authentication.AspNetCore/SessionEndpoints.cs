@@ -39,6 +39,13 @@ public static class SessionEndpoints
         "Authentication.InvalidInput",
         "Authentication.MethodUnavailable",
     ];
+
+    // Another request redeemed the same step-up proof first: 409 as on
+    // AcceptTasselliStepUp, so a client never reads it as an expired session.
+    private static readonly string[] RevocationConflicts =
+    [
+        "Authentication.Conflict",
+    ];
     private static readonly string[] CredentialRelations =
     [
         "delegate_permission/common.get_login_creds",
@@ -589,7 +596,8 @@ public static class SessionEndpoints
                             }
                             return Results.NoContent();
                         },
-                        RevocationInputErrors
+                        RevocationInputErrors,
+                        RevocationConflicts
                     )
             )
             .RequireAuthorization(
@@ -623,7 +631,8 @@ public static class SessionEndpoints
                             );
                             return Results.NoContent();
                         },
-                        RevocationInputErrors
+                        RevocationInputErrors,
+                        RevocationConflicts
                     )
             )
             .RequireAuthorization(
@@ -691,7 +700,8 @@ public static class SessionEndpoints
                             );
                             return Results.NoContent();
                         },
-                        RevocationInputErrors
+                        RevocationInputErrors,
+                        RevocationConflicts
                     )
             )
             .RequireAuthorization(
@@ -705,7 +715,8 @@ public static class SessionEndpoints
     // The revocation routes redeem a step-up proof sent in the step-up header,
     // after CSRF and with the same checks as AcceptTasselliStepUp: the
     // session's binding and subject, the StepUp purpose, single use, expiry
-    // and the host step-up policy. None sent: null.
+    // and the host's AuthenticationOperation.StepUp policy. The proof is spent
+    // even when the revocation is then refused. None sent: null.
     private static async Task<VerifiedAuthentication?> RevocationStepUpAsync(
         HttpContext http
     )
@@ -842,7 +853,8 @@ public static class SessionEndpoints
     private static async Task<IResult> HandleAsync(
         HttpContext http,
         Func<Task<IResult>> action,
-        string[]? badRequestCodes = null
+        string[]? badRequestCodes = null,
+        string[]? conflictCodes = null
     )
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -860,6 +872,7 @@ public static class SessionEndpoints
                     is "Authentication.RefreshConflict"
                         or "Authentication.RefreshSuperseded"
                         or ImpersonationRefusedError.DefaultCode
+                || conflictCodes?.Contains(error.Code) == true
                     ? 409
                 : error.Code
                     is "Authentication.ClientRejected"

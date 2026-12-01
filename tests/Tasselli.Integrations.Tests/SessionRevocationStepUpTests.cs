@@ -6,7 +6,7 @@ namespace Tasselli.Integrations.Tests;
 
 // Past SessionRevocationPolicy's age (10 minutes by default) a revocation
 // needs a recent sign-in or a step-up proof in the step-up header, never an
-// elevation window; AddTasselliAssurance is not required.
+// elevation window; the route redeems it without AcceptTasselliStepUp.
 public sealed partial class SessionHttpTests
 {
     [Theory]
@@ -100,23 +100,26 @@ public sealed partial class SessionHttpTests
         );
     }
 
-    [Fact]
-    public async Task AStepUpProofIsRefusedOnARevocationInsideImpersonation()
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task AStepUpProofIsRefusedOnARevocationInsideImpersonation(
+        SessionProfile profile
+    )
     {
         await using var host = new HttpFixture();
         await StartImpersonationAsync(host, new Authorizer());
         using PasskeyTests.SoftwareAuthenticator device =
             await StaffDeviceAsync(host);
-        Caller caller = await ImpersonatingAsync(
-            host,
-            SessionProfile.Native,
-            device
-        );
+        Caller caller = await ImpersonatingAsync(host, profile, device);
         Assert.Equal(
             (HttpStatusCode.Conflict, "Impersonation.ActorRefused"),
             await CodeAsync(
                 caller.SendAsync(
-                    "/auth/session/native/revoke/" + SessionId(caller.Login),
+                    "/auth/session/"
+                        + caller.Path
+                        + "/revoke/"
+                        + SessionId(caller.Login),
                     new { },
                     (StepUpHeader, new string('a', 43))
                 )
