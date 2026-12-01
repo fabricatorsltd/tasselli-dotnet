@@ -102,12 +102,36 @@
   (`ExternalLoginIntentConfiguration`). Generate a migration with the host's
   own EF tooling; it holds only the two `CreateTable` operations and their
   indexes. No existing table changes.
-- Subject erasure deletes the login intents of a Reauthenticate context that
-  names the subject, and reports the two tables. Behavior change: a host that
-  registers its own `IOidcLoginIntentStore` or `IExternalLoginIntentStore`, or
-  the EF one over another context, now gets those tables `Failed` with
-  `Erasure.StoreUnreachable` and an `Incomplete` run, as for one-time intents,
-  because Tasselli cannot erase rows it does not reach.
+- Breaking: subject erasure now covers the OIDC and runtime provider login
+  intents, which hold the subject of a Reauthenticate context, and reports
+  `authentication_oidc_login_intents` and `authentication_external_login_intents`.
+  Every host that uses fixed OIDC login or runtime provider login together with
+  `AddTasselliIdentityErasure` registers an `IOidcLoginIntentStore` or
+  `IExternalLoginIntentStore` that Tasselli did not provide before, so after the
+  upgrade each erasure ends `Incomplete`, with those tables `Failed` and
+  `Erasure.StoreUnreachable`, as for one-time intents: Tasselli cannot erase rows
+  in a store it does not reach, and it cannot tell whether a product store holds
+  them. To complete erasures again:
+  1. Apply `OidcLoginIntentConfiguration` (fixed providers) and
+     `ExternalLoginIntentConfiguration` (runtime providers) in the context passed
+     to `AddTasselliIdentityErasure<TContext>`.
+  2. Replace the product store registration with
+     `AddTasselliOidcLoginIntentStore<TContext>()` and
+     `AddTasselliExternalLoginIntentStore<TContext>()` over that context, before
+     any other registration of the port.
+  3. Generate and apply the migration with the host's EF tooling.
+  4. Deploy, and drain the old store: intents live 5 minutes, so logins started
+     before the switch fail once and restart. Then remove the old table.
+  A host that keeps its own store accepts `Incomplete` runs and erases that
+  store's rows for the subject by hand before retrying with the same
+  `ErasureId`.
+- Add `IExternalAccountAdmission`: right before Tasselli issues the session of a
+  runtime provider login (finish route and second factor) and when a
+  registration handle is redeemed, it checks that the provider is still
+  configured and enabled under the same driver, protocol and client namespace.
+  Otherwise the route answers 403 `Authentication.MethodUnavailable` and the
+  continuation ends. `AddTasselliExternalProviders` registers the default over
+  `IExternalProviderSource`; a host registers its own first to change the rule.
 
 ## 0.29.1 (2026-11-27)
 

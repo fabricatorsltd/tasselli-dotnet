@@ -179,10 +179,12 @@ the host registered its own. It handles Login contexts made by
 as on the fixed path. A product completion that owns Link calls
 `TasselliExternalLogin.AuthorizeLogin(context)` from `AuthorizeAsync` and
 `TasselliExternalLogin.CompleteLoginAsync(http, login)` from `CompleteAsync`
-for the Login contexts it does not handle itself. A refused context at begin
-writes no audit row, because no provider identity exists yet; a refused context
-at completion writes one `Authentication.ExternalLoginRejected` row, as the fixed
-path does.
+for the Login contexts it does not handle itself. The bridge calls
+`AuthorizeAsync` at begin and again at the callback before `CompleteAsync`, so
+`TasselliExternalLoginCompletion` refuses a foreign context there, without an
+audit row. Only a product completion that calls
+`TasselliExternalLogin.CompleteLoginAsync` with such a context gets the fixed
+path's single `Authentication.ExternalLoginRejected` row.
 
 The begin, callback and finish steps are those of the fixed path. The callback is
 `/auth/external/callback`; the completion turns the validated identity into an
@@ -222,7 +224,10 @@ binding and the lifetime with ordinal comparisons, and then marks it consumed in
 one conditional `UPDATE`: a mismatch consumes nothing, a case-insensitive
 collation never widens the match, and concurrent callers on any instance have one
 winner. A consumed or expired intent never returns again. Call `PurgeAsync` on a
-schedule to delete expired rows. A Reauthenticate intent records the subject key,
+schedule to delete expired rows: Tasselli does not schedule it, and any browser
+session client can start a login, so also limit the begin route per client and
+network with the [action limiter](doc:action-limits).
+A Reauthenticate intent records the subject key,
 and [subject erasure](doc:access-context#erase-a-data-subject) deletes those rows.
 
 ### Read the client secrets from configuration
@@ -251,15 +256,23 @@ Apple needs a signed client-secret JWT: implement `IOidcClientSecretSource` with
 }
 ```
 
-### Provider disable between callback and finish
+### Disable a provider during a login
 
 The bridge rechecks the provider's enablement and revision before it consumes the
-intent and before the completion runs. The Tasselli completion then writes only
-the login continuation; the session is issued by the finish route, which does not
-read the provider configuration again. A provider disabled after the callback can
-therefore still finish a login whose continuation was already written, for at
-most the 5-minute lifetime of the continuation cookie. A product that needs a
-hard cut-off revokes the sessions of the disabled provider's links.
+intent and before the completion runs. After the callback, the login can still
+take a while: the finish, a second factor (up to `ContinuationLifetime`) or a
+registration handle (up to `OidcRegistrationLifetime`), all bounded by
+`StepUpMaximumAge` after the provider login. So Tasselli checks the provider again
+through `IExternalAccountAdmission` right before it issues the session, after a
+second factor too, and when a registration handle is redeemed.
+`AddTasselliExternalProviders` registers the default, which reads
+`IExternalProviderSource` and requires the namespace's provider to be configured,
+enabled, under the same driver, protocol and client namespace; a host can
+register its own first. A provider disabled or recreated in between answers 403
+`Authentication.MethodUnavailable` at the finish or second-factor route and ends
+the continuation; a redeem answers the same code and registers nothing. A
+session already issued stays valid: revoke the sessions of the provider's links
+when a disable must end them too.
 
 ## Network and supported-protocol boundaries
 

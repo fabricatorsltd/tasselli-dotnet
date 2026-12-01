@@ -113,14 +113,17 @@ binding, forwards it as follows:
 | --- | --- |
 | Public route | `GET <PublicPathBase>/auth/external/callback` with the query unchanged; `POST` with `application/x-www-form-urlencoded` only for a provider configured with `UseFormPost` |
 | Upstream route | `/auth/external/callback`, with `PublicPathBase` removed, over the authenticated server-to-server transport that `UseTasselliOidcBff` admits and maps to the public origin; never a forwarded browser `Host` or `Origin` |
-| Parameters | `state` and exactly one of `code` or `error`, plus whatever else the provider sends (`iss`, `scope`, `error_description`); forward them all unchanged. At most 16 single-valued parameters, 16,384 characters each, `code` at most 4,096 and the query or body at most 32,768. A request with `id_token` or `access_token`, a `GET` with a body or a `POST` with a query is refused |
+| Parameters | `state` and exactly one of `code` or `error`, plus whatever else the provider sends (`iss`, `scope`, `error_description`); forward them all unchanged. At most 16 single-valued parameters, 16,384 characters each, `code` at most 4,096, form field names at most 64 characters and the query or body at most 32,768. A request with `id_token` or `access_token`, a `GET` with a body or a `POST` with a query is refused |
 | Request cookies | Every `__Host-tasselli.external.*` cookie: the intent cookie `__Host-tasselli.external.<intent>` and the `correlation.` and `nonce.` cookies the begin call set. They are `SameSite=None`, so the browser sends them on the provider's cross-site redirect or form POST |
 | Success | 302 with a local `Location` (the `returnPath` of `CreateContext`, such as `/dashboard`) and `Set-Cookie` for `__Host-tasselli-continuation` (`SameSite=Lax`, 5 minutes) plus the deletions of the flow cookies. Return the 302 to the browser as it is, resolved against the public origin, with each `Set-Cookie` header kept separate |
 | Failure | 401 JSON `{ "code": "Authentication.ExternalRejected", "traceId": ... }` with `Cache-Control: no-store`. The BFF may show its own page, but still forwards the `Set-Cookie` headers |
+| Unadmitted proxy | 403 JSON `{ "code": "Authentication.BffRejected", "traceId": ... }` from `UseTasselliOidcBff` when the server-to-server credential is missing or wrong; the bridge never runs and the intent stays unconsumed. It means a BFF configuration error, not a user failure |
 
 The callback runs before product authorization and needs no session cookie: the
 client binding travels in the protected state and the sealed continuation cookie.
-After the redirect, the SPA posts `{requestId}` to
+The finish and second-factor routes answer 403 `Authentication.MethodUnavailable`
+when the provider was disabled or recreated after the callback. After the redirect,
+the SPA posts `{requestId}` to
 `<PublicPathBase>/auth/identity/login/browser/oidc/complete` with
 `X-Session-CSRF`, the session cookies and the continuation cookie, exactly as for
 a fixed provider; the answer is the session, the second-factor prompt, or 403

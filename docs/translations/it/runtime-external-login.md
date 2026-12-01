@@ -148,10 +148,12 @@ l'host non ne ha registrato uno. Gestisce i contesti Login creati da
 come nel percorso fisso. Un completamento di prodotto che gestisce Link chiama
 `TasselliExternalLogin.AuthorizeLogin(context)` da `AuthorizeAsync` e
 `TasselliExternalLogin.CompleteLoginAsync(http, login)` da `CompleteAsync` per i
-contesti Login che non gestisce da sé. Un contesto rifiutato all'inizio non
-scrive righe di audit, perché non esiste ancora un'identità del provider; un
-contesto rifiutato al completamento scrive una riga
-`Authentication.ExternalLoginRejected`, come nel percorso fisso.
+contesti Login che non gestisce da sé. Il bridge chiama `AuthorizeAsync`
+all'inizio e di nuovo alla callback prima di `CompleteAsync`, quindi
+`TasselliExternalLoginCompletion` rifiuta lì un contesto estraneo, senza riga di
+audit. Solo un completamento di prodotto che chiama
+`TasselliExternalLogin.CompleteLoginAsync` con un contesto simile ottiene la
+singola riga `Authentication.ExternalLoginRejected` del percorso fisso.
 
 I passi di inizio, callback e finish sono quelli del percorso fisso. La callback è
 `/auth/external/callback`; il completamento trasforma l'identità validata in un
@@ -193,7 +195,10 @@ consumata con un solo `UPDATE` condizionale: una discrepanza non consuma nulla,
 una collation case-insensitive non allarga mai il confronto, e i chiamanti
 concorrenti su qualsiasi istanza hanno un solo vincitore. Un intento consumato o
 scaduto non torna mai. Chiama `PurgeAsync` a intervalli per eliminare le righe
-scadute. Un intento Reauthenticate registra la chiave del soggetto, e la
+scadute: Tasselli non lo pianifica, e qualsiasi client di sessione del browser
+può avviare un login, quindi limita anche la route di inizio per client e rete
+con l'[action limiter](doc:action-limits).
+Un intento Reauthenticate registra la chiave del soggetto, e la
 [cancellazione del soggetto](doc:access-context#erase-a-data-subject) elimina
 quelle righe.
 
@@ -224,16 +229,24 @@ firmato come segreto: per Apple implementa `IOidcClientSecretSource` con
 }
 ```
 
-### Disattivazione del provider tra callback e finish
+### Disattivare un provider durante un login
 
 Il bridge ricontrolla abilitazione e revisione del provider prima di consumare
-l'intento e prima del completamento. Il completamento di Tasselli scrive poi solo
-la continuazione di login; la sessione è emessa dalla route di finish, che non
-rilegge la configurazione del provider. Un provider disattivato dopo la callback
-può quindi ancora concludere un login la cui continuazione era già scritta, per
-al massimo i 5 minuti di durata del cookie di continuazione. Un prodotto che
-richiede un taglio netto revoca le sessioni dei collegamenti del provider
-disattivato.
+l'intento e prima del completamento. Dopo la callback il login può ancora
+durare: il finish, un secondo fattore (fino a `ContinuationLifetime`) o un handle
+di registrazione (fino a `OidcRegistrationLifetime`), tutti limitati da
+`StepUpMaximumAge` dopo il login presso il provider. Per questo Tasselli
+ricontrolla il provider con `IExternalAccountAdmission` subito prima di emettere
+la sessione, anche dopo un secondo fattore, e quando un handle di registrazione
+viene riscattato. `AddTasselliExternalProviders` registra l'implementazione
+predefinita, che legge `IExternalProviderSource` e richiede che il provider del
+namespace sia configurato, abilitato, con lo stesso driver, protocollo e
+namespace del client; un host può registrarne una propria prima. Un provider
+disattivato o ricreato nel frattempo risponde 403
+`Authentication.MethodUnavailable` alla route di finish o del secondo fattore e
+chiude la continuazione; un riscatto risponde lo stesso codice e non registra
+nulla. Una sessione già emessa resta valida: revoca le sessioni dei collegamenti
+del provider quando una disattivazione deve chiudere anche quelle.
 
 ## Rete e limiti
 

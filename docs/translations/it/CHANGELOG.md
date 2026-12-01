@@ -104,13 +104,40 @@
   (`ExternalLoginIntentConfiguration`). Genera una migrazione con gli
   strumenti EF dell'host; contiene solo le due operazioni `CreateTable` e i
   loro indici. Nessuna tabella esistente cambia.
-- La cancellazione del soggetto elimina gli intenti di login di un contesto
-  Reauthenticate che nomina il soggetto e riporta le due tabelle. Cambio di
-  comportamento: un host che registra un proprio `IOidcLoginIntentStore` o
-  `IExternalLoginIntentStore`, o quello EF su un altro contesto, ora riceve
-  quelle tabelle `Failed` con `Erasure.StoreUnreachable` e un'esecuzione
-  `Incomplete`, come per gli intenti monouso, perché Tasselli non può
-  cancellare righe che non raggiunge.
+- Breaking: la cancellazione del soggetto ora copre gli intenti di login OIDC e
+  dei provider runtime, che contengono il soggetto di un contesto
+  Reauthenticate, e riporta `authentication_oidc_login_intents` e
+  `authentication_external_login_intents`. Ogni host che usa il login OIDC fisso
+  o il login dei provider runtime insieme a `AddTasselliIdentityErasure`
+  registra un `IOidcLoginIntentStore` o `IExternalLoginIntentStore` che Tasselli
+  prima non forniva, quindi dopo l'aggiornamento ogni cancellazione termina
+  `Incomplete`, con quelle tabelle `Failed` e `Erasure.StoreUnreachable`, come
+  per gli intenti monouso: Tasselli non può cancellare righe in uno store che
+  non raggiunge, e non può sapere se uno store di prodotto le contiene. Per
+  tornare a cancellazioni complete:
+  1. Applica `OidcLoginIntentConfiguration` (provider fissi) e
+     `ExternalLoginIntentConfiguration` (provider runtime) nel contesto passato
+     a `AddTasselliIdentityErasure<TContext>`.
+  2. Sostituisci la registrazione dello store di prodotto con
+     `AddTasselliOidcLoginIntentStore<TContext>()` e
+     `AddTasselliExternalLoginIntentStore<TContext>()` su quel contesto, prima
+     di ogni altra registrazione della porta.
+  3. Genera e applica la migrazione con gli strumenti EF dell'host.
+  4. Rilascia e svuota il vecchio store: gli intenti durano 5 minuti, quindi i
+     login avviati prima del cambio falliscono una volta e ripartono. Poi
+     rimuovi la vecchia tabella.
+  Un host che tiene il proprio store accetta esecuzioni `Incomplete` e cancella
+  a mano le righe del soggetto in quello store prima di riprovare con lo stesso
+  `ErasureId`.
+- Aggiunto `IExternalAccountAdmission`: subito prima che Tasselli emetta la
+  sessione di un login con provider runtime (route di finish e secondo fattore)
+  e quando un handle di registrazione viene riscattato, verifica che il
+  provider sia ancora configurato e abilitato con lo stesso driver, protocollo
+  e namespace del client. Altrimenti la route risponde 403
+  `Authentication.MethodUnavailable` e la continuazione termina.
+  `AddTasselliExternalProviders` registra l'implementazione predefinita su
+  `IExternalProviderSource`; un host ne registra una propria prima per cambiare
+  la regola.
 
 ## 0.29.1 (2026-11-27)
 
