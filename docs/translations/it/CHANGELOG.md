@@ -25,6 +25,14 @@
 - Correzione del limitatore di azioni su SQL Server: l'errore di inserimento di
   una vittima di deadlock non viene più nascosto dal rollback fallito al suo
   savepoint, così una strategia di esecuzione con nuovi tentativi lo ripete.
+- Verifica: le suite di integrazione PostgreSQL girano anche su un SQL Server
+  2022 reale in locale (116 su 116). `TASSELLI_TEST_SQLSERVER` indica un server
+  usa e getta, il comando di build `sqlserver` esegue su di esso gli stessi test
+  `Category=Postgres`, e un job CI `sqlserver` fa lo stesso con il container
+  ufficiale di SQL Server 2022 sugli stessi trigger del job `postgres`; quel job
+  non è ancora stato eseguito in CI. I comandi PostgreSQL e SQL Server ora
+  falliscono quando il filtro dei test non seleziona nulla. Vedi lo stato delle
+  funzionalità per il perimetro verificato.
 - Aggiunto l'elenco delle sessioni: `GET /auth/session/browser/sessions` e
   `/auth/session/native/sessions` restituiscono `{ sessions: [...] }`, le
   sessioni attive del soggetto autenticato in questa applicazione (non
