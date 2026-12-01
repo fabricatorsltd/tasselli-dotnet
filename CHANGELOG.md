@@ -23,7 +23,7 @@
   longer masked by the failed rollback to its savepoint, so a retrying
   execution strategy retries it.
 - Verification: the PostgreSQL integration suites run against a live SQL
-  Server 2022 locally (107 of 107). `TASSELLI_TEST_SQLSERVER` names a
+  Server 2022 locally (116 of 116). `TASSELLI_TEST_SQLSERVER` names a
   disposable server, the build command `sqlserver` runs the same
   `Category=Postgres` tests on it, and a `sqlserver` CI job does so with the
   official SQL Server 2022 container on the triggers of the `postgres` job;

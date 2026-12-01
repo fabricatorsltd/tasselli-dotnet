@@ -8,14 +8,15 @@ explicit operations; a package version alone does not establish either.
 Verified locally on 2026-12-01 against a live **SQL Server 2022** (RTM-CU28,
 16.0.4325.4, official `mcr.microsoft.com/mssql/server:2022-latest` image, x64
 under Rosetta on a macOS arm64 host) with the default durability (delayed
-durability off): all 107 `Category=Postgres` integration tests pass on it.
+durability off): all 116 `Category=Postgres` integration tests pass on it.
 Counts by area: authentication, sessions, step-up, impersonation, login
-continuation and access chain 36; password credentials, limits and the write
-participant 11; one-time intents, OIDC native and external intents and the
-primitive tables 7; subject erasure 5; operation audit trail 5; intrusion
-detection (decoy registry, signal store, alert dispatcher, retention and sweep)
-22; mail outbox, templates and erasure 17; secret protection key rings and
-module persistence 4. The same 107 pass on PostgreSQL 16.
+continuation and access chain 36; session listing 3; email confirmation 5;
+password credentials, limits and the write participant 11; one-time intents,
+OIDC native and external intents, the login intent stores and the primitive
+tables 8; subject erasure 5; operation audit trail 5; intrusion detection
+(decoy registry, signal store, alert dispatcher, retention and sweep) 22; mail
+outbox, templates and erasure 17; secret protection key rings and module
+persistence 4. The same 116 pass on PostgreSQL 16.
 
 Run them from a clean checkout with a locked restore and a disposable server:
 

@@ -35,7 +35,7 @@ SQL Server" below means those tests cover it.
 | --- | --- | --- | --- |
 | `EfOneTimeIntentStore` | Authentication.EntityFrameworkCore | Run in tests | DDL checked, run live on SQL Server 2022 |
 | `EfActionLimiter` | Authentication.EntityFrameworkCore | Run in tests, with concurrency | DDL checked, run live on SQL Server 2022 |
-| `EfOidcLoginIntentStore`, `EfExternalLoginIntentStore` | Authentication.EntityFrameworkCore | Run in tests, with concurrent consumers; PostgreSQL also from two store instances | DDL checked, no live server |
+| `EfOidcLoginIntentStore`, `EfExternalLoginIntentStore` | Authentication.EntityFrameworkCore | Run in tests, with concurrent consumers; PostgreSQL also from two store instances | DDL checked, run live on SQL Server 2022 |
 | `EfMailTemplateStore` | Infrastructure | Run in tests | DDL and commands checked, run live on SQL Server 2022 |
 | `EfMailOutbox`, `MailOutboxDispatcher` and markers | Infrastructure | Run in tests; PostgreSQL also with concurrent dispatchers | DDL and commands checked, run live on SQL Server 2022 |
 | `EfMailDeliveryLog` | Infrastructure | Run in tests | DDL, commands and an existing-table mapping checked, no live server |
