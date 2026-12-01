@@ -1584,19 +1584,7 @@ internal sealed class AccessChainFixture<TContext>
         var options = new DbContextOptionsBuilder<TContext>();
         if (postgres)
         {
-            var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
-                    ?? throw new InvalidOperationException(
-                        "A disposable PostgreSQL test server is required."
-                    )
-            )
-            {
-                Database = "tasselli_chain_" + Guid.NewGuid().ToString("N"),
-                IncludeErrorDetail = false,
-            };
-            options.UseNpgsql(builder.ConnectionString, provider =>
-                provider.EnableRetryOnFailure()
-            );
+            TestServer.Use(options, "chain", retry: true);
         }
         else
         {

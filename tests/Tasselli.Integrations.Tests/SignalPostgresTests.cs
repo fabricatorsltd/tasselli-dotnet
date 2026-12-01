@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Detection;
 using Tasselli.Detection.Crypto;
@@ -15,17 +14,12 @@ public sealed class SignalPostgresTests
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task TwoStoresFlushingTheSameKeysMakeOneAlertEachWithExactCounts()
     {
-        var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
-        )
-        {
-            Database = "tasselli_signals_" + Guid.NewGuid().ToString("N"),
-            Pooling = false,
-        };
+        string connection = TestServer.ConnectionString(
+            TestServer.NewDatabase("signals"),
+            pooling: false
+        );
         DbContextOptions<SignalTestContext> contextOptions =
-            new DbContextOptionsBuilder<SignalTestContext>()
-                .UseNpgsql(connection.ConnectionString)
-                .Options;
+            TestServer.Options<SignalTestContext>(connection);
         var factory = new FixedFactory(contextOptions);
         try
         {

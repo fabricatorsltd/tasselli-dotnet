@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Tasselli.Application.Security.OpenIdConnect;
 
 namespace Tasselli.Integrations.Tests;
@@ -11,17 +10,12 @@ public sealed class OidcNativePostgresTests
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task DurableNativeIntentSurvivesContextDisposalAndIsConsumedAtomically()
     {
-        var connection = new NpgsqlConnectionStringBuilder(
-            Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")!
-        )
-        {
-            Database = "tasselli_oidc_" + Guid.NewGuid().ToString("N"),
-            Pooling = false,
-        };
+        string connection = TestServer.ConnectionString(
+            TestServer.NewDatabase("oidc"),
+            pooling: false
+        );
         DbContextOptions<IntentContext> options =
-            new DbContextOptionsBuilder<IntentContext>()
-                .UseNpgsql(connection.ConnectionString)
-                .Options;
+            TestServer.Options<IntentContext>(connection);
         try
         {
             await using (var setup = new IntentContext(options))

@@ -2,7 +2,6 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 using Tasselli.Infrastructure.Persistence;
 
 namespace Tasselli.Integrations.Tests;
@@ -22,27 +21,20 @@ public sealed class ModulePersistenceTests
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task ModuleFactoryOwnsNewContextsAndHonorsTransactionsOnPostgres()
     {
-        string admin = Environment.GetEnvironmentVariable(
-            "TASSELLI_TEST_POSTGRES"
-        )!;
-        string database = "tasselli_modules_" + Guid.NewGuid().ToString("N");
-        var settings = new NpgsqlConnectionStringBuilder(admin)
-        {
-            Database = database,
-            Pooling = false,
-        };
+        string connection = TestServer.ConnectionString(
+            TestServer.NewDatabase("modules"),
+            pooling: false
+        );
         try
         {
             await VerifyFactoryAsync(options =>
-                options.UseNpgsql(settings.ConnectionString)
+                TestServer.UseConnection(options, connection)
             );
         }
         finally
         {
             await using var cleanup = new DbContext(
-                new DbContextOptionsBuilder()
-                    .UseNpgsql(settings.ConnectionString)
-                    .Options
+                TestServer.Options<DbContext>(connection)
             );
             await cleanup.Database.EnsureDeletedAsync();
         }
@@ -193,8 +185,14 @@ public sealed class ModulePersistenceTests
 
     private sealed class NoteModel : IModuleModel
     {
-        public void Configure(ModelBuilder modelBuilder) =>
+        public void Configure(ModelBuilder modelBuilder)
+        {
             modelBuilder.Entity<Note>().HasKey(value => value.Id);
+            modelBuilder
+                .Entity<Note>()
+                .Property(value => value.Id)
+                .ValueGeneratedNever();
+        }
     }
 
     private sealed class TagModel : IModuleModel

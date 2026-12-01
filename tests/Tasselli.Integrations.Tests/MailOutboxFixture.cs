@@ -91,23 +91,7 @@ internal sealed class MailOutboxFixture
         var options = new DbContextOptionsBuilder<MailOutboxContext>();
         if (postgres)
         {
-            var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
-                    ?? throw new InvalidOperationException(
-                        "A disposable PostgreSQL test server is required."
-                    )
-            )
-            {
-                Database = "tasselli_mail_" + Guid.NewGuid().ToString("N"),
-                IncludeErrorDetail = false,
-            };
-            options.UseNpgsql(builder.ConnectionString, npgsql =>
-            {
-                if (retryOnFailure)
-                {
-                    npgsql.EnableRetryOnFailure(3);
-                }
-            });
+            TestServer.Use(options, "mail", retry: retryOnFailure, retries: 3);
         }
         else
         {

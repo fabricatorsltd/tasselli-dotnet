@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
@@ -365,8 +364,8 @@ internal enum DetectionProvider
 }
 
 // A throw-away database of one provider: a SQLite file, or a new database on
-// the server TASSELLI_TEST_POSTGRES names (the same variable
-// PostgresFactAttribute checks).
+// the server TestServer names (DetectionProvider.Postgres means that server,
+// which is PostgreSQL or, under TASSELLI_TEST_SQLSERVER, SQL Server).
 internal sealed class ProviderDatabase<TContext>
     : IDbContextFactory<TContext>,
         IAsyncDisposable
@@ -391,20 +390,12 @@ internal sealed class ProviderDatabase<TContext>
         var builder = new DbContextOptionsBuilder<TContext>();
         if (kind == DetectionProvider.Postgres)
         {
-            string server = Environment.GetEnvironmentVariable(
-                "TASSELLI_TEST_POSTGRES"
-            )
-                ?? throw new InvalidOperationException(
-                    "A disposable PostgreSQL test server is required."
-                );
-            builder.UseNpgsql(
-                new NpgsqlConnectionStringBuilder(server)
-                {
-                    Database =
-                        "tasselli_detect_" + Guid.NewGuid().ToString("N"),
-                    Pooling = false,
-                    IncludeErrorDetail = false,
-                }.ConnectionString
+            TestServer.UseConnection(
+                builder,
+                TestServer.ConnectionString(
+                    "tasselli_detect_" + Guid.NewGuid().ToString("N"),
+                    pooling: false
+                )
             );
         }
         else
@@ -933,7 +924,7 @@ internal static class ProviderScenarios
                 all
             );
             int sent = Assert.Single(recorder.ReaderParameters);
-            if (kind == DetectionProvider.Postgres)
+            if (kind == DetectionProvider.Postgres && !TestServer.UsesSqlServer)
             {
                 Assert.Equal(1, sent);
             }
@@ -1832,7 +1823,7 @@ internal static class ProviderScenarios
 
         // Three chunks, one page each.
         Assert.Equal(3, counter.ReaderParameters.Length);
-        if (kind == DetectionProvider.Postgres)
+        if (kind == DetectionProvider.Postgres && !TestServer.UsesSqlServer)
         {
             Assert.InRange(counter.MaxReaderParameters, 1, 10);
         }

@@ -60,19 +60,7 @@ internal sealed class PrimitivesFixture
         var options = new DbContextOptionsBuilder<PrimitivesContext>();
         if (postgres)
         {
-            string connection = Environment.GetEnvironmentVariable(
-                "TASSELLI_TEST_POSTGRES"
-            )
-                ?? throw new InvalidOperationException(
-                    "A disposable PostgreSQL test server is required."
-                );
-            var builder = new Npgsql.NpgsqlConnectionStringBuilder(connection)
-            {
-                Database =
-                    "tasselli_primitives_" + Guid.NewGuid().ToString("N"),
-                IncludeErrorDetail = false,
-            };
-            options.UseNpgsql(builder.ConnectionString);
+            TestServer.Use(options, "primitives");
         }
         else
         {

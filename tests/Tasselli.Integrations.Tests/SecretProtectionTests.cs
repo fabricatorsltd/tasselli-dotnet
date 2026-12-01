@@ -508,17 +508,7 @@ public sealed class SecretProtectionTests
             var options = new DbContextOptionsBuilder<KeyRingContext>();
             if (postgres)
             {
-                var connection = new Npgsql.NpgsqlConnectionStringBuilder(
-                    Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
-                        ?? throw new InvalidOperationException(
-                            "A disposable PostgreSQL server is required."
-                        )
-                )
-                {
-                    Database = "tasselli_keys_" + Guid.NewGuid().ToString("N"),
-                    Pooling = false,
-                };
-                options.UseNpgsql(connection.ConnectionString);
+                TestServer.Use(options, "keys", pooling: false);
             }
             else
             {
@@ -550,9 +540,12 @@ public sealed class SecretProtectionTests
             services.AddDbContext<KeyRingContext>(options =>
             {
                 using KeyRingContext source = Context();
-                if (source.Database.IsNpgsql())
+                if (source.Database.IsNpgsql() || source.Database.IsSqlServer())
                 {
-                    options.UseNpgsql(source.Database.GetConnectionString());
+                    TestServer.UseConnection(
+                        options,
+                        source.Database.GetConnectionString()!
+                    );
                 }
                 else
                 {

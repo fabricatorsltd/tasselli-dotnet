@@ -914,19 +914,12 @@ internal sealed class RegistryFixture
         var builder = new DbContextOptionsBuilder<RegistryContext>();
         if (postgres)
         {
-            string connection = Environment.GetEnvironmentVariable(
-                "TASSELLI_TEST_POSTGRES"
-            )
-                ?? throw new InvalidOperationException(
-                    "A disposable PostgreSQL test server is required."
-                );
-            builder.UseNpgsql(
-                new Npgsql.NpgsqlConnectionStringBuilder(connection)
-                {
-                    Database =
-                        "tasselli_registry_" + Guid.NewGuid().ToString("N"),
-                    IncludeErrorDetail = false,
-                }.ConnectionString
+            TestServer.UseConnection(
+                builder,
+                TestServer.ConnectionString(
+                    "tasselli_registry_" + Guid.NewGuid().ToString("N"),
+                    pooling: true
+                )
             );
         }
         else

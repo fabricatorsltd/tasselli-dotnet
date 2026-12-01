@@ -677,7 +677,7 @@ public sealed class PasswordStoreTests
         string connection = after.Database.GetConnectionString()!;
         if (postgres)
         {
-            options.UseNpgsql(connection);
+            TestServer.UseConnection(options, connection);
         }
         else
         {

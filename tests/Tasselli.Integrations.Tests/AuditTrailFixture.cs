@@ -249,17 +249,7 @@ internal sealed class AuditFixture
         var options = new DbContextOptionsBuilder<AuditTestContext>();
         if (postgres)
         {
-            var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
-                    ?? throw new InvalidOperationException(
-                        "A disposable PostgreSQL test server is required."
-                    )
-            )
-            {
-                Database = "tasselli_audit_" + Guid.NewGuid().ToString("N"),
-                IncludeErrorDetail = false,
-            };
-            options.UseNpgsql(builder.ConnectionString);
+            TestServer.Use(options, "audit");
         }
         else
         {

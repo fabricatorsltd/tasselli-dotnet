@@ -486,14 +486,10 @@ internal sealed class PostgresFactAttribute : FactAttribute
 {
     public PostgresFactAttribute()
     {
-        if (
-            string.IsNullOrWhiteSpace(
-                Environment.GetEnvironmentVariable("TASSELLI_TEST_POSTGRES")
-            )
-        )
+        if (!TestServer.Configured)
         {
             Skip =
-                "Run scripts/verify.sh postgres with a disposable PostgreSQL server.";
+                "Run scripts/verify.sh postgres or sqlserver with a disposable server.";
         }
     }
 }

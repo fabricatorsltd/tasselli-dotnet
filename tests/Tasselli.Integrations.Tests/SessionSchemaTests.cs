@@ -137,7 +137,7 @@ public sealed class SessionSchemaTests
         var options = new DbContextOptionsBuilder<Version0214Context>();
         if (postgres)
         {
-            options.UseNpgsql(connection);
+            TestServer.UseConnection(options, connection);
         }
         else
         {
@@ -286,7 +286,7 @@ public sealed class SessionSchemaTests
         var options = new DbContextOptionsBuilder<Version070Context>();
         if (postgres)
         {
-            options.UseNpgsql(connection);
+            TestServer.UseConnection(options, connection);
         }
         else
         {
@@ -386,7 +386,7 @@ public sealed class SessionSchemaTests
         var options = new DbContextOptionsBuilder<LegacyContext>();
         if (postgres)
         {
-            options.UseNpgsql(connection);
+            TestServer.UseConnection(options, connection);
         }
         else
         {

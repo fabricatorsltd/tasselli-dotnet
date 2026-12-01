@@ -9,7 +9,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using Tasselli.Application.Security;
 using Tasselli.Application.Security.Credentials;
 using Tasselli.Application.Security.Detection;
@@ -1487,18 +1486,9 @@ internal sealed class DecoyHost : IAsyncDisposable
         var builder = new DbContextOptionsBuilder<DecoyHostContext>();
         if (provider == DetectionProvider.Postgres)
         {
-            string server = Environment.GetEnvironmentVariable(
-                "TASSELLI_TEST_POSTGRES"
-            )
-                ?? throw new InvalidOperationException(
-                    "A disposable PostgreSQL test server is required."
-                );
-            builder.UseNpgsql(
-                new NpgsqlConnectionStringBuilder(server)
-                {
-                    Database = path,
-                    Pooling = false,
-                }.ConnectionString
+            TestServer.UseConnection(
+                builder,
+                TestServer.ConnectionString(path, pooling: false)
             );
         }
         else

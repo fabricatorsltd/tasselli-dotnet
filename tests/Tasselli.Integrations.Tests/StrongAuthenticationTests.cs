@@ -920,23 +920,7 @@ public sealed class StrongAuthenticationTests
             var options = new DbContextOptionsBuilder<AuthenticationContext>();
             if (postgres)
             {
-                string connection = Environment.GetEnvironmentVariable(
-                    "TASSELLI_TEST_POSTGRES"
-                )
-                    ?? throw new InvalidOperationException(
-                        "A disposable PostgreSQL test server is required."
-                    );
-                var builder = new Npgsql.NpgsqlConnectionStringBuilder(
-                    connection
-                )
-                {
-                    Database =
-                        "tasselli_sessions_" + Guid.NewGuid().ToString("N"),
-                    IncludeErrorDetail = false,
-                };
-                options.UseNpgsql(builder.ConnectionString, provider =>
-                    provider.EnableRetryOnFailure()
-                );
+                TestServer.Use(options, "sessions", retry: true);
             }
             else
             {

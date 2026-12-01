@@ -493,7 +493,9 @@ public sealed class OneTimeIntentTests
 
     // A row written before 0.29 with another spelling of the user id, or a
     // user id that is no Guid: revocation matches only the lowercase "D"
-    // text, so the row must not be consumable either.
+    // text, so the row must not be consumable either. A case-insensitive
+    // SQL Server collation also matches the uppercase spelling, so that row
+    // may be revoked; either way nothing of it survives.
     private static async Task LegacySpellingAsync(bool postgres)
     {
         await using var f = new PrimitivesFixture(postgres);
@@ -524,7 +526,18 @@ public sealed class OneTimeIntentTests
                 await context.SaveChangesAsync();
             }
 
-            Assert.Equal(0, await service.RevokeForSubjectAsync(Subject));
+            int revoked = await service.RevokeForSubjectAsync(Subject);
+            Assert.Equal(
+                TestServer.UsesSqlServer
+                && string.Equals(
+                    stored,
+                    canonical,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                    ? 1
+                    : 0,
+                revoked
+            );
             Assert.Null(
                 await new EfOneTimeIntentStore<PrimitivesContext>(f).FindAsync(
                     issued.Id,
