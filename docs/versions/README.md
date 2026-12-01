@@ -4,8 +4,8 @@ These authored Markdown snapshots supply the English and Italian portal content
 for Foundation 0.17.0, 0.18.0, 0.19.0, 0.20.0, 0.21.0, 0.21.1, 0.21.2, 0.21.3, 0.21.4, 0.22.0, 0.22.1, 0.23.0, 0.24.0, 0.25.0, 0.26.0, 0.27.0 and 0.28.0. Each snapshot documents its package
 releases. Each directory has its own actual release content and API inventory;
 older versions must never fall back to the current version's capabilities.
-The Tasselli 0.29.0 and 0.29.1 releases and the 0.30.0 release candidate each
-have their own English and Italian snapshot.
+The Tasselli 0.29.0, 0.29.1 and 0.30.0 releases each have their own English and
+Italian snapshot.
 
 English sources originated in the official versioned release documentation
 archives. The 0.19.0 snapshots also include the reviewed integration tutorials
@@ -34,6 +34,12 @@ incoming Graph/IMAP adapters remain explicitly outside the supplied reading port
 | foundation-documentation-0.26.0.zip | 7e5a9ddfe0386d132138919b4abd225cf88fc8977d2f70597f06a50a72342855 |
 | foundation-documentation-0.27.0.zip | b15a7d3f3b5c4dc0ea4a1c171b4bbd1a00cca2e95fabef7ecb440294fe8dee29 |
 | foundation-documentation-0.28.0.zip | faf5024f339bb79cbfda01be7e247339cc3163ac3f7b0741f3711224944c4ebc |
+
+| GitHub release archive (Tasselli) | SHA-256 |
+| --- | --- |
+| tasselli-documentation-0.29.0.zip | 222e0290a6abd90bca76db23d9ebdcdf9bd8924b207089abe25bc4eccd0f41bd |
+| tasselli-documentation-0.29.1.zip | 08235db975937c28756ae7939529d7a6a434a1644fa12513f48563bec31dbbdb |
+| tasselli-documentation-0.30.0.zip | 4411da74061f1487a2cfd4bd2aa4dc7de5bbe88308a8489ce7f94af9d5a3711f |
 
 Download archives from their matching `v<version>` GitHub release. On 2026-11-23
 the archives were editorially reissued to remove product-specific references; API
