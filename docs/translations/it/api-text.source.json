@@ -870,6 +870,8 @@
   "Returns the existing rows among the given locales, in any order.",
   "Returns the planted secret of an existing credential entry again.",
   "Revalidate all snapshot fields, revision, enabled state and caller grants before I/O.",
+  "RevokeAsync that also accepts stepUp, a step-up proof redeemed for this request on this session's binding, in place of a recent sign-in; it must meet SessionRevocationPolicy (assurance and age). An elevation window is never accepted. Without a recent sign-in or such a proof the call answers Authentication.StepUpRequired.",
+  "RevokeOtherSessionsAsync that accepts a step-up proof as RevokeAsync does.",
   "RevokeOtherSessionsAsync that returns the impersonation sessions it ended, of the account as target or started by it as staff. The default calls RevokeOtherSessionsAsync and returns none.",
   "RevokeSessionAsync that returns the impersonation sessions it ended: the revoked impersonation sessions of the initiator's account and, with all, those the account started as staff. The default calls RevokeSessionAsync and returns none.",
   "Revokes one link so it never redeems; false when it is unknown or already consumed. Needs a store that implements IOneTimeIntentStore.TryRevokeAsync; the EF store does.",

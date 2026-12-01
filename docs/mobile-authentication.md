@@ -166,6 +166,22 @@ disabled management operations return Authentication.RevocationDenied. No state
 changes before admission succeeds. Logout of one's own bound family is still
 available through the refresh credential even after access/freshness expiry.
 
+Past that age, the three revocation routes (revoke/{sessionId}, revoke-others,
+revoke-all) also accept a fresh step-up proof instead of a new sign-in: the
+client sends one proof per revocation in the X-Tasselli-Step-Up header
+(TasselliAssuranceOptions.StepUpHeader). It is redeemed once with the checks of
+AcceptTasselliStepUp: the session's binding and subject, the StepUp purpose,
+single use, expiry and the host step-up policy, and it must meet
+SessionRevocationPolicy's assurance and maximum age. It is redeemed after the
+CSRF check, and AddTasselliAssurance is not required. A rejected, replayed or
+foreign proof answers 400 Authentication.InvalidProof; more than one header
+answers 400 Authentication.InvalidInput; inside an impersonation any proof
+answers 409 Impersonation.ActorRefused. A session elevation window is never
+accepted for revocation. Without a recent sign-in or a valid proof the route
+answers 401 Authentication.StepUpRequired as before. The non-HTTP API takes the
+redeemed proof as the VerifiedAuthentication stepUp argument of
+InteractiveSessionService.RevokeAsync and RevokeOtherSessionsAsync.
+
 Use InteractiveSessionService.RevokeOtherSessionsAsync or the revoke-others HTTP
 route. The server derives the retained family from the validated access token and
 binding. There is no client-selected exemption ID, and user IDs from JSON cannot
@@ -192,8 +208,12 @@ session versions, the same rule that admits its tokens. The subject comes from
 the validated access token only; no request input selects another subject,
 application or session. The caller's own session comes first with
 `current: true`, then the others newest first, at most 100
-(InteractiveSessionService.MaximumListedSessions); the per-user session cap is
-at most 100, so the list is complete in practice.
+(InteractiveSessionService.MaximumListedSessions). The list is cut at that
+bound without a marker: beyond it the oldest sessions are left out, and
+revoke-others still ends them. The per-user cap (MaximumSessions, at most 100)
+keeps ordinary sessions within the bound; only impersonation sessions, which
+the cap does not count, or sessions kept after the cap was lowered can exceed
+it.
 
 ```json
 {
@@ -230,6 +250,18 @@ at most 100, so the list is complete in practice.
 | `current` | True for the session that asked |
 | `impersonation` | True for a staff impersonation of this account; the staff member is not named |
 | `loginInformation` | The captured user agent, device name and client version, or null when none was captured |
+
+`userAgent`, `deviceName` and `clientVersion` are untrusted text: the user agent
+is whatever header the client sent, and the labels are client declarations.
+Render them as plain text, never as HTML or markup, and never base a security
+decision on them.
+
+Member names are fixed: the route serializes with its own JSON options, so a
+host naming policy does not rename them.
+
+Only sessions of the calling application are listed, impersonations included:
+an impersonation that staff started in another application of the same account
+does not appear here, while revoke-others and revoke-all still end it.
 
 The list never carries an IP address or a client-reported location: those stay
 on the caller's own snapshot in /me and the login response. `lastRefreshedAt`

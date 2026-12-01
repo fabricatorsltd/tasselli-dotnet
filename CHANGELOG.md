@@ -48,6 +48,18 @@
   `IInteractiveSessionStore.ListSessionsAsync`. The EF store implements it with
   no schema change; another store must implement it to serve the route, as the
   default interface implementation throws `NotSupportedException`.
+- Fix session revocation past `SessionRevocationPolicy.MaximumAuthenticationAge`:
+  `revoke/{sessionId}`, `revoke-others` and `revoke-all` could only be passed
+  with a new sign-in, because they redeemed no step-up proof. Past the sign-in
+  age a client now sends one fresh step-up proof per revocation in the
+  `X-Tasselli-Step-Up` header (redeemed once, bound to the session, after the
+  CSRF check, without requiring `AddTasselliAssurance`), held to the revocation
+  policy's assurance and age. An elevation window is still never accepted for
+  revocation. Without a recent sign-in or a proof the answer is still 401
+  `Authentication.StepUpRequired`; a bad proof answers 400
+  `Authentication.InvalidProof`. API: `RevokeAsync` and
+  `RevokeOtherSessionsAsync` overloads that take the redeemed
+  `VerifiedAuthentication`.
 
 ## 0.29.1 (2026-11-27)
 

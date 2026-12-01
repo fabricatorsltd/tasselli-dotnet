@@ -971,9 +971,9 @@ the response signs in again. The impersonation session:
   for its own rules, such as hiding billing pages;
 - writes `Authentication.ImpersonationStarted` on both accounts, and every
   audit row written inside it carries the staff `ActorKey`;
-- appears in the target's [session list](doc:mobile-authentication) with
-  `impersonation: true` and without the staff member, so the target can revoke
-  it by id.
+- appears in the target's [session list](doc:mobile-authentication) of the
+  same application with `impersonation: true` and without the staff member, so
+  the target can revoke it by id.
 
 The session stays valid only while all of these hold, checked on every request:
 the staff account keeps its security and session versions, the staff principal

@@ -46,6 +46,20 @@
   modifiche allo schema; un altro store deve implementarla per servire la
   route, perché l'implementazione predefinita dell'interfaccia solleva
   `NotSupportedException`.
+- Correzione della revoca delle sessioni oltre
+  `SessionRevocationPolicy.MaximumAuthenticationAge`: `revoke/{sessionId}`,
+  `revoke-others` e `revoke-all` si potevano superare solo con un nuovo
+  accesso, perché non riscattavano alcuna prova di verifica rafforzata. Oltre
+  l'età dell'accesso il client ora invia una prova di verifica rafforzata nuova
+  per ogni revoca nell'header `X-Tasselli-Step-Up` (riscattata una sola volta,
+  legata alla sessione, dopo il controllo CSRF, senza richiedere
+  `AddTasselliAssurance`), tenuta all'assurance e all'età della policy di
+  revoca. Una finestra di elevazione resta sempre esclusa per la revoca. Senza
+  un accesso recente o una prova la risposta resta 401
+  `Authentication.StepUpRequired`; una prova non valida risponde 400
+  `Authentication.InvalidProof`. API: overload di `RevokeAsync` e
+  `RevokeOtherSessionsAsync` che accettano la `VerifiedAuthentication`
+  riscattata.
 
 ## 0.29.1 (2026-11-27)
 

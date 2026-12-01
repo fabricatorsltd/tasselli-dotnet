@@ -1067,8 +1067,8 @@ accede di nuovo. La sessione di impersonificazione:
 - scrive `Authentication.ImpersonationStarted` su entrambi gli account, e ogni
   riga di audit scritta al suo interno porta l'`ActorKey` dello staff;
 - compare nell'[elenco delle sessioni](doc:mobile-authentication) del
-  destinatario con `impersonation: true` e senza il membro dello staff, così il
-  destinatario può revocarla per id.
+  destinatario nella stessa applicazione con `impersonation: true` e senza il
+  membro dello staff, così il destinatario può revocarla per id.
 
 La sessione resta valida solo finché tutte queste condizioni valgono, verificate
 a ogni richiesta: l'account dello staff mantiene le versioni di sicurezza e di
