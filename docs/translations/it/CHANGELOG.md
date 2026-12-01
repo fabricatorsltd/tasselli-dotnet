@@ -7,6 +7,13 @@
   possono registrare le route di richiesta e riscatto protette dalla sessione
   con `MapTasselliEmailConfirmation`. La modalità con codice richiede una chiave
   dedicata, limita i tentativi e sostituisce la challenge precedente al reinvio.
+  Richieste concorrenti lasciano aperta una sola conferma, e un link di un altro
+  account risponde `Invalid` che sia attivo, scaduto o consumato.
+- Aggiunta del membro predefinito `IOneTimeIntentStore.ReplaceForSubjectAsync`,
+  che revoca gli intenti aperti di un soggetto per una famiglia di scopi e
+  aggiunge il nuovo in un'unica transazione. La conferma email lo richiede; lo
+  store EF lo implementa senza modifiche allo schema, e uno store di terze parti
+  lancia `NotSupportedException` finché non lo implementa.
 
 ## 0.29.1 (2026-11-27)
 

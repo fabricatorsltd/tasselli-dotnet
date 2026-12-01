@@ -148,6 +148,15 @@ store EF li implementa entrambi su SQLite, PostgreSQL e SQL Server.
 L'eliminazione per soggetto usa l'indice per soggetto su `Authority` e
 `UserId`.
 
+La conferma email richiede anche il membro predefinito
+`ReplaceForSubjectAsync`, che lancia allo stesso modo. Elimina gli intenti non
+consumati del soggetto per una famiglia di scopi e aggiunge il nuovo intento in
+un'unica transazione, e le sostituzioni per lo stesso soggetto e scopo vengono
+eseguite una dopo l'altra. Lo store EF le mette in coda su una riga di blocco
+con chiave per soggetto e scopo, inserita per prima ed eliminata prima del
+commit, così la tabella non conserva righe in più e non serve alcuna modifica
+allo schema.
+
 ## Pulizia
 
 Pianifica `IOneTimeIntentStore.PurgeAsync(cutoff)` da un job in background.
@@ -276,7 +285,9 @@ EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
 
 Un link che un altro account ha chiesto per l'indirizzo del lettore risponde
 allora `Invalid` e resta non consumato, così un lettore che apre un link che non
-ha chiesto non conferma mai l'account di qualcun altro.
+ha chiesto non conferma mai l'account di qualcun altro. Il soggetto viene
+verificato prima dello stato, quindi un link scaduto o già consumato di un altro
+account risponde lo stesso `Invalid` e non rivela nulla al lettore.
 `ConfirmLinkAsync(token)` senza soggetto è l'eccezione per i prodotti che devono
 confermare su un altro dispositivo senza sessione: il token porta il soggetto,
 quindi chiunque apra il link conferma l'indirizzo per l'account che lo ha
@@ -322,12 +333,13 @@ solo accodare. Un'eccezione viene ignorata e contata su
 
 ### Reinvio, limiti e risposte uniformi
 
-Una nuova richiesta revoca prima le conferme aperte del soggetto, quindi dopo
-un reinvio partito quando la richiesta precedente era già conclusa il codice,
-l'id di sfida o il link precedenti rispondono `Invalid`. Due richieste inviate
-nello stesso momento possono restare valide entrambe fino alla scadenza.
-`RevokeAsync(subject)` revoca senza inviare, per esempio quando l'indirizzo
-cambia.
+Una nuova richiesta revoca le conferme aperte del soggetto nella stessa
+transazione dello store che aggiunge la nuova, quindi dopo un reinvio il
+codice, l'id di sfida o il link precedenti rispondono `Invalid`. Le richieste
+inviate nello stesso momento vengono eseguite una dopo l'altra e lasciano aperta
+una sola conferma, quella della richiesta eseguita per ultima; ogni richiesta
+invia comunque la propria email. `RevokeAsync(subject)` revoca senza inviare,
+per esempio quando l'indirizzo cambia.
 
 Una chiave di account o di indirizzo piena chiude la richiesta in silenzio e
 viene contata su `tasselli.email_confirmation.limited`. Ogni sfida consente

@@ -6,7 +6,13 @@
   (numeric or uppercase alphanumeric). Hosts can map the session-protected
   request and redemption routes with `MapTasselliEmailConfirmation`. Code mode
   requires a dedicated key, limits guesses, and replaces the previous challenge
-  on resend.
+  on resend. Concurrent requests leave one confirmation outstanding, and a link
+  of another account answers `Invalid` whether it is active, expired or spent.
+- Add the default member `IOneTimeIntentStore.ReplaceForSubjectAsync`, which
+  revokes a subject's outstanding intents of a purpose family and adds the new
+  one in one transaction. Email confirmation needs it; the EF store implements
+  it without a schema change, and a third-party store throws
+  `NotSupportedException` until it does.
 
 ## 0.29.1 (2026-11-27)
 

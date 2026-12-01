@@ -143,6 +143,13 @@ They run through two default members of `IOneTimeIntentStore`,
 implements both on SQLite, PostgreSQL and SQL Server. The subject delete uses
 the subject index on `Authority` and `UserId`.
 
+Email confirmation also needs the default member `ReplaceForSubjectAsync`,
+which throws the same way. It deletes the subject's unconsumed intents of a
+purpose family and adds the new intent in one transaction, and replacements for
+the same subject and purpose run one after the other. The EF store queues them
+on a lock row keyed by subject and purpose, inserted first and deleted before
+the commit, so the table keeps no extra row and needs no schema change.
+
 ## Clean up
 
 Schedule `IOneTimeIntentStore.PurgeAsync(cutoff)` from a background job. It
@@ -267,7 +274,9 @@ EmailConfirmationResult result = await confirmations.ConfirmLinkAsync(
 
 A link that another account requested for the reader's address then answers
 `Invalid` and stays unspent, so a reader who clicks a link they did not ask for
-never confirms someone else's account. `ConfirmLinkAsync(token)` without a
+never confirms someone else's account. The subject is checked before the
+state, so an expired or spent link of another account answers the same
+`Invalid` and tells the reader nothing about it. `ConfirmLinkAsync(token)` without a
 subject is the exception for products that must confirm on another device
 without a session: the token carries the subject, so anyone who opens the link
 confirms the address for the account that requested it.
@@ -311,11 +320,12 @@ exception is swallowed and counted on
 
 ### Resend, limits and uniform answers
 
-A new request first revokes the subject's outstanding confirmations, so after
-a resend that started once the previous request had completed, the previous
-code, challenge id or link answers `Invalid`. Two requests sent at the same
-time can both stay valid until they expire. `RevokeAsync(subject)` revokes
-without sending, for example when the address changes.
+A new request revokes the subject's outstanding confirmations in the same
+store transaction that adds the new one, so after a resend the previous code,
+challenge id or link answers `Invalid`. Requests sent at the same time run one
+after the other and leave one confirmation outstanding, the one of the request
+that ran last; every request still sends its mail. `RevokeAsync(subject)`
+revokes without sending, for example when the address changes.
 
 A full account or address key ends the request silently and is counted on
 `tasselli.email_confirmation.limited`. Each challenge allows `MaxAttempts`
