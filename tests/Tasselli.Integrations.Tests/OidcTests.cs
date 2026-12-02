@@ -29,7 +29,12 @@ public sealed class OidcTests
             start.Url.Query
         );
         Assert.Equal("code", query["response_type"]);
-        Assert.Equal("openid email", query["scope"]);
+        Assert.Equal(
+            profile == OidcProviderProfile.Apple
+                ? "openid email"
+                : "openid email profile",
+            query["scope"]
+        );
         Assert.DoesNotContain("trusted-product-intent", start.Url.AbsoluteUri);
         Assert.DoesNotContain("runtime-client-secret", start.Url.AbsoluteUri);
         Assert.Equal(

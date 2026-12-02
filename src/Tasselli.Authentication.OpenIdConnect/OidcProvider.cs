@@ -13,9 +13,16 @@ public sealed record OidcProvider(
 {
     /// <summary>
     /// Exact authorization scopes; replaces the defaults and must include openid.
-    /// Configure native SDK consent separately with the provider-supported scopes.
+    /// Defaults to openid email profile for Google and Microsoft, which send the
+    /// name and picture claims only with profile, and to openid email for Apple.
+    /// The default follows the profile given to the constructor, not one changed
+    /// later with a with expression. Configure native SDK consent separately with
+    /// the provider-supported scopes.
     /// </summary>
-    public ImmutableArray<string> Scopes { get; init; } = ["openid", "email"];
+    public ImmutableArray<string> Scopes { get; init; } =
+        Profile is OidcProviderProfile.Google or OidcProviderProfile.Microsoft
+            ? ["openid", "email", "profile"]
+            : ["openid", "email"];
 
     /// <summary>Opt in only after verifying this provider returns fresh signed auth_time.</summary>
     public bool SupportsReauthentication { get; init; }

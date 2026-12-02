@@ -55,11 +55,15 @@ public sealed record OidcExternalIdentity(
     DateTimeOffset? ProviderAuthenticatedAt
 )
 {
-    /// <summary>Optional signed name claim; display data, never account authority.</summary>
+    /// <summary>
+    /// Optional signed name claim; display data, never account authority.
+    /// Google and Microsoft send it only when the profile scope is requested.
+    /// </summary>
     public string? DisplayName { get; init; }
 
     /// <summary>
-    /// Optional signed HTTPS picture claim. Never fetched by Tasselli; products
+    /// Optional signed HTTPS picture claim, sent by Google only with the profile
+    /// scope. Never fetched by Tasselli; products
     /// own rendering, image proxying and any outbound destination restrictions.
     /// </summary>
     public Uri? PictureUrl { get; init; }
