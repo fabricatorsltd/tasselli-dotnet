@@ -269,6 +269,19 @@ to `CompleteNativeAsync`. The bridge reuses current product completion, without
 setting an API-host cookie or redirect. The existing web callback remains code-only.
 A client-supplied nonce with no server-bound intent is not the same protection.
 
+## Serve realtime hubs through the BFF
+
+Map hubs with `MapTasselliRealtime<THub>(route, policy)`, not plain `MapHub`:
+the connection closes at access expiry and gets the immediate-close registry of
+[strong authentication](strong-authentication.md#immediate-close-on-revocation),
+which closes it as soon as its session is revoked and authenticates it again
+every 60 seconds. Keep `EnableDetailedErrors` off and keep internal detail out
+of `HubException` messages: hub frames reach the browser unchanged. Run
+`UseBffClientIp` before authentication, list the public origin in
+`SessionHttpOptions.BrowserOrigins`, and never add a query-string token reader
+to a hub served through a BFF. With more than one hub process, or revocations
+in another process, register a distributed `ISessionEndChannel`.
+
 ## Test before switching traffic
 
 Exercise wrong Origin, forged forwarded headers, missing correlation, wrong

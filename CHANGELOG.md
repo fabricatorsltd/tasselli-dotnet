@@ -104,6 +104,18 @@
   `ActionLimit.Exceeded` before anything is added. `NotificationException`
   maps the codes to 404, 409, 400 and 429. The writer refuses `tasselli.`
   types and `tasselli:` scopes; notification keys refuse unpaired surrogates.
+- Hub connections now close on revocation. `AddTasselliRealtime` registers
+  every TasselliSession connection in a `RealtimeConnectionRegistry`, and the
+  Tasselli services publish a `SessionEnd` to every `ISessionEndChannel` after
+  each committed write that ends sessions (logout, revocations, invalidation,
+  impersonation, refresh replay, password and factor writes, factor reset,
+  erasure, enrollment raise), so matching connections are aborted at once. A
+  periodic re-authentication (every 60 seconds by default, `Full` or
+  `StoreOnly`) bounds a missed end. `LocalSessionEndChannel` covers one
+  process; several hub processes need a distributed channel, and
+  `RequireDistributedChannel` fails the start without one. New constructor
+  overloads take `IEnumerable<ISessionEndChannel>`; the existing constructors
+  stay and publish nothing.
 
 ## 0.31.0 (2026-12-02)
 

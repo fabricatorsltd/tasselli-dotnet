@@ -240,9 +240,9 @@ itself. The rules:
   otherwise the security version moves and every session ends, this one too.
   A Recovery enrollment alone revokes nothing. Access tokens and refresh are
   checked against the store on every request, so the other sessions stop at
-  once; a realtime connection closes at its access token expiry and a signed
-  session assertion in a BFF stays valid until its own expiry, both at most
-  one access lifetime (`InteractiveSessionOptions.AccessLifetime`). A client
+  once; a realtime connection closes at once (see Immediate close on
+  revocation below) and a signed session assertion in a BFF stays valid until
+  its own expiry, at most one access lifetime (`InteractiveSessionOptions.AccessLifetime`). A client
   that retries a completion after a lost response gets an error, not a second
   success: the change is already committed.
 - The proof age is `StepUpMaximumAge` from the recovery sign-in, as for any
@@ -274,7 +274,8 @@ factor management gets the same new-factor rule and audit codes.
 The TasselliSession ticket carries the presented access token's expiry, and
 hubs mapped with MapTasselliRealtime close when it passes. A revoked
 session's socket therefore survives at most one access lifetime (default 5
-minutes, maximum 15). Immediate close on revocation is not provided.
+minutes, maximum 15). Since 0.32.0 the immediate-close registry below closes
+it as soon as the revocation commits.
 
 Every connection reconnects at least once per access lifetime. Each
 reconnect gets a new connection id, so the hub rejoins its groups in
@@ -288,6 +289,63 @@ close to expiry.
 A custom IInteractiveSessionStore must set SessionState.TokenExpiresAt in
 ReadSessionAsync to get this behavior; without it the connection stays open as
 before.
+
+## Immediate close on revocation
+
+Available since **0.32.0**.
+
+AddTasselliRealtime adds a hub filter that registers every connection of the
+TasselliSession scheme under its session id and subject key before the hub's
+OnConnectedAsync runs. Connections of other schemes are not registered and keep
+the expiry close only. Every Tasselli service write that ends sessions
+publishes a `SessionEnd` after it commits: logout, revoke one, all or the
+others, subject invalidation, impersonation start and end (and the
+impersonations a cascade ended, each by its session id), a refresh-token
+replay, a password write with RevokeAll or RevokeOthers, a factor write that
+moves the security version or revokes the other sessions, an admin factor
+reset, a subject erasure, and the enrollment raise (`Raised`: the session lives
+on, only the credentials issued before it ended). `SessionEnd.Reason` is one of
+the `SessionEndReasons` values. A product that ends sessions outside these
+services publishes its own `SessionEnd`.
+
+- `ISessionEndChannel` receives each end. Publishing is awaited with a 2 second
+  limit; a channel that throws or hangs is counted
+  (`tasselli.session_end.channel_failures`, `channel_timeouts` on the
+  `Tasselli.Authentication` meter) and never fails the revocation.
+- `LocalSessionEndChannel` (added by AddTasselliRealtime) calls
+  `RealtimeConnectionRegistry.Apply` in the same process. A product whose
+  revocations run in another process, or that runs more than one hub instance,
+  registers a channel that delivers each end to every hub process (pub/sub, a
+  message bus) and calls `Apply` there, the sender included. The start logs a
+  warning when only the local channel is registered;
+  `TasselliRealtimeOptions.RequireDistributedChannel` makes it a start failure.
+- `Apply` aborts the matching connections: one session (of that subject only)
+  or every session of the subject except `KeepSessionId`. A tombstone covers
+  the gap between a handshake's authentication and its registration (hub
+  `HandshakeTimeout` plus 15 seconds, at most `TombstoneCapacity`, default 10
+  000; when full the oldest is dropped and the next window checks every
+  registering connection).
+- The periodic re-authentication (`ReauthenticationInterval`, default 60
+  seconds, null turns it off) authenticates every registered connection again
+  with the credentials copied from its handshake, spread across the interval,
+  and aborts it when the session no longer authenticates. It bounds a missed
+  delivery to one interval. `ReauthenticationMode.Full` runs the principal
+  source too; `StoreOnly` reads only the session row and its token, for a
+  principal source that is expensive to call. A connection within 5 seconds of
+  its access expiry is left to the expiry close.
+- Metrics on the `Tasselli.Realtime` meter: `tasselli.realtime.session_ends`,
+  `connections_aborted`, `tombstone_hits`, `tombstones_dropped`,
+  `reauthentication_failures`, `reauthentication_errors`. No identifiers in
+  tags.
+
+What the client sees: an established connection gets a hub close without an
+error and without `allowReconnect`, so neither the JS nor the .NET client
+reconnects on its own; SignalR has no public call that names the close of a
+running connection. A connection that meets a tombstone while it registers is
+refused with a close whose error contains `Authentication.SessionRevoked`
+(the text is prefixed, so match a substring). Correctness never depends on the
+close reason: a client that reconnects authenticates again and a revoked
+session gets 401.
 
 ## Trusted factor operations
 

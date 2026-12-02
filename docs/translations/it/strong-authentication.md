@@ -275,9 +275,9 @@ Recovery. Le regole:
   avanza e si chiudono tutte le sessioni, compresa questa. Una registrazione
   Recovery da sola non revoca nulla. Token di accesso e refresh sono
   controllati sullo store a ogni richiesta, quindi le altre sessioni si fermano
-  subito; una connessione realtime si chiude alla scadenza del suo token di
-  accesso e un'asserzione di sessione firmata in un BFF resta valida fino alla
-  propria scadenza, in entrambi i casi al massimo una durata di accesso
+  subito; una connessione realtime si chiude subito (vedi Chiusura immediata
+  alla revoca più sotto) e un'asserzione di sessione firmata in un BFF resta
+  valida fino alla propria scadenza, al massimo una durata di accesso
   (`InteractiveSessionOptions.AccessLifetime`). Un client che ripete un
   completamento dopo una risposta persa riceve un errore, non un secondo
   successo: la modifica è già salvata.
@@ -316,8 +316,9 @@ fattore e gli stessi codici di audit.
 Il ticket TasselliSession riporta la scadenza dell'access token presentato e
 gli hub mappati con MapTasselliRealtime si chiudono quando viene superata.
 Il socket di una sessione revocata resta quindi aperto al massimo per una durata
-dell'access token (5 minuti per impostazione predefinita, 15 al massimo). La
-chiusura immediata alla revoca non è prevista.
+dell'access token (5 minuti per impostazione predefinita, 15 al massimo). Dalla
+0.32.0 il registro di chiusura immediata descritto sotto lo chiude appena la
+revoca viene confermata.
 
 Ogni connessione si riconnette almeno una volta per durata dell'access token.
 Ogni riconnessione riceve un nuovo connection id, quindi l'hub deve rientrare
@@ -332,6 +333,70 @@ quando il token è prossimo alla scadenza.
 Un IInteractiveSessionStore personalizzato deve valorizzare
 SessionState.TokenExpiresAt in ReadSessionAsync per ottenere questo
 comportamento; in caso contrario la connessione resta aperta come prima.
+
+
+## Chiusura immediata alla revoca
+
+Disponibile dalla **0.32.0**.
+
+AddTasselliRealtime aggiunge un filtro dell'hub che registra ogni connessione
+dello schema TasselliSession con il suo id di sessione e la sua chiave di
+soggetto prima che venga eseguito OnConnectedAsync dell'hub. Le connessioni di
+altri schemi non vengono registrate e mantengono solo la chiusura alla
+scadenza. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
+`SessionEnd` dopo il commit: logout, revoca di una, di tutte o delle altre
+sessioni, invalidazione del soggetto, avvio e fine di un'impersonazione (e le
+impersonazioni terminate da una cascata, ciascuna con il suo id di sessione),
+replay di un refresh token, scrittura della password con RevokeAll o
+RevokeOthers, scrittura di un fattore che sposta la versione di sicurezza o
+revoca le altre sessioni, reset amministrativo dei fattori, cancellazione del
+soggetto e innalzamento alla registrazione di un fattore (`Raised`: la sessione
+continua, terminano solo le credenziali emesse prima). `SessionEnd.Reason` è
+uno dei valori di `SessionEndReasons`. Un prodotto che termina sessioni fuori
+da questi servizi pubblica il proprio `SessionEnd`.
+
+- `ISessionEndChannel` riceve ogni fine. La pubblicazione è attesa con un
+  limite di 2 secondi; un canale che lancia un'eccezione o si blocca viene
+  contato (`tasselli.session_end.channel_failures`, `channel_timeouts` sul meter
+  `Tasselli.Authentication`) e non fa mai fallire la revoca.
+- `LocalSessionEndChannel` (aggiunto da AddTasselliRealtime) chiama
+  `RealtimeConnectionRegistry.Apply` nello stesso processo. Un prodotto le cui
+  revoche girano in un altro processo, o che esegue più istanze dell'hub,
+  registra un canale che consegna ogni fine a tutti i processi dell'hub
+  (pub/sub, un bus di messaggi) e lì chiama `Apply`, mittente compreso. L'avvio
+  registra un avviso quando è registrato solo il canale locale;
+  `TasselliRealtimeOptions.RequireDistributedChannel` lo trasforma in un errore
+  di avvio.
+- `Apply` interrompe le connessioni corrispondenti: una sessione (solo di quel
+  soggetto) oppure tutte le sessioni del soggetto tranne `KeepSessionId`. Una
+  tombstone copre l'intervallo tra l'autenticazione dell'handshake e la
+  registrazione (`HandshakeTimeout` dell'hub più 15 secondi, al massimo
+  `TombstoneCapacity`, 10 000 per impostazione predefinita; quando è piena la
+  più vecchia viene scartata e nella finestra successiva ogni connessione che
+  si registra viene verificata).
+- La riautenticazione periodica (`ReauthenticationInterval`, 60 secondi per
+  impostazione predefinita, null la disattiva) autentica di nuovo ogni
+  connessione registrata con le credenziali copiate dal suo handshake,
+  distribuendo i controlli sull'intervallo, e la interrompe quando la sessione
+  non si autentica più. Limita una consegna mancata a un intervallo.
+  `ReauthenticationMode.Full` interroga anche la sorgente del principal;
+  `StoreOnly` legge solo la riga della sessione e il suo token, per una sorgente
+  del principal costosa da chiamare. Una connessione a meno di 5 secondi dalla
+  scadenza dell'accesso viene lasciata alla chiusura per scadenza.
+- Metriche sul meter `Tasselli.Realtime`: `tasselli.realtime.session_ends`,
+  `connections_aborted`, `tombstone_hits`, `tombstones_dropped`,
+  `reauthentication_failures`, `reauthentication_errors`. Nessun identificativo
+  nei tag.
+
+Cosa vede il client: una connessione già stabilita riceve una chiusura
+dell'hub senza errore e senza `allowReconnect`, quindi né il client JS né
+quello .NET si riconnettono da soli; SignalR non offre una chiamata pubblica
+che dia un nome alla chiusura di una connessione in corso. Una connessione che
+incontra una tombstone durante la registrazione viene rifiutata con una
+chiusura il cui errore contiene `Authentication.SessionRevoked` (il testo ha un
+prefisso, quindi confronta una sottostringa). La correttezza non dipende mai
+dal motivo della chiusura: un client che si riconnette si autentica di nuovo e
+una sessione revocata riceve 401.
 
 ## Operazioni attendibili sui fattori
 

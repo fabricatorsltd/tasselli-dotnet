@@ -117,6 +117,20 @@
   prima di aggiungere qualsiasi cosa. `NotificationException` associa i codici
   a 404, 409, 400 e 429. Il writer rifiuta i tipi `tasselli.` e gli scope
   `tasselli:`; le chiavi delle notifiche rifiutano i surrogati spaiati.
+- Le connessioni degli hub ora si chiudono alla revoca. `AddTasselliRealtime`
+  registra ogni connessione TasselliSession in un
+  `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un `SessionEnd`
+  verso ogni `ISessionEndChannel` dopo ogni scrittura confermata che termina
+  sessioni (logout, revoche, invalidazione, impersonazione, replay del refresh,
+  scritture di password e fattori, reset dei fattori, cancellazione,
+  innalzamento alla registrazione), quindi le connessioni corrispondenti
+  vengono interrotte subito. Una riautenticazione periodica (ogni 60 secondi
+  per impostazione predefinita, `Full` o `StoreOnly`) limita una fine non
+  consegnata. `LocalSessionEndChannel` copre un solo processo; più processi
+  dell'hub richiedono un canale distribuito e `RequireDistributedChannel` fa
+  fallire l'avvio senza. Nuovi overload dei costruttori accettano
+  `IEnumerable<ISessionEndChannel>`; i costruttori esistenti restano e non
+  pubblicano nulla.
 
 ## 0.31.0 (2026-12-02)
 
