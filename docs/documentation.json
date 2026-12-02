@@ -111,6 +111,22 @@
       "keywords": []
     },
     {
+      "id": "tenant-databases",
+      "title": "Route work to tenant databases",
+      "summary": "Register one database or implement the tenant database router shared by notifications and audit, with start-time index checks, per-database passes and work hints.",
+      "group": "Application contracts",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/tenant-databases.md",
+      "keywords": [
+        "multi-tenant",
+        "database per tenant",
+        "router",
+        "tenancy",
+        "background passes"
+      ]
+    },
+    {
       "id": "runtime-defaults",
       "title": "Keep technical values UTC and invariant",
       "summary": "Configure explicit process and JSON defaults independent of deployment culture and timezone.",

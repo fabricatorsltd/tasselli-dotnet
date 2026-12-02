@@ -27,6 +27,7 @@ only in the integration layer that actually needs it.
 | Strong authentication and local sessions | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Choose authentication](doc:authentication-paths) |
 | Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
 | Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
+| Per-tenant databases (since 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
 | Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |

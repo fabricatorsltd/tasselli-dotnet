@@ -28,6 +28,7 @@ Aggiungi il provider EF solo al livello di integrazione che lo usa.
 | Autenticazione forte e sessioni locali | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Scegli l'autenticazione](doc:authentication-paths) |
 | Accesso con Google, Apple o Microsoft | `Tasselli.Authentication.OpenIdConnect` | [BFF e OIDC](doc:bff-authentication) |
 | Audit trail delle operazioni (dalla 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Riferimento](doc:api.tasselli.auditing) |
+| Database per tenant (dalla 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Database dei tenant](doc:tenant-databases) |
 | Rilevamento delle intrusioni (dalla 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoy e avvisi](doc:intrusion-detection) |
 | CLI dell'esercitazione di sicurezza (dalla 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Esercitazione](doc:security-drill) |
 | CLI di verifica offline degli export di audit (dalla 0.29.0) | `Tasselli.Auditing.Tool` | [Verificare un'esportazione](doc:audit-trail#verify-an-export) |

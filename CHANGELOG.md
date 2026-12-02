@@ -33,6 +33,20 @@
   member `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, which a
   third-party store leaves throwing `NotSupportedException` to keep the previous
   behavior; the EF store implements it without a schema change.
+- Add the `Tasselli.Tenancy.EntityFrameworkCore` package (namespace
+  `Tasselli.Tenancy`), the per-tenant database contract notifications and the
+  audit trail share: `TenantDatabase` with a stable non-negative index,
+  `TenantDatabaseAccess` (`Application`, `Sealer`, `Retention`) and
+  `ITenantDatabaseRouter`. `AddTasselliSingleTenantDatabase<TContext>()`
+  registers the built-in router for one database (index 0 for any context);
+  its retention role never falls back to the application principal.
+  `RequireTenantDatabaseAccess` adds a check that stops the host before any
+  hosted service starts when the router lists a negative or duplicate index,
+  omits the account database, or lacks a required retention principal.
+  `TenantDatabasePasses` runs background passes per database with
+  parallelism, idle backoff, a failure skip and hints, and
+  `TenantDatabaseWorkHintInterceptor<TRow>` hints a database after a commit
+  of `TRow` rows.
 
 ## 0.31.0 (2026-12-02)
 

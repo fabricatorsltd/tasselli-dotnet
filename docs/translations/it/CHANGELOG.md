@@ -37,6 +37,21 @@
   store di terze parti lascia sollevare `NotSupportedException` per mantenere il
   comportamento precedente; lo store EF lo implementa senza modifiche allo
   schema.
+- Aggiunto il pacchetto `Tasselli.Tenancy.EntityFrameworkCore` (namespace
+  `Tasselli.Tenancy`), il contratto per i database dei tenant condiviso da
+  notifiche e audit trail: `TenantDatabase` con un indice stabile e non
+  negativo, `TenantDatabaseAccess` (`Application`, `Sealer`, `Retention`) e
+  `ITenantDatabaseRouter`. `AddTasselliSingleTenantDatabase<TContext>()`
+  registra il router integrato per un solo database (indice 0 per qualsiasi
+  contesto); il suo ruolo di conservazione non ricade mai sul principal
+  dell'applicazione. `RequireTenantDatabaseAccess` aggiunge un controllo che
+  ferma l'host prima dell'avvio di qualsiasi servizio ospitato quando il router
+  elenca un indice negativo o duplicato, omette il database dell'account o non
+  ha un principal di conservazione richiesto. `TenantDatabasePasses` esegue
+  passate in background per database con parallelismo, attesa crescente
+  quando non c'è lavoro, salto dopo un errore e suggerimenti, e
+  `TenantDatabaseWorkHintInterceptor<TRow>` suggerisce un database dopo il
+  commit di righe `TRow`.
 
 ## 0.31.0 (2026-12-02)
 
