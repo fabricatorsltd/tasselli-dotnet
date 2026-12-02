@@ -393,6 +393,68 @@ public sealed class EnrollmentAssuranceTests
         );
     }
 
+    // The raise ends the earlier tokens and the stored login response with
+    // bulk updates, which this runs on the provider.
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresARaiseRefusesEveryCredentialIssuedBeforeIt()
+    {
+        await using SessionFixture f = await StartAsync(postgres: true);
+        SessionClient client = f.NewClient();
+        AuthenticationTicket ticket = await f.ProofAsync(client);
+        string requestId = InteractiveSessionService.NewRequestId();
+        SessionGrant grant = await f.Sessions.LoginAsync(
+            f.Base.Subject,
+            ticket.Token,
+            requestId,
+            client
+        );
+        await f.Base.EnrollTotpAsync();
+        SessionGrant raised = (
+            await RaiseAsync(f, grant, await StateAsync(f, grant))
+        )!;
+
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                f.Sessions.AuthenticateAsync(grant.AccessToken, f.Client(grant))
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                f.Sessions.RefreshAsync(
+                    grant.RefreshToken,
+                    InteractiveSessionService.NewRequestId(),
+                    f.Client(grant)
+                )
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                f.Sessions.LoginAsync(
+                    f.Base.Subject,
+                    ticket.Token,
+                    requestId,
+                    client
+                )
+            )
+        );
+        SessionGrant refreshed = await f.Sessions.RefreshAsync(
+            raised.RefreshToken,
+            InteractiveSessionService.NewRequestId(),
+            f.Client(raised)
+        );
+        Assert.Equal(
+            AuthenticationAssurance.MultiFactor,
+            (await StateAsync(f, refreshed)).Authentication.Assurance
+        );
+        Assert.Equal(
+            0,
+            await AuditsAsync(f, "Authentication.SessionReplayRevoked")
+        );
+    }
+
     private static async Task<SessionFixture> StartAsync(bool postgres = false)
     {
         var f = new SessionFixture(postgres);
