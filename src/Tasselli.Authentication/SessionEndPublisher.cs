@@ -94,7 +94,10 @@ internal static class SessionEndPublisher
         await PublishEndedAsync(channels, ended, now);
     }
 
-    private static async Task OneAsync(ISessionEndChannel channel, SessionEnd end)
+    private static async Task OneAsync(
+        ISessionEndChannel channel,
+        SessionEnd end
+    )
     {
         using var limit = new CancellationTokenSource(Timeout);
         try

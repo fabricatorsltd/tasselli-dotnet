@@ -105,7 +105,15 @@ public sealed partial class StrongAuthenticationService(
         IEnumerable<ISessionEndChannel> sessionEnds,
         IPasskeyVerifier? passkeys = null
     )
-        : this(store, authority, options, clock, actorScope, observers, passkeys)
+        : this(
+            store,
+            authority,
+            options,
+            clock,
+            actorScope,
+            observers,
+            passkeys
+        )
     {
         ArgumentNullException.ThrowIfNull(sessionEnds);
         _sessionEnds = [.. sessionEnds];
@@ -1968,8 +1976,10 @@ public sealed partial class StrongAuthenticationService(
         );
         if (
             committed
-            && (account.SecurityVersion != priorSecurityVersion
-                || keepSession is not null)
+            && (
+                account.SecurityVersion != priorSecurityVersion
+                || keepSession is not null
+            )
         )
         {
             // A moved security version ends every session; otherwise the

@@ -64,7 +64,7 @@ public sealed class InteractiveSessionHandler(
             // The realtime registry's store-only check of a live connection.
             SessionIdentity identity =
                 Context.Features.Get<SessionReauthenticationFeature>()
-                is { StoreOnly: true }
+                    is { StoreOnly: true }
                     ? await sessions.AuthenticateStoredAsync(
                         token,
                         client,

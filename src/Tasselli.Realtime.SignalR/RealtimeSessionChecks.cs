@@ -1,0 +1,273 @@
+using System.Diagnostics.Metrics;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.StrongAuthentication;
+
+namespace Tasselli.Realtime.SignalR;
+
+internal enum SessionCheck
+{
+    Live,
+    Ended,
+
+    // The check itself failed (a store outage); the connection is kept.
+    Unknown,
+}
+
+// Authenticates a registered connection again through the session scheme,
+// on a fresh request that carries the handshake's credentials.
+internal sealed partial class RealtimeSessionChecks(
+    IServiceScopeFactory scopes,
+    IOptions<TasselliRealtimeOptions> options,
+    TimeProvider clock
+)
+{
+    // A connection this close to its access expiry is left to the hub's
+    // expiry close, which lets the client reconnect; failing it here would
+    // stop the client instead.
+    internal static readonly TimeSpan ExpiryMargin = TimeSpan.FromSeconds(5);
+
+    private static readonly Meter Telemetry = new("Tasselli.Realtime");
+
+    private static readonly Counter<long> Failures =
+        Telemetry.CreateCounter<long>(
+            "tasselli.realtime.reauthentication_failures",
+            description: "Hub connections aborted because their session no longer authenticates."
+        );
+
+    private static readonly Counter<long> Errors =
+        Telemetry.CreateCounter<long>(
+            "tasselli.realtime.reauthentication_errors",
+            description: "Connection checks that threw; the connection was kept."
+        );
+
+    internal bool NearExpiry(RealtimeConnection connection) =>
+        connection.ExpiresAt is { } expires
+        && expires <= clock.GetUtcNow() + ExpiryMargin;
+
+    internal async Task<SessionCheck> CheckAsync(
+        RealtimeConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+            DefaultHttpContext request = connection.Request(
+                scope.ServiceProvider
+            );
+            request.RequestAborted = cancellationToken;
+            request.Features.Set(
+                new SessionReauthenticationFeature(
+                    options.Value.ReauthenticationMode
+                        == RealtimeReauthenticationMode.StoreOnly
+                )
+            );
+            AuthenticateResult result = await scope
+                .ServiceProvider.GetRequiredService<IAuthenticationService>()
+                .AuthenticateAsync(request, RealtimeConnection.SessionScheme);
+            return
+                result.Succeeded && connection.Authenticates(result.Principal)
+                ? SessionCheck.Live
+                : SessionCheck.Ended;
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            Errors.Add(1);
+            return SessionCheck.Unknown;
+        }
+    }
+
+    internal async Task SweepOneAsync(
+        RealtimeConnectionRegistry registry,
+        RealtimeConnection connection,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!registry.Contains(connection) || NearExpiry(connection))
+        {
+            return;
+        }
+        if (
+            await CheckAsync(connection, cancellationToken)
+            == SessionCheck.Ended
+        )
+        {
+            Failures.Add(1);
+            RealtimeConnectionRegistry.Abort(connection);
+        }
+    }
+}
+
+// Registers each Tasselli session connection before the hub sees it, then
+// checks the tombstones, so an end that lands between the two is never
+// missed.
+internal sealed class RealtimeSessionFilter(
+    RealtimeConnectionRegistry registry,
+    RealtimeSessionChecks checks
+) : IHubFilter
+{
+    internal const string RevokedCode = "Authentication.SessionRevoked";
+
+    public async Task OnConnectedAsync(
+        HubLifetimeContext context,
+        Func<HubLifetimeContext, Task> next
+    )
+    {
+        var connection = RealtimeConnection.From(context.Context);
+        if (connection is null)
+        {
+            await next(context);
+            return;
+        }
+        RegistrationOutcome outcome = registry.Register(connection);
+        try
+        {
+            if (outcome == RegistrationOutcome.Recheck)
+            {
+                outcome = await checks.CheckAsync(
+                    connection,
+                    context.Context.ConnectionAborted
+                ) switch
+                {
+                    SessionCheck.Live => RegistrationOutcome.Admitted,
+                    SessionCheck.Ended => RegistrationOutcome.Revoked,
+                    // Unnamed close: the client may retry after a check that
+                    // could not run.
+                    _ => throw new InvalidOperationException(
+                        "The session could not be checked."
+                    ),
+                };
+            }
+            if (outcome == RegistrationOutcome.Revoked)
+            {
+                // The one place SignalR sends a named close: an exception
+                // from OnConnectedAsync reaches the client as the close error.
+                throw new HubException(RevokedCode);
+            }
+            await next(context);
+        }
+        catch
+        {
+            registry.Remove(connection);
+            throw;
+        }
+    }
+
+    public async Task OnDisconnectedAsync(
+        HubLifetimeContext context,
+        Exception? exception,
+        Func<HubLifetimeContext, Exception?, Task> next
+    )
+    {
+        registry.Remove(context.Context.ConnectionId);
+        await next(context, exception);
+    }
+}
+
+// The periodic re-authentication: one sweep per process, every registered
+// connection once per interval, spread across it in shuffled slices.
+internal sealed partial class RealtimeSessionSweep(
+    RealtimeConnectionRegistry registry,
+    RealtimeSessionChecks checks,
+    IEnumerable<ISessionEndChannel> channels,
+    IOptions<TasselliRealtimeOptions> options,
+    ILogger<RealtimeSessionSweep> logger
+) : BackgroundService
+{
+    private const int Slices = 20;
+    private const int Parallelism = 8;
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        TasselliRealtimeOptions settings = options.Value;
+        if (!settings.IsValid())
+        {
+            throw new OptionsValidationException(
+                nameof(TasselliRealtimeOptions),
+                typeof(TasselliRealtimeOptions),
+                ["Invalid realtime configuration."]
+            );
+        }
+        if (channels.All(channel => channel is LocalSessionEndChannel))
+        {
+            if (settings.RequireDistributedChannel)
+            {
+                throw new InvalidOperationException(
+                    "RequireDistributedChannel is set and only the in-process LocalSessionEndChannel is registered; register an ISessionEndChannel that reaches every hub process."
+                );
+            }
+            LocalOnly(logger);
+        }
+        return settings.ReauthenticationInterval is null
+            ? Task.CompletedTask
+            : base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        TimeSpan slice = options.Value.ReauthenticationInterval!.Value / Slices;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            RealtimeConnection[] connections = registry.Snapshot();
+            RandomNumberGenerator.Shuffle(connections.AsSpan());
+            for (int index = 0; index < Slices; index++)
+            {
+                long started = Environment.TickCount64;
+                int from = connections.Length * index / Slices;
+                int to = connections.Length * (index + 1) / Slices;
+                try
+                {
+                    await Parallel.ForEachAsync(
+                        connections[from..to],
+                        new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = Parallelism,
+                            CancellationToken = stoppingToken,
+                        },
+                        (connection, token) =>
+                            new ValueTask(
+                                checks.SweepOneAsync(
+                                    registry,
+                                    connection,
+                                    token
+                                )
+                            )
+                    );
+                    TimeSpan left =
+                        slice
+                        - TimeSpan.FromMilliseconds(
+                            Environment.TickCount64 - started
+                        );
+                    if (left > TimeSpan.Zero)
+                    {
+                        await Task.Delay(left, stoppingToken);
+                    }
+                }
+                catch (OperationCanceledException)
+                    when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    [LoggerMessage(
+        EventId = 1,
+        Level = LogLevel.Warning,
+        Message = "Only the in-process session end channel is registered: revocations made in another process close hub connections here only at the periodic re-authentication. Register a distributed ISessionEndChannel, or set RequireDistributedChannel to fail the start."
+    )]
+    private static partial void LocalOnly(ILogger logger);
+}
