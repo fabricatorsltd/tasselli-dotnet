@@ -1,0 +1,107 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Tasselli.Tenancy;
+
+internal sealed record TenantDatabaseAccessRequirement(
+    TenantDatabaseAccess Access
+);
+
+// Runs before every hosted service starts, so no dispatcher or sealer pass
+// runs on an ambiguous index. A misconfigured router stops the host.
+internal sealed class TenantDatabaseStartCheck(IServiceProvider services)
+    : IHostedLifecycleService
+{
+    public async Task StartingAsync(CancellationToken cancellationToken)
+    {
+        ITenantDatabaseRouter router =
+            services.GetService<ITenantDatabaseRouter>()
+            ?? throw new InvalidOperationException(
+                "No ITenantDatabaseRouter is registered; register one or call AddTasselliSingleTenantDatabase."
+            );
+        await CheckAsync(router, cancellationToken);
+        foreach (
+            TenantDatabaseAccess access in services
+                .GetServices<TenantDatabaseAccessRequirement>()
+                .Select(requirement => requirement.Access)
+                .Distinct()
+        )
+        {
+            // A host router chooses its own credentials and is not visible
+            // here; its docs require it to refuse Retention without a principal.
+            if (
+                access == TenantDatabaseAccess.Retention
+                && router is ISingleTenantDatabaseRouter single
+                && !single.HasPrincipal(access)
+            )
+            {
+                throw new InvalidOperationException(
+                    "Retention is registered without a retention database principal; pass a retention context factory to AddTasselliSingleTenantDatabase."
+                );
+            }
+        }
+    }
+
+    public static async Task CheckAsync(
+        ITenantDatabaseRouter router,
+        CancellationToken cancellationToken
+    )
+    {
+        var indexes = new HashSet<short>();
+        await foreach (
+            TenantDatabase? database in router.AllAsync(cancellationToken)
+        )
+        {
+            if (database is null)
+            {
+                throw new InvalidOperationException(
+                    "The tenant database router listed a null database."
+                );
+            }
+            if (database.Index < 0)
+            {
+                throw new InvalidOperationException(
+                    $"Tenant database index {database.Index} is negative."
+                );
+            }
+            if (!indexes.Add(database.Index))
+            {
+                throw new InvalidOperationException(
+                    $"Tenant database index {database.Index} is listed twice."
+                );
+            }
+            TenantDatabase? found = await router.ForIndexAsync(
+                database.Index,
+                cancellationToken
+            );
+            if (found?.Index != database.Index)
+            {
+                throw new InvalidOperationException(
+                    $"ForIndexAsync({database.Index}) does not answer the database AllAsync lists."
+                );
+            }
+        }
+        TenantDatabase? account = router.AccountDatabase;
+        if (account is null || !indexes.Contains(account.Index))
+        {
+            throw new InvalidOperationException(
+                "The account database is not one of the databases AllAsync lists."
+            );
+        }
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StartedAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StopAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StoppingAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    public Task StoppedAsync(CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+}

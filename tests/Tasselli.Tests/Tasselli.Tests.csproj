@@ -28,5 +28,6 @@
     <ProjectReference Include="..\..\src\Tasselli.Infrastructure\Tasselli.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Tasselli.Kernel\Tasselli.Kernel.csproj" />
     <ProjectReference Include="..\..\src\Tasselli.Kernel.AspNetCore\Tasselli.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\src\Tasselli.Tenancy.EntityFrameworkCore\Tasselli.Tenancy.EntityFrameworkCore.csproj" />
   </ItemGroup>
 </Project>

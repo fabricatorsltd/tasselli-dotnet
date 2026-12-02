@@ -729,6 +729,12 @@
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },
+      "tasselli.tenancy.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )"
+        }
+      },
       "tasselli.validation": {
         "type": "Project",
         "dependencies": {

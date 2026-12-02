@@ -336,6 +336,15 @@
           "Tasselli.Kernel": "[0.31.0, )"
         }
       },
+      "tasselli.tenancy.entityframeworkcore": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.Hosting.Abstractions": "[10.0.15, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, )"
+        }
+      },
       "Isopoh.Cryptography.Argon2": {
         "type": "CentralTransitive",
         "requested": "[2.0.0, )",

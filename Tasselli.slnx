@@ -37,6 +37,7 @@
     <Project Path="src/Tasselli.Infrastructure/Tasselli.Infrastructure.csproj" />
     <Project Path="src/Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Kernel/Tasselli.Kernel.csproj" />
+    <Project Path="src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Tasselli.DeveloperMcp/Tasselli.DeveloperMcp.csproj" />
