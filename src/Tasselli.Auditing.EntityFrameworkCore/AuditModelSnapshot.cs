@@ -22,16 +22,15 @@ public static class AuditModelSnapshot
     public static string Describe(IModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
-        var audited = AuditModel.For(
-            model,
-            AuditDisconnectedUpdates.Refuse
+        var audited = AuditModel.For(model, AuditDisconnectedUpdates.Refuse);
+        var groups = new Dictionary<AuditedRecordSettings, List<IEntityType>>(
+            ReferenceEqualityComparer.Instance
         );
-        var groups = new Dictionary<
-            AuditedRecordSettings,
-            List<IEntityType>
-        >(ReferenceEqualityComparer.Instance);
         foreach (
-            KeyValuePair<IEntityType, AuditedRecordSettings> pair in audited.Types
+            KeyValuePair<
+                IEntityType,
+                AuditedRecordSettings
+            > pair in audited.Types
         )
         {
             if (!groups.TryGetValue(pair.Value, out List<IEntityType>? types))
@@ -43,7 +42,10 @@ public static class AuditModelSnapshot
         }
         var text = new StringBuilder();
         foreach (
-            KeyValuePair<AuditedRecordSettings, List<IEntityType>> group in groups.OrderBy(
+            KeyValuePair<
+                AuditedRecordSettings,
+                List<IEntityType>
+            > group in groups.OrderBy(
                 pair => pair.Key.EntityType,
                 StringComparer.Ordinal
             )
@@ -172,7 +174,9 @@ public static class AuditModelSnapshot
         {
             paths.Add((path + property.Name, property.ClrType));
         }
-        foreach (IComplexProperty nested in complex.ComplexType.GetComplexProperties())
+        foreach (
+            IComplexProperty nested in complex.ComplexType.GetComplexProperties()
+        )
         {
             CollectComplex(paths, nested, path);
         }

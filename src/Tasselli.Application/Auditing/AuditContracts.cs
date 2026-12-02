@@ -42,6 +42,7 @@ public enum AuditValueFormat
 {
     Text = 1,
     Number = 2,
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Naming",
         "CA1720:Identifier contains type name",

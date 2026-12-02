@@ -53,10 +53,11 @@ public sealed class AuditFieldKeyTests
     [Fact]
     public void DuplicateKeysAndDuplicatePathsAreRefused()
     {
-        AuditedRecordOptions<AuditLedger> options = new AuditedRecordOptions<AuditLedger>().Field(
-            row => row.Status,
-            "status"
-        );
+        AuditedRecordOptions<AuditLedger> options =
+            new AuditedRecordOptions<AuditLedger>().Field(
+                row => row.Status,
+                "status"
+            );
         Assert.Throws<InvalidOperationException>(() =>
             options.Field(row => row.Title, "status")
         );
@@ -74,7 +75,11 @@ public sealed class AuditFieldKeyTests
                     options.Field(row => row.Title.Length, "title-length")
                 )
             );
-        Assert.Contains("Title.Length", error.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "Title.Length",
+            error.Message,
+            StringComparison.Ordinal
+        );
     }
 
     [Fact]
@@ -176,18 +181,18 @@ public sealed class AuditFieldKeyTests
         string batches = AuditModelSnapshot.Describe(context.Model);
         Assert.Contains(
             "batch\n"
-            + "  Address.City plain\n"
-            + "  Address.Street plain\n"
-            + "  Id plain\n"
-            + "  Lines[].AuditBatchId plain\n"
-            + "  Lines[].Count plain\n"
-            + "  Lines[].Sku plain\n"
-            + "  Name plain\n"
-            + "  Note protected\n"
-            + "  Quantity plain\n"
-            + "  Secret excluded\n"
-            + "  Tenant plain\n"
-            + "  Version plain\n",
+                + "  Address.City plain\n"
+                + "  Address.Street plain\n"
+                + "  Id plain\n"
+                + "  Lines[].AuditBatchId plain\n"
+                + "  Lines[].Count plain\n"
+                + "  Lines[].Sku plain\n"
+                + "  Name plain\n"
+                + "  Note protected\n"
+                + "  Quantity plain\n"
+                + "  Secret excluded\n"
+                + "  Tenant plain\n"
+                + "  Version plain\n",
             batches,
             StringComparison.Ordinal
         );
@@ -242,30 +247,67 @@ public sealed class AuditFieldKeyTests
 
         Dictionary<string, JsonElement> created = Fields(entries[0]);
         Assert.Equal(
-            ["Id", "Version", "customer", "memo", "previous", "status", "title", "total"],
+            [
+                "Id",
+                "Version",
+                "customer",
+                "memo",
+                "previous",
+                "status",
+                "title",
+                "total",
+            ],
             created.Keys.Order(StringComparer.Ordinal)
         );
-        Assert.Equal("enum", created["status"].GetProperty("format").GetString());
-        Assert.Equal("draft", created["status"].GetProperty("newLabel").GetString());
+        Assert.Equal(
+            "enum",
+            created["status"].GetProperty("format").GetString()
+        );
+        Assert.Equal(
+            "draft",
+            created["status"].GetProperty("newLabel").GetString()
+        );
         Assert.False(created["status"].TryGetProperty("oldLabel", out _));
         Assert.False(created["previous"].TryGetProperty("newLabel", out _));
-        Assert.Equal("reference", created["customer"].GetProperty("format").GetString());
-        Assert.Equal("sales.customer", created["customer"].GetProperty("ref").GetString());
-        Assert.Equal("decimal", created["total"].GetProperty("format").GetString());
+        Assert.Equal(
+            "reference",
+            created["customer"].GetProperty("format").GetString()
+        );
+        Assert.Equal(
+            "sales.customer",
+            created["customer"].GetProperty("ref").GetString()
+        );
+        Assert.Equal(
+            "decimal",
+            created["total"].GetProperty("format").GetString()
+        );
         Assert.False(created["title"].TryGetProperty("format", out _));
         Assert.False(created["Id"].TryGetProperty("format", out _));
 
         Dictionary<string, JsonElement> modified = Fields(entries[1]);
-        Assert.Equal("draft", modified["status"].GetProperty("oldLabel").GetString());
-        Assert.Equal("paid", modified["status"].GetProperty("newLabel").GetString());
+        Assert.Equal(
+            "draft",
+            modified["status"].GetProperty("oldLabel").GetString()
+        );
+        Assert.Equal(
+            "paid",
+            modified["status"].GetProperty("newLabel").GetString()
+        );
         Assert.False(modified["previous"].TryGetProperty("oldLabel", out _));
-        Assert.Equal("draft", modified["previous"].GetProperty("newLabel").GetString());
+        Assert.Equal(
+            "draft",
+            modified["previous"].GetProperty("newLabel").GetString()
+        );
         JsonElement memo = modified["memo"];
         Assert.Equal("protected", memo.GetProperty("capture").GetString());
         Assert.Equal("text", memo.GetProperty("format").GetString());
         Assert.False(memo.TryGetProperty("oldLabel", out _));
         Assert.False(memo.TryGetProperty("newLabel", out _));
-        Assert.DoesNotContain("changed memo", entries[1].Payload, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "changed memo",
+            entries[1].Payload,
+            StringComparison.Ordinal
+        );
 
         Assert.Equal(
             "[{\"name\":\"title\",\"old\":\"T\",\"new\":\"T2\"}]",
@@ -329,7 +371,10 @@ public sealed class AuditFieldKeyTests
                 Format = AuditValueFormat.Enum,
                 NewLabel = "closed",
             },
-            new("state", one, two, AuditFieldCapture.Plain) { OldLabel = "open" },
+            new("state", one, two, AuditFieldCapture.Plain)
+            {
+                OldLabel = "open",
+            },
             new("state", one, two, AuditFieldCapture.Plain)
             {
                 Format = AuditValueFormat.Text,
@@ -369,7 +414,8 @@ public sealed class AuditFieldKeyTests
             {
                 await using AuditTestContext db = f.CreateDbContext();
                 AuditException error = await Assert.ThrowsAsync<AuditException>(
-                    () => AppendAsync(f, db, change)
+                    () =>
+                        AppendAsync(f, db, change)
                 );
                 Assert.Equal(AuditErrorCodes.InvalidValue, error.Code);
             }
@@ -398,7 +444,10 @@ public sealed class AuditFieldKeyTests
         }
         AuditEntryRecord entry = Assert.Single(await f.EntriesAsync());
         Assert.Equal(2, entry.PayloadVersion);
-        Assert.Equal("paid", Fields(entry)["status"].GetProperty("newLabel").GetString());
+        Assert.Equal(
+            "paid",
+            Fields(entry)["status"].GetProperty("newLabel").GetString()
+        );
         await f.SealAsync();
         AuditFixture.Consistent(await f.VerifyAsync());
     }
@@ -416,17 +465,24 @@ public sealed class AuditFieldKeyTests
         AuditTestContext db,
         AuditFieldChange change
     ) =>
-        f.Trail.AppendAsync(
-            db,
-            new AuditEntryDraft(AuditAction.Modified, "document", "[\"d-1\"]")
-            {
-                Changes = [change],
-            },
-            default
-        )
-        .AsTask();
+        f
+            .Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(
+                    AuditAction.Modified,
+                    "document",
+                    "[\"d-1\"]"
+                )
+                {
+                    Changes = [change],
+                },
+                default
+            )
+            .AsTask();
 
-    private static Dictionary<string, JsonElement> Fields(AuditEntryRecord entry)
+    private static Dictionary<string, JsonElement> Fields(
+        AuditEntryRecord entry
+    )
     {
         using var document = JsonDocument.Parse(entry.Payload);
         return document
@@ -460,7 +516,9 @@ internal sealed class AuditCaseContext(
     Action<AuditedRecordOptions<AuditCaseRecord>> configure
 ) : DbContext
 {
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    protected override void OnConfiguring(
+        DbContextOptionsBuilder optionsBuilder
+    )
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         optionsBuilder
@@ -483,7 +541,9 @@ internal sealed class AuditFieldKeyContext(
     Action<AuditedRecordOptions<AuditLedger>> configure
 ) : DbContext
 {
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    protected override void OnConfiguring(
+        DbContextOptionsBuilder optionsBuilder
+    )
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
         optionsBuilder

@@ -38,7 +38,9 @@ public sealed class AuditUpgradeFixtureTests
         });
         Assert.Equal(
             EntryHashes.Order(StringComparer.Ordinal),
-            entries.Select(entry => entry.ContentHash).Order(StringComparer.Ordinal)
+            entries
+                .Select(entry => entry.ContentHash)
+                .Order(StringComparer.Ordinal)
         );
 
         AuditVerificationReport report = await Verify(f);
@@ -46,7 +48,9 @@ public sealed class AuditUpgradeFixtureTests
         Assert.Equal(5, report.EntriesChecked);
         Assert.Equal(
             HeadHash,
-            (await f.Source.ReadHeadAsync("Records:default", default))!.ChainHash
+            (
+                await f.Source.ReadHeadAsync("Records:default", default)
+            )!.ChainHash
         );
     }
 
@@ -60,11 +64,7 @@ public sealed class AuditUpgradeFixtureTests
             await using AuditTestContext db = f.CreateDbContext();
             await f.Trail.AppendAsync(
                 db,
-                new AuditEntryDraft(
-                    AuditAction.Modified,
-                    "ledger",
-                    "[\"l-1\"]"
-                )
+                new AuditEntryDraft(AuditAction.Modified, "ledger", "[\"l-1\"]")
                 {
                     Changes =
                     [
@@ -90,7 +90,10 @@ public sealed class AuditUpgradeFixtureTests
         await f.SealAsync();
 
         List<AuditEntryRecord> entries = await f.EntriesAsync();
-        Assert.Equal([1, 1, 1, 1, 1, 2], entries.Select(entry => entry.PayloadVersion));
+        Assert.Equal(
+            [1, 1, 1, 1, 1, 2],
+            entries.Select(entry => entry.PayloadVersion)
+        );
         Assert.Equal(
             EntryHashes,
             entries.Take(5).Select(entry => entry.ContentHash)
@@ -106,9 +109,9 @@ public sealed class AuditUpgradeFixtureTests
         new(
             seedDatabase: FixturePath("audit-0.31.0.db"),
             signingKeyId: "k2",
-            retiredKeys: JsonSerializer.Deserialize<ImmutableArray<AuditPublicKey>>(
-                File.ReadAllText(FixturePath("audit-0.31.0.keys.json"))
-            )
+            retiredKeys: JsonSerializer.Deserialize<
+                ImmutableArray<AuditPublicKey>
+            >(File.ReadAllText(FixturePath("audit-0.31.0.keys.json")))
         );
 
     private static string FixturePath(string name) =>

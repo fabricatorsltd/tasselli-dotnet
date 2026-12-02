@@ -124,8 +124,16 @@ public sealed partial class AuditToolTests : IAsyncLifetime
             await db.SaveChangesAsync();
         }
         BundleData data = await ExportedAsync(fixture);
-        Assert.Contains("\"payloadVersion\":2", data.Bundle, StringComparison.Ordinal);
-        Assert.Contains("\"payloadVersion\":1", data.Bundle, StringComparison.Ordinal);
+        Assert.Contains(
+            "\"payloadVersion\":2",
+            data.Bundle,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "\"payloadVersion\":1",
+            data.Bundle,
+            StringComparison.Ordinal
+        );
 
         ToolResult result = await RunToolAsync(
             "verify",
@@ -136,8 +144,14 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         );
         Assert.Equal(0, result.ExitCode);
         using var document = JsonDocument.Parse(result.Output);
-        Assert.Equal("valid", document.RootElement.GetProperty("status").GetString());
-        Assert.Equal(3, document.RootElement.GetProperty("entriesChecked").GetInt64());
+        Assert.Equal(
+            "valid",
+            document.RootElement.GetProperty("status").GetString()
+        );
+        Assert.Equal(
+            3,
+            document.RootElement.GetProperty("entriesChecked").GetInt64()
+        );
     }
 
     [Fact]

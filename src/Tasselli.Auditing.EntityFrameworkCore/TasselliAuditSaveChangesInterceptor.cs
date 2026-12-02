@@ -774,7 +774,10 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                     ):
                 fields.Add(
                     Hinted(
-                        new(name, capture, null, null) { StoreGenerated = true },
+                        new(name, capture, null, null)
+                        {
+                            StoreGenerated = true,
+                        },
                         declared,
                         null,
                         null
@@ -820,7 +823,10 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                     && !Differs(property):
                 fields.Add(
                     Hinted(
-                        new(name, capture, null, null) { StoreGenerated = true },
+                        new(name, capture, null, null)
+                        {
+                            StoreGenerated = true,
+                        },
                         declared,
                         null,
                         null

@@ -11,11 +11,11 @@ namespace Tasselli.Integrations.Tests;
 // must never change.
 public sealed class AuditPayloadFormatTests
 {
-    private const string GoldenPayload =
-        """
+    private const string GoldenPayload = """
         [{"name":"Active","old":false,"new":true},{"name":"City","old":"Citt\u00E0 \uD83D\uDE00","new":null},{"name":"Name","old":"B-1","new":"B-2"},{"name":"Note","capture":"protected","old":"enc:Im9sZCBub3RlIg==","new":"enc:Im5ldyBub3RlIg=="},{"name":"Price","old":1.50,"new":2},{"name":"Quantity","new":3},{"name":"Secret","capture":"excluded"},{"name":"Version","storeGenerated":true}]
         """;
-    private const string GoldenHash = "33c1d6fa7b4641f7a4481a7a9ed578c51737a631f0b528bf72d9d91d9210b3df";
+    private const string GoldenHash =
+        "33c1d6fa7b4641f7a4481a7a9ed578c51737a631f0b528bf72d9d91d9210b3df";
 
     [Fact]
     public void Format1PayloadAndHashAreByteForByteUnchanged()
@@ -31,18 +31,39 @@ public sealed class AuditPayloadFormatTests
     }
 
     internal static AuditPayloadField[] GoldenFields() =>
-    [
-        new("Name", AuditFieldCapture.Plain, Json("\"B-1\""), Json("\"B-2\"")),
-        new("Quantity", AuditFieldCapture.Plain, null, Json("3")),
-        new("City", AuditFieldCapture.Plain, Json("\"Citt\u00e0 \ud83d\ude00\""), Json("null")),
-        new("Secret", AuditFieldCapture.Excluded, null, null),
-        new("Version", AuditFieldCapture.Plain, null, null) { StoreGenerated = true },
-        new("Note", AuditFieldCapture.Protected, Json("\"old note\""), Json("\"new note\"")),
-        new("Price", AuditFieldCapture.Plain, Json("1.50"), Json("2")),
-        new("Active", AuditFieldCapture.Plain, Json("false"), Json("true")),
-    ];
+        [
+            new(
+                "Name",
+                AuditFieldCapture.Plain,
+                Json("\"B-1\""),
+                Json("\"B-2\"")
+            ),
+            new("Quantity", AuditFieldCapture.Plain, null, Json("3")),
+            new(
+                "City",
+                AuditFieldCapture.Plain,
+                Json("\"Citt\u00e0 \ud83d\ude00\""),
+                Json("null")
+            ),
+            new("Secret", AuditFieldCapture.Excluded, null, null),
+            new("Version", AuditFieldCapture.Plain, null, null)
+            {
+                StoreGenerated = true,
+            },
+            new(
+                "Note",
+                AuditFieldCapture.Protected,
+                Json("\"old note\""),
+                Json("\"new note\"")
+            ),
+            new("Price", AuditFieldCapture.Plain, Json("1.50"), Json("2")),
+            new("Active", AuditFieldCapture.Plain, Json("false"), Json("true")),
+        ];
 
-    internal static AuditEntryRecord GoldenEntry(string payload, int version = 1)
+    internal static AuditEntryRecord GoldenEntry(
+        string payload,
+        int version = 1
+    )
     {
         var entry = new AuditEntryRecord
         {
@@ -70,8 +91,10 @@ public sealed class AuditPayloadFormatTests
         public string Protect(SecretProtectionScope scope, string plaintext) =>
             "enc:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(plaintext));
 
-        public string Unprotect(SecretProtectionScope scope, string ciphertext) =>
-            Encoding.UTF8.GetString(Convert.FromBase64String(ciphertext[4..]));
+        public string Unprotect(
+            SecretProtectionScope scope,
+            string ciphertext
+        ) => Encoding.UTF8.GetString(Convert.FromBase64String(ciphertext[4..]));
     }
 
     private static JsonElement Json(string raw) =>

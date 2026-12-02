@@ -278,7 +278,7 @@ public static class AuditPayload
     private static bool ValidLabel(string? label) =>
         label is null
         || label.Length is > 0 and <= MaximumLabelLength
-        && AuditCanonicalWriter.IsValid(label);
+            && AuditCanonicalWriter.IsValid(label);
 
     private static void WritePlain(
         Utf8JsonWriter writer,

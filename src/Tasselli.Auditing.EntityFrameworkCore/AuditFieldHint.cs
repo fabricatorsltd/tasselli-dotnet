@@ -27,8 +27,7 @@ public sealed class AuditFieldHint
 
     public static AuditFieldHint Text { get; } = new(AuditValueFormat.Text);
 
-    public static AuditFieldHint Number { get; } =
-        new(AuditValueFormat.Number);
+    public static AuditFieldHint Number { get; } = new(AuditValueFormat.Number);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Naming",

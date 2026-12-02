@@ -188,11 +188,7 @@ internal static class AuditFieldKeys
     public static bool IsValid(string? key) =>
         key is { Length: > 0 and <= MaximumLength }
         && key.All(item =>
-            item is >= 'a' and <= 'z'
-            or >= '0' and <= '9'
-            or '.'
-            or '_'
-            or '-'
+            item is >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-'
         );
 }
 
@@ -232,8 +228,9 @@ internal sealed class AuditModel
     public AuditedRecordSettings? Settings(IEntityType type) =>
         _types.GetValueOrDefault(type);
 
-    public IEnumerable<KeyValuePair<IEntityType, AuditedRecordSettings>> Types =>
-        _types;
+    public IEnumerable<
+        KeyValuePair<IEntityType, AuditedRecordSettings>
+    > Types => _types;
 
     public static AuditModel For(IModel model, AuditTrailOptions options) =>
         For(model, options.DisconnectedUpdates);
@@ -380,5 +377,4 @@ internal sealed class AuditModel
             }
         }
     }
-
 }
