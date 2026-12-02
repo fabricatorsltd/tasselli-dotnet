@@ -24,7 +24,7 @@ public sealed class AuditFieldKeyTests
     [InlineData("")]
     [InlineData("Status")]
     [InlineData("has space")]
-    [InlineData("café")]
+    [InlineData("caf\u00e9")]
     public void AKeyOutsideTheAllowedCharactersIsRefused(string key)
     {
         Assert.Throws<ArgumentException>(() =>
