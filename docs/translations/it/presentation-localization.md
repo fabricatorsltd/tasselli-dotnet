@@ -391,9 +391,10 @@ name      := [A-Za-z_][A-Za-z0-9_]{0,63}
 - `ws` è l'insieme Unicode Pattern_White_Space: da U+0009 a U+000D, U+0020,
   U+0085, U+200E, U+200F, U+2028 e U+2029, quindi a capo e segni di direzione
   sono ammessi attorno ai token di un plurale.
-- Un ramo contiene testo, `#` (il numero, stampato come cifre semplici senza
-  raggruppamento e con il suo segno) e segnaposto. Un plurale non può annidarsi
-  in un ramo.
+- Un segnaposto stampa un valore di testo così com'è, o un intero come cifre
+  semplici. Un ramo contiene testo, `#` (il numero, stampato come cifre
+  semplici senza raggruppamento e con il suo segno) e segnaposto. Un plurale non
+  può annidarsi in un ramo.
 - `other` è obbligatorio. Sono malformati i rami duplicati (`one` due volte,
   `=1` e `=01`), i selettori sconosciuti, una `}` isolata fuori da un testo
   tra apici e un pattern oltre 8192 caratteri.
@@ -423,9 +424,9 @@ controllo all'avvio trova un segnaposto inghiottito.
 
 Un ramo esatto `=N` ha la precedenza. Altrimenti la categoria cardinale CLDR
 dell'intero per il locale del testo sceglie il ramo, e `other` è il ripiego. Il
-segno è ignorato per la categoria. Un locale si risolve con la propria regola,
-poi con quella di ogni genitore (`it-CH`, poi `it`), senza distinguere
-maiuscole.
+segno è ignorato per la categoria. Un locale è un tag BCP 47 con trattini; si
+risolve con la propria regola, poi con quella di ogni genitore (`it-CH`, poi
+`it`), senza distinguere maiuscole.
 
 `InboxPluralRules.Cldr` contiene una tabella generata per 16 lingue: ar, cs,
 de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk. Proviene da CLDR 49
@@ -463,7 +464,8 @@ tabella e i campioni dei test byte per byte uguali a ogni esecuzione
   rimuove i controlli bidi di embedding, override e isolate (da U+202A a U+202E,
   da U+2066 a U+2069) e i Cc tranne l'a capo. I surrogati isolati sono
   scartati ovunque. `InboxFormatLimits.Title` è una riga di al massimo 160
-  caratteri e `InboxFormatLimits.Text` mantiene gli a capo fino a 1000. Un testo
+  caratteri, dove un a capo, U+2028 o U+2029 del pattern diventa uno spazio, e
+  `InboxFormatLimits.Text` mantiene gli a capo fino a 1000. Un testo
   più lungo è tagliato su un confine di elemento di testo con `...` dentro il
   limite, e nessuna formattazione fallisce per la lunghezza. Le lunghezze
   contano unità di codice UTF-16.

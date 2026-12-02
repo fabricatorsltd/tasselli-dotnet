@@ -339,8 +339,9 @@ name      := [A-Za-z_][A-Za-z0-9_]{0,63}
 - `ws` is the Unicode Pattern_White_Space set: U+0009 to U+000D, U+0020, U+0085,
   U+200E, U+200F, U+2028 and U+2029, so newlines and direction marks are
   allowed around the tokens of a plural.
-- A branch holds text, `#` (the number, printed as plain digits with no
-  grouping and its sign) and placeholders. A plural cannot nest inside a branch.
+- A placeholder prints a text value as is, or an integer as plain digits. A
+  branch holds text, `#` (the number, printed as plain digits with no grouping
+  and its sign) and placeholders. A plural cannot nest inside a branch.
 - `other` is required. Duplicate branches (`one` twice, `=1` and `=01`),
   unknown selectors, a lone `}` outside a quote and a pattern over 8192
   characters are malformed.
@@ -369,8 +370,8 @@ start check finds a swallowed placeholder.
 
 An exact `=N` branch wins. Otherwise the CLDR cardinal category of the integer
 for the text's locale picks the branch, and `other` is the fallback. The sign is
-ignored for the category. A locale resolves to its own rule, then to each
-parent (`it-CH`, then `it`), ignoring case.
+ignored for the category. A locale is a BCP 47 tag with hyphens; it resolves to
+its own rule, then to each parent (`it-CH`, then `it`), ignoring case.
 
 `InboxPluralRules.Cldr` holds a generated table for 16 languages: ar, cs, de,
 en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl and uk. It comes from CLDR 49
@@ -407,7 +408,8 @@ only compares).
 - The result keeps ZWJ, ZWNJ, LRM and RLM from the translator text, and drops
   the bidi embedding, override and isolate controls (U+202A to U+202E, U+2066
   to U+2069) and Cc except newline. Lone surrogates are dropped everywhere.
-  `InboxFormatLimits.Title` is one line of at most 160 characters and
+  `InboxFormatLimits.Title` is one line of at most 160 characters, where a
+  newline, U+2028 or U+2029 in the pattern becomes a space, and
   `InboxFormatLimits.Text` keeps newlines up to 1000. Longer text is cut at a
   text element boundary with `...` inside the limit, and no format fails for
   length. Lengths count UTF-16 code units.
