@@ -687,21 +687,6 @@ public sealed partial class SessionHttpTests
             .GetProperty("proof")
             .GetString()!;
 
-    private sealed class ObservedEvents : ISecurityEventObserver
-    {
-        public System.Collections.Concurrent.ConcurrentQueue<SecurityEvent> Items { get; } =
-            new();
-
-        public Task OnEventAsync(
-            SecurityEvent securityEvent,
-            CancellationToken cancellationToken
-        )
-        {
-            Items.Enqueue(securityEvent);
-            return Task.CompletedTask;
-        }
-    }
-
     // MFA required, with the fixture subject's password.
     private static Task StartRaisingAsync(
         HttpFixture host,
@@ -757,5 +742,20 @@ public sealed partial class SessionHttpTests
         return await context
             .Set<AuthenticationAuditRecord>()
             .CountAsync(value => value.EventCode == code);
+    }
+
+    private sealed class ObservedEvents : ISecurityEventObserver
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<SecurityEvent> Items { get; } =
+            new();
+
+        public Task OnEventAsync(
+            SecurityEvent securityEvent,
+            CancellationToken cancellationToken
+        )
+        {
+            Items.Enqueue(securityEvent);
+            return Task.CompletedTask;
+        }
     }
 }
