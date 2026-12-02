@@ -94,27 +94,19 @@ public sealed partial class SessionHttpTests
                 }
             )
         );
-        // MFA is optional here; the session is raised all the same, with new
-        // credentials, as a sign-in with the new factor would give.
+        // Without a fresh primary proof the session is not raised.
         Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
-        Assert.Equal(
-            (int)AuthenticationAssurance.MultiFactor,
-            enrolled.GetProperty("session").GetProperty("assurance").GetInt32()
-        );
-        caller.AdoptRaised(enrolled);
+        Assert.False(enrolled.TryGetProperty("session", out _));
         JsonElement factor = (
             await ValueAsync(await caller.SendAsync(Identity + "/factors"))
         )[0];
         Assert.Equal("totp", factor.GetProperty("method").GetString());
         Assert.Equal("Phone", factor.GetProperty("name").GetString());
 
-        // With a factor, management needs a recent MultiFactor sign-in; the
-        // raise kept the sign-in time, so once it is older than the step-up
-        // age a TOTP step-up proof sent in the header covers one request.
-        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(11));
-        await caller.RefreshAsync();
+        // With a factor, management needs MultiFactor: a TOTP step-up proof
+        // sent in the header covers one request.
         Assert.Equal(
-            "Authentication.ReauthenticationRequired",
+            "Authentication.StepUpRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/recovery-codes",

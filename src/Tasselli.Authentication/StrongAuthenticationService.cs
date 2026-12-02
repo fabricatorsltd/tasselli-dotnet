@@ -1021,6 +1021,44 @@ public sealed partial class StrongAuthenticationService(
         );
     }
 
+    // The proof an enrollment challenge recorded at its begin, read before
+    // the completion consumes it: only for this actor's subject and session
+    // binding, the enrollment's purpose and method, while it is current.
+    internal async Task<ChallengeStepUp?> RecordedStepUpAsync(
+        string challengeId,
+        AuthenticationPurpose purpose,
+        StrongAuthenticationMethods method,
+        CancellationToken token
+    )
+    {
+        if (
+            string.IsNullOrWhiteSpace(challengeId)
+            || challengeId.Length > 128
+            || challengeId.Any(char.IsControl)
+        )
+        {
+            return null;
+        }
+        AuthenticationActor actor = await ActorAsync(token);
+        AuthenticationChallenge? challenge = await store.ReadChallengeAsync(
+            challengeId,
+            token
+        );
+        DateTimeOffset now = clock.GetUtcNow();
+        return
+            challenge?.StepUp is { } recorded
+            && challenge.Authority == _options.Authority
+            && challenge.SessionBinding == actor.SessionBinding
+            && challenge.Subject is not null
+            && challenge.Subject == actor.Subject
+            && challenge.Purpose == purpose
+            && challenge.Method == method
+            && challenge.CreatedAt <= now
+            && now < challenge.ExpiresAt
+            ? recorded
+            : null;
+    }
+
     // For the assurance wrapper: the proof must also meet the session's own
     // assurance and the session must be at the account's security version,
     // so a proof the step-up overlay would not apply stays unused.
@@ -1108,7 +1146,10 @@ public sealed partial class StrongAuthenticationService(
             completion.Assurance,
             completion.AuthenticatedAt,
             completion.SecurityVersion
-        );
+        )
+        {
+            Method = completion.Method,
+        };
     }
 
     private async Task RequireCurrentAssuranceCoreAsync(
@@ -1562,6 +1603,9 @@ public sealed partial class StrongAuthenticationService(
                     account.SecurityVersion,
                     account.SessionVersion
                 )
+                {
+                    Method = proof.Method,
+                }
             : null;
         return new(actor, policy, account, stepUp);
     }

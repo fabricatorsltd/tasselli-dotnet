@@ -368,6 +368,13 @@ public static partial class IdentityEndpoints
                     {
                         CodeInput input =
                             await SessionEndpoints.ReadAsync<CodeInput>(http);
+                        ChallengeStepUp? begun =
+                            await service.RecordedStepUpAsync(
+                                input.ChallengeId,
+                                AuthenticationPurpose.TotpEnrollment,
+                                StrongAuthenticationMethods.Totp,
+                                http.RequestAborted
+                            );
                         await service.CompleteTotpEnrollmentAsync(
                             input.ChallengeId,
                             input.Code,
@@ -377,7 +384,8 @@ public static partial class IdentityEndpoints
                             await EnrolledAsync(
                                 http,
                                 feature,
-                                StrongAuthenticationMethods.Totp
+                                StrongAuthenticationMethods.Totp,
+                                begun
                             )
                         );
                     }
@@ -425,6 +433,13 @@ public static partial class IdentityEndpoints
                                 http,
                                 PasskeyBodyBytes
                             );
+                        ChallengeStepUp? begun =
+                            await service.RecordedStepUpAsync(
+                                input.ChallengeId,
+                                AuthenticationPurpose.PasskeyEnrollment,
+                                StrongAuthenticationMethods.Passkey,
+                                http.RequestAborted
+                            );
                         await service.CompletePasskeyEnrollmentAsync(
                             input.ChallengeId,
                             Credential(input.Credential),
@@ -435,7 +450,8 @@ public static partial class IdentityEndpoints
                             await EnrolledAsync(
                                 http,
                                 feature,
-                                StrongAuthenticationMethods.Passkey
+                                StrongAuthenticationMethods.Passkey,
+                                begun
                             )
                         );
                     },
@@ -783,16 +799,18 @@ public static partial class IdentityEndpoints
 
     // After a factor enrollment: lifts a stored SetupRequired or
     // PasswordChangeRequired restriction once the rules are met and the
-    // product has no restriction of its own, then raises the session to
-    // MultiFactor with new credentials (the grant shape of a login, written
-    // to the transport). Best effort: the enrollment is already committed.
+    // product has no restriction of its own, then, when the first factor was
+    // proven again for this enrollment, raises the session to MultiFactor
+    // with new credentials (the grant shape of a login, written to the
+    // transport). Best effort: the enrollment is already committed.
     // The factor state is read fresh, past the evaluator's cache for this
     // request. signInAgainForMfa says whether the client should offer a new
     // login to reach MultiFactor.
     private static async Task<object> EnrolledAsync(
         HttpContext http,
         SessionHttpIdentityFeature feature,
-        StrongAuthenticationMethods method
+        StrongAuthenticationMethods method,
+        ChallengeStepUp? begun
     )
     {
         IServiceProvider services = http.RequestServices;
@@ -824,9 +842,11 @@ public static partial class IdentityEndpoints
         {
             await LiftRepairedAsync(http, feature);
         }
-        SessionGrant? raised = facts.Restriction is null
-            ? await RaiseAsync(http, feature, method)
-            : null;
+        SessionGrant? raised =
+            facts.Restriction is null
+            && PrimaryProven(http, login, begun, evaluator)
+                ? await RaiseAsync(http, feature, method)
+                : null;
         if (raised is not null)
         {
             var value = (JsonObject)
@@ -849,6 +869,34 @@ public static partial class IdentityEndpoints
                     AuthenticationAssurance.MultiFactor
                 ),
         };
+    }
+
+    // The raise needs the first factor proven again for this enrollment, so
+    // a stolen session alone never gains MultiFactor: a Primary-method
+    // step-up proof (password reauthentication or CompletePrimaryStepUpAsync)
+    // redeemed on this request, or recorded on the enrollment challenge at
+    // its begin, of this session's versions and within StepUpMaximumAge.
+    // Either is single use: the request redeemed it, or the completion
+    // consumed the challenge that carried it.
+    private static bool PrimaryProven(
+        HttpContext http,
+        SessionAuthentication login,
+        ChallengeStepUp? begun,
+        AuthenticationPolicyEvaluator evaluator
+    )
+    {
+        DateTimeOffset now = evaluator.Now;
+        TimeSpan age = evaluator.Options.StepUpMaximumAge;
+        bool Fresh(DateTimeOffset at) => at <= now && now - at <= age;
+        return Scope(http).StepUp
+                is { Method: StrongAuthenticationMethods.Primary } redeemed
+                && redeemed.Subject == login.Subject
+                && redeemed.SecurityVersion == login.SecurityVersion
+                && Fresh(redeemed.AuthenticatedAt)
+            || begun is { Method: StrongAuthenticationMethods.Primary } recorded
+                && recorded.SecurityVersion == login.SecurityVersion
+                && recorded.SessionVersion == login.SessionVersion
+                && Fresh(recorded.AuthenticatedAt);
     }
 
     // Best effort after a committed enrollment; null leaves the session and

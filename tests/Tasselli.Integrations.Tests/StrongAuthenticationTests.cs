@@ -757,7 +757,10 @@ public sealed class StrongAuthenticationTests
                 fixture.Clock.GetUtcNow(),
                 account.SecurityVersion,
                 account.SessionVersion
-            ),
+            )
+            {
+                Method = StrongAuthenticationMethods.Passkey,
+            },
             (
                 await fixture.Store.ReadChallengeAsync(
                     enrollment.ChallengeId,

@@ -208,7 +208,11 @@ public sealed record ChallengeStepUp(
     DateTimeOffset AuthenticatedAt,
     long SecurityVersion,
     long SessionVersion
-);
+)
+{
+    /// <summary>The method of the recorded proof; None on challenges begun before 0.32.0.</summary>
+    public StrongAuthenticationMethods Method { get; init; }
+}
 
 public sealed record AuthenticationCommit(
     AuthenticationAccount Account,
@@ -257,7 +261,11 @@ public sealed record VerifiedAuthentication(
     AuthenticationAssurance Assurance,
     DateTimeOffset AuthenticatedAt,
     long SecurityVersion
-);
+)
+{
+    /// <summary>The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code before 0.32.0.</summary>
+    public StrongAuthenticationMethods Method { get; init; }
+}
 
 /// <summary>
 /// Endpoint metadata whose Requirement, when set, is enforced before the
