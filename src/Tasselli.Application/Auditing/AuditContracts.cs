@@ -34,6 +34,27 @@ public enum AuditFieldCapture
     Excluded = 2,
 }
 
+/// <summary>
+/// How a reader should present a field's values. Optional: a field without a
+/// format is shown as its raw JSON value.
+/// </summary>
+public enum AuditValueFormat
+{
+    Text = 1,
+    Number = 2,
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Naming",
+        "CA1720:Identifier contains type name",
+        Justification = "The format name is the wire contract."
+    )]
+    Decimal = 3,
+    Boolean = 4,
+    Date = 5,
+    DateTime = 6,
+    Enum = 7,
+    Reference = 8,
+}
+
 /// <summary>The human or system principal that performed the change.</summary>
 public sealed record AuditActor(string SubjectKey, AuditActorKind Kind)
 {
@@ -173,6 +194,17 @@ public sealed record AuditFieldChange(
     AuditFieldCapture Capture
 )
 {
+    /// <summary>Presentation hint. Any hint writes the entry as payload format 2.</summary>
+    public AuditValueFormat? Format { get; init; }
+
+    /// <summary>Enum format, Plain fields only: the product's stable member key, never translated text.</summary>
+    public string? OldLabel { get; init; }
+
+    public string? NewLabel { get; init; }
+
+    /// <summary>Reference format: the stable entity type key the value points to.</summary>
+    public string? ReferenceType { get; init; }
+
     public override string ToString() => "[audit field change]";
 }
 

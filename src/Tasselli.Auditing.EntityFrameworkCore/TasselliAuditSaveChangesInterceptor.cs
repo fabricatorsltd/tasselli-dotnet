@@ -758,8 +758,10 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
     )
     {
         IProperty metadata = property.Metadata;
-        string name = prefix + metadata.Name;
-        AuditFieldCapture capture = settings.Capture(name);
+        string path = prefix + metadata.Name;
+        AuditFieldCapture capture = settings.Capture(path);
+        AuditFieldDeclaration? declared = settings.Declaration(path);
+        string name = declared?.Key ?? path;
         bool excluded = capture == AuditFieldCapture.Excluded;
         switch (state)
         {
@@ -771,29 +773,44 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                             == ValueGenerated.OnAddOrUpdate
                     ):
                 fields.Add(
-                    new(name, capture, null, null) { StoreGenerated = true }
+                    Hinted(
+                        new(name, capture, null, null) { StoreGenerated = true },
+                        declared,
+                        null,
+                        null
+                    )
                 );
                 break;
             case EntityState.Added:
                 fields.Add(
-                    new(
-                        name,
-                        capture,
+                    Hinted(
+                        new(
+                            name,
+                            capture,
+                            null,
+                            excluded
+                                ? null
+                                : Provider(metadata, property.CurrentValue)
+                        ),
+                        declared,
                         null,
-                        excluded
-                            ? null
-                            : Provider(metadata, property.CurrentValue)
+                        property.CurrentValue
                     )
                 );
                 break;
             case EntityState.Deleted:
                 fields.Add(
-                    new(
-                        name,
-                        capture,
-                        excluded
-                            ? null
-                            : Provider(metadata, property.OriginalValue),
+                    Hinted(
+                        new(
+                            name,
+                            capture,
+                            excluded
+                                ? null
+                                : Provider(metadata, property.OriginalValue),
+                            null
+                        ),
+                        declared,
+                        property.OriginalValue,
                         null
                     )
                 );
@@ -802,20 +819,30 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 when metadata.ValueGenerated.HasFlag(ValueGenerated.OnUpdate)
                     && !Differs(property):
                 fields.Add(
-                    new(name, capture, null, null) { StoreGenerated = true }
+                    Hinted(
+                        new(name, capture, null, null) { StoreGenerated = true },
+                        declared,
+                        null,
+                        null
+                    )
                 );
                 break;
             case EntityState.Modified when Differs(property):
                 fields.Add(
-                    new(
-                        name,
-                        capture,
-                        excluded
-                            ? null
-                            : Provider(metadata, property.OriginalValue),
-                        excluded
-                            ? null
-                            : Provider(metadata, property.CurrentValue)
+                    Hinted(
+                        new(
+                            name,
+                            capture,
+                            excluded
+                                ? null
+                                : Provider(metadata, property.OriginalValue),
+                            excluded
+                                ? null
+                                : Provider(metadata, property.CurrentValue)
+                        ),
+                        declared,
+                        property.OriginalValue,
+                        property.CurrentValue
                     )
                 );
                 break;
@@ -823,6 +850,50 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 break;
         }
     }
+
+    // Adds the declared hint. Enum labels come from the CLR values and only
+    // for Plain fields: a label of a Protected or Excluded value could reveal
+    // it. A label function that throws fails the save like any invalid value.
+    private static AuditPayloadField Hinted(
+        AuditPayloadField field,
+        AuditFieldDeclaration? declared,
+        object? oldValue,
+        object? newValue
+    )
+    {
+        if (declared?.Hint is not { } hint)
+        {
+            return field;
+        }
+        field = field with
+        {
+            Format = hint.Format,
+            ReferenceType = hint.ReferenceType,
+        };
+        if (
+            !hint.HasLabels
+            || field.Capture != AuditFieldCapture.Plain
+            || field.StoreGenerated
+        )
+        {
+            return field;
+        }
+        try
+        {
+            return field with
+            {
+                OldLabel = Present(field.Old) ? hint.Label(oldValue) : null,
+                NewLabel = Present(field.New) ? hint.Label(newValue) : null,
+            };
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+    }
+
+    private static bool Present(JsonElement? value) =>
+        value is { ValueKind: not JsonValueKind.Null };
 
     // Values go through the property's converter, so the trail records what
     // the database stores, in invariant JSON.

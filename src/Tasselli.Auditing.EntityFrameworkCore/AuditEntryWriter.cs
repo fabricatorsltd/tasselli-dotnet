@@ -134,9 +134,11 @@ internal sealed class AuditEntryWriter(
         AuditReason? reason,
         string? authority,
         Guid? targetEntryId,
-        IEnumerable<AuditPayloadField> fields
+        IEnumerable<AuditPayloadField> fieldSequence
     )
     {
+        ArgumentNullException.ThrowIfNull(fieldSequence);
+        AuditPayloadField[] fields = [.. fieldSequence];
         AuditScopeState? current = scope.Current;
         string? correlation = current?.CorrelationId
             ?? Activity.Current?.TraceId.ToHexString();
@@ -185,7 +187,7 @@ internal sealed class AuditEntryWriter(
             CorrelationId = correlation,
             TransactionId = transactionId,
             TargetEntryId = targetEntryId,
-            PayloadVersion = AuditRecordContent.CurrentPayloadVersion,
+            PayloadVersion = AuditPayload.VersionOf(fields),
             Payload = payload,
         };
         entry.ContentHash = entry.ToContent().ComputeHash();

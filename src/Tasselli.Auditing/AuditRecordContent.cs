@@ -37,7 +37,11 @@ public sealed record AuditRecordContent(
     string Payload
 )
 {
+    /// <summary>Payload format of an entry whose fields carry no hint.</summary>
     public const int CurrentPayloadVersion = 1;
+
+    /// <summary>Payload format of an entry with at least one hinted field (format, labels, reference).</summary>
+    public const int HintedPayloadVersion = 2;
 
     /// <summary>ContentHash = SHA-256(prefix "entry" || the fields in declaration order).</summary>
     public string ComputeHash() =>

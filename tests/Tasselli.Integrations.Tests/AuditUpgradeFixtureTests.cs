@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Auditing;
@@ -49,25 +50,74 @@ public sealed class AuditUpgradeFixtureTests
         );
     }
 
+    [Fact]
+    public async Task A031ChainTakesFormat2EntriesIsSealedAndStillVerifies()
+    {
+        await using AuditFixture f = Open();
+        f.Clock.Advance(TimeSpan.FromHours(1));
+        using (f.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = f.CreateDbContext();
+            await f.Trail.AppendAsync(
+                db,
+                new AuditEntryDraft(
+                    AuditAction.Modified,
+                    "ledger",
+                    "[\"l-1\"]"
+                )
+                {
+                    Changes =
+                    [
+                        new AuditFieldChange(
+                            "status",
+                            JsonSerializer.SerializeToElement(0),
+                            JsonSerializer.SerializeToElement(1),
+                            AuditFieldCapture.Plain
+                        )
+                        {
+                            Format = AuditValueFormat.Enum,
+                            OldLabel = "draft",
+                            NewLabel = "paid",
+                        },
+                    ],
+                },
+                default
+            );
+            db.Add(new AuditNote { Text = "unaudited" });
+            await db.SaveChangesAsync();
+        }
+        f.Clock.Advance(TimeSpan.FromMinutes(1));
+        await f.SealAsync();
+
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+        Assert.Equal([1, 1, 1, 1, 1, 2], entries.Select(entry => entry.PayloadVersion));
+        Assert.Equal(
+            EntryHashes,
+            entries.Take(5).Select(entry => entry.ContentHash)
+        );
+        AuditVerificationReport report = await Verify(f);
+        Assert.True(report.IsValid);
+        Assert.Equal(6, report.EntriesChecked);
+        Assert.Equal(2, report.CheckpointsVerified);
+    }
+
+    // After a key rotation: k2 signs, the 0.31.0 key k1 stays published as retired.
     private static AuditFixture Open() =>
-        new(seedDatabase: Path.Combine(AppContext.BaseDirectory, "Fixtures", "audit-0.31.0.db"));
+        new(
+            seedDatabase: FixturePath("audit-0.31.0.db"),
+            signingKeyId: "k2",
+            retiredKeys: JsonSerializer.Deserialize<ImmutableArray<AuditPublicKey>>(
+                File.ReadAllText(FixturePath("audit-0.31.0.keys.json"))
+            )
+        );
+
+    private static string FixturePath(string name) =>
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
     private static Task<AuditVerificationReport> Verify(AuditFixture f) =>
         new AuditChainVerifier([]).VerifySourceAsync(
             f.Source,
             "Records:default",
-            KeysOf031(f)
+            f.Signer.PublicKeys
         );
-
-    private static AuditPublicKey[] KeysOf031(AuditFixture f)
-    {
-        string json = File.ReadAllText(
-            Path.Combine(AppContext.BaseDirectory, "Fixtures", "audit-0.31.0.keys.json")
-        );
-        return
-        [
-            .. JsonSerializer.Deserialize<AuditPublicKey[]>(json)!,
-            .. f.Signer.PublicKeys,
-        ];
-    }
 }

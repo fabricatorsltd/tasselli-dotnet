@@ -17,6 +17,17 @@ public sealed record AuditPayloadField(
     /// <summary>A store-generated value: marked, value omitted.</summary>
     public bool StoreGenerated { get; init; }
 
+    /// <summary>Presentation hint; any field with one makes the payload format 2.</summary>
+    public AuditValueFormat? Format { get; init; }
+
+    /// <summary>Enum format on a Plain field: stable member keys of the old and new value.</summary>
+    public string? OldLabel { get; init; }
+
+    public string? NewLabel { get; init; }
+
+    /// <summary>Reference format: the stable entity type key the value points to.</summary>
+    public string? ReferenceType { get; init; }
+
     public override string ToString() => "[audit payload field]";
 }
 
@@ -27,6 +38,12 @@ public sealed record AuditPayloadField(
 /// store-generated: {"name","storeGenerated":true}. The default encoder
 /// escapes every non-ASCII character, so the stored text is ASCII and
 /// round-trips on every provider.
+/// Payload format 2 is format 1 plus hints, written only when a field has one
+/// (other entries stay format 1, byte for byte). A hinted field object holds
+/// its members in this order: "name", "format", "ref", then the format 1
+/// members, then "oldLabel" and "newLabel". "format" is one of text, number,
+/// decimal, boolean, date, datetime, enum, reference. Labels exist on Plain
+/// fields only: a label of a Protected or Excluded value could reveal it.
 /// </summary>
 public static class AuditPayload
 {
@@ -41,6 +58,15 @@ public static class AuditPayload
         string entityType,
         string name
     ) => new(ProtectionAuthority, ["field", partition, entityType, name]);
+
+    /// <summary>The payload format the fields need: 2 when any field has a hint, else 1.</summary>
+    public static int VersionOf(IEnumerable<AuditPayloadField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return fields.Any(field => field.Format is not null)
+            ? AuditRecordContent.HintedPayloadVersion
+            : AuditRecordContent.CurrentPayloadVersion;
+    }
 
     /// <summary>Encrypts Protected values, drops Excluded ones and serializes.</summary>
     public static string Write(
@@ -65,6 +91,15 @@ public static class AuditPayload
                 AuditCanonicalWriter.RequireValid(field.Name);
                 writer.WriteStartObject();
                 writer.WriteString("name", field.Name);
+                ValidateHint(field);
+                if (field.Format is { } format)
+                {
+                    writer.WriteString("format", FormatName(format));
+                    if (field.ReferenceType is { } reference)
+                    {
+                        writer.WriteString("ref", reference);
+                    }
+                }
                 if (field.StoreGenerated)
                 {
                     writer.WriteBoolean("storeGenerated", true);
@@ -97,6 +132,14 @@ public static class AuditPayload
                 {
                     WritePlain(writer, "old", field.Old);
                     WritePlain(writer, "new", field.New);
+                    if (field.OldLabel is { } oldLabel)
+                    {
+                        writer.WriteString("oldLabel", oldLabel);
+                    }
+                    if (field.NewLabel is { } newLabel)
+                    {
+                        writer.WriteString("newLabel", newLabel);
+                    }
                 }
                 writer.WriteEndObject();
             }
@@ -176,8 +219,66 @@ public static class AuditPayload
                 change.Capture,
                 change.OldValue,
                 change.NewValue
-            )),
+            )
+            {
+                Format = change.Format,
+                OldLabel = change.OldLabel,
+                NewLabel = change.NewLabel,
+                ReferenceType = change.ReferenceType,
+            }),
         ];
+
+    public const int MaximumLabelLength = 128;
+
+    // Wire names are frozen: never derive them from the enum member names.
+    private static string FormatName(AuditValueFormat format) =>
+        format switch
+        {
+            AuditValueFormat.Text => "text",
+            AuditValueFormat.Number => "number",
+            AuditValueFormat.Decimal => "decimal",
+            AuditValueFormat.Boolean => "boolean",
+            AuditValueFormat.Date => "date",
+            AuditValueFormat.DateTime => "datetime",
+            AuditValueFormat.Enum => "enum",
+            AuditValueFormat.Reference => "reference",
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
+
+    // A hint that cannot be written exactly as given is refused, not trimmed.
+    private static void ValidateHint(AuditPayloadField field)
+    {
+        bool labels = field.OldLabel is not null || field.NewLabel is not null;
+        if (
+            labels
+            && (
+                field.Format != AuditValueFormat.Enum
+                || field.Capture != AuditFieldCapture.Plain
+                || field.StoreGenerated
+                || !ValidLabel(field.OldLabel)
+                || !ValidLabel(field.NewLabel)
+            )
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        bool reference = field.Format == AuditValueFormat.Reference;
+        if (
+            reference != field.ReferenceType is not null
+            || reference && !ValidReference(field.ReferenceType!)
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+    }
+
+    private static bool ValidReference(string value) =>
+        value.Length is > 0 and <= 256 && AuditCanonicalWriter.IsValid(value);
+
+    private static bool ValidLabel(string? label) =>
+        label is null
+        || label.Length is > 0 and <= MaximumLabelLength
+        && AuditCanonicalWriter.IsValid(label);
 
     private static void WritePlain(
         Utf8JsonWriter writer,

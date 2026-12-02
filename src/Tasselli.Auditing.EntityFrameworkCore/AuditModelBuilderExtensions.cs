@@ -23,6 +23,9 @@ public sealed class AuditedRecordOptions<T>
     private readonly Dictionary<string, AuditFieldCapture> _captures = new(
         StringComparer.Ordinal
     );
+    private readonly Dictionary<string, AuditFieldDeclaration> _fields = new(
+        StringComparer.Ordinal
+    );
     private AuditReasonRequirement _reason;
     private string _entityType = typeof(T).FullName ?? typeof(T).Name;
 
@@ -68,8 +71,66 @@ public sealed class AuditedRecordOptions<T>
         return this;
     }
 
-    internal AuditedRecordSettings Build() =>
-        new(_entityType, _reason, _captures.ToImmutableDictionary());
+    /// <summary>
+    /// Names a field with a stable key (lowercase letters, digits, '.', '_'
+    /// and '-', at most 128) and optionally a presentation hint. Without it
+    /// the field is stored under its property path. Adopting a key on a field
+    /// that already has entries changes its name from the path to the key and
+    /// splits its history.
+    /// </summary>
+    public AuditedRecordOptions<T> Field(
+        Expression<Func<T, object?>> property,
+        string key,
+        AuditFieldHint? hint = null
+    )
+    {
+        string path = Path(property);
+        if (!AuditFieldKeys.IsValid(key))
+        {
+            throw new ArgumentException(
+                "A field key uses a-z, 0-9, '.', '_' and '-', at most 128.",
+                nameof(key)
+            );
+        }
+        if (_fields.ContainsKey(path))
+        {
+            throw new InvalidOperationException(
+                $"The field {path} is already declared."
+            );
+        }
+        if (_fields.Values.Any(field => field.Key == key))
+        {
+            throw new InvalidOperationException(
+                $"The field key {key} is used twice."
+            );
+        }
+        _fields[path] = new AuditFieldDeclaration(key, hint);
+        return this;
+    }
+
+    internal AuditedRecordSettings Build()
+    {
+        // A label of a Protected or Excluded value could reveal it.
+        foreach ((string path, AuditFieldDeclaration field) in _fields)
+        {
+            if (
+                field.Hint is { HasLabels: true }
+                && _captures.GetValueOrDefault(path, AuditFieldCapture.Plain)
+                    != AuditFieldCapture.Plain
+            )
+            {
+                throw new InvalidOperationException(
+                    $"The field {path} is Protected or Excluded: only a Plain field can carry enum labels."
+                );
+            }
+        }
+        return new(
+            _entityType,
+            _reason,
+            _captures.ToImmutableDictionary(),
+            _fields.ToImmutableDictionary()
+        );
+    }
 
     private static string Path(Expression<Func<T, object?>> property)
     {
@@ -120,14 +181,35 @@ public static class AuditModelBuilderExtensions
     }
 }
 
+internal static class AuditFieldKeys
+{
+    public const int MaximumLength = 128;
+
+    public static bool IsValid(string? key) =>
+        key is { Length: > 0 and <= MaximumLength }
+        && key.All(item =>
+            item is >= 'a' and <= 'z'
+            or >= '0' and <= '9'
+            or '.'
+            or '_'
+            or '-'
+        );
+}
+
+internal sealed record AuditFieldDeclaration(string Key, AuditFieldHint? Hint);
+
 internal sealed record AuditedRecordSettings(
     string EntityType,
     AuditReasonRequirement Reason,
-    ImmutableDictionary<string, AuditFieldCapture> Captures
+    ImmutableDictionary<string, AuditFieldCapture> Captures,
+    ImmutableDictionary<string, AuditFieldDeclaration> Fields
 )
 {
     public AuditFieldCapture Capture(string path) =>
         Captures.GetValueOrDefault(path, AuditFieldCapture.Plain);
+
+    public AuditFieldDeclaration? Declaration(string path) =>
+        Fields.GetValueOrDefault(path);
 }
 
 /// <summary>The audited types of one finalized model, checked once.</summary>
@@ -150,10 +232,19 @@ internal sealed class AuditModel
     public AuditedRecordSettings? Settings(IEntityType type) =>
         _types.GetValueOrDefault(type);
 
+    public IEnumerable<KeyValuePair<IEntityType, AuditedRecordSettings>> Types =>
+        _types;
+
     public static AuditModel For(IModel model, AuditTrailOptions options) =>
+        For(model, options.DisconnectedUpdates);
+
+    public static AuditModel For(IModel model, AuditDisconnectedUpdates mode) =>
         Cache
             .GetValue(model, _ => new())
-            .GetOrAdd(options.DisconnectedUpdates, mode => Build(model, mode));
+            .GetOrAdd(mode, key => Build(model, key));
+
+    internal static IEnumerable<IEntityType> Family(IEntityType type) =>
+        [type, .. type.GetDerivedTypes()];
 
     // [AuditedRecord] and IsAuditedRecord must agree, and Reload needs a
     // concurrency token so that a row changed between the read and the save
@@ -204,6 +295,7 @@ internal sealed class AuditModel
                     $"{type.DisplayName()} needs a concurrency token for DisconnectedUpdates.Reload; add one or use Refuse."
                 );
             }
+            CheckFields(type, settings);
             types[type] = settings;
         }
         // EF annotations are not inherited: a derived type (TPH, TPT, TPC)
@@ -235,4 +327,58 @@ internal sealed class AuditModel
         }
         return new AuditModel(types);
     }
+
+    // Declared fields must name mapped scalar or complex properties, an enum
+    // hint must match its property, and a key must not equal the stored name
+    // of another field (a default path), or two fields would share a name.
+    private static void CheckFields(
+        IEntityType type,
+        AuditedRecordSettings settings
+    )
+    {
+        if (settings.Fields.IsEmpty)
+        {
+            return;
+        }
+        var mapped = new Dictionary<string, Type>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach ((string path, Type clr) in AuditModelSnapshot.Paths(type))
+        {
+            paths.Add(path);
+            if (!path.Contains('['))
+            {
+                mapped.TryAdd(path, clr);
+            }
+        }
+        foreach ((string path, AuditFieldDeclaration field) in settings.Fields)
+        {
+            if (!mapped.TryGetValue(path, out Type? clr))
+            {
+                throw new InvalidOperationException(
+                    $"{type.DisplayName()}: the field {path} is not a mapped scalar or complex property."
+                );
+            }
+            if (
+                field.Key != path
+                && paths.Contains(field.Key)
+                && !settings.Fields.ContainsKey(field.Key)
+            )
+            {
+                throw new InvalidOperationException(
+                    $"{type.DisplayName()}: the field key {field.Key} is also the stored name of another field."
+                );
+            }
+            if (field.Hint is { EnumType: { } enumType } hint)
+            {
+                if ((Nullable.GetUnderlyingType(clr) ?? clr) != enumType)
+                {
+                    throw new InvalidOperationException(
+                        $"{type.DisplayName()}: the field {path} is not of enum type {enumType.Name}."
+                    );
+                }
+                _ = hint.Members();
+            }
+        }
+    }
+
 }

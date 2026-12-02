@@ -86,6 +86,63 @@ internal sealed class AuditInvoice : AuditDocument
     public int Amount { get; set; }
 }
 
+internal enum LedgerStatus
+{
+    Draft = 0,
+    Paid = 1,
+    Void = 2,
+}
+
+[AuditedRecord]
+internal sealed class AuditLedger
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public LedgerStatus Status { get; set; }
+    public LedgerStatus? Previous { get; set; }
+    public Guid CustomerId { get; set; }
+    public decimal Total { get; set; }
+    public string Title { get; set; } = "";
+    public string? Memo { get; set; }
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+internal static class LedgerKeys
+{
+    public static string Of(LedgerStatus status) =>
+        status switch
+        {
+            LedgerStatus.Draft => "draft",
+            LedgerStatus.Paid => "paid",
+            LedgerStatus.Void => "void",
+            _ => throw new ArgumentOutOfRangeException(nameof(status)),
+        };
+
+    public static AuditedRecordOptions<AuditLedger> Configure(
+        AuditedRecordOptions<AuditLedger> options
+    ) =>
+        options
+            .EntityType("ledger")
+            .Field(
+                row => row.Status,
+                "status",
+                AuditFieldHint.Enum<LedgerStatus>(Of)
+            )
+            .Field(
+                row => row.Previous,
+                "previous",
+                AuditFieldHint.Enum<LedgerStatus>(Of)
+            )
+            .Field(
+                row => row.CustomerId,
+                "customer",
+                AuditFieldHint.Reference("sales.customer")
+            )
+            .Field(row => row.Total, "total", AuditFieldHint.Decimal)
+            .Field(row => row.Title, "title")
+            .Field(row => row.Memo, "memo", AuditFieldHint.Text)
+            .Protect(row => row.Memo);
+}
+
 internal sealed class AuditNote
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -150,6 +207,12 @@ internal sealed class AuditTestContext(
             document.IsAuditedRecord(options => options.EntityType("document"));
         });
         modelBuilder.Entity<AuditInvoice>();
+        modelBuilder.Entity<AuditLedger>(ledger =>
+        {
+            ledger.ToTable("ledgers");
+            ledger.Property(row => row.Version).IsConcurrencyToken();
+            ledger.IsAuditedRecord(options => LedgerKeys.Configure(options));
+        });
         modelBuilder.Entity<AuditNote>().ToTable("notes");
     }
 }
@@ -230,7 +293,9 @@ internal sealed class AuditFixture
         Action<AuditTrailOptions>? configure = null,
         bool tenants = false,
         long checkpointEvery = 3,
-        string? seedDatabase = null
+        string? seedDatabase = null,
+        string signingKeyId = "k1",
+        ImmutableArray<AuditPublicKey> retiredKeys = default
     )
     {
         Postgres = postgres;
@@ -264,7 +329,11 @@ internal sealed class AuditFixture
         }
         _options = options.UseTasselliAuditTrail(Services).Options;
         Signer = new PemAuditCheckpointSigner(
-            new AuditCheckpointSigningOptions { Keys = [new("k1", Pem())] }
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new(signingKeyId, Pem())],
+                RetiredKeys = retiredKeys.IsDefault ? [] : retiredKeys,
+            }
         );
         Settings = new AuditSealerSettings
         {

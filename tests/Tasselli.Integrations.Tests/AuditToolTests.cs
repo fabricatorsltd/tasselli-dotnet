@@ -103,6 +103,44 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("Platform", "true")]
+    public async Task AFormat2BundleVerifiesWithTheTool()
+    {
+        await using AuditFixture fixture = new();
+        await fixture.InitializeAsync();
+        await fixture.AddBatchesAsync("alpha", "beta");
+        using (fixture.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = fixture.CreateDbContext();
+            db.Add(
+                new AuditLedger
+                {
+                    Status = LedgerStatus.Paid,
+                    CustomerId = Guid.NewGuid(),
+                    Total = 3m,
+                    Memo = "m",
+                }
+            );
+            await db.SaveChangesAsync();
+        }
+        BundleData data = await ExportedAsync(fixture);
+        Assert.Contains("\"payloadVersion\":2", data.Bundle, StringComparison.Ordinal);
+        Assert.Contains("\"payloadVersion\":1", data.Bundle, StringComparison.Ordinal);
+
+        ToolResult result = await RunToolAsync(
+            "verify",
+            Write("bundle.jsonl", data.Bundle),
+            "--keys",
+            data.KeysFile,
+            "--json"
+        );
+        Assert.Equal(0, result.ExitCode);
+        using var document = JsonDocument.Parse(result.Output);
+        Assert.Equal("valid", document.RootElement.GetProperty("status").GetString());
+        Assert.Equal(3, document.RootElement.GetProperty("entriesChecked").GetInt64());
+    }
+
+    [Fact]
     public async Task ABundleWithoutTrustedKeysIsConsistentButUnauthenticated()
     {
         BundleData fixture = await SignedBundleAsync();
@@ -448,6 +486,11 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         await fixture.AddBatchesAsync(
             names.Length == 0 ? ["alpha", "beta", "gamma"] : names
         );
+        return await ExportedAsync(fixture);
+    }
+
+    private async Task<BundleData> ExportedAsync(AuditFixture fixture)
+    {
         // The sealer signs at every third entry, so the head is covered.
         await fixture.SealAsync();
         using var output = new MemoryStream();
