@@ -60,6 +60,7 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
     private readonly PasswordPolicyChecker _policy;
     private readonly AuthenticationPolicyEvaluator? _identity;
     private readonly ISecurityEventObserver[] _observers;
+    private readonly ISessionEndChannel[] _sessionEnds = [];
 
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; }
@@ -96,6 +97,45 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
             null,
             null
         ) { }
+
+    internal PasswordCredentialService(
+        PasswordVerifier verifier,
+        IPasswordCredentialStore passwords,
+        IAuthenticationAttemptLimiter limiter,
+        IAuthenticationAccountResolver? resolver,
+        IStrongAuthenticationStore accounts,
+        IStrongAuthenticationAuthority authority,
+        IOptions<StrongAuthenticationOptions> strong,
+        IOptions<PasswordCredentialOptions> options,
+        AuthenticationActorScope actorScope,
+        TimeProvider clock,
+        PasswordPolicyChecker policy,
+        AuthenticationPolicyEvaluator? identity,
+        IEnumerable<ISecurityEventObserver>? observers,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts,
+        IEnumerable<ISessionEndChannel> sessionEnds
+    )
+        : this(
+            verifier,
+            passwords,
+            limiter,
+            resolver,
+            accounts,
+            authority,
+            strong,
+            options,
+            actorScope,
+            clock,
+            policy,
+            identity,
+            observers,
+            decoys,
+            attempts
+        )
+    {
+        _sessionEnds = [.. sessionEnds];
+    }
 
     internal PasswordCredentialService(
         PasswordVerifier verifier,
@@ -298,6 +338,16 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             throw Error("Authentication.Conflict");
         }
+        await SessionEndPublisher.PublishPasswordAsync(
+            _sessionEnds,
+            subject,
+            revokeOthers
+                ? FactorChangeSessionEffect.RevokeOthers
+                : FactorChangeSessionEffect.Preserve,
+            currentSessionId,
+            report.EndedImpersonations,
+            _clock.GetUtcNow()
+        );
         await EmitAsync(
             SecurityEventKind.PasswordChanged,
             subject,
@@ -483,6 +533,14 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
         {
             throw Error("Authentication.Conflict");
         }
+        await SessionEndPublisher.PublishPasswordAsync(
+            _sessionEnds,
+            subject,
+            sessionEffect,
+            null,
+            report.EndedImpersonations,
+            _clock.GetUtcNow()
+        );
         await EmitAsync(
             SecurityEventKind.PasswordSet,
             subject,
@@ -550,6 +608,19 @@ public sealed class PasswordCredentialService : IPasswordCredentialImporter
                 ActorKey = actorKey,
             },
             cancellationToken
+        );
+        // Only a Replace that wrote acts as a set; an import into an empty
+        // slot changes no version.
+        await SessionEndPublisher.PublishPasswordAsync(
+            _sessionEnds,
+            subject,
+            report.Status == PasswordWriteStatus.Written
+            && mode == PasswordImportMode.Replace
+                ? replaceEffect
+                : FactorChangeSessionEffect.Preserve,
+            null,
+            report.EndedImpersonations,
+            _clock.GetUtcNow()
         );
         if (
             report.Status == PasswordWriteStatus.Written

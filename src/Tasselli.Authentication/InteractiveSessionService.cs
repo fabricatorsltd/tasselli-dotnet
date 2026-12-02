@@ -80,6 +80,8 @@ public sealed partial class InteractiveSessionService(
 
     private readonly ISecurityEventObserver[] _observers = [];
 
+    private readonly ISessionEndChannel[] _sessionEnds = [];
+
     // The staff principal of an impersonation session, once per scope.
     private (AuthenticationSubject Subject, SessionPrincipal Principal)? _actor;
 
@@ -154,6 +156,64 @@ public sealed partial class InteractiveSessionService(
         )
     {
         Decoys = DecoyGate.Create(decoys, attempts);
+    }
+
+    /// <summary>Also publishes a SessionEnd to every ISessionEndChannel after each committed write that ends sessions.</summary>
+    public InteractiveSessionService(
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> configured,
+        TimeProvider clock,
+        IEnumerable<IPostLoginHook> hooks,
+        LoginFlowScope flow,
+        IEnumerable<ISessionEndChannel> sessionEnds,
+        IImpersonationAuthorizer? impersonation = null,
+        IEnumerable<ISecurityEventObserver>? observers = null
+    )
+        : this(
+            store,
+            principals,
+            configured,
+            clock,
+            hooks,
+            flow,
+            impersonation,
+            observers
+        )
+    {
+        ArgumentNullException.ThrowIfNull(sessionEnds);
+        _sessionEnds = [.. sessionEnds];
+    }
+
+    /// <summary>The intrusion detection constructor that also publishes a SessionEnd to every ISessionEndChannel.</summary>
+    public InteractiveSessionService(
+        IInteractiveSessionStore store,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> configured,
+        TimeProvider clock,
+        IEnumerable<IPostLoginHook> hooks,
+        LoginFlowScope flow,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts,
+        IEnumerable<ISessionEndChannel> sessionEnds,
+        IImpersonationAuthorizer? impersonation = null,
+        IEnumerable<ISecurityEventObserver>? observers = null
+    )
+        : this(
+            store,
+            principals,
+            configured,
+            clock,
+            hooks,
+            flow,
+            decoys,
+            attempts,
+            impersonation,
+            observers
+        )
+    {
+        ArgumentNullException.ThrowIfNull(sessionEnds);
+        _sessionEnds = [.. sessionEnds];
     }
 
     public Task<SessionGrant> LoginAsync(
@@ -318,6 +378,12 @@ public sealed partial class InteractiveSessionService(
         if (!started.Replayed)
         {
             _flow?.Clear();
+            // The store revoked the staff session this one replaces.
+            await PublishAsync(
+                staff,
+                actor.Session.Id,
+                SessionEndReasons.Impersonation
+            );
             await EmitAsync(
                 SecurityEventKind.ImpersonationStarted,
                 started.Session,
@@ -352,7 +418,7 @@ public sealed partial class InteractiveSessionService(
         DateTimeOffset? limit = state.Actor is { } actor
             ? await ReauthorizeAsync(state, actor, principal, cancellationToken)
             : null;
-        SessionGrant grant = await store.RefreshSessionAsync(
+        SessionGrant? grant = await store.RefreshSessionAsync(
             new(
                 hash,
                 SecretHash(requestId),
@@ -369,7 +435,18 @@ public sealed partial class InteractiveSessionService(
                 AbsoluteLimit = limit,
             },
             cancellationToken
-        ) ?? throw Invalid();
+        );
+        if (grant is null)
+        {
+            // The EF store answers null after committing a replay revoke; any
+            // null means the session cannot be renewed, so a close is safe.
+            await PublishAsync(
+                state.Authentication.Subject,
+                state.Id,
+                SessionEndReasons.Replay
+            );
+            throw Invalid();
+        }
         // A store that ignores the limit must not extend the impersonation.
         if (limit is { } until && grant.Session.AbsoluteExpiresAt > until)
         {
@@ -548,6 +625,11 @@ public sealed partial class InteractiveSessionService(
                 false,
                 cancellationToken
             );
+            await PublishAsync(
+                state.Authentication.Subject,
+                state.Id,
+                SessionEndReasons.Logout
+            );
             await EmitAsync(
                 SecurityEventKind.ImpersonationEnded,
                 state,
@@ -601,6 +683,11 @@ public sealed partial class InteractiveSessionService(
                 false,
                 cancellationToken
             );
+            await PublishAsync(
+                identity.Session.Authentication.Subject,
+                identity.Session.Id,
+                SessionEndReasons.Revoked
+            );
             await EmitAsync(
                 SecurityEventKind.ImpersonationEnded,
                 identity.Session,
@@ -624,6 +711,14 @@ public sealed partial class InteractiveSessionService(
                 all,
                 cancellationToken
             );
+        // The subject bounds the end, so a session id of another account
+        // closes nothing.
+        await PublishAsync(
+            identity.Session.Authentication.Subject,
+            all ? null : target ?? identity.Session.Id,
+            SessionEndReasons.Revoked
+        );
+        await PublishEndedAsync(ended);
         await EmitEndedAsync(ended, cancellationToken);
     }
 
@@ -666,6 +761,17 @@ public sealed partial class InteractiveSessionService(
                 clock.GetUtcNow(),
                 cancellationToken
             );
+        await SessionEndPublisher.PublishAsync(
+            _sessionEnds,
+            new SessionEnd(
+                identity.Session.Authentication.Subject,
+                null,
+                identity.Session.Id,
+                clock.GetUtcNow(),
+                SessionEndReasons.RevokedOthers
+            )
+        );
+        await PublishEndedAsync(ended);
         await EmitEndedAsync(ended, cancellationToken);
     }
 
@@ -725,6 +831,8 @@ public sealed partial class InteractiveSessionService(
                 actorKey,
                 cancellationToken
             );
+        await PublishAsync(subject, null, SessionEndReasons.Invalidated);
+        await PublishEndedAsync(ended);
         await EmitEndedAsync(ended, cancellationToken);
     }
 
@@ -757,6 +865,26 @@ public sealed partial class InteractiveSessionService(
     }
 
     public static string NewRequestId() => AuthenticationRules.Token();
+
+    // The store-only liveness check of a realtime connection: the session row
+    // and its token, without the product's principal source.
+    internal async Task<SessionIdentity> AuthenticateStoredAsync(
+        string token,
+        SessionClient client,
+        CancellationToken cancellationToken
+    )
+    {
+        ValidateClient(client);
+        SessionState state = await store.ReadSessionAsync(
+            SecretHash(token),
+            false,
+            _options.ApplicationId,
+            client,
+            clock.GetUtcNow(),
+            cancellationToken
+        ) ?? throw Invalid();
+        return new(state, []);
+    }
 
     // A selection the product no longer allows is cleared at refresh.
     internal Task ClearContextAsync(
@@ -890,6 +1018,13 @@ public sealed partial class InteractiveSessionService(
         {
             return null;
         }
+        // The raise ended every credential issued before it, the access
+        // token a connection opened with included; the session lives on.
+        await PublishAsync(
+            session.Authentication.Subject,
+            session.Id,
+            SessionEndReasons.Raised
+        );
         await SecurityEventEmitter.EmitAsync(
             _observers,
             new(
@@ -1110,6 +1245,23 @@ public sealed partial class InteractiveSessionService(
                 cancellationToken
             );
 
+    private Task PublishAsync(
+        AuthenticationSubject subject,
+        Guid? sessionId,
+        string reason
+    ) =>
+        SessionEndPublisher.PublishAsync(
+            _sessionEnds,
+            new SessionEnd(subject, sessionId, null, clock.GetUtcNow(), reason)
+        );
+
+    private Task PublishEndedAsync(IReadOnlyList<EndedImpersonation> ended) =>
+        SessionEndPublisher.PublishEndedAsync(
+            _sessionEnds,
+            ended,
+            clock.GetUtcNow()
+        );
+
     private Task EmitEndedAsync(
         IReadOnlyList<EndedImpersonation> ended,
         CancellationToken cancellationToken
@@ -1213,6 +1365,11 @@ public sealed partial class InteractiveSessionService(
             clock.GetUtcNow(),
             false,
             token
+        );
+        await PublishAsync(
+            state.Authentication.Subject,
+            state.Id,
+            SessionEndReasons.Impersonation
         );
         await EmitAsync(SecurityEventKind.ImpersonationEnded, state, token);
         throw Invalid();

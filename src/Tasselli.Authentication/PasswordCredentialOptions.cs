@@ -246,7 +246,8 @@ public static class PasswordCredentialRegistration
             provider.GetService<AuthenticationPolicyEvaluator>(),
             provider.GetServices<ISecurityEventObserver>(),
             provider.GetService<IDecoyCatalog>(),
-            provider.GetServices<IAuthenticationAttemptObserver>()
+            provider.GetServices<IAuthenticationAttemptObserver>(),
+            provider.GetServices<ISessionEndChannel>()
         ));
         DecoyGate.AddTo(services);
         IdentityPolicyRegistration.Add(services);
@@ -294,7 +295,8 @@ public static class PasswordCredentialRegistration
                 provider.GetService<IInteractiveSessionStore>(),
                 provider.GetServices<ISecurityEventObserver>(),
                 provider.GetService<IDecoyCatalog>(),
-                provider.GetServices<IAuthenticationAttemptObserver>()
+                provider.GetServices<IAuthenticationAttemptObserver>(),
+                provider.GetServices<ISessionEndChannel>()
             );
         });
         return services;

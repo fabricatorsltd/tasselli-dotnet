@@ -60,11 +60,21 @@ public sealed class InteractiveSessionHandler(
         try
         {
             SessionClient client = transport.ReadCurrent(Context);
-            SessionIdentity identity = await sessions.AuthenticateAsync(
-                transport.AccessToken(Context, client),
-                client,
-                Context.RequestAborted
-            );
+            string token = transport.AccessToken(Context, client);
+            // The realtime registry's store-only check of a live connection.
+            SessionIdentity identity =
+                Context.Features.Get<SessionReauthenticationFeature>()
+                is { StoreOnly: true }
+                    ? await sessions.AuthenticateStoredAsync(
+                        token,
+                        client,
+                        Context.RequestAborted
+                    )
+                    : await sessions.AuthenticateAsync(
+                        token,
+                        client,
+                        Context.RequestAborted
+                    );
             if (
                 client.Profile == SessionProfile.Browser
                 && Request.Method is not ("GET" or "HEAD" or "OPTIONS")

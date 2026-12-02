@@ -37,6 +37,8 @@ public sealed partial class StrongAuthenticationService(
 
     private readonly IAccountDisplayNameSource? _displayNames;
 
+    private readonly ISessionEndChannel[] _sessionEnds = [];
+
     /// <summary>Uses the actor of a running AuthenticationActorScope.RunAsAsync before the host authority's.</summary>
     public StrongAuthenticationService(
         IStrongAuthenticationStore store,
@@ -90,6 +92,50 @@ public sealed partial class StrongAuthenticationService(
         )
     {
         _displayNames = displayNames;
+    }
+
+    /// <summary>Also publishes a SessionEnd to every ISessionEndChannel after each committed factor write that ends sessions.</summary>
+    public StrongAuthenticationService(
+        IStrongAuthenticationStore store,
+        IStrongAuthenticationAuthority authority,
+        IOptions<StrongAuthenticationOptions> options,
+        TimeProvider clock,
+        AuthenticationActorScope actorScope,
+        IEnumerable<ISecurityEventObserver> observers,
+        IEnumerable<ISessionEndChannel> sessionEnds,
+        IPasskeyVerifier? passkeys = null
+    )
+        : this(store, authority, options, clock, actorScope, observers, passkeys)
+    {
+        ArgumentNullException.ThrowIfNull(sessionEnds);
+        _sessionEnds = [.. sessionEnds];
+    }
+
+    /// <summary>The display name constructor that also publishes a SessionEnd to every ISessionEndChannel.</summary>
+    public StrongAuthenticationService(
+        IStrongAuthenticationStore store,
+        IStrongAuthenticationAuthority authority,
+        IOptions<StrongAuthenticationOptions> options,
+        TimeProvider clock,
+        AuthenticationActorScope actorScope,
+        IEnumerable<ISecurityEventObserver> observers,
+        IAccountDisplayNameSource? displayNames,
+        IEnumerable<ISessionEndChannel> sessionEnds,
+        IPasskeyVerifier? passkeys = null
+    )
+        : this(
+            store,
+            authority,
+            options,
+            clock,
+            actorScope,
+            observers,
+            displayNames,
+            passkeys
+        )
+    {
+        ArgumentNullException.ThrowIfNull(sessionEnds);
+        _sessionEnds = [.. sessionEnds];
     }
 
     /// <summary>Creates a login proof from a primary identity verified by the trusted host.</summary>
@@ -521,6 +567,7 @@ public sealed partial class StrongAuthenticationService(
         await CommitAsync(
             changed,
             context.Account.Version,
+            context.Account.SecurityVersion,
             null,
             "Authentication.RecoveryRegenerated",
             cancellationToken
@@ -593,6 +640,7 @@ public sealed partial class StrongAuthenticationService(
         await CommitAsync(
             Bumped(changed, bump),
             context.Account.Version,
+            context.Account.SecurityVersion,
             null,
             replacing
                 ? "Authentication.RecoveryFactorRemoved"
@@ -1137,6 +1185,7 @@ public sealed partial class StrongAuthenticationService(
                 Completions = account.Completions.Remove(completion),
             },
             account.Version,
+            account.SecurityVersion,
             null,
             "Authentication.ProofRedeemed",
             cancellationToken
@@ -1409,6 +1458,7 @@ public sealed partial class StrongAuthenticationService(
                         Completions = current.Add(completion),
                     },
                     expectedVersion,
+                    account.SecurityVersion,
                     consumed,
                     "Authentication.Verified",
                     cancellationToken
@@ -1443,6 +1493,7 @@ public sealed partial class StrongAuthenticationService(
     {
         AuthenticationAccount changed = rebuild(read);
         long expectedVersion = read.Version;
+        long priorSecurityVersion = read.SecurityVersion;
         long started = clock.GetTimestamp();
         for (int attempt = 1; ; attempt++)
         {
@@ -1450,6 +1501,7 @@ public sealed partial class StrongAuthenticationService(
                 await TryCommitAsync(
                     changed,
                     expectedVersion,
+                    priorSecurityVersion,
                     challenge,
                     eventCode,
                     token,
@@ -1469,6 +1521,7 @@ public sealed partial class StrongAuthenticationService(
             );
             changed = rebuild(fresh);
             expectedVersion = fresh.Version;
+            priorSecurityVersion = fresh.SecurityVersion;
         }
     }
 
@@ -1863,6 +1916,7 @@ public sealed partial class StrongAuthenticationService(
     private async Task CommitAsync(
         AuthenticationAccount account,
         long expectedVersion,
+        long priorSecurityVersion,
         AuthenticationChallenge? challenge,
         string eventCode,
         CancellationToken token,
@@ -1873,6 +1927,7 @@ public sealed partial class StrongAuthenticationService(
             !await TryCommitAsync(
                 account,
                 expectedVersion,
+                priorSecurityVersion,
                 challenge,
                 eventCode,
                 token,
@@ -1884,15 +1939,20 @@ public sealed partial class StrongAuthenticationService(
         }
     }
 
-    private Task<bool> TryCommitAsync(
+    // Every factor commit runs here, so every caller is covered. A commit
+    // at expectedVersion replaced the account read at that version, so
+    // priorSecurityVersion is the stored value it moved from.
+    private async Task<bool> TryCommitAsync(
         AuthenticationAccount account,
         long expectedVersion,
+        long priorSecurityVersion,
         AuthenticationChallenge? challenge,
         string eventCode,
         CancellationToken token,
         Guid? keepSession = null
-    ) =>
-        store.TryCommitAsync(
+    )
+    {
+        bool committed = await store.TryCommitAsync(
             new(
                 account,
                 expectedVersion,
@@ -1906,6 +1966,29 @@ public sealed partial class StrongAuthenticationService(
             },
             token
         );
+        if (
+            committed
+            && (account.SecurityVersion != priorSecurityVersion
+                || keepSession is not null)
+        )
+        {
+            // A moved security version ends every session; otherwise the
+            // store revoked the others and kept the actor's session.
+            await SessionEndPublisher.PublishAsync(
+                _sessionEnds,
+                new SessionEnd(
+                    account.Subject,
+                    null,
+                    account.SecurityVersion != priorSecurityVersion
+                        ? null
+                        : keepSession,
+                    clock.GetUtcNow(),
+                    SessionEndReasons.Factors
+                )
+            );
+        }
+        return committed;
+    }
 
     private async Task FailedAsync(
         AuthenticationChallenge challenge,
@@ -2173,6 +2256,17 @@ public sealed partial class StrongAuthenticationService(
         bool applied = await store.ResetFactorsAsync(reset, cancellationToken);
         if (applied)
         {
+            // The store moved the security version: every session ends.
+            await SessionEndPublisher.PublishAsync(
+                _sessionEnds,
+                new SessionEnd(
+                    reset.Subject,
+                    null,
+                    null,
+                    clock.GetUtcNow(),
+                    SessionEndReasons.Factors
+                )
+            );
             await EmitAsync(
                 SecurityEventKind.FactorsReset,
                 reset.Subject,

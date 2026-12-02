@@ -101,6 +101,7 @@ public sealed class PasswordResetService
     private readonly PasswordPolicyChecker _policy;
     private readonly IInteractiveSessionStore? _sessions;
     private readonly ISecurityEventObserver[] _observers;
+    private readonly ISessionEndChannel[] _sessionEnds = [];
 
     // The decoy hooks this instance received.
     internal DecoyGate Decoys { get; }
@@ -141,6 +142,49 @@ public sealed class PasswordResetService
             null,
             null
         ) { }
+
+    internal PasswordResetService(
+        PasswordVerifier verifier,
+        IPasswordCredentialStore passwords,
+        IAuthenticationAttemptLimiter limiter,
+        IAuthenticationAccountResolver resolver,
+        IStrongAuthenticationStore accounts,
+        OneTimeIntentService intents,
+        IPasswordResetMailer mailer,
+        ISessionPrincipalSource principals,
+        IOptions<InteractiveSessionOptions> sessions,
+        IOptions<StrongAuthenticationOptions> strong,
+        PasswordCredentialOptions options,
+        TimeProvider clock,
+        PasswordPolicyChecker policy,
+        IInteractiveSessionStore? sessionStore,
+        IEnumerable<ISecurityEventObserver>? observers,
+        IDecoyCatalog? decoys,
+        IEnumerable<IAuthenticationAttemptObserver>? attempts,
+        IEnumerable<ISessionEndChannel> sessionEnds
+    )
+        : this(
+            verifier,
+            passwords,
+            limiter,
+            resolver,
+            accounts,
+            intents,
+            mailer,
+            principals,
+            sessions,
+            strong,
+            options,
+            clock,
+            policy,
+            sessionStore,
+            observers,
+            decoys,
+            attempts
+        )
+    {
+        _sessionEnds = [.. sessionEnds];
+    }
 
     internal PasswordResetService(
         PasswordVerifier verifier,
@@ -377,6 +421,21 @@ public sealed class PasswordResetService
                     cancellationToken
                 );
             // Committed: reported before the link work, which may fail.
+            await SessionEndPublisher.PublishAsync(
+                _sessionEnds,
+                new SessionEnd(
+                    subject,
+                    null,
+                    null,
+                    now,
+                    SessionEndReasons.Invalidated
+                )
+            );
+            await SessionEndPublisher.PublishEndedAsync(
+                _sessionEnds,
+                ended,
+                now
+            );
             await SecurityEventEmitter.EmitEndedAsync(
                 _observers,
                 ended,
@@ -603,6 +662,15 @@ public sealed class PasswordResetService
         {
             return PasswordResetStatus.CredentialChanged;
         }
+        // A reset has no current session to keep.
+        await SessionEndPublisher.PublishPasswordAsync(
+            _sessionEnds,
+            intent.Subject,
+            _options.ResetSessionEffect,
+            null,
+            report.EndedImpersonations,
+            _clock.GetUtcNow()
+        );
         await SecurityEventEmitter.EmitAsync(
             _observers,
             new(

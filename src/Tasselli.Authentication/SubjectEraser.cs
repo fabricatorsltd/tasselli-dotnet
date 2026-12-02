@@ -27,6 +27,32 @@ internal sealed class SubjectEraser : ISubjectEraser
     private readonly ISecuritySignalWriter? _signals;
     private readonly SubjectErasureOptions _options;
     private readonly TimeProvider _clock;
+    private readonly ISessionEndChannel[] _sessionEnds = [];
+
+    public SubjectEraser(
+        ISubjectErasureIdentity identity,
+        IEnumerable<ISubjectErasureStore> stores,
+        IEnumerable<ISubjectErasureParticipant> participants,
+        IOptions<SubjectErasureOptions> options,
+        TimeProvider clock,
+        IEnumerable<ISessionEndChannel> sessionEnds,
+        ISubjectErasureGate? gate = null,
+        IDecoyCatalog? catalog = null,
+        ISecuritySignalWriter? signals = null
+    )
+        : this(
+            identity,
+            stores,
+            participants,
+            options,
+            clock,
+            gate,
+            catalog,
+            signals
+        )
+    {
+        _sessionEnds = [.. sessionEnds];
+    }
 
     public SubjectEraser(
         ISubjectErasureIdentity identity,
@@ -139,7 +165,11 @@ internal sealed class SubjectEraser : ISubjectEraser
                 PreviewTexts = scope.PreviewTexts,
             },
         };
-        return await new SubjectErasureRun(_identity, _stages, _clock).RunAsync(
+        SubjectErasureReport report = await new SubjectErasureRun(
+            _identity,
+            _stages,
+            _clock
+        ).RunAsync(
             scope,
             request.ActorKey,
             preflight,
@@ -147,6 +177,22 @@ internal sealed class SubjectEraser : ISubjectEraser
             products: true,
             cancellationToken
         );
+        // The identity stage deleted the session rows. A decoy run wrote
+        // nothing, and no session of a decoy is ever live.
+        if (!decoy)
+        {
+            await SessionEndPublisher.PublishAsync(
+                _sessionEnds,
+                new SessionEnd(
+                    request.Subject,
+                    null,
+                    null,
+                    _clock.GetUtcNow(),
+                    SessionEndReasons.Erased
+                )
+            );
+        }
+        return report;
     }
 
     public override string ToString() => "[subject eraser]";
