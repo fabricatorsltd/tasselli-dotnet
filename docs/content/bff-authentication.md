@@ -2,7 +2,7 @@
 
 Connect a browser or Capacitor client through a BFF while keeping the provider
 validation, account resolution and local session boundaries explicit. This guide
-uses Tasselli 0.30.0; the exact API contract is in [external login](doc:oidc-login).
+uses Tasselli 0.31.0; the exact API contract is in [external login](doc:oidc-login).
 
 A signed session assertion never authorizes an API call. Since 0.26.0 Tasselli
 can give a stateless BFF a signed statement of who the session belongs to, but

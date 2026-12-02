@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0 (2026-12-02)
 
 - Breaking: `OidcProvider.Scopes` usa per impostazione predefinita
   `openid email profile` per i profili Google e Microsoft. Entrambi inviano il

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0 (2026-12-02)
 
 - Breaking: `OidcProvider.Scopes` defaults to `openid email profile` for the
   Google and Microsoft profiles. Both send the `name` claim only with

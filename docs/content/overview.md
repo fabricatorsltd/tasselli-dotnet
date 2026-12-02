@@ -22,7 +22,12 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.30.0**. It adds
+This bundle describes **0.31.0**. It defaults the Google and Microsoft
+[OIDC scopes](doc:oidc-scopes-profile#configure-exact-scopes) to
+`openid email profile`, so their signed name claim (and Google's picture claim)
+reach the external identity; Apple keeps `openid email`. Hosts that want the previous
+consent request set the scopes explicitly.
+Version 0.30.0 adds
 [email confirmation](doc:identity-http#confirm-an-email-address) by a
 subject-bound link or a grouped six-character code,
 [session listing](doc:mobile-authentication#list-the-subjects-sessions) next to

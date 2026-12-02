@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.30.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.31.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,16 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.31.0** defaults the Google and Microsoft `OidcProvider.Scopes` to
+`openid email profile`, so their signed `name` claim reaches
+`OidcExternalIdentity.DisplayName`, and Google's `picture` claim `PictureUrl`;
+Apple keeps `openid email`.
+Breaking: the Google and Microsoft consent screens now also ask for the basic
+profile; hosts that want the previous request set `Scopes = ["openid", "email"]`.
+No schema change. See [the changelog](../CHANGELOG.md). Local candidate
+verification covers 255 unit tests, 2984 integration tests (123 skipped in the
+default run), and 116 PostgreSQL tests.
 
 Version **0.30.0** adds email confirmation by a subject-bound link or a grouped
 six-character code (`MapTasselliEmailConfirmation`, with

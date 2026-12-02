@@ -1,0 +1,5 @@
+{
+  "title": "Comporre la persistenza tra moduli",
+  "summary": "Gestisci contesti, transazioni, modelli EF variabili e uno storico immutabile dello schema.",
+  "group": "Contratti applicativi"
+}
