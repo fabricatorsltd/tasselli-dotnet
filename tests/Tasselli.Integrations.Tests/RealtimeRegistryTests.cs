@@ -246,7 +246,7 @@ public sealed class RealtimeRegistryTests
             {
                 Alice,
                 Bob,
-                new("ü-authority", Guid.NewGuid()),
+                new("\u00fc-authority", Guid.NewGuid()),
             }
         )
         {
