@@ -817,6 +817,86 @@ public sealed partial class InteractiveSessionService(
         );
     }
 
+    /// <summary>
+    /// After a factor enrollment committed in this session: raises it from
+    /// Primary to MultiFactor, as a sign-in with that factor would, and
+    /// replaces its credentials. The authentication time stays the sign-in
+    /// time. Null, with the session unchanged, when the session is no longer
+    /// the one the request started with (started), is restricted (read again
+    /// after a lift), is an impersonation or is not Primary, or when the
+    /// store does not support the raise.
+    /// </summary>
+    internal async Task<SessionGrant?> RaiseAfterEnrollmentAsync(
+        string accessToken,
+        SessionClient client,
+        SessionState started,
+        StrongAuthenticationMethods method,
+        CancellationToken cancellationToken
+    )
+    {
+        SessionIdentity identity = await AuthenticateAsync(
+            accessToken,
+            client,
+            cancellationToken
+        );
+        SessionState session = identity.Session;
+        if (
+            session.Id != started.Id
+            || session.Authentication != started.Authentication
+            || session.Authentication.Assurance
+                != AuthenticationAssurance.Primary
+            || session.Actor is not null
+            || started.Actor is not null
+            || session.Restriction is not null
+            || method
+                is not (
+                    StrongAuthenticationMethods.Totp
+                    or StrongAuthenticationMethods.Passkey
+                )
+        )
+        {
+            return null;
+        }
+        SessionPrincipal principal = await PrincipalAsync(
+            session.Authentication.Subject,
+            cancellationToken
+        );
+        if (principal.Restriction is not null)
+        {
+            return null;
+        }
+        SessionGrant? grant;
+        try
+        {
+            grant = await store.RaiseSessionAssuranceAsync(
+                new(
+                    session,
+                    client,
+                    SecretHash(accessToken),
+                    method,
+                    NewCredentials(),
+                    principal.Policy,
+                    clock.GetUtcNow(),
+                    _options.AccessLifetime
+                ),
+                cancellationToken
+            );
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        return grant is null
+            ? null
+            : grant with
+            {
+                Session = Elevated(
+                    Restrict(grant.Session, principal),
+                    principal.Policy
+                ),
+            };
+    }
+
     private async Task<SessionGrant> StartAsync(
         AuthenticationSubject subject,
         string proof,

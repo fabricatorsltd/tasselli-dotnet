@@ -284,6 +284,21 @@ public sealed record SessionElevationRequest(
     public override string ToString() => "[session elevation request]";
 }
 
+/// <summary>Store request to raise a Primary session to MultiFactor after a factor enrollment proven in it, keeping its authentication time, and to replace every credential it issued.</summary>
+public sealed record SessionAssuranceRaise(
+    SessionState Session,
+    SessionClient Client,
+    string AccessTokenHash,
+    StrongAuthenticationMethods Method,
+    SessionCredentials Credentials,
+    SessionPolicy Policy,
+    DateTimeOffset Now,
+    TimeSpan AccessLifetime
+)
+{
+    public override string ToString() => "[session assurance raise]";
+}
+
 public sealed record SessionIdentity(
     SessionState Session,
     ImmutableArray<string> Roles
@@ -545,6 +560,23 @@ public interface IInteractiveSessionStore
     ) =>
         throw new NotSupportedException(
             "The store must implement session elevation."
+        );
+
+    /// <summary>
+    /// Trusted transition after a factor enrollment proven in the session:
+    /// raises it from Primary to MultiFactor with request.Method, keeps its
+    /// authentication time, ends every token it issued and issues new ones,
+    /// in one transaction. Null, with nothing written, when the session is no
+    /// longer the one the request read (authentication, versions, access
+    /// token), is restricted, is an impersonation, the account has no factor
+    /// of that method or the raised session would not meet request.Policy.
+    /// </summary>
+    Task<SessionGrant?> RaiseSessionAssuranceAsync(
+        SessionAssuranceRaise request,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The store must implement session assurance raising."
         );
 
     Task<int> PruneSessionsAsync(

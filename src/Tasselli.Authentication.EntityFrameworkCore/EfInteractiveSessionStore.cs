@@ -979,6 +979,167 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             cancellationToken
         );
 
+    public Task<SessionGrant?> RaiseSessionAssuranceAsync(
+        SessionAssuranceRaise request,
+        CancellationToken cancellationToken
+    ) =>
+        SessionTransactionAsync<SessionGrant?>(
+            async context =>
+            {
+                SessionState session = request.Session;
+                string key = AuthenticationRules.SubjectKey(
+                    session.Authentication.Subject
+                );
+                AuthenticationAccountRecord row = await LockAccountAsync(
+                    context,
+                    key,
+                    cancellationToken
+                );
+                AuthenticationAccount account = DecodeAccount(row);
+                InteractiveSessionRecord family = await context
+                    .Set<InteractiveSessionRecord>()
+                    .SingleOrDefaultAsync(
+                        value => value.Id == session.Id,
+                        cancellationToken
+                    )
+                    ?? throw InvalidSession();
+                RequireSession(
+                    family,
+                    account,
+                    session.ApplicationId,
+                    request.Client.Profile,
+                    request.Client.ClientId,
+                    request.Now
+                );
+                RequireBinding(family, request.Client);
+                long now = request.Now.UtcTicks;
+                bool presented = await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .AnyAsync(
+                        value =>
+                            value.Hash == request.AccessTokenHash
+                            && value.SessionId == family.Id
+                            && value.Kind == AccessTokenKind
+                            && value.CreatedUtcTicks <= now
+                            && value.ExpiresUtcTicks > now,
+                        cancellationToken
+                    );
+                SessionState current = DecodeSession(
+                    family,
+                    account.CredentialVersion
+                );
+                // Only the authentication the request read, still Primary,
+                // with the enrolled factor still on the account.
+                if (
+                    !presented
+                    || family.ActorAccountKey is not null
+                    || current.Actor is not null
+                    || current.Restriction is not null
+                    || current.Authentication != session.Authentication
+                    || current.Authentication.Assurance
+                        != AuthenticationAssurance.Primary
+                    || request.Method switch
+                    {
+                        StrongAuthenticationMethods.Totp => account.Totp
+                            is null,
+                        StrongAuthenticationMethods.Passkey => account
+                            .Passkeys
+                            .IsDefaultOrEmpty,
+                        _ => true,
+                    }
+                )
+                {
+                    return null;
+                }
+                // The sign-in time stays: a recent sign-in is still asked for.
+                SessionAuthentication raised = current.Authentication with
+                {
+                    Method = request.Method,
+                    Assurance = AuthenticationAssurance.MultiFactor,
+                };
+                try
+                {
+                    SessionRules.RequirePolicy(
+                        raised,
+                        request.Policy,
+                        request.Now
+                    );
+                }
+                catch (StrongAuthenticationException)
+                {
+                    return null;
+                }
+                // Every credential issued before the raise ends here, the
+                // retry responses of the login and of past refreshes too. An
+                // ended refresh token is refused without the replay revoke.
+                await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .Where(value =>
+                        value.SessionId == family.Id
+                        && value.ExpiresUtcTicks > now
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.ExpiresUtcTicks,
+                                now
+                            ),
+                        cancellationToken
+                    );
+                await context
+                    .Set<InteractiveSessionTokenRecord>()
+                    .Where(value =>
+                        value.SessionId == family.Id
+                        && value.ProtectedResponse != null
+                    )
+                    .ExecuteUpdateAsync(
+                        update =>
+                            update.SetProperty(
+                                value => value.ProtectedResponse,
+                                (string?)null
+                            ),
+                        cancellationToken
+                    );
+                family.ProtectedAuthentication = Protect(
+                    "session:" + family.Id.ToString("N"),
+                    Stored(
+                        raised,
+                        null,
+                        current.Elevation,
+                        ReadStored(family).ElevationProofHash,
+                        null
+                    )
+                );
+                SessionGrant grant = Grant(
+                    current with
+                    {
+                        Authentication = raised,
+                    },
+                    request.Credentials with
+                    {
+                        Binding = request.Client.Binding,
+                    },
+                    request.Now,
+                    request.AccessLifetime
+                );
+                AddTokens(context, grant, request.Now);
+                await AddAuditAsync(
+                    context,
+                    Audit(
+                        account.Subject.Authority,
+                        key,
+                        "Authentication.SessionAssuranceRaised",
+                        request.Now
+                    ),
+                    family.Id,
+                    cancellationToken: cancellationToken
+                );
+                await context.SaveChangesAsync(cancellationToken);
+                return grant;
+            },
+            cancellationToken
+        );
+
     public async Task<SessionGrant> StartImpersonationAsync(
         ImpersonationStart request,
         CancellationToken cancellationToken

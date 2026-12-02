@@ -94,17 +94,27 @@ public sealed partial class SessionHttpTests
                 }
             )
         );
+        // MFA is optional here; the session is raised all the same, with new
+        // credentials, as a sign-in with the new factor would give.
         Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.Equal(
+            (int)AuthenticationAssurance.MultiFactor,
+            enrolled.GetProperty("session").GetProperty("assurance").GetInt32()
+        );
+        caller.AdoptRaised(enrolled);
         JsonElement factor = (
             await ValueAsync(await caller.SendAsync(Identity + "/factors"))
         )[0];
         Assert.Equal("totp", factor.GetProperty("method").GetString());
         Assert.Equal("Phone", factor.GetProperty("name").GetString());
 
-        // With a factor, management needs MultiFactor: a TOTP step-up proof
-        // sent in the header covers one request.
+        // With a factor, management needs a recent MultiFactor sign-in; the
+        // raise kept the sign-in time, so once it is older than the step-up
+        // age a TOTP step-up proof sent in the header covers one request.
+        host.State.Base.Clock.Advance(TimeSpan.FromMinutes(11));
+        await caller.RefreshAsync();
         Assert.Equal(
-            "Authentication.StepUpRequired",
+            "Authentication.ReauthenticationRequired",
             await EnvelopeAsync(
                 await caller.SendAsync(
                     Identity + "/factors/recovery-codes",
@@ -285,7 +295,8 @@ public sealed partial class SessionHttpTests
                 (StepUpHeader, await PasswordProofAsync(caller))
             )
         );
-        Assert.True(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        caller.AdoptRaised(enrolled);
 
         using (
             HttpResponseMessage allowed = await caller.SendAsync(
@@ -307,6 +318,21 @@ public sealed partial class SessionHttpTests
         Assert.Equal(
             "multiFactor",
             state.GetProperty("stepUp").GetProperty("assurance").GetString()
+        );
+        Assert.Equal(
+            "multiFactor",
+            state.GetProperty("session").GetProperty("assurance").GetString()
+        );
+        // The sign-in is 11 minutes old: the raise did not make it recent.
+        Assert.Equal(
+            "Authentication.ReauthenticationRequired",
+            await EnvelopeAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/recovery-codes",
+                    new { }
+                ),
+                HttpStatusCode.Unauthorized
+            )
         );
     }
 
@@ -346,6 +372,8 @@ public sealed partial class SessionHttpTests
             )
         );
         Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        // A product restriction keeps the session as it was, credentials too.
+        Assert.False(enrolled.TryGetProperty("session", out _));
         using (
             HttpResponseMessage blocked = await caller.SendAsync(
                 "/protected-write",
@@ -2748,17 +2776,19 @@ public sealed partial class SessionHttpTests
         using var credential = JsonDocument.Parse(
             device.Register(registration.GetProperty("publicKey").GetRawText())
         );
-        await ValueAsync(
-            await caller.SendAsync(
-                Identity + "/factors/passkeys/enrollment/complete",
-                new
-                {
-                    challengeId = registration
-                        .GetProperty("challengeId")
-                        .GetString(),
-                    credential = credential.RootElement.Clone(),
-                    name = "Laptop",
-                }
+        caller.AdoptRaised(
+            await ValueAsync(
+                await caller.SendAsync(
+                    Identity + "/factors/passkeys/enrollment/complete",
+                    new
+                    {
+                        challengeId = registration
+                            .GetProperty("challengeId")
+                            .GetString(),
+                        credential = credential.RootElement.Clone(),
+                        name = "Laptop",
+                    }
+                )
             )
         );
     }

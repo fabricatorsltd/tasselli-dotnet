@@ -582,6 +582,16 @@ public sealed partial class SessionHttpTests
             }
         }
 
+        // Takes over the grant of an enrollment that raised the session;
+        // a response without one leaves the credentials as they were.
+        public void AdoptRaised(JsonElement value)
+        {
+            if (value.TryGetProperty("session", out _))
+            {
+                Adopt(value);
+            }
+        }
+
         public Task<HttpResponseMessage> SendAsync(
             string path,
             object? body = null,

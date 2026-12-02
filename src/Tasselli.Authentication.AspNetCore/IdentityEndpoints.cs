@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -373,13 +374,11 @@ public static partial class IdentityEndpoints
                             http.RequestAborted
                         );
                         return Ok(
-                            new
-                            {
-                                signInAgainForMfa = await EnrolledAsync(
-                                    http,
-                                    feature
-                                ),
-                            }
+                            await EnrolledAsync(
+                                http,
+                                feature,
+                                StrongAuthenticationMethods.Totp
+                            )
                         );
                     }
                 )
@@ -433,13 +432,11 @@ public static partial class IdentityEndpoints
                             http.RequestAborted
                         );
                         return Ok(
-                            new
-                            {
-                                signInAgainForMfa = await EnrolledAsync(
-                                    http,
-                                    feature
-                                ),
-                            }
+                            await EnrolledAsync(
+                                http,
+                                feature,
+                                StrongAuthenticationMethods.Passkey
+                            )
                         );
                     },
                     passkeys: true
@@ -786,13 +783,16 @@ public static partial class IdentityEndpoints
 
     // After a factor enrollment: lifts a stored SetupRequired or
     // PasswordChangeRequired restriction once the rules are met and the
-    // product has no restriction of its own. Best effort: the enrollment is
-    // already committed. The factor state is read fresh, past the
-    // evaluator's cache for this request. Returns whether the client should
-    // offer a new login to reach MultiFactor.
-    private static async Task<bool> EnrolledAsync(
+    // product has no restriction of its own, then raises the session to
+    // MultiFactor with new credentials (the grant shape of a login, written
+    // to the transport). Best effort: the enrollment is already committed.
+    // The factor state is read fresh, past the evaluator's cache for this
+    // request. signInAgainForMfa says whether the client should offer a new
+    // login to reach MultiFactor.
+    private static async Task<object> EnrolledAsync(
         HttpContext http,
-        SessionHttpIdentityFeature feature
+        SessionHttpIdentityFeature feature,
+        StrongAuthenticationMethods method
     )
     {
         IServiceProvider services = http.RequestServices;
@@ -806,7 +806,7 @@ public static partial class IdentityEndpoints
         );
         if (facts is null)
         {
-            return false;
+            return new { signInAgainForMfa = false };
         }
         AuthenticationRequirements requirements = evaluator.Evaluate(
             facts,
@@ -824,11 +824,70 @@ public static partial class IdentityEndpoints
         {
             await LiftRepairedAsync(http, feature);
         }
-        return requirements.MfaRequired
-            && !AuthenticationRules.Meets(
-                login.Assurance,
-                AuthenticationAssurance.MultiFactor
-            );
+        SessionGrant? raised = facts.Restriction is null
+            ? await RaiseAsync(http, feature, method)
+            : null;
+        if (raised is not null)
+        {
+            var value = (JsonObject)
+                JsonSerializer.SerializeToNode(
+                    await SessionEndpoints.GrantAsync(
+                        http,
+                        services.GetRequiredService<SessionHttpTransport>(),
+                        raised
+                    ),
+                    Json
+                )!;
+            value.Insert(0, "signInAgainForMfa", false);
+            return value;
+        }
+        return new
+        {
+            signInAgainForMfa = requirements.MfaRequired
+                && !AuthenticationRules.Meets(
+                    login.Assurance,
+                    AuthenticationAssurance.MultiFactor
+                ),
+        };
+    }
+
+    // Best effort after a committed enrollment; null leaves the session and
+    // its credentials as they were.
+    private static async Task<SessionGrant?> RaiseAsync(
+        HttpContext http,
+        SessionHttpIdentityFeature feature,
+        StrongAuthenticationMethods method
+    )
+    {
+        SessionState session = feature.Identity.Session;
+        IServiceProvider services = http.RequestServices;
+        ILogger logger = services
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger(typeof(IdentityEndpoints));
+        try
+        {
+            SessionGrant? raised = await services
+                .GetRequiredService<InteractiveSessionService>()
+                .RaiseAfterEnrollmentAsync(
+                    services
+                        .GetRequiredService<SessionHttpTransport>()
+                        .AccessToken(http, feature.Client),
+                    feature.Client,
+                    session,
+                    method,
+                    http.RequestAborted
+                );
+            if (raised is null)
+            {
+                LogRaiseRefused(logger, session.Id);
+            }
+            return raised;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            LogRaiseFailed(logger, session.Id, error);
+            return null;
+        }
     }
 
     // Best effort after a committed repair; null while a restriction still
@@ -1155,6 +1214,22 @@ public static partial class IdentityEndpoints
         Message = "Lifting the repair restriction of session {SessionId} failed after a repair."
     )]
     private static partial void LogLiftFailed(
+        ILogger logger,
+        Guid sessionId,
+        Exception error
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Session {SessionId} kept its assurance after a factor enrollment."
+    )]
+    private static partial void LogRaiseRefused(ILogger logger, Guid sessionId);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Raising the assurance of session {SessionId} failed after a factor enrollment."
+    )]
+    private static partial void LogRaiseFailed(
         ILogger logger,
         Guid sessionId,
         Exception error
