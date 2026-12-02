@@ -285,8 +285,9 @@ controls to the target would outlive the impersonation.
   AppleClientSecret.Create helper signs ES256 with a server-owned P-256 key, explicit
   team/client/key IDs and a lifetime of one minute to one day; the caller owns key
   loading, protection and rotation. No key is serialized into login state.
-- Microsoft accepts a canonical directory GUID. From **0.21.1**, its explicit
-  `MicrosoftTenantId` can also be `common` (organizational and personal accounts),
+- Microsoft defaults to openid/email/profile scopes since 0.31.0 (openid/email
+  before), like Google. It accepts a canonical directory GUID. From **0.21.1**,
+  its explicit `MicrosoftTenantId` can also be `common` (organizational and personal accounts),
   `organizations` (organizational accounts) or `consumers` (personal accounts).
   These profiles use the official Microsoft issuer and signing-key issuer
   validators, require the signed canonical `tid` to match the exact tenant issuer,

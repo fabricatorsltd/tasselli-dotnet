@@ -15,7 +15,8 @@ constructor; changing `Profile` later with a `with` expression keeps the
 earlier default.
 
 An explicit list replaces that default; Tasselli never appends hidden scopes.
-To keep the Google consent screen without the profile request, as before 0.31.0:
+To keep the Google or Microsoft consent screen without the profile request, as
+before 0.31.0:
 
 ```csharp
 services.AddTasselliOidc(new OidcProvider(

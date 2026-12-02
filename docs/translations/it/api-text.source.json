@@ -368,7 +368,7 @@
   "Every subject needs a second factor.",
   "Every tenant whose identity database holds authentication_audit.",
   "Exact OAuth endpoints trusted to establish the signing-in user's identity.",
-  "Exact authorization scopes; replaces the defaults and must include openid. Defaults to openid email profile for Google and Microsoft, which send the name and picture claims only with profile, and to openid email for Apple. The default follows the profile given to the constructor, not one changed later with a with expression. Configure native SDK consent separately with the provider-supported scopes.",
+  "Exact authorization scopes; replaces the defaults and must include openid. Defaults to openid email profile for Google and Microsoft, which send the name claim (and Google the picture claim) only with profile, and to openid email for Apple. The default follows the profile given to the constructor, not one changed later with a with expression. Configure native SDK consent separately with the provider-supported scopes.",
   "Exact paths or prefixes ending in \"*\", case-insensitive; none may match a mapped endpoint.",
   "Exact-match filters combined with AND. From is inclusive and To exclusive. A filter on a column the host does not map is rejected.",
   "Exact-match filters combined with AND; From is inclusive and To exclusive on the creation time.",
