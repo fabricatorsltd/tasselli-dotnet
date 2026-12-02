@@ -359,6 +359,7 @@ internal static class PackageChecks
                 "Tasselli.Security.DataProtection.EntityFrameworkCore",
                 "Tasselli.Auditing.EntityFrameworkCore",
                 "Tasselli.Auditing.AspNetCore",
+                "Tasselli.Tenancy.EntityFrameworkCore",
                 "Tasselli.Detection",
                 "Tasselli.Detection.EntityFrameworkCore",
                 "Tasselli.Detection.AspNetCore",

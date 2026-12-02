@@ -759,6 +759,10 @@
       "project": "src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj"
     },
     {
+      "id": "Tasselli.Tenancy.EntityFrameworkCore",
+      "project": "src/Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj"
+    },
+    {
       "id": "Tasselli.Detection",
       "project": "src/Tasselli.Detection/Tasselli.Detection.csproj"
     },

@@ -1489,5 +1489,16 @@
   "Marks address verified for subject. It runs after the confirmation is spent, so make it idempotent and check that address is still the subject's pending one; an exception leaves the confirmation spent and reaches the host exception handler.",
   "Maps the email confirmation routes under prefix + /email-confirmation, for the session subject: POST /request (also the resend) mails a confirmation of the address IEmailConfirmationTarget names and answers 202 with the mode, the expiry and, in Code mode, the code format and the challenge id; POST /code takes that challenge id and the code; POST /link takes a link token the client read from the confirmation page. The request answers alike whether a mail was sent, throttled, failed or had no address. Full sessions only (browsers send X-Session-CSRF), impersonation refused. Same group conventions as MapTasselliIdentity. Requires AddTasselliIdentity, AddTasselliEmailConfirmation and an IEmailConfirmationTarget; a missing dependency throws InvalidOperationException here.",
   "Adds intent, whose Purpose is purpose or starts with it and a dot, and deletes the intent the previous replacement for the same subject and purpose added while it is unconsumed, in one transaction. Replacements for the same subject and purpose run one after the other, so concurrent ones leave one intent outstanding; replacements for other subjects do not wait for them. Intents added otherwise are not revoked. The default throws NotSupportedException: revoking and adding in two calls would silently let concurrent replacements leave two intents.",
-  "Upper bound of ListSessionsAsync, the largest MaximumSessions."
+  "Upper bound of ListSessionsAsync, the largest MaximumSessions.",
+  "The database principal a feature opens a tenant database as.",
+  "The application principal: writes, inbox and change-log reads.",
+  "The audit sealer principal.",
+  "The audit retention principal; never used at request time.",
+  "One database behind an ITenantDatabaseRouter. Index is required, unique, non-negative and stable across restarts and deployments: unsubscribe tokens and audit partitions name it. The router is checked at start.",
+  "Maps scopes, indexes and contexts to the databases of a host. A host with one database uses AddTasselliSingleTenantDatabase; a host with a database per tenant implements this once for notifications and audit.",
+  "The account-level database; the only database of a single-database host.",
+  "The database that owns a product scope; null when unknown.",
+  "The database with this index; null when unknown.",
+  "Every database, the account database included.",
+  "A new context on the database, connected as the principal of the access role. A host router connects Sealer and Retention as their own principals and throws for Retention when none is configured."
 ]
