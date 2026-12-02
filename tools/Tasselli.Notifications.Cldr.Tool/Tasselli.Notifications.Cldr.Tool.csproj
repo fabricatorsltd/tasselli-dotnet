@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <Description>Generates the CLDR cardinal plural rule table and test samples for notification messages.</Description>
+  </PropertyGroup>
+</Project>

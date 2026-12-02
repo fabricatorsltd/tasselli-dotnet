@@ -51,5 +51,6 @@
     <Project Path="tools/Tasselli.Authoring.Tool/Tasselli.Authoring.Tool.csproj" />
     <Project Path="tools/Tasselli.Auditing.Tool/Tasselli.Auditing.Tool.csproj" />
     <Project Path="tools/Tasselli.Detection.Drill.Tool/Tasselli.Detection.Drill.Tool.csproj" />
+    <Project Path="tools/Tasselli.Notifications.Cldr.Tool/Tasselli.Notifications.Cldr.Tool.csproj" />
   </Folder>
 </Solution>
