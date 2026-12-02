@@ -466,6 +466,17 @@ public sealed class LoginHttpTests
                     .GetString()
             );
         }
+        // A Recovery session has no primary proof to offer, so its
+        // enrollment never raises it to MultiFactor.
+        using (
+            HttpResponseMessage reauthentication = await client.PostAsync(
+                "/auth/identity/reauthentication/password",
+                new { password = PasswordFixture.Password }
+            )
+        )
+        {
+            Assert.False(reauthentication.IsSuccessStatusCode);
+        }
         host.F.Clock.Advance(TimeSpan.FromMinutes(1));
         JsonElement totp = await LoginHost.ValueAsync(
             await client.PostAsync(
@@ -473,7 +484,7 @@ public sealed class LoginHttpTests
                 new { name = "New phone" }
             )
         );
-        await LoginHost.ValueAsync(
+        JsonElement enrolled = await LoginHost.ValueAsync(
             await client.PostAsync(
                 "/auth/identity/factors/totp/enrollment/complete",
                 new
@@ -485,6 +496,8 @@ public sealed class LoginHttpTests
                 }
             )
         );
+        Assert.True(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.False(enrolled.TryGetProperty("session", out _));
         using (
             HttpResponseMessage removed = await client.DeleteAsync(
                 "/auth/identity/factors/lost-key"

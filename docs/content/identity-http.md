@@ -139,34 +139,35 @@ restriction is never lifted by Tasselli.
 
 Since **0.32.0**, an enrollment completed under a fresh primary proof also
 raises the session from Primary to MultiFactor, as a new login with the first
-factor and the new factor would, whether MFA is required or optional. A
-passkey enrollment gives MultiFactor too, never PhishingResistant, since the
-first factor was not. The primary proof is a step-up proof of method Primary:
-the `proof` of `POST /reauthentication/password`, or one the host mints with
+factor and the new factor would, whether MFA is required or optional. A passkey
+enrollment gives MultiFactor too, never PhishingResistant, since the first
+factor was not. The primary proof is a step-up proof of method Primary: the
+`proof` of `POST /reauthentication/password`, or one the host mints with
 `StrongAuthenticationService.CompletePrimaryStepUpAsync` after its own
 reauthentication (for example an external provider reauthentication). Send it
 in the step-up header (`X-Tasselli-Step-Up` by default) with the enrollment
 begin, which records it on the challenge for the completion, or with the
-completion itself. It must be bound to this session and redeemed within
-`StepUpMaximumAge`, and it is single use: the request redeems it, or the
-completion consumes the challenge that carried it. A step-up proof of a
-second factor, or the session alone, never raises, so a session stolen while
-fresh can enroll a factor but does not gain MultiFactor. An account without a
-password or a primary reauthentication the host wires (for example email link
-only) has no such proof and keeps the fallback below. The raise also needs a
-Primary session that is no longer restricted after the lift, is not an
-impersonation, still holds the authentication and versions the request
-started with, and whose account still has the enrolled factor. The session
-keeps its id and its authentication time: the time of the original sign-in, so
-an operation that needs a recent sign-in or a recent password still asks for
-one. Every access and refresh token issued before the raise stops working, and
-the response carries new credentials in the login shape: the browser profile
-gets new cookies and `{signInAgainForMfa: false, session, csrfToken}`, the
-native profile gets `{signInAgainForMfa: false, session, accessToken,
-refreshToken, binding, accessExpiresAt, refreshExpiresAt}` (and `context` with
-session assertions) and must store the new tokens. The store writes an
-`Authentication.SessionAssuranceRaised` audit. A Recovery or MultiFactor
-session is not raised.
+completion itself. It must be minted for this session (the client binding
+Tasselli mints per session, and the session id the proof records) and redeemed
+within `StepUpMaximumAge`, and it is single use: the request redeems it, or the
+completion consumes the challenge that carried it. A step-up proof of a second
+factor, or the session alone, never raises, so a session stolen while fresh can
+enroll a factor but does not gain MultiFactor. An account without a password or
+a primary reauthentication the host wires (for example email link only) has no
+such proof and keeps the fallback below. The raise also needs a Primary session
+that is no longer restricted after the lift, is not an impersonation, still
+holds the authentication and versions the request started with, and whose
+account still has the enrolled factor. The session keeps its id, its
+first-factor method and its authentication time: the time of the original
+sign-in, so an operation that needs a recent sign-in or a recent password still
+asks for one. Every access and refresh token issued before the raise stops
+working, and the response carries new credentials in the login shape: the
+browser profile gets new cookies and `{signInAgainForMfa: false, session,
+csrfToken}`, the native profile gets `{signInAgainForMfa: false, session,
+accessToken, refreshToken, binding, accessExpiresAt, refreshExpiresAt}` (and
+`context` with session assertions) and must store the new tokens. The store
+writes an `Authentication.SessionAssuranceRaised` audit. A Recovery or
+MultiFactor session is not raised.
 
 When the raise does not happen (no primary proof, a product restriction,
 another repair still pending, a concurrent change, a store without

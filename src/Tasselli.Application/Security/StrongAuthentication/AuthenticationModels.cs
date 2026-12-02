@@ -157,6 +157,9 @@ public sealed record AuthenticationCompletion(
     long SessionVersion = 0
 )
 {
+    /// <summary>The session of the actor the proof was minted for, when the actor named one; null on completions written before 0.32.0.</summary>
+    public Guid? SessionId { get; init; }
+
     public override string ToString() => "[authentication completion]";
 }
 
@@ -212,6 +215,9 @@ public sealed record ChallengeStepUp(
 {
     /// <summary>The method of the recorded proof; None on challenges begun before 0.32.0.</summary>
     public StrongAuthenticationMethods Method { get; init; }
+
+    /// <summary>The session the recorded proof was minted for; null when its actor named none or before 0.32.0.</summary>
+    public Guid? SessionId { get; init; }
 }
 
 public sealed record AuthenticationCommit(
@@ -265,6 +271,9 @@ public sealed record VerifiedAuthentication(
 {
     /// <summary>The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code before 0.32.0.</summary>
     public StrongAuthenticationMethods Method { get; init; }
+
+    /// <summary>The session the redeemed proof was minted for; null when its actor named none or before 0.32.0.</summary>
+    public Guid? SessionId { get; init; }
 }
 
 /// <summary>

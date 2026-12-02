@@ -1051,10 +1051,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 {
                     return null;
                 }
-                // The sign-in time stays: a recent sign-in is still asked for.
+                // The first-factor method and the sign-in time stay: a recent
+                // sign-in is still asked for.
                 SessionAuthentication raised = current.Authentication with
                 {
-                    Method = request.Method,
                     Assurance = AuthenticationAssurance.MultiFactor,
                 };
                 try
@@ -1070,19 +1070,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                     return null;
                 }
                 // Every credential issued before the raise ends here, the
-                // retry responses of the login and of past refreshes too. An
-                // ended refresh token is refused without the replay revoke.
+                // retry responses of the login and of past refreshes too. The
+                // expiry is the epoch, not now, so a request that read its
+                // clock before the raise or a node whose clock lags cannot
+                // use one either. An ended refresh token is refused without
+                // the replay revoke.
                 await context
                     .Set<InteractiveSessionTokenRecord>()
                     .Where(value =>
                         value.SessionId == family.Id
-                        && value.ExpiresUtcTicks > now
+                        && value.ExpiresUtcTicks > 0
                     )
                     .ExecuteUpdateAsync(
                         update =>
                             update.SetProperty(
                                 value => value.ExpiresUtcTicks,
-                                now
+                                0L
                             ),
                         cancellationToken
                     );

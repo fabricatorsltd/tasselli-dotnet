@@ -1149,6 +1149,7 @@ public sealed partial class StrongAuthenticationService(
         )
         {
             Method = completion.Method,
+            SessionId = completion.SessionId,
         };
     }
 
@@ -1384,7 +1385,10 @@ public sealed partial class StrongAuthenticationService(
                 expiry,
                 account.SecurityVersion,
                 account.SessionVersion
-            );
+            )
+            {
+                SessionId = actor.SessionId,
+            };
             ImmutableArray<AuthenticationCompletion> current =
             [
                 .. account.Completions.Where(item =>
@@ -1605,6 +1609,7 @@ public sealed partial class StrongAuthenticationService(
                 )
                 {
                     Method = proof.Method,
+                    SessionId = proof.SessionId,
                 }
             : null;
         return new(actor, policy, account, stepUp);

@@ -616,15 +616,16 @@ Since **0.32.0** a factor enrollment completed on the identity routes under a
 fresh step-up proof of method Primary (password reauthentication or
 CompletePrimaryStepUpAsync) raises a Primary session to MultiFactor, unlike an
 elevation, which never changes the session's assurance. The raise keeps the
-session id and its authentication time, so freshness checks still measure from
-the original sign-in, and opens no elevation window. It replaces every access
-and refresh token of the session in the same transaction and writes one
-Authentication.SessionAssuranceRaised audit; an old refresh token is then
-refused as an invalid session, without the replay revoke. Restricted, Recovery
-and impersonation sessions are never raised, nor a session that proves only a
-second factor or nothing. Since 0.32.0 VerifiedAuthentication and
-ChallengeStepUp carry the proof's Method, so a host can tell a primary proof
-apart. See [factor
+session id, its first-factor method and its authentication time, so freshness
+checks still measure from the original sign-in, and opens no elevation window.
+It replaces every access and refresh token of the session in the same
+transaction and writes one Authentication.SessionAssuranceRaised audit; an old
+refresh token is then refused as an invalid session, without the replay revoke.
+Restricted, Recovery and impersonation sessions are never raised, nor a session
+that proves only a second factor or nothing. Since 0.32.0
+VerifiedAuthentication and ChallengeStepUp carry the proof's Method and
+SessionId, and the proof must be minted for the session it raises, so a host
+can tell a primary proof apart. See [factor
 enrollment](doc:identity-http#set-the-mfa-and-reauthentication-policy) for the
 conditions and the response. A custom IInteractiveSessionStore keeps compiling:
 the new RaiseSessionAssuranceAsync member is a default interface method that
@@ -878,6 +879,7 @@ registration order, at most once:
 | `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` returned true |
 | `ImpersonationStarted` | The start commit |
 | `ImpersonationEnded` | The impersonation's own logout or revoke, an end at refresh or authentication (staff deactivated, authorizer refusal), and each impersonation a store cascade ended (since 0.27.0) |
+| `SessionAssuranceRaised` | A factor enrollment raised its session to MultiFactor (since 0.32.0); `Method` is the enrolled factor |
 
 `SecurityEvent` carries the kind, the subject, the time, the `ActorKey` or
 `Actor` and, for factor events, the `Method`. It never carries a token,

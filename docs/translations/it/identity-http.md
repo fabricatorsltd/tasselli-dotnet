@@ -150,37 +150,38 @@ viene mai rimossa da Tasselli.
 
 Dalla **0.32.0**, una registrazione completata con una prova primaria recente
 porta anche la sessione da Primary a MultiFactor, come farebbe un nuovo login
-con il primo fattore e il nuovo fattore, sia con MFA richiesta sia
-facoltativa. Anche la registrazione di una passkey dà MultiFactor, mai
-PhishingResistant, perché il primo fattore non lo era. La prova primaria è una
-prova di verifica rafforzata con metodo Primary: la `proof` di
-`POST /reauthentication/password`, oppure una che l'host emette con
+con il primo fattore e il nuovo fattore, sia con MFA richiesta sia facoltativa.
+Anche la registrazione di una passkey dà MultiFactor, mai PhishingResistant,
+perché il primo fattore non lo era. La prova primaria è una prova di verifica
+rafforzata con metodo Primary: la `proof` di `POST /reauthentication/password`,
+oppure una che l'host emette con
 `StrongAuthenticationService.CompletePrimaryStepUpAsync` dopo una propria
-riautenticazione (per esempio con un provider esterno). Inviala
-nell'header di verifica rafforzata (`X-Tasselli-Step-Up` per impostazione
-predefinita) con l'avvio della registrazione, che la registra sulla challenge
-per il completamento, oppure con il completamento stesso. Deve essere legata a
-questa sessione e riscattata entro `StepUpMaximumAge`, ed è monouso: la
-richiesta la riscatta, oppure il completamento consuma la challenge che la
-porta. Una prova di verifica rafforzata di un secondo fattore, o la sola
-sessione, non innalzano mai, quindi una sessione rubata mentre è recente può
-registrare un fattore ma non ottiene MultiFactor. Un account senza password né
-una riautenticazione primaria collegata dall'host (per esempio solo link via
-email) non ha una prova del genere e resta sul ripiego descritto sotto.
-L'innalzamento richiede anche una sessione Primary che dopo la rimozione non ha
-più restrizioni, non è un'impersonificazione, ha ancora l'autenticazione e le
-versioni con cui la richiesta è iniziata, e il cui account ha ancora il fattore
-registrato. La sessione mantiene il suo id e il suo istante di autenticazione,
-quello dell'accesso originale, quindi un'operazione che richiede un accesso
-recente o una password recente la chiede ancora. Ogni token di accesso e di
-refresh emesso prima dell'innalzamento smette di funzionare, e la risposta
-contiene nuove credenziali nella forma del login: il profilo browser riceve
-nuovi cookie e `{signInAgainForMfa: false, session, csrfToken}`, il profilo
-nativo riceve `{signInAgainForMfa: false, session, accessToken, refreshToken,
-binding, accessExpiresAt, refreshExpiresAt}` (e `context` con le asserzioni di
-sessione) e deve salvare i nuovi token. Lo store scrive un audit
-`Authentication.SessionAssuranceRaised`. Una sessione Recovery o MultiFactor
-non viene innalzata.
+riautenticazione (per esempio con un provider esterno). Inviala nell'header di
+verifica rafforzata (`X-Tasselli-Step-Up` per impostazione predefinita) con
+l'avvio della registrazione, che la registra sulla challenge per il
+completamento, oppure con il completamento stesso. Deve essere emessa per
+questa sessione (il binding del client che Tasselli emette per ogni sessione, e
+l'id di sessione che la prova registra) e riscattata entro `StepUpMaximumAge`,
+ed è monouso: la richiesta la riscatta, oppure il completamento consuma la
+challenge che la porta. Una prova di verifica rafforzata di un secondo fattore,
+o la sola sessione, non innalzano mai, quindi una sessione rubata mentre è
+recente può registrare un fattore ma non ottiene MultiFactor. Un account senza
+password né una riautenticazione primaria collegata dall'host (per esempio solo
+link via email) non ha una prova del genere e resta sul ripiego descritto
+sotto. L'innalzamento richiede anche una sessione Primary che dopo la rimozione
+non ha più restrizioni, non è un'impersonificazione, ha ancora l'autenticazione
+e le versioni con cui la richiesta è iniziata, e il cui account ha ancora il
+fattore registrato. La sessione mantiene il suo id, il metodo del primo fattore
+e il suo istante di autenticazione, quello dell'accesso originale, quindi
+un'operazione che richiede un accesso recente o una password recente la chiede
+ancora. Ogni token di accesso e di refresh emesso prima dell'innalzamento
+smette di funzionare, e la risposta contiene nuove credenziali nella forma del
+login: il profilo browser riceve nuovi cookie e `{signInAgainForMfa: false,
+session, csrfToken}`, il profilo nativo riceve `{signInAgainForMfa: false,
+session, accessToken, refreshToken, binding, accessExpiresAt,
+refreshExpiresAt}` (e `context` con le asserzioni di sessione) e deve salvare i
+nuovi token. Lo store scrive un audit `Authentication.SessionAssuranceRaised`.
+Una sessione Recovery o MultiFactor non viene innalzata.
 
 Quando l'innalzamento non avviene (nessuna prova primaria, una restrizione
 del prodotto, un'altra riparazione ancora in sospeso, una modifica concorrente, uno store senza

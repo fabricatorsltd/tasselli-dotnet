@@ -564,7 +564,7 @@ public interface IInteractiveSessionStore
 
     /// <summary>
     /// Trusted transition after a factor enrollment proven in the session:
-    /// raises it from Primary to MultiFactor with request.Method, keeps its
+    /// raises it from Primary to MultiFactor, keeps its method and
     /// authentication time, ends every token it issued and issues new ones,
     /// in one transaction. Null, with nothing written, when the session is no
     /// longer the one the request read (authentication, versions, access

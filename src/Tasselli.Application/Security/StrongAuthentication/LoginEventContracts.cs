@@ -106,6 +106,9 @@ public enum SecurityEventKind
     /// Actor the staff subject.
     /// </summary>
     ImpersonationEnded,
+
+    /// <summary>Since 0.32.0: a factor enrollment raised its Primary session to MultiFactor. Method is the enrolled factor.</summary>
+    SessionAssuranceRaised,
 }
 
 /// <summary>A security-relevant write that committed. Carries no token, password or code.</summary>

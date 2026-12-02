@@ -13,24 +13,26 @@
   proof of method Primary: the `proof` of `POST /reauthentication/password` or
   one minted by `CompletePrimaryStepUpAsync`, sent in the step-up header with
   the enrollment begin (recorded on the challenge) or with the completion,
-  bound to the session and within `StepUpMaximumAge`. A session alone, or one
-  proving only a second factor, is never raised, so a session stolen while
-  fresh gains no MultiFactor. The session keeps its id and its authentication
-  time, so a recent sign-in or password is still asked for where it was. Every
-  access and refresh token issued before the raise stops working (an old
-  refresh token is refused without the replay revoke), and the response
-  carries the new credentials in the login shape with
-  `signInAgainForMfa: false`: new cookies and `csrfToken` on the browser
-  profile, `accessToken`, `refreshToken` and the rest of the grant on the
-  native profile. Without the proof, or for a restricted, Recovery,
-  MultiFactor or impersonation session, or one changed concurrently, the
-  enrollment succeeds with `{signInAgainForMfa}` as before. The SetupRequired
-  lift is unchanged and runs first. The store writes one
-  `Authentication.SessionAssuranceRaised` audit. `VerifiedAuthentication` and
-  `ChallengeStepUp` gain `Method`. New default member
-  `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, which a third-party
-  store leaves throwing `NotSupportedException` to keep the previous behavior;
-  the EF store implements it without a schema change.
+  minted for this session (its binding and its session id) and within
+  `StepUpMaximumAge`. A session alone, or one proving only a second factor, is
+  never raised, so a session stolen while fresh gains no MultiFactor. The
+  session keeps its id, its first-factor method and its authentication time, so
+  a recent sign-in or password is still asked for where it was. Every access and
+  refresh token issued before the raise stops working (an old refresh token is
+  refused without the replay revoke), and the response carries the new
+  credentials in the login shape with `signInAgainForMfa: false`: new cookies
+  and `csrfToken` on the browser profile, `accessToken`, `refreshToken` and the
+  rest of the grant on the native profile. Without the proof, or for a
+  restricted, Recovery, MultiFactor or impersonation session, or one changed
+  concurrently, the enrollment succeeds with `{signInAgainForMfa}` as before.
+  The SetupRequired lift is unchanged and runs first. The store writes one
+  `Authentication.SessionAssuranceRaised` audit and observers receive the new
+  `SecurityEventKind.SessionAssuranceRaised` with the enrolled factor as
+  `Method`. `VerifiedAuthentication` and `ChallengeStepUp` gain `Method` and
+  `SessionId`, and `AuthenticationCompletion` gains `SessionId`. New default
+  member `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, which a
+  third-party store leaves throwing `NotSupportedException` to keep the previous
+  behavior; the EF store implements it without a schema change.
 
 ## 0.31.0 (2026-12-02)
 

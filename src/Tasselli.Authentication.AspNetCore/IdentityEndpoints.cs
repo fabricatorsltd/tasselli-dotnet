@@ -844,7 +844,7 @@ public static partial class IdentityEndpoints
         }
         SessionGrant? raised =
             facts.Restriction is null
-            && PrimaryProven(http, login, begun, evaluator)
+            && PrimaryProven(http, session, begun, evaluator)
                 ? await RaiseAsync(http, feature, method)
                 : null;
         if (raised is not null)
@@ -875,25 +875,29 @@ public static partial class IdentityEndpoints
     // a stolen session alone never gains MultiFactor: a Primary-method
     // step-up proof (password reauthentication or CompletePrimaryStepUpAsync)
     // redeemed on this request, or recorded on the enrollment challenge at
-    // its begin, of this session's versions and within StepUpMaximumAge.
+    // its begin, minted for this session (not only this client binding), of
+    // its versions and within StepUpMaximumAge.
     // Either is single use: the request redeemed it, or the completion
     // consumed the challenge that carried it.
     private static bool PrimaryProven(
         HttpContext http,
-        SessionAuthentication login,
+        SessionState session,
         ChallengeStepUp? begun,
         AuthenticationPolicyEvaluator evaluator
     )
     {
+        SessionAuthentication login = session.Authentication;
         DateTimeOffset now = evaluator.Now;
         TimeSpan age = evaluator.Options.StepUpMaximumAge;
         bool Fresh(DateTimeOffset at) => at <= now && now - at <= age;
         return Scope(http).StepUp
                 is { Method: StrongAuthenticationMethods.Primary } redeemed
+                && redeemed.SessionId == session.Id
                 && redeemed.Subject == login.Subject
                 && redeemed.SecurityVersion == login.SecurityVersion
                 && Fresh(redeemed.AuthenticatedAt)
             || begun is { Method: StrongAuthenticationMethods.Primary } recorded
+                && recorded.SessionId == session.Id
                 && recorded.SecurityVersion == login.SecurityVersion
                 && recorded.SessionVersion == login.SessionVersion
                 && Fresh(recorded.AuthenticatedAt);

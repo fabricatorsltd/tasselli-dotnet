@@ -886,15 +886,29 @@ public sealed partial class InteractiveSessionService(
         {
             return null;
         }
-        return grant is null
-            ? null
-            : grant with
+        if (grant is null)
+        {
+            return null;
+        }
+        await SecurityEventEmitter.EmitAsync(
+            _observers,
+            new(
+                SecurityEventKind.SessionAssuranceRaised,
+                session.Authentication.Subject,
+                clock.GetUtcNow()
+            )
             {
-                Session = Elevated(
-                    Restrict(grant.Session, principal),
-                    principal.Policy
-                ),
-            };
+                Method = method,
+            },
+            cancellationToken
+        );
+        return grant with
+        {
+            Session = Elevated(
+                Restrict(grant.Session, principal),
+                principal.Policy
+            ),
+        };
     }
 
     private async Task<SessionGrant> StartAsync(

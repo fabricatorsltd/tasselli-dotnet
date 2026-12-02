@@ -25,6 +25,7 @@ public sealed class EnrollmentAssuranceTests
         await f.Base.EnrollTotpAsync();
         SessionState started = await StateAsync(f, grant);
 
+        DateTimeOffset raisedAt = f.Base.Clock.GetUtcNow();
         SessionGrant raised = (await RaiseAsync(f, grant, started))!;
         Assert.Equal(grant.Session.Id, raised.Session.Id);
         Assert.Equal(grant.Binding, raised.Binding);
@@ -32,7 +33,8 @@ public sealed class EnrollmentAssuranceTests
         Assert.NotEqual(grant.RefreshToken, raised.RefreshToken);
         SessionAuthentication proof = raised.Session.Authentication;
         Assert.Equal(AuthenticationAssurance.MultiFactor, proof.Assurance);
-        Assert.Equal(StrongAuthenticationMethods.Totp, proof.Method);
+        // The first-factor method stays, as the sign-in time does.
+        Assert.Equal(grant.Session.Authentication.Method, proof.Method);
         Assert.Equal(login, proof.AuthenticatedAt);
         Assert.Equal(
             grant.Session.AbsoluteExpiresAt,
@@ -56,6 +58,46 @@ public sealed class EnrollmentAssuranceTests
                     )
                 )
                 .Code
+        );
+
+        // A request or node that read its clock before the raise still
+        // finds the old credentials ended.
+        DateTimeOffset before = raisedAt - TimeSpan.FromSeconds(1);
+        Assert.Null(
+            await f.Base.Store.ReadSessionAsync(
+                AuthenticationRules.Hash(grant.AccessToken),
+                false,
+                "test-product",
+                f.Client(grant),
+                before,
+                default
+            )
+        );
+        Assert.Equal(
+            "Authentication.InvalidSession",
+            await CodeAsync(() =>
+                f.Base.Store.RefreshSessionAsync(
+                    new(
+                        AuthenticationRules.Hash(grant.RefreshToken),
+                        AuthenticationRules.Hash(
+                            InteractiveSessionService.NewRequestId()
+                        ),
+                        "test-product",
+                        f.Client(grant),
+                        new(
+                            AuthenticationRules.Token(),
+                            AuthenticationRules.Token(),
+                            grant.Binding
+                        ),
+                        f.Principals.Policy,
+                        before,
+                        TimeSpan.FromMinutes(5),
+                        TimeSpan.FromDays(14),
+                        TimeSpan.FromSeconds(30)
+                    ),
+                    default
+                )
+            )
         );
 
         // Every credential issued before the raise is refused, without the
@@ -229,7 +271,8 @@ public sealed class EnrollmentAssuranceTests
                     ),
                     Policy = f.Principals.Policy with
                     {
-                        Methods = StrongAuthenticationMethods.Primary,
+                        RequiredAssurance =
+                            AuthenticationAssurance.PhishingResistant,
                     },
                 },
                 default
@@ -280,6 +323,42 @@ public sealed class EnrollmentAssuranceTests
             await CodeAsync(() => RaiseAsync(f, grant, started))
         );
         Assert.Equal(0, await AuditsAsync(f, Raised));
+    }
+
+    // A primary step-up proof names the session it was minted for, through
+    // the redemption and onto an enrollment challenge begun under it, so a
+    // raise can tell it from a proof of another session.
+    [Fact]
+    public async Task APrimaryProofCarriesItsSessionAndMethod()
+    {
+        await using SessionFixture f = await StartAsync();
+        SessionGrant grant = await f.LoginAsync();
+        AuthenticationAccount account = (
+            await f.Base.Store.ReadAsync(f.Base.Subject, default)
+        )!;
+        f.Base.Authority.Actor = f.Base.Authority.Actor with
+        {
+            SessionBinding = grant.Binding,
+            AuthenticatedAt = f.Base.Clock.GetUtcNow(),
+            Assurance = AuthenticationAssurance.Primary,
+            SecurityVersion = account.SecurityVersion,
+            SessionId = grant.Session.Id,
+        };
+        string token = (
+            await f.Primary.CompletePrimaryStepUpAsync(
+                account.CredentialVersion,
+                account.SessionVersion
+            )
+        ).Token;
+        VerifiedAuthentication verified = await f.Primary.RedeemStepUpAsync(
+            token,
+            f.Base.Subject,
+            null,
+            AuthenticationAssurance.Primary,
+            default
+        );
+        Assert.Equal(StrongAuthenticationMethods.Primary, verified.Method);
+        Assert.Equal(grant.Session.Id, verified.SessionId);
     }
 
     [PostgresFact, Trait("Category", "Postgres")]

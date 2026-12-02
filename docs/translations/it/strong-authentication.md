@@ -687,17 +687,18 @@ Dalla **0.32.0** la registrazione di un fattore completata sulle route di
 identità con una prova di verifica rafforzata recente di metodo Primary
 (riautenticazione con password o CompletePrimaryStepUpAsync) porta una sessione
 Primary a MultiFactor, a differenza di un'elevazione, che non cambia mai il
-livello di garanzia della sessione. L'innalzamento mantiene l'id della sessione
-e il suo istante di autenticazione, quindi i controlli di freschezza misurano
-ancora dall'accesso originale, e non apre alcuna finestra di elevazione.
-Sostituisce ogni token di accesso e di refresh della sessione nella stessa
-transazione e scrive un audit Authentication.SessionAssuranceRaised; un vecchio
-token di refresh viene poi rifiutato come sessione non valida, senza la revoca
-per riuso. Le sessioni con restrizioni, Recovery e di impersonificazione non
-vengono mai innalzate, né una sessione che dimostra solo un secondo fattore o
-nulla. Dalla 0.32.0 VerifiedAuthentication e ChallengeStepUp riportano il
-Method della prova, così un host può riconoscere una prova primaria. Vedi
-[registrazione dei
+livello di garanzia della sessione. L'innalzamento mantiene l'id della
+sessione, il metodo del primo fattore e il suo istante di autenticazione,
+quindi i controlli di freschezza misurano ancora dall'accesso originale, e non
+apre alcuna finestra di elevazione. Sostituisce ogni token di accesso e di
+refresh della sessione nella stessa transazione e scrive un audit
+Authentication.SessionAssuranceRaised; un vecchio token di refresh viene poi
+rifiutato come sessione non valida, senza la revoca per riuso. Le sessioni con
+restrizioni, Recovery e di impersonificazione non vengono mai innalzate, né una
+sessione che dimostra solo un secondo fattore o nulla. Dalla 0.32.0
+VerifiedAuthentication e ChallengeStepUp riportano il Method e il SessionId
+della prova, e la prova deve essere emessa per la sessione che innalza, così un
+host può riconoscere una prova primaria. Vedi [registrazione dei
 fattori](doc:identity-http#set-the-mfa-and-reauthentication-policy) per le
 condizioni e la risposta. Un IInteractiveSessionStore personalizzato continua a
 compilare: il nuovo membro RaiseSessionAssuranceAsync è un metodo di
@@ -969,6 +970,7 @@ richiesta, nell'ordine di registrazione, al massimo una volta:
 | `LoginProviderUnlinked` | `ILoginProviderLinks.UnlinkAsync` ha restituito true |
 | `ImpersonationStarted` | Il commit dell'avvio |
 | `ImpersonationEnded` | Il logout o la revoca propri dell'impersonificazione, una fine al rinnovo o all'autenticazione (staff disattivato, rifiuto dell'authorizer) e ogni impersonificazione terminata da una cascata dello store (dalla 0.27.0) |
+| `SessionAssuranceRaised` | Una registrazione di un fattore ha portato la sua sessione a MultiFactor (dalla 0.32.0); `Method` è il fattore registrato |
 
 `SecurityEvent` contiene il tipo, il soggetto, l'ora, `ActorKey` o `Actor` e, per
 gli eventi sui fattori, il `Method`. Non contiene mai un token, una password o un
