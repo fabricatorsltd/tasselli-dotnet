@@ -1545,7 +1545,7 @@
   "Mandatory types ignore preferences on the channels they allow and never go to a digest.",
   "Null uses NotificationOptions.DefaultLifetime.",
   "On and Off apply to InApp; Immediate, Daily, Weekly and Off apply to Mail.",
-  "One notification to publish. SourceKey is unique per scope and publisher app, so a replayed publication is a duplicate. Params holds at most 20 string or safe integer values in 2048 bytes; the actor never receives it.",
+  "One notification to publish. SourceKey is unique per scope and publisher app, so a replayed publication is a duplicate. Params holds at most 20 string or safe integer values in 2048 bytes. The actor is left out of the audience.",
   "One or more type segments, each followed by '.', such as \"helpdesk.\" or \"helpdesk.tickets.\".",
   "One page of a group's members; a null NextCursor ends the expansion.",
   "One page of the group's members; cursor is null on the first call.",
@@ -1574,5 +1574,5 @@
   "True for 1 to 365 days, the range of a publication's lifetime.",
   "True when the grant prefix covers the type key.",
   "True when the type is registered and a grant of publisherApp covers it.",
-  "Trusted host configuration of notification publishing. Validation runs at start."
+  "Trusted host configuration of notification publishing. The notification registration checks IsValid at start."
 ]

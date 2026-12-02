@@ -1,8 +1,8 @@
 namespace Tasselli.Application.Notifications;
 
 /// <summary>
-/// Trusted host configuration of notification publishing. Validation runs at
-/// start.
+/// Trusted host configuration of notification publishing. The notification
+/// registration checks IsValid at start.
 /// </summary>
 public sealed class NotificationOptions
 {

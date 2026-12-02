@@ -119,7 +119,8 @@ public enum InboxSetting
 /// <summary>
 /// One notification to publish. SourceKey is unique per scope and publisher
 /// app, so a replayed publication is a duplicate. Params holds at most 20
-/// string or safe integer values in 2048 bytes; the actor never receives it.
+/// string or safe integer values in 2048 bytes. The actor is left out of the
+/// audience.
 /// </summary>
 public sealed record InboxPublication(
     string Scope,
