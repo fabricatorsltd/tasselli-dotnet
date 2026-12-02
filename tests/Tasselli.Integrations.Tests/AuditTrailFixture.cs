@@ -229,10 +229,15 @@ internal sealed class AuditFixture
         bool postgres = false,
         Action<AuditTrailOptions>? configure = null,
         bool tenants = false,
-        long checkpointEvery = 3
+        long checkpointEvery = 3,
+        string? seedDatabase = null
     )
     {
         Postgres = postgres;
+        if (seedDatabase is not null)
+        {
+            File.Copy(seedDatabase, Path);
+        }
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<TimeProvider>(Clock);

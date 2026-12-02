@@ -1,0 +1,73 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+// Fixtures/audit-0.31.0.db was written and sealed by Tasselli 0.31.0 (five
+// entries, five seals, one checkpoint signed with key k1, whose public key
+// sits beside it). The hashes below were read from that file.
+public sealed class AuditUpgradeFixtureTests
+{
+    private static readonly string[] EntryHashes =
+    [
+        "1cb94071e9b9c53ed6c9d3e1858ce000732e1211d75aaa5a2de7c8dc94d3deda",
+        "90734576ebe2989d83c25abfc186f0afcd6b23148af1e8cda7407506a5f6a616",
+        "fb554a5aebe59e41412c968760e12bd6ea332b023b501c4070cdc67f6823d79e",
+        "cb988db611beb08806d776722145408c4ef16df3f3a38783d2aec0c54c7d1bd8",
+        "0ad9771a1e2e703ab12b733e8449725d13b7037fffd0671a090faafd07109d44",
+    ];
+
+    private const string HeadHash =
+        "4c564fae59638ba44eac83b161bd0da03863caf475137c0cfb0d0c9cfd5fde24";
+
+    [Fact]
+    public async Task A031FixtureStillVerifiesAndItsEntriesKeepTheirHashes()
+    {
+        await using AuditFixture f = Open();
+        List<AuditEntryRecord> entries = await f.EntriesAsync();
+
+        Assert.Equal(EntryHashes.Length, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.Equal(1, entry.PayloadVersion);
+            Assert.Equal(entry.ToContent().ComputeHash(), entry.ContentHash);
+        });
+        Assert.Equal(
+            EntryHashes.Order(StringComparer.Ordinal),
+            entries.Select(entry => entry.ContentHash).Order(StringComparer.Ordinal)
+        );
+
+        AuditVerificationReport report = await Verify(f);
+        AuditFixture.Consistent(report);
+        Assert.Equal(5, report.EntriesChecked);
+        Assert.Equal(
+            HeadHash,
+            (await f.Source.ReadHeadAsync("Records:default", default))!.ChainHash
+        );
+    }
+
+    private static AuditFixture Open() =>
+        new(seedDatabase: Path.Combine(AppContext.BaseDirectory, "Fixtures", "audit-0.31.0.db"));
+
+    private static Task<AuditVerificationReport> Verify(AuditFixture f) =>
+        new AuditChainVerifier([]).VerifySourceAsync(
+            f.Source,
+            "Records:default",
+            KeysOf031(f)
+        );
+
+    private static AuditPublicKey[] KeysOf031(AuditFixture f)
+    {
+        string json = File.ReadAllText(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "audit-0.31.0.keys.json")
+        );
+        return
+        [
+            .. JsonSerializer.Deserialize<AuditPublicKey[]>(json)!,
+            .. f.Signer.PublicKeys,
+        ];
+    }
+}
