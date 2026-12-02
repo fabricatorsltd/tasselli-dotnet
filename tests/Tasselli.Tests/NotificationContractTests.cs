@@ -235,6 +235,18 @@ public sealed class NotificationContractTests
         );
         Assert.Equal(InboxSetting.Immediate, both.Default(InboxChannel.Mail));
 
+        NotificationType mandatory = Build(type =>
+            Catalogued(type)
+                .Mandatory()
+                .Allow(InboxChannel.InApp, InboxChannel.Mail)
+        );
+        Assert.True(mandatory.Mandatory);
+        Assert.Equal(InboxSetting.On, mandatory.Default(InboxChannel.InApp));
+        Assert.Equal(
+            InboxSetting.Immediate,
+            mandatory.Default(InboxChannel.Mail)
+        );
+
         NotificationType chosen = Build(type =>
             Catalogued(type)
                 .Category("tickets")
