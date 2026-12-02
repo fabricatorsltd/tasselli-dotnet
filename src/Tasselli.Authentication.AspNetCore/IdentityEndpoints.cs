@@ -883,6 +883,14 @@ public static partial class IdentityEndpoints
             }
             return raised;
         }
+        catch (StrongAuthenticationException error)
+            when (error.Code == "Authentication.InvalidSession")
+        {
+            // The enrollment ended the session (FactorChangeEffect RevokeAll)
+            // or another request changed it.
+            LogRaiseRefused(logger, session.Id);
+            return null;
+        }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             LogRaiseFailed(logger, session.Id, error);

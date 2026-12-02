@@ -179,6 +179,49 @@ public sealed partial class SessionHttpTests
         );
     }
 
+    // With RevokeAll the enrollment ends the session it ran in: the raise
+    // cannot happen, the enrollment still succeeds and the client is told
+    // to sign in again.
+    [Theory]
+    [InlineData(SessionProfile.Browser)]
+    [InlineData(SessionProfile.Native)]
+    public async Task AnEnrollmentThatEndsTheSessionFallsBackToSignInAgain(
+        SessionProfile profile
+    )
+    {
+        await using var host = new HttpFixture();
+        await StartIdentityAsync(host, Admitted(host), options =>
+        {
+            options.Mfa.Required = true;
+            options.FactorChangeEffect = FactorChangeSessionEffect.RevokeAll;
+        });
+        Caller caller = await Caller.LoginAsync(host, profile);
+        JsonElement totp = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        JsonElement enrolled = await ValueAsync(
+            await caller.SendAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = host.State.Base.Code(
+                        totp.GetProperty("sharedSecret").GetString()!
+                    ),
+                }
+            )
+        );
+        Assert.True(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.False(enrolled.TryGetProperty("session", out _));
+        Assert.Equal(
+            0,
+            await EventCountAsync(host, "Authentication.SessionAssuranceRaised")
+        );
+    }
+
     private static async Task<int> EventCountAsync(
         HttpFixture host,
         string code
