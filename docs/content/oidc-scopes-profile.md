@@ -5,9 +5,17 @@ without replacing the protocol handler or changing existing consumers implicitly
 
 ## Configure exact scopes
 
-`OidcProvider.Scopes` defaults to `["openid", "email"]` for every provider.
+Since **0.31.0**, `OidcProvider.Scopes` defaults to `["openid", "email", "profile"]`
+for Google and Microsoft, which send the `name` claim (and Google the `picture`
+claim) only when `profile` is requested, and to `["openid", "email"]` for Apple. Apple has no
+`profile` scope: its name arrives only in the unsigned first-login `user` form
+field, which Tasselli ignores. Before 0.31.0 every provider defaulted to
+`["openid", "email"]`. The default follows the profile passed to the
+constructor; changing `Profile` later with a `with` expression keeps the
+earlier default.
+
 An explicit list replaces that default; Tasselli never appends hidden scopes.
-Request `profile` for Google when the product needs the optional profile claims:
+To keep the Google consent screen without the profile request, as before 0.31.0:
 
 ```csharp
 services.AddTasselliOidc(new OidcProvider(
@@ -16,7 +24,7 @@ services.AddTasselliOidc(new OidcProvider(
     configuredClientId,
     new Uri("https://login.example.test"))
 {
-    Scopes = ["openid", "email", "profile"],
+    Scopes = ["openid", "email"],
 });
 ```
 

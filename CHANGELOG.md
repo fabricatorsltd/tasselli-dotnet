@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: `OidcProvider.Scopes` defaults to `openid email profile` for the
+  Google and Microsoft profiles. Both send the `name` claim only with
+  `profile`, and Google sends `picture` only with it (Microsoft sends none);
+  with the previous `openid email` default `OidcExternalIdentity.DisplayName`
+  was always null for them, and `PictureUrl` for Google.
+  Apple keeps `openid email`: it has no `profile` scope, and its name arrives
+  only in the unsigned first-login `user` form field, which Tasselli ignores. An
+  explicit `Scopes` still replaces the default exactly. The default follows the
+  profile passed to the constructor; a later `with { Profile = ... }` keeps the
+  earlier default. After the upgrade the Google and Microsoft consent screens
+  of web login, linking and reauthentication also ask for the basic profile. To
+  keep the previous request, set `Scopes = ["openid", "email"]` on those
+  providers. Native SDK consent is configured separately and does not change.
+
 ## 0.30.0 (2026-12-01)
 
 - Add subject-bound email confirmation links and grouped six-character codes

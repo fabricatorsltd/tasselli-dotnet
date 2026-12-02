@@ -243,7 +243,8 @@ Version **0.20.0** adds explicit per-provider OIDC scopes, preserving the defaul
 `openid email`, and optional signed `DisplayName`/`PictureUrl` values in web and
 native completion. Profile data never grants identity/linking authority, and
 Tasselli fetches neither UserInfo nor pictures. See
-[scope/profile configuration](content/oidc-scopes-profile.md).
+[scope/profile configuration](content/oidc-scopes-profile.md). Since 0.31.0
+Google and Microsoft default to `openid email profile`.
 Local release verification: **781 SDK-only tests and all 18 real PostgreSQL tests
 pass (799 distinct tests)**. The full source/unused-import/style/analyzer/layout
 gate, 30 independent NuGet consumers/tools and 61-page documentation export pass.

@@ -274,7 +274,8 @@ controls to the target would outlive the impersonation.
 ## Provider profiles
 
 - Google uses its fixed authority and code/PKCE S256 flow. Its default scopes are
-  openid/email; 0.20.0 adds [an explicit scope list and optional profile data](doc:oidc-scopes-profile).
+  openid/email/profile since 0.31.0 (openid/email before); 0.20.0 adds
+  [an explicit scope list and optional profile data](doc:oidc-scopes-profile).
 - Apple uses its fixed authority, code flow and form_post callback. PKCE is explicitly
   disabled for this profile, rather than inferred from another provider. Only signed
   identity claims are returned; Apple's unsigned first-login profile is ignored.

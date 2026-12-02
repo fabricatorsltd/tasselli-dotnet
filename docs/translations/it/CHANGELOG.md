@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: `OidcProvider.Scopes` usa per impostazione predefinita
+  `openid email profile` per i profili Google e Microsoft. Entrambi inviano il
+  claim `name` solo con `profile`, e Google invia `picture` solo con esso
+  (Microsoft non lo invia); con il precedente valore predefinito `openid email`
+  `OidcExternalIdentity.DisplayName` era sempre null per questi provider, e
+  `PictureUrl` per Google. Apple mantiene `openid email`: non ha uno scope
+  `profile`, e il suo nome arriva solo nel campo `user` non firmato del primo
+  accesso, che Tasselli ignora. Uno `Scopes` esplicito sostituisce ancora
+  esattamente il valore predefinito. Il valore predefinito segue il profilo
+  passato al costruttore; un successivo `with { Profile = ... }` mantiene il
+  valore predefinito precedente. Dopo l'aggiornamento le schermate di consenso
+  di Google e Microsoft per login web, collegamento e riautenticazione chiedono
+  anche il profilo di base. Per mantenere la richiesta precedente, imposta
+  `Scopes = ["openid", "email"]` su quei provider. Il consenso degli SDK nativi
+  si configura separatamente e non cambia.
+
 ## 0.30.0 (2026-12-01)
 
 - Aggiunta della conferma email tramite link vincolato al soggetto e codici
