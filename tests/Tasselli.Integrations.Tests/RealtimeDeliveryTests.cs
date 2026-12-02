@@ -4,8 +4,10 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
+using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Realtime.SignalR;
 using static Tasselli.Integrations.Tests.RealtimeHost;
 using Store = Tasselli.Integrations.Tests.RealtimeFunnelTests.Store;
@@ -380,6 +382,48 @@ public sealed class RealtimeDeliveryTests
         await Assert.ThrowsAsync<StrongAuthenticationException>(() =>
             old.AuthenticateAsync(session.AccessToken, session.Client)
         );
+    }
+
+    [Fact]
+    public Task SubjectErasureClosesTheSubject() => ErasureAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresSubjectErasureClosesTheSubject() => ErasureAsync(true);
+
+    private static async Task ErasureAsync(bool postgres)
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(
+            postgres
+        );
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            h.F.Store,
+            h.F.Clock
+        );
+        Session one = await host.LoginAsync(h.A);
+        Session two = await host.LoginAsync(h.A);
+        Session other = await host.LoginAsync(h.B);
+        await using Watch first = await host.ConnectAsync(one);
+        await using Watch second = await host.ConnectAsync(two);
+        await using Watch kept = await host.ConnectAsync(other);
+        var eraser = new SubjectEraser(
+            new EfIdentityErasure<ErasureContext>(
+                h.F.Store,
+                Options.Create(h.Limits),
+                Options.Create(new PasswordCredentialOptions()),
+                Options.Create(new TasselliIdentityOptions()),
+                new ServiceCollection().BuildServiceProvider()
+            ),
+            [],
+            [],
+            Options.Create(new SubjectErasureOptions()),
+            h.F.Clock,
+            host.Services.GetServices<ISessionEndChannel>()
+        );
+
+        await eraser.EraseAsync(new(h.A, "staff-1"), default);
+
+        await Task.WhenAll(first.ClosesAsync(), second.ClosesAsync());
+        await StayOpenAsync(kept);
     }
 
     private static async Task PasswordAsync(Store store)
