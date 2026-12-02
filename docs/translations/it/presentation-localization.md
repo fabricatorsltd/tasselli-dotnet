@@ -146,8 +146,9 @@ la lingua di base dichiarata e infine il valore predefinito dichiarato
 dall'app. Per ogni locale dai precedenza ai valori del tenant rispetto a
 quelli del catalogo di base. Registra il locale effettivamente usato.
 La sorgente e il compositore operano solo sul locale dell'ambito esplicito.
-Per pluralizzazione, interpolazione di parametri e testo formattato serve
-un formatter sottoposto a revisione separata. Tratta i messaggi come dati
+Per pluralizzazione e interpolazione di parametri dei testi delle notifiche
+usa il [formatter dei messaggi di notifica](doc:presentation-localization#formatter-dei-messaggi-di-notifica);
+il testo formattato serve un formatter sottoposto a revisione separata. Tratta i messaggi come dati
 semplici, evitando di eseguirli come template o di considerarli HTML
 attendibile. Applica l'escape adatto al contesto di output.
 
@@ -347,6 +348,130 @@ var clock = new ZonedClock(
 DateTimeOffset from = clock.StartOfDay(clock.Today);
 DateTimeOffset until = clock.EndOfDay(clock.Today);
 ```
+
+## Formatter dei messaggi di notifica
+
+`InboxMessagePattern` in `Tasselli.Application.Notifications` formatta i testi
+delle notifiche: segnaposto con nome e selezione del plurale, un sottoinsieme di
+ICU MessageFormat. È codice semplice, senza I/O e senza persistenza.
+Disponibile dalla **0.32.0**.
+
+```csharp
+InboxMessagePattern pattern = InboxMessagePattern.Parse(
+    "L'utente {name} ha caricato {n, plural, one {# file} other {# file}}");
+InboxFormatResult result = pattern.Format(
+    "it",
+    new Dictionary<string, InboxMessageValue>
+    {
+        ["name"] = InboxMessageValue.FromText("Anna"),
+        ["n"] = InboxMessageValue.FromInteger(3),
+    },
+    InboxFormatLimits.Text);
+// result.Text: L'utente Anna ha caricato 3 file
+```
+
+`Parse` lancia `InboxPatternException` per un pattern malformato; il messaggio
+indica il motivo e la posizione, mai il pattern. `Format` non lancia mai per il
+contenuto: un `InboxFormatResult` fallito indica l'errore e il parametro, mai un
+valore, così il chiamante può passare al testo candidato successivo.
+
+### Sintassi
+
+```
+message   := (literal | quoted | argument)*
+argument  := '{' ws name ws '}'
+           | '{' ws name ws ',' ws 'plural' ws ',' ws branch (ws branch)* ws '}'
+branch    := ('=' digits | 'zero' | 'one' | 'two' | 'few' | 'many' | 'other')
+             ws '{' inner '}'
+inner     := (literal | quoted | '#' | '{' ws name ws '}')*
+ws        := Pattern_White_Space*
+name      := [A-Za-z_][A-Za-z0-9_]{0,63}
+```
+
+- `ws` è l'insieme Unicode Pattern_White_Space: da U+0009 a U+000D, U+0020,
+  U+0085, U+200E, U+200F, U+2028 e U+2029, quindi a capo e segni di direzione
+  sono ammessi attorno ai token di un plurale.
+- Un ramo contiene testo, `#` (il numero, stampato come cifre semplici senza
+  raggruppamento e con il suo segno) e segnaposto. Un plurale non può annidarsi
+  in un ramo.
+- `other` è obbligatorio. Sono malformati i rami duplicati (`one` due volte,
+  `=1` e `=01`), i selettori sconosciuti, una `}` isolata fuori da un testo
+  tra apici e un pattern oltre 8192 caratteri.
+- È supportato solo `plural`. Date, numeri, `select` e ordinali no.
+
+### Apostrofi
+
+Gli apostrofi seguono la modalità `DOUBLE_OPTIONAL` di ICU:
+
+- `''` è un solo apostrofo ovunque.
+- Un apostrofo singolo apre un tratto tra apici solo se il carattere
+  successivo è `{` o `}`, oppure `#` dentro un ramo di plurale. Il tratto
+  arriva fino al successivo apostrofo singolo, dove `''` è un apostrofo. Un
+  tratto non terminato è malformato.
+- Ogni altro apostrofo è letterale: `L'utente {name}` e `dell'ordine` non
+  richiedono escape, e `'{'nome'}'` stampa `{nome}`.
+
+Un apostrofo subito prima di un segnaposto apre un tratto. `l'{name}` è
+malformato (non terminato), mentre `l'{name} dell'ordine` è valido ma inghiotte
+il segnaposto e stampa `l{name} dellordine`. Di' ai traduttori di scrivere
+`l''{name}` o di usare U+2019 (virgoletta singola destra), che è testo
+semplice. `InboxMessagePattern.Parameters` elenca i segnaposto che il pattern
+usa davvero e `Unused` restituisce i parametri dichiarati che non usa: così un
+controllo all'avvio trova un segnaposto inghiottito.
+
+### Plurali
+
+Un ramo esatto `=N` ha la precedenza. Altrimenti la categoria cardinale CLDR
+dell'intero per il locale del testo sceglie il ramo, e `other` è il ripiego. Il
+segno è ignorato per la categoria. Un locale si risolve con la propria regola,
+poi con quella di ogni genitore (`it-CH`, poi `it`), senza distinguere
+maiuscole.
+
+`InboxPluralRules.Cldr` contiene una tabella generata per 16 lingue: ar, cs,
+de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk. Proviene da CLDR 49
+(release 49.0.0 di cldr-json, `plurals.json`, fissata con SHA-256 nel file
+generato), e `InboxPluralRules.CldrVersion` ne registra la versione. I
+messaggi formattano solo interi, quindi le regole sono valutate senza cifre
+decimali e senza esponente compatto: in it, fr, es e pt, 1000000 e i suoi
+multipli sono `many`. `pt` è la regola brasiliana (0 e 1 sono `one`); una
+regione non seleziona un'altra regola CLDR. Un prodotto aggiunge una lingua o
+sostituisce una regione con `With` e passa le regole a `Format`:
+
+```csharp
+InboxPluralRules rules = InboxPluralRules.Cldr.With(
+    "pt-PT", n => n == 1 ? InboxPluralCategory.One : InboxPluralCategory.Other);
+```
+
+Un locale senza regola fa fallire `Format` con `MissingPluralRule` quando il
+pattern ha un plurale. `Supports` permette a un controllo all'avvio di
+rifiutare un tale locale. Rigenera la tabella con
+`dotnet run --project tools/Tasselli.Notifications.Cldr.Tool`; lo strumento
+scarica la release fissata, rifiuta un file con hash diverso e riscrive la
+tabella e i campioni dei test byte per byte uguali a ogni esecuzione
+(`-- --check` si limita a confrontare).
+
+### Valori e output
+
+- Ogni parametro usato dal pattern va passato, anche se si trova in un ramo non
+  scelto; i valori in più sono ignorati. Gli argomenti di un plurale devono
+  essere interi, e gli interi devono stare entro +/- (2^53 - 1).
+- I valori di testo perdono i caratteri Cc e Cf (controlli bidi, caratteri a
+  larghezza zero e altri caratteri di formato) e sono tagliati a 120 caratteri
+  su un confine di elemento di testo, con `...` compresi nei 120. Un valore non
+  viene mai riesaminato, quindi graffe e apostrofi in un valore restano testo.
+- Il risultato mantiene ZWJ, ZWNJ, LRM e RLM del testo del traduttore, e
+  rimuove i controlli bidi di embedding, override e isolate (da U+202A a U+202E,
+  da U+2066 a U+2069) e i Cc tranne l'a capo. I surrogati isolati sono
+  scartati ovunque. `InboxFormatLimits.Title` è una riga di al massimo 160
+  caratteri e `InboxFormatLimits.Text` mantiene gli a capo fino a 1000. Un testo
+  più lungo è tagliato su un confine di elemento di testo con `...` dentro il
+  limite, e nessuna formattazione fallisce per la lunghezza. Le lunghezze
+  contano unità di codice UTF-16.
+
+L'output è testo semplice per l'interfaccia; un template di posta lo codifica
+per l'HTML. I client di posta possono trasformare indirizzi e URL del testo
+semplice in link, quindi non passare URL controllati dall'utente come
+parametri.
 
 ## Guide di integrazione correlate
 

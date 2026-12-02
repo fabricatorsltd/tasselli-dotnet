@@ -120,8 +120,10 @@ allow-all source, public editing endpoint or global mutable dictionary.
 Select fallback explicitly: requested locale, declared parent language, then
 the app's declared default, with tenant override before the base at each chosen
 locale. Record the locale actually used. The exact-scope source/composer does
-not silently select a different locale. Pluralization, parameter interpolation
-and rich text require a separately reviewed formatter; messages are plain data,
+not silently select a different locale. Pluralization and parameter interpolation
+of notification texts use the
+[notification message formatter](doc:presentation-localization#notification-message-formatter);
+rich text requires a separately reviewed formatter; messages are plain data,
 never executable templates or trusted HTML. Escape for the actual output context.
 
 Publish a new durable revision whenever content changes. Cache and invalidation
@@ -294,6 +296,125 @@ var clock = new ZonedClock(
 DateTimeOffset from = clock.StartOfDay(clock.Today);
 DateTimeOffset until = clock.EndOfDay(clock.Today);
 ```
+
+## Notification message formatter
+
+`InboxMessagePattern` in `Tasselli.Application.Notifications` formats the
+texts of notifications: named placeholders and plural selection, a subset of
+ICU MessageFormat. It is plain code with no I/O and no persistence. Available
+since **0.32.0**.
+
+```csharp
+InboxMessagePattern pattern = InboxMessagePattern.Parse(
+    "L'utente {name} ha caricato {n, plural, one {# file} other {# file}}");
+InboxFormatResult result = pattern.Format(
+    "it",
+    new Dictionary<string, InboxMessageValue>
+    {
+        ["name"] = InboxMessageValue.FromText("Anna"),
+        ["n"] = InboxMessageValue.FromInteger(3),
+    },
+    InboxFormatLimits.Text);
+// result.Text: L'utente Anna ha caricato 3 file
+```
+
+`Parse` throws `InboxPatternException` for a malformed pattern; its message
+names the reason and the position, never the pattern. `Format` never throws for
+content: a failed `InboxFormatResult` names the error and the parameter, never a
+value, so a caller can move to its next candidate text.
+
+### Syntax
+
+```
+message   := (literal | quoted | argument)*
+argument  := '{' ws name ws '}'
+           | '{' ws name ws ',' ws 'plural' ws ',' ws branch (ws branch)* ws '}'
+branch    := ('=' digits | 'zero' | 'one' | 'two' | 'few' | 'many' | 'other')
+             ws '{' inner '}'
+inner     := (literal | quoted | '#' | '{' ws name ws '}')*
+ws        := Pattern_White_Space*
+name      := [A-Za-z_][A-Za-z0-9_]{0,63}
+```
+
+- `ws` is the Unicode Pattern_White_Space set: U+0009 to U+000D, U+0020, U+0085,
+  U+200E, U+200F, U+2028 and U+2029, so newlines and direction marks are
+  allowed around the tokens of a plural.
+- A branch holds text, `#` (the number, printed as plain digits with no
+  grouping and its sign) and placeholders. A plural cannot nest inside a branch.
+- `other` is required. Duplicate branches (`one` twice, `=1` and `=01`),
+  unknown selectors, a lone `}` outside a quote and a pattern over 8192
+  characters are malformed.
+- Only `plural` is supported. Dates, numbers, `select` and ordinals are not.
+
+### Apostrophes
+
+Apostrophes follow ICU's `DOUBLE_OPTIONAL` mode:
+
+- `''` is one apostrophe anywhere.
+- A single apostrophe starts a quoted span only when the next character is `{`
+  or `}`, or `#` inside a plural branch. The span runs to the next single
+  apostrophe, where `''` is an apostrophe. An unterminated span is malformed.
+- Any other apostrophe is literal, so `L'utente {name}` and `dell'ordine` need
+  no escaping, and `'{'nome'}'` prints `{nome}`.
+
+An apostrophe right before a placeholder starts a span. `l'{name}` is
+malformed (unterminated), and `l'{name} dell'ordine` parses but swallows the
+placeholder and prints `l{name} dellordine`. Tell translators to write
+`l''{name}` or to use U+2019 (right single quotation mark), which is plain
+text. `InboxMessagePattern.Parameters` lists the placeholders a pattern really
+uses and `Unused` returns the declared parameters it does not, which is how a
+start check finds a swallowed placeholder.
+
+### Plurals
+
+An exact `=N` branch wins. Otherwise the CLDR cardinal category of the integer
+for the text's locale picks the branch, and `other` is the fallback. The sign is
+ignored for the category. A locale resolves to its own rule, then to each
+parent (`it-CH`, then `it`), ignoring case.
+
+`InboxPluralRules.Cldr` holds a generated table for 16 languages: ar, cs, de,
+en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl and uk. It comes from CLDR 49
+(cldr-json release 49.0.0, `plurals.json`, pinned by SHA-256 in the generated
+file), and `InboxPluralRules.CldrVersion` records the version. Messages only
+format integers, so the rules are evaluated with no fraction digits and no
+compact exponent: in it, fr, es and pt, 1000000 and its multiples are `many`.
+`pt` is the Brazilian rule (0 and 1 are `one`); a region does not select another
+CLDR rule. A product adds a language or replaces a region with `With`, and
+passes the rules to `Format`:
+
+```csharp
+InboxPluralRules rules = InboxPluralRules.Cldr.With(
+    "pt-PT", n => n == 1 ? InboxPluralCategory.One : InboxPluralCategory.Other);
+```
+
+A locale without a rule fails `Format` with `MissingPluralRule` when the
+pattern has a plural. `Supports` lets a start check refuse such a locale.
+Regenerate the table with
+`dotnet run --project tools/Tasselli.Notifications.Cldr.Tool`; the tool
+downloads the pinned release, refuses a file whose hash differs, and rewrites
+the table and the test samples byte for byte the same each time (`-- --check`
+only compares).
+
+### Values and output
+
+- Every parameter the pattern uses must be passed, even one in a branch that is
+  not chosen; extra values are ignored. Plural arguments must be integers, and
+  integers must be within +/- (2^53 - 1).
+- Text values lose Cc and Cf characters (bidi controls, zero-width and other
+  format characters) and are cut at 120 characters at a text element boundary,
+  with `...` counted in the 120. A value is never scanned again, so braces and
+  apostrophes in a value stay text.
+- The result keeps ZWJ, ZWNJ, LRM and RLM from the translator text, and drops
+  the bidi embedding, override and isolate controls (U+202A to U+202E, U+2066
+  to U+2069) and Cc except newline. Lone surrogates are dropped everywhere.
+  `InboxFormatLimits.Title` is one line of at most 160 characters and
+  `InboxFormatLimits.Text` keeps newlines up to 1000. Longer text is cut at a
+  text element boundary with `...` inside the limit, and no format fails for
+  length. Lengths count UTF-16 code units.
+
+The output is plain text for the interface; a mail template encodes it for
+HTML. Mail clients may turn addresses and URLs in plain text into links, so do
+not pass user-controlled URLs as parameters.
 
 ## Related integration guides
 

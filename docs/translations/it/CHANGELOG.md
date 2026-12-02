@@ -62,6 +62,17 @@
   e `tasselli:` per gli scope sono riservati. Store, dispatcher e route
   arrivano in questa stessa release; i tipi esistenti di `IRealtimePublisher`
   non cambiano.
+- Aggiunti `InboxMessagePattern`, `InboxPluralRules` e i tipi collegati in
+  `Tasselli.Application.Notifications`: un formatter di testo semplice per i
+  testi delle notifiche con segnaposto con nome e selezione `plural` (`=N` e le
+  categorie cardinali CLDR), apostrofi ICU `DOUBLE_OPTIONAL`, pulizia di valori
+  e output e tagli su un confine di elemento di testo. Le regole dei plurali
+  per ar, cs, de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk
+  provengono da una tabella generata da CLDR 49 con
+  `tools/Tasselli.Notifications.Cldr.Tool`; un prodotto registra altri locale
+  con `InboxPluralRules.With`. Il formatter non ha persistenza e nulla da
+  migrare. La sintassi e la regola per i traduttori su `l''{name}` sono nella
+  pagina sulla presentazione.
 
 ## 0.31.0 (2026-12-02)
 
