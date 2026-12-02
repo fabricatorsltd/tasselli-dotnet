@@ -20,26 +20,22 @@ internal static class InboxText
                 rune =>
                     Rune.GetUnicodeCategory(rune)
                         is UnicodeCategory.Control
-                            or UnicodeCategory.Format,
+                            or UnicodeCategory.Format
+                        ? null
+                        : rune,
                 MaximumValueLength
             ),
             MaximumValueLength
         );
 
     // Formatted text: bidi embedding, override and isolate controls and Cc
-    // (except newline where allowed) removed; ZWJ, ZWNJ, LRM and RLM stay.
+    // (except newline where allowed) removed; ZWJ, ZWNJ, LRM and RLM stay. A
+    // title has no line break, so newline, U+2028 and U+2029 become a space.
     public static string CleanOutput(string text, InboxFormatLimits limits) =>
         Cut(
             Filter(
                 text,
-                rune =>
-                    rune.Value
-                        is >= 0x202A
-                            and <= 0x202E
-                            or >= 0x2066
-                            and <= 0x2069
-                    || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control
-                        && !(limits.AllowNewlines && rune.Value == '\n'),
+                rune => MapOutput(rune, limits.AllowNewlines),
                 limits.MaximumLength
             ),
             limits.MaximumLength
@@ -49,7 +45,7 @@ internal static class InboxText
     // so a huge input costs a bounded amount.
     private static string Filter(
         string text,
-        Func<Rune, bool> remove,
+        Func<Rune, Rune?> map,
         int maximum
     )
     {
@@ -63,13 +59,29 @@ internal static class InboxText
                 out int consumed
             );
             index += Math.Max(consumed, 1);
-            if (status != OperationStatus.Done || remove(rune))
+            if (status == OperationStatus.Done && map(rune) is { } kept)
             {
-                continue;
+                result.Append(kept.ToString());
             }
-            result.Append(rune.ToString());
         }
         return result.ToString();
+    }
+
+    private static Rune? MapOutput(Rune rune, bool allowNewlines)
+    {
+        if (rune.Value is >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069)
+        {
+            return null;
+        }
+        if (!allowNewlines && rune.Value is '\n' or 0x2028 or 0x2029)
+        {
+            return new Rune(' ');
+        }
+        return
+            Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control
+            && !(allowNewlines && rune.Value == '\n')
+            ? null
+            : rune;
     }
 
     private static string Cut(string text, int maximum)

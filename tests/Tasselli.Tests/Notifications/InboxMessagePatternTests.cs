@@ -609,11 +609,52 @@ public sealed class InboxMessagePatternTests
     }
 
     [Fact]
-    public void A_title_has_no_newline()
+    public void A_title_has_no_line_break_so_each_becomes_a_space()
     {
-        InboxFormatResult result = Run("a\nb\r\nc", "en", InboxFormatLimits.Title);
+        Assert.Equal(
+            "a b c",
+            Run("a\nb\r\nc", "en", InboxFormatLimits.Title).Text
+        );
+        Assert.Equal(
+            "a b c",
+            Run("a\u2028b\u2029c", "en", InboxFormatLimits.Title).Text
+        );
+    }
 
-        Assert.Equal("abc", result.Text);
+    [Fact]
+    public void A_value_with_a_line_break_loses_it_before_the_title_rule_applies()
+    {
+        Assert.Equal(
+            "ab",
+            Run("{v}", "en", InboxFormatLimits.Title, ("v", "a\nb")).Text
+        );
+    }
+
+    [Fact]
+    public void A_huge_value_used_many_times_is_cleaned_once()
+    {
+        string noise = new string('\u200B', 1_000_000);
+        string pattern = string.Concat(Enumerable.Repeat("{v}", 2500));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        InboxFormatResult result = Run(pattern, "en", null, ("v", noise + "x"));
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1000, result.Text!.Length);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void TryParse_answers_false_for_null()
+    {
+        Assert.False(InboxMessagePattern.TryParse(null!, out InboxMessagePattern? none));
+        Assert.Null(none);
+    }
+
+    [Fact]
+    public void A_placeholder_accepts_an_integer_as_plain_digits()
+    {
+        Assert.Equal("n=-42", Text("n={n}", "en", ("n", -42)));
     }
 
     [Fact]

@@ -77,6 +77,7 @@ internal static class Emitter
                 CultureInfo.InvariantCulture,
                 $"    private static InboxPluralCategory {Method(language)}(long n)\n    {{\n"
             );
+            bool always = false;
             foreach (string category in Order[..^1])
             {
                 PluralRule? rule = rules[language]
@@ -90,13 +91,26 @@ internal static class Emitter
                 }
                 string name =
                     char.ToUpperInvariant(category[0]) + category[1..];
+                if (condition == "true")
+                {
+                    // Every integer matches: later categories are unreachable.
+                    text.Append(
+                        CultureInfo.InvariantCulture,
+                        $"        return InboxPluralCategory.{name};\n"
+                    );
+                    always = true;
+                    break;
+                }
                 text.Append(
-                    condition == "true"
-                        ? $"        return InboxPluralCategory.{name};\n"
-                        : $"        if ({condition})\n        {{\n            return InboxPluralCategory.{name};\n        }}\n\n"
+                    CultureInfo.InvariantCulture,
+                    $"        if ({condition})\n        {{\n            return InboxPluralCategory.{name};\n        }}\n\n"
                 );
             }
-            text.Append("        return InboxPluralCategory.Other;\n    }\n");
+            text.Append(
+                always
+                    ? "    }\n"
+                    : "        return InboxPluralCategory.Other;\n    }\n"
+            );
         }
         text.Append("}\n");
         return text.ToString();

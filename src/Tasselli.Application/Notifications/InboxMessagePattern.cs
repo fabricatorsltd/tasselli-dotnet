@@ -64,6 +64,11 @@ public sealed class InboxMessagePattern
 
     public static bool TryParse(string pattern, out InboxMessagePattern? result)
     {
+        if (pattern is null)
+        {
+            result = null;
+            return false;
+        }
         try
         {
             result = Parse(pattern);
@@ -110,7 +115,8 @@ public sealed class InboxMessagePattern
             limits.MaximumLength,
             InboxText.Ellipsis.Length + 1
         );
-        InboxFormatResult? invalid = Check(values);
+        var text = new Dictionary<string, string>(StringComparer.Ordinal);
+        InboxFormatResult? invalid = Check(values, text);
         if (invalid is not null)
         {
             return invalid;
@@ -123,6 +129,7 @@ public sealed class InboxMessagePattern
                 part,
                 locale,
                 values,
+                text,
                 rules ?? InboxPluralRules.Cldr,
                 0
             );
@@ -160,8 +167,10 @@ public sealed class InboxMessagePattern
         }
     }
 
+    // Each text value is cleaned once, however often the pattern uses it.
     private InboxFormatResult? Check(
-        IReadOnlyDictionary<string, InboxMessageValue> values
+        IReadOnlyDictionary<string, InboxMessageValue> values,
+        Dictionary<string, string> text
     )
     {
         foreach (string name in Parameters)
@@ -194,6 +203,10 @@ public sealed class InboxMessagePattern
                     name
                 );
             }
+            else
+            {
+                text[name] = InboxText.CleanValue(value.Text);
+            }
         }
         return null;
     }
@@ -203,6 +216,7 @@ public sealed class InboxMessagePattern
         Part part,
         string locale,
         IReadOnlyDictionary<string, InboxMessageValue> values,
+        Dictionary<string, string> text,
         InboxPluralRules rules,
         long hash
     )
@@ -220,7 +234,7 @@ public sealed class InboxMessagePattern
                 output.Append(
                     value.IsInteger
                         ? value.Number.ToString(CultureInfo.InvariantCulture)
-                        : InboxText.CleanValue(value.Text!)
+                        : text[placeholder.Name]
                 );
                 break;
             case Plural plural:
@@ -264,6 +278,7 @@ public sealed class InboxMessagePattern
                         inner,
                         locale,
                         values,
+                        text,
                         rules,
                         number
                     );

@@ -65,6 +65,9 @@ public sealed class InboxPluralRulesTests
     [InlineData("it", 2_000_000, InboxPluralCategory.Many)]
     [InlineData("it", 1_000, InboxPluralCategory.Other)]
     [InlineData("it", 0, InboxPluralCategory.Other)]
+    [InlineData("es", 1_000_000, InboxPluralCategory.Many)]
+    [InlineData("pt", 3_000_000, InboxPluralCategory.Many)]
+    [InlineData("pt", 0, InboxPluralCategory.One)]
     [InlineData("fr", 0, InboxPluralCategory.One)]
     [InlineData("fr", 1_000_000, InboxPluralCategory.Many)]
     [InlineData("ar", 0, InboxPluralCategory.Zero)]
@@ -130,6 +133,20 @@ public sealed class InboxPluralRulesTests
         Assert.Equal(18, rules.Locales.Count);
         Assert.False(InboxPluralRules.Cldr.Supports("xx"));
         Assert.Equal(16, InboxPluralRules.Cldr.Locales.Count);
+    }
+
+    [Theory]
+    [InlineData("cs")]
+    [InlineData("sk")]
+    public void Integers_never_reach_many_in_cs_and_sk(string locale)
+    {
+        for (long n = 0; n <= 2000; n++)
+        {
+            Assert.NotEqual(
+                InboxPluralCategory.Many,
+                InboxPluralRules.Cldr.Select(locale, n)
+            );
+        }
     }
 
     [Fact]
