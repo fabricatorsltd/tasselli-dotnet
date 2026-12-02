@@ -684,23 +684,27 @@ route).
 ### Innalzamento dopo la registrazione di un fattore
 
 Dalla **0.32.0** la registrazione di un fattore completata sulle route di
-identità porta una sessione Primary a MultiFactor, a differenza di
-un'elevazione, che non cambia mai il livello di garanzia della sessione.
-L'innalzamento mantiene l'id della sessione e il suo istante di
-autenticazione, quindi i controlli di freschezza misurano ancora dall'accesso
-originale, e non apre alcuna finestra di elevazione. Sostituisce ogni token di
-accesso e di refresh della sessione nella stessa transazione e scrive un audit
-Authentication.SessionAssuranceRaised; un vecchio token di refresh viene poi
-rifiutato come sessione non valida, senza la revoca per riuso. Le sessioni con
-restrizioni, Recovery e di impersonificazione non vengono mai innalzate. Vedi
-[registrazione dei fattori](doc:identity-http#set-the-mfa-and-reauthentication-policy)
-per le condizioni e la risposta.
-Un IInteractiveSessionStore personalizzato continua a compilare: il nuovo
-membro RaiseSessionAssuranceAsync è un metodo di interfaccia predefinito che
-genera NotSupportedException finché lo store non lo implementa, e la route
-lascia allora la sessione com'era e risponde `signInAgainForMfa`. Il livello
-innalzato è salvato nella colonna protetta della sessione, quindi non serve
-una modifica dello schema.
+identità con una prova di verifica rafforzata recente di metodo Primary
+(riautenticazione con password o CompletePrimaryStepUpAsync) porta una sessione
+Primary a MultiFactor, a differenza di un'elevazione, che non cambia mai il
+livello di garanzia della sessione. L'innalzamento mantiene l'id della sessione
+e il suo istante di autenticazione, quindi i controlli di freschezza misurano
+ancora dall'accesso originale, e non apre alcuna finestra di elevazione.
+Sostituisce ogni token di accesso e di refresh della sessione nella stessa
+transazione e scrive un audit Authentication.SessionAssuranceRaised; un vecchio
+token di refresh viene poi rifiutato come sessione non valida, senza la revoca
+per riuso. Le sessioni con restrizioni, Recovery e di impersonificazione non
+vengono mai innalzate, né una sessione che dimostra solo un secondo fattore o
+nulla. Dalla 0.32.0 VerifiedAuthentication e ChallengeStepUp riportano il
+Method della prova, così un host può riconoscere una prova primaria. Vedi
+[registrazione dei
+fattori](doc:identity-http#set-the-mfa-and-reauthentication-policy) per le
+condizioni e la risposta. Un IInteractiveSessionStore personalizzato continua a
+compilare: il nuovo membro RaiseSessionAssuranceAsync è un metodo di
+interfaccia predefinito che genera NotSupportedException finché lo store non lo
+implementa, e la route lascia allora la sessione com'era e risponde
+`signInAgainForMfa`. Il livello innalzato è salvato nella colonna protetta
+della sessione, quindi non serve una modifica dello schema.
 
 ### Gestire le risposte di /elevate
 

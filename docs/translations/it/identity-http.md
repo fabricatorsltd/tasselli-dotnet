@@ -148,14 +148,27 @@ best effort dopo il commit della registrazione; un errore viene registrato nei
 log e la route riesce comunque. Una restrizione EnrollmentOnly del prodotto non
 viene mai rimossa da Tasselli.
 
-Dalla **0.32.0**, il completamento della registrazione porta anche la sessione
-da Primary a MultiFactor, come farebbe un nuovo login con il primo fattore e il
-nuovo fattore, sia con MFA richiesta sia facoltativa. Anche la registrazione di
-una passkey dà MultiFactor, mai PhishingResistant, perché il primo fattore non
-lo era. Il nuovo fattore è stato dimostrato nella sessione, quindi
-l'innalzamento non concede nulla che quel login non concederebbe.
-L'innalzamento richiede una sessione Primary che dopo la rimozione non ha più
-restrizioni, non è un'impersonificazione, ha ancora l'autenticazione e le
+Dalla **0.32.0**, una registrazione completata con una prova primaria recente
+porta anche la sessione da Primary a MultiFactor, come farebbe un nuovo login
+con il primo fattore e il nuovo fattore, sia con MFA richiesta sia
+facoltativa. Anche la registrazione di una passkey dà MultiFactor, mai
+PhishingResistant, perché il primo fattore non lo era. La prova primaria è una
+prova di verifica rafforzata con metodo Primary: la `proof` di
+`POST /reauthentication/password`, oppure una che l'host emette con
+`StrongAuthenticationService.CompletePrimaryStepUpAsync` dopo una propria
+riautenticazione (per esempio con un provider esterno). Inviala
+nell'header di verifica rafforzata (`X-Tasselli-Step-Up` per impostazione
+predefinita) con l'avvio della registrazione, che la registra sulla challenge
+per il completamento, oppure con il completamento stesso. Deve essere legata a
+questa sessione e riscattata entro `StepUpMaximumAge`, ed è monouso: la
+richiesta la riscatta, oppure il completamento consuma la challenge che la
+porta. Una prova di verifica rafforzata di un secondo fattore, o la sola
+sessione, non innalzano mai, quindi una sessione rubata mentre è recente può
+registrare un fattore ma non ottiene MultiFactor. Un account senza password né
+una riautenticazione primaria collegata dall'host (per esempio solo link via
+email) non ha una prova del genere e resta sul ripiego descritto sotto.
+L'innalzamento richiede anche una sessione Primary che dopo la rimozione non ha
+più restrizioni, non è un'impersonificazione, ha ancora l'autenticazione e le
 versioni con cui la richiesta è iniziata, e il cui account ha ancora il fattore
 registrato. La sessione mantiene il suo id e il suo istante di autenticazione,
 quello dell'accesso originale, quindi un'operazione che richiede un accesso
@@ -169,8 +182,8 @@ sessione) e deve salvare i nuovi token. Lo store scrive un audit
 `Authentication.SessionAssuranceRaised`. Una sessione Recovery o MultiFactor
 non viene innalzata.
 
-Quando l'innalzamento non avviene (una restrizione del prodotto, un'altra
-riparazione ancora in sospeso, una modifica concorrente, uno store senza
+Quando l'innalzamento non avviene (nessuna prova primaria, una restrizione
+del prodotto, un'altra riparazione ancora in sospeso, una modifica concorrente, uno store senza
 `RaiseSessionAssuranceAsync`), la registrazione riesce comunque, le credenziali
 restano quelle di prima e la risposta è `{signInAgainForMfa}`, true quando
 l'MFA è richiesta e la sessione è sotto MultiFactor, così il client può

@@ -612,22 +612,26 @@ that as Authentication.ElevationUnavailable (403 on the route).
 
 ### Raise after a factor enrollment
 
-Since **0.32.0** a factor enrollment completed on the identity routes raises a
-Primary session to MultiFactor, unlike an elevation, which never changes the
-session's assurance. The raise keeps the session id and its authentication
-time, so freshness checks still measure from the original sign-in, and opens
-no elevation window. It replaces every access and refresh token of the session
-in the same transaction and writes one Authentication.SessionAssuranceRaised
-audit; an old refresh token is then refused as an invalid session, without the
-replay revoke. Restricted, Recovery and impersonation sessions are never
-raised. See
-[factor enrollment](doc:identity-http#set-the-mfa-and-reauthentication-policy)
-for the conditions and the response. A custom IInteractiveSessionStore keeps
-compiling: the new RaiseSessionAssuranceAsync member is a default interface
-method that throws NotSupportedException until the store implements it, and
-the route then keeps the session as it was and answers `signInAgainForMfa`. The
-raised assurance is stored in the protected session column, so there is no
-schema change.
+Since **0.32.0** a factor enrollment completed on the identity routes under a
+fresh step-up proof of method Primary (password reauthentication or
+CompletePrimaryStepUpAsync) raises a Primary session to MultiFactor, unlike an
+elevation, which never changes the session's assurance. The raise keeps the
+session id and its authentication time, so freshness checks still measure from
+the original sign-in, and opens no elevation window. It replaces every access
+and refresh token of the session in the same transaction and writes one
+Authentication.SessionAssuranceRaised audit; an old refresh token is then
+refused as an invalid session, without the replay revoke. Restricted, Recovery
+and impersonation sessions are never raised, nor a session that proves only a
+second factor or nothing. Since 0.32.0 VerifiedAuthentication and
+ChallengeStepUp carry the proof's Method, so a host can tell a primary proof
+apart. See [factor
+enrollment](doc:identity-http#set-the-mfa-and-reauthentication-policy) for the
+conditions and the response. A custom IInteractiveSessionStore keeps compiling:
+the new RaiseSessionAssuranceAsync member is a default interface method that
+throws NotSupportedException until the store implements it, and the route then
+keeps the session as it was and answers `signInAgainForMfa`. The raised
+assurance is stored in the protected session column, so there is no schema
+change.
 
 ### Handle /elevate responses
 

@@ -1104,6 +1104,8 @@
   "The masked model and the values a preview must not contain.",
   "The matched decoy registry entry.",
   "The maximum length the candidate was measured against.",
+  "The method of the recorded proof; None on challenges begun before 0.32.0.",
+  "The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code before 0.32.0.",
   "The names of the sinks that receive the alert.",
   "The network attempt keys Tasselli's login paths use (password login, email link request, passkey login), for Tasselli's own honeypot worker. Registered by AddTasselliIdentity.",
   "The one-time intent purpose of login links. With EmailLink.SameClient a link's purpose starts with it and a dot, so OneTimeIntentService.RevokeForSubjectAsync with it revokes both.",

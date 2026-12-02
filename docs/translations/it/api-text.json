@@ -1119,6 +1119,8 @@
   "The masked model and the values a preview must not contain.": "Il modello oscurato e i valori che un'anteprima non deve contenere.",
   "The matched decoy registry entry.": "La voce del registro del decoy corrispondente.",
   "The maximum length the candidate was measured against.": "La lunghezza massima rispetto a cui è stato misurato il candidato.",
+  "The method of the recorded proof; None on challenges begun before 0.32.0.": "Il metodo della prova registrata; None sulle challenge avviate prima della 0.32.0.",
+  "The method of the redeemed proof: Primary for a password reauthentication or CompletePrimaryStepUpAsync. None when built by code before 0.32.0.": "Il metodo della prova riscattata: Primary per una riautenticazione con password o CompletePrimaryStepUpAsync. None quando è costruita da codice precedente alla 0.32.0.",
   "The names of the sinks that receive the alert.": "I nomi dei sink che ricevono l'avviso.",
   "The namespace as one OidcExternalIdentity.ProviderId: \"external.\" and the unpadded base64url SHA-256 of the five parts, 52 characters. A fixed provider id cannot contain '.', so the two never collide.": "Il namespace come un unico OidcExternalIdentity.ProviderId: \"external.\" seguito dallo SHA-256 base64url senza padding delle cinque parti, 52 caratteri. Un id di provider fisso non può contenere '.', quindi i due non collidono mai.",
   "The namespace of a bound runtime provider.": "Il namespace di un provider runtime associato.",

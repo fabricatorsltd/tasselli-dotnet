@@ -2,26 +2,39 @@
 
 ## Unreleased
 
-- Breaking per i client nativi: `POST /factors/totp/enrollment/complete` e
+- Breaking per i client nativi: una registrazione di un fattore completata con
+  una prova primaria recente ora sostituisce i token di accesso e di refresh
+  della sessione. Un client nativo deve salvare `accessToken` e `refreshToken`
+  di quella risposta di registrazione; uno che li ignora resta con token che
+  non funzionano più e deve accedere di nuovo.
+  `POST /factors/totp/enrollment/complete` e
   `/factors/passkeys/enrollment/complete` portano una sessione Primary a
-  MultiFactor quando la registrazione è confermata, come farebbe un nuovo login
-  con il nuovo fattore, sia con MFA richiesta sia facoltativa, così il client
-  non deve più uscire e accedere di nuovo. La sessione mantiene il suo id e il
-  suo istante di autenticazione, quindi un accesso o una password recenti sono
-  ancora richiesti dove lo erano. Ogni token di accesso e di refresh emesso
-  prima dell'innalzamento smette di funzionare (un vecchio token di refresh
-  viene rifiutato senza la revoca per riuso), e la risposta contiene le nuove
-  credenziali nella forma del login con `signInAgainForMfa: false`: nuovi cookie
-  e `csrfToken` sul profilo browser, `accessToken`, `refreshToken` e il resto
-  del grant sul profilo nativo, che deve salvarli. Una sessione con
-  restrizioni, Recovery, MultiFactor o di impersonificazione non viene
-  innalzata, né una modificata in modo concorrente; la registrazione riesce
-  allora con `{signInAgainForMfa}` come prima. La rimozione di SetupRequired
-  non cambia e avviene prima. Lo store scrive un audit
-  `Authentication.SessionAssuranceRaised`. Nuovo membro predefinito
-  `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, che uno store di terze
-  parti lascia sollevare `NotSupportedException` per mantenere il comportamento
-  precedente; lo store EF lo implementa senza modifiche allo schema.
+  MultiFactor, come farebbe un nuovo login con il primo fattore e il nuovo
+  fattore, sia con MFA richiesta sia facoltativa, quando la registrazione porta
+  una prova di verifica rafforzata di metodo Primary: la `proof` di
+  `POST /reauthentication/password` o una emessa da
+  `CompletePrimaryStepUpAsync`, inviata nell'header di verifica rafforzata con
+  l'avvio della registrazione (registrata sulla challenge) o con il
+  completamento, legata alla sessione ed entro `StepUpMaximumAge`. La sola
+  sessione, o una che dimostra solo un secondo fattore, non viene mai
+  innalzata, quindi una sessione rubata mentre è recente non ottiene
+  MultiFactor. La sessione mantiene il suo id e il suo istante di
+  autenticazione, quindi un accesso o una password recenti sono ancora
+  richiesti dove lo erano. Ogni token di accesso e di refresh emesso prima
+  dell'innalzamento smette di funzionare (un vecchio token di refresh viene
+  rifiutato senza la revoca per riuso), e la risposta contiene le nuove
+  credenziali nella forma del login con `signInAgainForMfa: false`: nuovi
+  cookie e `csrfToken` sul profilo browser, `accessToken`, `refreshToken` e il
+  resto del grant sul profilo nativo. Senza la prova, o per una sessione con
+  restrizioni, Recovery, MultiFactor o di impersonificazione, o modificata in
+  modo concorrente, la registrazione riesce con `{signInAgainForMfa}` come
+  prima. La rimozione di SetupRequired non cambia e avviene prima. Lo store
+  scrive un audit `Authentication.SessionAssuranceRaised`.
+  `VerifiedAuthentication` e `ChallengeStepUp` ottengono `Method`. Nuovo
+  membro predefinito `IInteractiveSessionStore.RaiseSessionAssuranceAsync`,
+  che uno store di terze parti lascia sollevare `NotSupportedException` per
+  mantenere il comportamento precedente; lo store EF lo implementa senza
+  modifiche allo schema.
 
 ## 0.31.0 (2026-12-02)
 

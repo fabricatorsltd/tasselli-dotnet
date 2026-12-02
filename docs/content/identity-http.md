@@ -137,11 +137,23 @@ longer required. The lift is best effort after the enrollment commit; a
 failure is logged and the route still succeeds. A product EnrollmentOnly
 restriction is never lifted by Tasselli.
 
-Since **0.32.0**, the enrollment completion also raises the session from
-Primary to MultiFactor, as a new login with the first factor and the new
-factor would, whether MFA is required or optional. A passkey enrollment gives
-MultiFactor too, never PhishingResistant, since the first factor was not. The new factor was proven in the
-session, so the raise grants nothing that login would not. The raise needs a
+Since **0.32.0**, an enrollment completed under a fresh primary proof also
+raises the session from Primary to MultiFactor, as a new login with the first
+factor and the new factor would, whether MFA is required or optional. A
+passkey enrollment gives MultiFactor too, never PhishingResistant, since the
+first factor was not. The primary proof is a step-up proof of method Primary:
+the `proof` of `POST /reauthentication/password`, or one the host mints with
+`StrongAuthenticationService.CompletePrimaryStepUpAsync` after its own
+reauthentication (for example an external provider reauthentication). Send it
+in the step-up header (`X-Tasselli-Step-Up` by default) with the enrollment
+begin, which records it on the challenge for the completion, or with the
+completion itself. It must be bound to this session and redeemed within
+`StepUpMaximumAge`, and it is single use: the request redeems it, or the
+completion consumes the challenge that carried it. A step-up proof of a
+second factor, or the session alone, never raises, so a session stolen while
+fresh can enroll a factor but does not gain MultiFactor. An account without a
+password or a primary reauthentication the host wires (for example email link
+only) has no such proof and keeps the fallback below. The raise also needs a
 Primary session that is no longer restricted after the lift, is not an
 impersonation, still holds the authentication and versions the request
 started with, and whose account still has the enrolled factor. The session
@@ -156,8 +168,9 @@ session assertions) and must store the new tokens. The store writes an
 `Authentication.SessionAssuranceRaised` audit. A Recovery or MultiFactor
 session is not raised.
 
-When the raise does not happen (a product restriction, another repair still
-pending, a concurrent change, a store without `RaiseSessionAssuranceAsync`),
+When the raise does not happen (no primary proof, a product restriction,
+another repair still pending, a concurrent change, a store without
+`RaiseSessionAssuranceAsync`),
 the enrollment still succeeds, the credentials stay as they were and the
 response is `{signInAgainForMfa}`, true when MFA is required and the session
 is below MultiFactor, so the client can offer a new login. The flag is
