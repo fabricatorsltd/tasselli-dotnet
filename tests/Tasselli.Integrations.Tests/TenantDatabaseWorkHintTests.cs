@@ -56,6 +56,9 @@ public sealed class TenantDatabaseWorkHintTests
             postgres: true,
             failIndex: false
         );
+        var discovered = new TaskCompletionSource<int>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         var handled = new TaskCompletionSource<int>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -81,7 +84,7 @@ public sealed class TenantDatabaseWorkHintTests
                         row => row.SetProperty(value => value.Done, true),
                         cancellationToken
                     );
-                if (done > 0)
+                if (!discovered.TrySetResult(done) && done > 0)
                 {
                     handled.TrySetResult(done);
                 }
@@ -96,8 +99,9 @@ public sealed class TenantDatabaseWorkHintTests
         );
         using var stop = new CancellationTokenSource();
         Task loop = passes.RunAsync(stop.Token);
-        // The first pass runs at discovery and finds nothing.
-        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        // The first pass runs at discovery and finds nothing; the row is
+        // saved only after it, so only the hint can pass the database again.
+        Assert.Equal(0, await discovered.Task.WaitAsync(Wait));
 
         await using (WorkContext context = fixture.Create(interceptor))
         {
