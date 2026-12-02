@@ -146,6 +146,72 @@ contenere al massimo 262.144 caratteri di modifiche serializzate; un valore più
 grande fallisce con `Audit.PayloadTooLarge`, quindi registra i documenti grandi
 come digest più il tuo riferimento di archiviazione.
 
+### Chiavi stabili e suggerimenti di visualizzazione
+
+Una voce nomina ogni campo con il percorso della proprietà (`Address.City`),
+quindi rinominare una proprietà divide la storia del campo. Dichiara una chiave
+stabile con `Field` e, se vuoi, un suggerimento che dice ai lettori come
+mostrare il valore:
+
+```csharp
+batch.IsAuditedRecord(options =>
+    options
+        .EntityType("sales.invoice")
+        .Field(row => row.Status, "status",
+            AuditFieldHint.Enum<InvoiceStatus>(status => status.ToKey()))
+        .Field(row => row.CustomerId, "customer",
+            AuditFieldHint.Reference("sales.customer"))
+        .Field(row => row.Total, "total", AuditFieldHint.Decimal)
+        .Field(row => row.Number, "number")
+);
+```
+
+| Suggerimento | Significato |
+| --- | --- |
+| `Text`, `Number`, `Decimal`, `Boolean`, `Date`, `DateTime` | Il valore è mostrato in quel formato |
+| `Enum<T>(label)` | La voce salva anche `oldLabel` e `newLabel`: la chiave stabile che `label` restituisce per ciascun lato. Usa chiavi, mai testo tradotto |
+| `Reference(entityType)` | Il valore è la chiave di un record di quel tipo di entità stabile |
+
+- Un campo senza `Field` mantiene il percorso della proprietà e le sue voci non
+  cambiano. Una chiave senza suggerimento rinomina il campo e nient'altro.
+- Adottare `Field` su un campo che ha già voci cambia il suo nome dal percorso
+  alla chiave, quindi la sua storia si divide. Tieni nel lettore una mappa
+  dal vecchio percorso alla chiave.
+- Una chiave usa `a-z`, `0-9`, `.`, `_` e `-`, al massimo 128 caratteri, ed è
+  unica nel tipo di entità. Una chiave non deve coincidere con il nome salvato
+  di un altro campo. Un percorso deve indicare una proprietà scalare mappata,
+  una proprietà di un tipo complesso o di un riferimento posseduto; il modello
+  è controllato al primo salvataggio e da `AuditModelSnapshot.Describe`.
+- Le etichette esistono solo sui campi Plain: l'etichetta di un valore protetto
+  o escluso potrebbe rivelarlo. `Field` con un suggerimento enum su un campo che
+  proteggi o escludi anche con `Protect` o `Exclude` lancia un'eccezione. Un
+  suggerimento di formato senza etichette è ammesso.
+- Un suggerimento enum deve corrispondere al tipo della proprietà (anche
+  nullable) e la sua funzione di etichetta deve restituire, per ogni membro,
+  un'etichetta distinta, non vuota, di al massimo 128 caratteri. Una funzione
+  di etichetta che lancia fa fallire il salvataggio con `Audit.InvalidValue`.
+
+Una voce i cui campi hanno un suggerimento è scritta nel formato di payload 2:
+gli oggetti campo aggiungono `format`, `ref`, `oldLabel` e `newLabel`. Ogni
+altra voce resta nel formato di payload 1, byte per byte, e le catene esistenti
+si verificano invariate: la versione del payload fa parte del contenuto
+calcolato in hash, ma nessun verificatore, export o strumento la usa per
+diramare. Le bozze esplicite possono impostare `Format`, `OldLabel`,
+`NewLabel` e `ReferenceType` su `AuditFieldChange`; una combinazione che lo
+scrittore non può salvare come data (etichette senza il formato enum, etichette
+su un campo protetto, formato reference senza tipo, etichetta troppo lunga)
+fallisce con `Audit.InvalidValue`.
+
+`AuditModelSnapshot.Describe(model)` restituisce la forma controllata come
+testo: chiavi dei tipi di entità, nomi salvati dei campi, acquisizioni,
+suggerimenti e insiemi di etichette enum. Confrontalo con una copia salvata in
+un test, così una modifica che altera una chiave o un'etichetta fa fallire la
+build:
+
+```csharp
+Assert.Equal(File.ReadAllText("audit-model.txt"), AuditModelSnapshot.Describe(db.Model));
+```
+
 ### Aggiornamenti di entità scollegate
 
 L'audit trail conosce i vecchi valori di un'entità solo quando il lease

@@ -73,6 +73,19 @@
   con `InboxPluralRules.With`. Il formatter non ha persistenza e nulla da
   migrare. La sintassi e la regola per i traduttori su `l''{name}` sono nella
   pagina sulla presentazione.
+- Aggiungi chiavi stabili dei campi di audit e suggerimenti di visualizzazione:
+  `Field(property, key, hint)` su `IsAuditedRecord` nomina un campo con una
+  chiave invece del percorso della proprietà, e `AuditFieldHint` (`Text`,
+  `Number`, `Decimal`, `Boolean`, `Date`, `DateTime`, `Enum<T>`, `Reference`)
+  dice ai lettori come mostrarlo. `AuditFieldChange` ottiene `Format`,
+  `OldLabel`, `NewLabel` e `ReferenceType`. Una voce con un campo con
+  suggerimento è scritta nel formato di payload 2 (`format`, `ref`, `oldLabel`,
+  `newLabel`); tutte le altre voci restano nel formato 1, byte per byte, e le
+  catene esistenti si verificano invariate. Adottare una chiave su un campo che
+  ha voci ne cambia il nome e divide la sua storia.
+  `AuditModelSnapshot.Describe(model)` restituisce come testo chiavi,
+  acquisizioni, suggerimenti ed etichette enum controllate, per un test di
+  snapshot.
 
 ## 0.31.0 (2026-12-02)
 

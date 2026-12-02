@@ -139,6 +139,68 @@ entry may hold at most 262,144 characters of serialized changes; a larger value
 fails with `Audit.PayloadTooLarge`, so record large documents as a digest plus
 your storage reference.
 
+### Stable field keys and display hints
+
+An entry names each field by its property path (`Address.City`), so renaming a
+property splits the field's history. Declare a stable key with `Field`, and
+optionally a hint that tells readers how to show the value:
+
+```csharp
+batch.IsAuditedRecord(options =>
+    options
+        .EntityType("sales.invoice")
+        .Field(row => row.Status, "status",
+            AuditFieldHint.Enum<InvoiceStatus>(status => status.ToKey()))
+        .Field(row => row.CustomerId, "customer",
+            AuditFieldHint.Reference("sales.customer"))
+        .Field(row => row.Total, "total", AuditFieldHint.Decimal)
+        .Field(row => row.Number, "number")
+);
+```
+
+| Hint | Meaning |
+| --- | --- |
+| `Text`, `Number`, `Decimal`, `Boolean`, `Date`, `DateTime` | The value is shown in that format |
+| `Enum<T>(label)` | The entry also stores `oldLabel` and `newLabel`: the stable key `label` returns for each side. Use keys, never translated text |
+| `Reference(entityType)` | The value is the key of a record of that stable entity type |
+
+- A field without `Field` keeps its property path, and its entries do not
+  change. A key alone (no hint) renames the field and nothing else.
+- Adopting `Field` on a field that already has entries changes its name from
+  the path to the key, so its history splits. Keep a label map from the old
+  path to the key in your reader.
+- A key uses `a-z`, `0-9`, `.`, `_` and `-`, at most 128 characters, and is
+  unique within the entity type. A key must not equal the stored name of
+  another field. A path must name a mapped scalar property, a property of a
+  complex type or of an owned reference; the model is checked on the first save
+  and by `AuditModelSnapshot.Describe`.
+- Labels exist on Plain fields only: a label of a protected or excluded value
+  could reveal it. `Field` with an enum hint on a field you also `Protect` or
+  `Exclude` throws. A format hint without labels is allowed there.
+- An enum hint must match the property type (nullable included), and its
+  label function must return a distinct non-empty label of at most 128
+  characters for every member. A label function that throws fails the save with
+  `Audit.InvalidValue`.
+
+An entry whose fields carry a hint is written as payload format 2: the field
+objects gain `format`, `ref`, `oldLabel` and `newLabel`. Every other entry
+stays payload format 1, byte for byte, and existing chains verify unchanged:
+the payload version is part of the hashed content but no verifier, export or
+tool branches on it. Explicit drafts can set `Format`, `OldLabel`, `NewLabel`
+and `ReferenceType` on `AuditFieldChange`; a combination the writer cannot
+store as given (labels without the enum format, labels on a protected field,
+a reference format without a type, an over-long label) fails with
+`Audit.InvalidValue`.
+
+`AuditModelSnapshot.Describe(model)` returns the audited shape as text: entity
+type keys, stored field names, captures, hints and enum label sets. Compare it
+with a stored copy in a test, so a code change that alters a key or a label
+fails the build:
+
+```csharp
+Assert.Equal(File.ReadAllText("audit-model.txt"), AuditModelSnapshot.Describe(db.Model));
+```
+
 ### Updates of detached entities
 
 The audit trail knows the old values of an entity only when the current

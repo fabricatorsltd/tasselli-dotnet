@@ -66,6 +66,16 @@
   registers other locales with `InboxPluralRules.With`. The formatter has no
   persistence and nothing to migrate. Syntax and the translator rule for
   `l''{name}` are in the presentation page.
+- Add stable audit field keys and display hints: `Field(property, key, hint)` on
+  `IsAuditedRecord` names a field with a key instead of its property path, and
+  `AuditFieldHint` (`Text`, `Number`, `Decimal`, `Boolean`, `Date`, `DateTime`,
+  `Enum<T>`, `Reference`) tells readers how to show it. `AuditFieldChange`
+  gains `Format`, `OldLabel`, `NewLabel` and `ReferenceType`. An entry with a
+  hinted field is written as payload format 2 (`format`, `ref`, `oldLabel`,
+  `newLabel`); all other entries stay format 1, byte for byte, and existing
+  chains verify unchanged. Adopting a key on a field that has entries changes
+  its name and splits its history. `AuditModelSnapshot.Describe(model)` returns
+  the audited keys, captures, hints and enum labels as text for a snapshot test.
 
 ## 0.31.0 (2026-12-02)
 
