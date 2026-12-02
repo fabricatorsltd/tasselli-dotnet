@@ -45,7 +45,7 @@ public sealed class TenantDatabasePassesTests
         gates[0].SetResult();
         await first[0].WaitAsync(Wait);
         IReadOnlyList<Task> next = await passes.StartDueAsync(default);
-        Assert.Equal(1, next.Count);
+        _ = Assert.Single(next);
 
         await WaitUntil(() => gates.Count == 3);
         foreach (TaskCompletionSource gate in gates.Values)
@@ -179,7 +179,7 @@ public sealed class TenantDatabasePassesTests
         hold = true;
         passes.Hint(0);
         IReadOnlyList<Task> running = await passes.StartDueAsync(default);
-        Assert.Equal(1, running.Count);
+        _ = Assert.Single(running);
         passes.Hint(0);
         release.SetResult();
         await running[0].WaitAsync(Wait);
