@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- Breaking per i client nativi: `POST /factors/totp/enrollment/complete` e
+  `/factors/passkeys/enrollment/complete` portano una sessione Primary a
+  MultiFactor quando la registrazione è confermata, come farebbe un nuovo login
+  con il nuovo fattore, sia con MFA richiesta sia facoltativa, così il client
+  non deve più uscire e accedere di nuovo. La sessione mantiene il suo id e il
+  suo istante di autenticazione, quindi un accesso o una password recenti sono
+  ancora richiesti dove lo erano. Ogni token di accesso e di refresh emesso
+  prima dell'innalzamento smette di funzionare (un vecchio token di refresh
+  viene rifiutato senza la revoca per riuso), e la risposta contiene le nuove
+  credenziali nella forma del login con `signInAgainForMfa: false`: nuovi cookie
+  e `csrfToken` sul profilo browser, `accessToken`, `refreshToken` e il resto
+  del grant sul profilo nativo, che deve salvarli. Una sessione con
+  restrizioni, Recovery, MultiFactor o di impersonificazione non viene
+  innalzata, né una modificata in modo concorrente; la registrazione riesce
+  allora con `{signInAgainForMfa}` come prima. La rimozione di SetupRequired
+  non cambia e avviene prima. Lo store scrive un audit
+  `Authentication.SessionAssuranceRaised`. Nuovo membro predefinito
+  `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, che uno store di terze
+  parti lascia sollevare `NotSupportedException` per mantenere il comportamento
+  precedente; lo store EF lo implementa senza modifiche allo schema.
+
 ## 0.31.0 (2026-12-02)
 
 - Breaking: `OidcProvider.Scopes` usa per impostazione predefinita

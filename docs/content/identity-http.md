@@ -135,15 +135,38 @@ identity routes, Tasselli lifts that restriction when the stored kind is
 SetupRequired, the product returned no restriction of its own, and setup is no
 longer required. The lift is best effort after the enrollment commit; a
 failure is logged and the route still succeeds. A product EnrollmentOnly
-restriction is never lifted by Tasselli. The session keeps its assurance,
-Primary, until the user signs in again: the enrollment response carries
-`signInAgainForMfa: true` when MFA is required, so the client can offer a new
-login. The flag is advisory; nothing ends or downgrades the session if the
-client ignores it, and the lifted session reaches every endpoint that asks for
-no more than Primary and runs no tenant MFA check. An endpoint that needs MFA must declare
+restriction is never lifted by Tasselli.
+
+Since **0.32.0**, the enrollment completion also raises the session from
+Primary to MultiFactor, as a new login with the first factor and the new
+factor would, whether MFA is required or optional. A passkey enrollment gives
+MultiFactor too, never PhishingResistant, since the first factor was not. The new factor was proven in the
+session, so the raise grants nothing that login would not. The raise needs a
+Primary session that is no longer restricted after the lift, is not an
+impersonation, still holds the authentication and versions the request
+started with, and whose account still has the enrolled factor. The session
+keeps its id and its authentication time: the time of the original sign-in, so
+an operation that needs a recent sign-in or a recent password still asks for
+one. Every access and refresh token issued before the raise stops working, and
+the response carries new credentials in the login shape: the browser profile
+gets new cookies and `{signInAgainForMfa: false, session, csrfToken}`, the
+native profile gets `{signInAgainForMfa: false, session, accessToken,
+refreshToken, binding, accessExpiresAt, refreshExpiresAt}` (and `context` with
+session assertions) and must store the new tokens. The store writes an
+`Authentication.SessionAssuranceRaised` audit. A Recovery or MultiFactor
+session is not raised.
+
+When the raise does not happen (a product restriction, another repair still
+pending, a concurrent change, a store without `RaiseSessionAssuranceAsync`),
+the enrollment still succeeds, the credentials stay as they were and the
+response is `{signInAgainForMfa}`, true when MFA is required and the session
+is below MultiFactor, so the client can offer a new login. The flag is
+advisory; nothing ends or downgrades the session if the client ignores it, and
+the lifted session reaches every endpoint that asks for no more than Primary
+and runs no tenant MFA check. An endpoint that needs MFA must declare
 `RequireTasselliAssurance(AuthenticationAssurance.MultiFactor)` (see
 [endpoint requirements](doc:authorization#combine-permission-and-assurance)),
-which a step-up proof or the new login then satisfies.
+which a step-up proof, a raised session or the new login then satisfies.
 
 Enable the MFA rules and `ElevationLifetime` only once every node runs 0.25.0.
 
@@ -228,9 +251,9 @@ same check for code that holds a `SessionIdentity`.
 | POST `/reauthentication/password` | session, only with passwords | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
 | GET `/factors` | session | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
 | POST `/factors/totp/enrollment` | session | as above, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
-| POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
+| POST `/factors/totp/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | POST `/factors/passkeys/enrollment` | session | as above | `{challengeId, publicKey, expiresAt}` |
-| POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}` |
+| POST `/factors/passkeys/enrollment/complete` | session | as above | `{signInAgainForMfa}`, with the login grant when raised |
 | DELETE `/factors/{factorId}` | session | `AcceptTasselliStepUp()` | 204 |
 | POST `/factors/recovery-codes` | session | `AllowRestrictedSession(RepairKinds)`, `AcceptTasselliStepUp()` | `{codes}` |
 | POST `/step-up/totp` | session | `AllowRestrictedSession(SetupKinds)` | `{challengeId, expiresAt}` |

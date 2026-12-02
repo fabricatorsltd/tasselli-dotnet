@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Breaking for native clients: `POST /factors/totp/enrollment/complete` and
+  `/factors/passkeys/enrollment/complete` raise a Primary session to
+  MultiFactor once the enrollment commits, as a new login with the new factor
+  would, whether MFA is required or optional, so the client no longer signs out
+  and in again. The session keeps its id and its authentication time, so a
+  recent sign-in or password is still asked for where it was. Every access and
+  refresh token issued before the raise stops working (an old refresh token is
+  refused without the replay revoke), and the response carries the new
+  credentials in the login shape with `signInAgainForMfa: false`: new cookies
+  and `csrfToken` on the browser profile, `accessToken`, `refreshToken` and the
+  rest of the grant on the native profile, which must store them. A restricted,
+  Recovery, MultiFactor or impersonation session is not raised, nor one changed
+  concurrently; the enrollment then succeeds with `{signInAgainForMfa}` as
+  before. The SetupRequired lift is unchanged and runs first. The store writes
+  one `Authentication.SessionAssuranceRaised` audit. New default member
+  `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, which a third-party
+  store leaves throwing `NotSupportedException` to keep the previous behavior;
+  the EF store implements it without a schema change.
+
 ## 0.31.0 (2026-12-02)
 
 - Breaking: `OidcProvider.Scopes` defaults to `openid email profile` for the
