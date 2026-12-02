@@ -157,6 +157,20 @@
       ]
     },
     {
+      "id": "notifications",
+      "title": "Notification contracts",
+      "summary": "Register notification types and grants, implement the inbox ports and check keys, scopes and parameters.",
+      "group": "Application contracts",
+      "kind": "reference",
+      "status": "preview",
+      "source": "docs/content/notifications.md",
+      "keywords": [
+        "notifications",
+        "inbox",
+        "ports"
+      ]
+    },
+    {
       "id": "pagination",
       "title": "Paginate by page, range or cursor",
       "summary": "Normalize bounded requests and build look-ahead results without mandatory totals.",

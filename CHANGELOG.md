@@ -47,6 +47,15 @@
   parallelism, idle backoff, a failure skip and hints, and
   `TenantDatabaseWorkHintInterceptor<TRow>` hints a database after a commit
   of `TRow` rows.
+- Add the notification contracts in `Tasselli.Application.Notifications`: the
+  `IInboxAccess`, `IInboxCatalogScope` and `IInboxRecipientDirectory` ports,
+  `InboxPublication` and `IInboxPublisher`, `NotificationOptions`, the
+  `Notifications.*` error codes and the type key, scope and parameter rules in
+  `NotificationKeys`. `AddTasselliNotificationTypes` registers types and
+  grants; the host refuses to start on a key registered twice or a type no
+  grant covers, and the `tasselli.` type and `tasselli:` scope prefixes are
+  reserved. The store, dispatcher and routes follow in this release; the
+  existing `IRealtimePublisher` types do not change.
 
 ## 0.31.0 (2026-12-02)
 

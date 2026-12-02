@@ -52,6 +52,16 @@
   quando non c'è lavoro, salto dopo un errore e suggerimenti, e
   `TenantDatabaseWorkHintInterceptor<TRow>` suggerisce un database dopo il
   commit di righe `TRow`.
+- Aggiunti i contratti delle notifiche in `Tasselli.Application.Notifications`:
+  le porte `IInboxAccess`, `IInboxCatalogScope` e `IInboxRecipientDirectory`,
+  `InboxPublication` e `IInboxPublisher`, `NotificationOptions`, i codici di
+  errore `Notifications.*` e le regole su chiavi di tipo, scope e parametri in
+  `NotificationKeys`. `AddTasselliNotificationTypes` registra tipi e
+  concessioni; l'host non si avvia se una chiave è registrata due volte o se un
+  tipo non è coperto da alcuna concessione, e i prefissi `tasselli.` per i tipi
+  e `tasselli:` per gli scope sono riservati. Store, dispatcher e route
+  arrivano in questa stessa release; i tipi esistenti di `IRealtimePublisher`
+  non cambiano.
 
 ## 0.31.0 (2026-12-02)
 
