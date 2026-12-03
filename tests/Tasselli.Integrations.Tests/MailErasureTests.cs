@@ -77,6 +77,14 @@ public sealed class MailErasureTests
     public Task PostgresMailOfAnotherSubjectAtAHistoricalSpellingIsProtected() =>
         Protected(true);
 
+    // The dispatcher keeps the key through lease, submission and
+    // completion, so sent mail is still found by it.
+    [Fact]
+    public Task DispatchedMailKeepsItsKey() => Dispatched(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresDispatchedMailKeepsItsKey() => Dispatched(true);
+
     // A decoy run matches nothing by key: its own keyed rows count as
     // another subject's, as for a subject with nothing to erase.
     [Fact]
@@ -835,6 +843,33 @@ public sealed class MailErasureTests
                     + store.Pending
                     + store.Unreadable
             )
+        );
+    }
+
+    private static async Task Dispatched(bool postgres)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        Guid sent = await mail.EnqueueAsync(Old, subject: A);
+
+        Assert.Equal(1, await mail.DispatchAsync());
+
+        MailOutboxRecord row = await mail.RowAsync(sent);
+        Assert.Equal(MailOutboxState.Accepted, row.State);
+        Assert.Equal(AuthenticationRules.SubjectKey(A), row.SubjectKey);
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(
+                mail.Scope(AddressA) with
+                {
+                    MailAddresses = [],
+                }
+            );
+        SubjectErasureStoreReport outbox = Store(report, "mail_outbox");
+        Assert.Equal(1, outbox.Redacted);
+        Assert.Equal(1, outbox.MatchedBySubjectKey);
+        Assert.Equal(
+            EfMailErasure<MailOutboxContext>.Placeholder,
+            (await mail.RowAsync(sent)).Recipient
         );
     }
 
