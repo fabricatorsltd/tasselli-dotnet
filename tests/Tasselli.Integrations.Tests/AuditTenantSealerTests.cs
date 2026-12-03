@@ -1,0 +1,839 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class AuditTenantSealerTests
+{
+    [Theory]
+    [InlineData("Records:s1.c-acme", "Own")]
+    [InlineData("Records:s1.", "Own")]
+    [InlineData("Records:s2.c-acme", "Foreign")]
+    [InlineData("Records:s01.c-acme", "Foreign")]
+    [InlineData("Records:s99999.c-acme", "Foreign")]
+    [InlineData("Access:s1.c-acme", "Foreign")]
+    [InlineData("Records:S1.c-acme", "Foreign")]
+    [InlineData("Records:default", "Legacy")]
+    [InlineData("Records:sales", "Legacy")]
+    [InlineData("Records:s1", "Legacy")]
+    [InlineData("Records:s1x.c-acme", "Legacy")]
+    public void TheDatabasePrefixPlacesAChain(string chainId, string place) =>
+        Assert.Equal(
+            Enum.Parse<ChainPlace>(place),
+            AuditChainClosing.Classify(chainId, 1)
+        );
+
+    [Fact]
+    public Task ThreeTenantDatabasesAndAnAccountDatabaseOfAnotherTypeAreSealed() =>
+        ThreeTenantsAndAnAccountAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresThreeTenantDatabasesAndAnAccountDatabaseOfAnotherTypeAreSealed() =>
+        ThreeTenantsAndAnAccountAsync(postgres: true);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresTwoDriversNeverSealAChainTwice()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: true,
+            3
+        );
+        using AuditTenantSealer first = tenants.Sealer();
+        using AuditTenantSealer second = tenants.Sealer();
+        string[] companies = ["c-acme", "c-zeta"];
+        var written = new ConcurrentDictionary<string, int>();
+
+        // Writers keep adding while both drivers seal every database.
+        TenantDatabase[] tenantDatabases =
+        [
+            .. tenants.Databases.Where(database => database.Index > 0),
+        ];
+        var writers = Task.WhenAll(
+            tenantDatabases.Select(database =>
+                Task.Run(async () =>
+                {
+                    for (int round = 0; round < 15; round++)
+                    {
+                        foreach (string company in companies)
+                        {
+                            string partition = $"s{database.Index}.{company}";
+                            await tenants.WriteAsync(database.Index, partition);
+                            written.AddOrUpdate(
+                                "Records:" + partition,
+                                1,
+                                (_, count) => count + 1
+                            );
+                        }
+                    }
+                })
+            )
+        );
+        long sealedEntries = 0;
+        async Task DriveAsync(AuditTenantSealer sealer)
+        {
+            while (!writers.IsCompleted)
+            {
+                foreach (TenantDatabase database in tenants.Databases)
+                {
+                    Interlocked.Add(
+                        ref sealedEntries,
+                        await sealer.SealDatabaseAsync(database)
+                    );
+                }
+            }
+            foreach (TenantDatabase database in tenants.Databases)
+            {
+                Interlocked.Add(
+                    ref sealedEntries,
+                    await sealer.SealDatabaseAsync(database)
+                );
+            }
+        }
+        await Task.WhenAll(DriveAsync(first), DriveAsync(second), writers);
+        foreach (TenantDatabase database in tenants.Databases)
+        {
+            Interlocked.Add(
+                ref sealedEntries,
+                await first.SealDatabaseAsync(database)
+            );
+        }
+
+        Assert.Equal(90, written.Values.Sum());
+        Assert.Equal(90, sealedEntries);
+        foreach (TenantDatabase database in tenantDatabases)
+        {
+            AuditFixture fixture = tenants.Tenant(database.Index);
+            await using AuditTestContext context = fixture.CreateDbContext();
+            List<AuditSealRecord> seals = await context
+                .Set<AuditSealRecord>()
+                .ToListAsync();
+            Assert.Equal(
+                seals.Count,
+                seals.Select(seal => seal.EntryId).Distinct().Count()
+            );
+            Assert.Empty(await context.Set<AuditPendingRecord>().ToListAsync());
+            foreach (string company in companies)
+            {
+                string chain = $"Records:s{database.Index}.{company}";
+                List<long> sequences =
+                [
+                    .. seals
+                        .Where(seal => seal.ChainId == chain)
+                        .Select(seal => seal.Sequence)
+                        .Order(),
+                ];
+                Assert.Equal(written[chain], sequences.Count);
+                Assert.Equal(
+                    Enumerable
+                        .Range(1, sequences.Count)
+                        .Select(item => (long)item),
+                    sequences
+                );
+                AuditFixture.Consistent(
+                    await tenants.VerifyAsync(fixture, chain)
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public Task LegacyDefaultChainsAreSealedClosedAnchoredAndVerifiable() =>
+        LegacyChainsAsync(postgres: false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresLegacyDefaultChainsAreSealedClosedAnchoredAndVerifiable() =>
+        LegacyChainsAsync(postgres: true);
+
+    [Fact]
+    public async Task AForeignChainIsCountedNotSealedAndIsNoWork()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        await tenants.WriteAsync(1, "s2.c-acme");
+        await tenants.WriteAsync(1, "s1.c-acme");
+        var counted = new ConcurrentQueue<short>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "tasselli.audit.foreign_chains")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, tags, state) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    // Tests run in parallel: count only this test's index.
+                    if (
+                        tag.Key == "tasselli.database"
+                        && tag.Value is short index
+                        && tenants.Owns(index)
+                    )
+                    {
+                        counted.Enqueue(index);
+                    }
+                }
+            }
+        );
+        listener.Start();
+
+        TenantDatabase database = tenants.Databases[0];
+        Assert.Equal(1, await sealer.SealDatabaseAsync(database));
+        // The foreign chain is excluded until the next scan: no work, no
+        // second count.
+        Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+
+        Assert.Single(counted);
+        await using AuditTestContext context = tenants
+            .Tenant(1)
+            .CreateDbContext();
+        Assert.False(
+            await context
+                .Set<AuditSealRecord>()
+                .AnyAsync(seal => seal.ChainId == "Records:s2.c-acme")
+        );
+        Assert.True(
+            await context
+                .Set<AuditPendingRecord>()
+                .AnyAsync(row => row.ChainId == "Records:s2.c-acme")
+        );
+    }
+
+    [Fact]
+    public async Task ADatabaseWithoutAuditTablesIsSkipped()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1,
+            plainAccount: true
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[^1]));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[^1]));
+        await sealer.MaintainDatabaseAsync(tenants.Databases[^1]);
+    }
+
+    [Fact]
+    public async Task TheHostedDriverSealsEveryDatabaseAndTheRegisteredTargets()
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            2
+        );
+        await using var identity = new AuditFixture();
+        await identity.InitializeAsync();
+        await identity.AddBatchesAsync("a", "b");
+        await tenants.WriteAsync(1, "s1.c-acme");
+        await tenants.WriteAsync(2, "s2.c-acme");
+        await tenants.WriteAccountAsync("s0.c-account");
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(tenants.Clock);
+        services.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
+        services.AddSingleton(
+            new AuditSealingTarget(
+                new EfRecordsChainSource<AuditTestContext>(identity)
+            )
+        );
+        services.AddDbContextFactory<AuditTestContext>(options =>
+            options.UseSqlite("Data Source=:memory:")
+        );
+        services.AddTasselliAuditTenantSealer<AuditTestContext>(options =>
+            options.Signing = new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+        Assert.NotNull(
+            provider
+                .GetRequiredService<IOptions<AuditTenantSealerOptions>>()
+                .Value
+        );
+        // The work hint rides on the contexts of TContext.
+        await using (
+            AuditTestContext context = await provider
+                .GetRequiredService<IDbContextFactory<AuditTestContext>>()
+                .CreateDbContextAsync()
+        )
+        {
+            Assert.Contains(
+                context
+                    .GetService<IDbContextOptions>()
+                    .Extensions.OfType<CoreOptionsExtension>()
+                    .Single()
+                    .Interceptors!,
+                item => item is AuditWorkHintForwarder
+            );
+        }
+        AuditTenantSealer hosted = Assert.Single(
+            provider.GetServices<IHostedService>().OfType<AuditTenantSealer>()
+        );
+        await hosted.StartAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(30)
+            );
+            while (
+                await tenants.SealedAsync(1) < 1
+                || await tenants.SealedAsync(2) < 1
+                || await tenants.SealedAccountAsync() < 1
+                || await SealedAsync(identity) < 2
+            )
+            {
+                await Task.Delay(50, timeout.Token);
+            }
+        }
+        finally
+        {
+            await hosted.StopAsync(default);
+        }
+    }
+
+    [Fact]
+    public async Task TheRegistrationRefusesTheSingleRouterAndTheSingleSealer()
+    {
+        var single = new ServiceCollection();
+        single.AddLogging();
+        single.AddDbContextFactory<AuditTestContext>(options =>
+            options.UseSqlite("Data Source=:memory:")
+        );
+        single.AddTasselliSingleTenantDatabase<AuditTestContext>();
+        single.AddTasselliAuditTenantSealer<AuditTestContext>(_ => { });
+        await using (ServiceProvider provider = single.BuildServiceProvider())
+        {
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                    provider
+                        .GetRequiredService<
+                            IOptions<AuditTenantSealerOptions>
+                        >()
+                        .Value
+                );
+            Assert.Contains("AddTasselliAuditSealer", error.Message);
+        }
+
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres: false,
+            1
+        );
+        var both = new ServiceCollection();
+        both.AddLogging();
+        both.AddSingleton<ITenantDatabaseRouter>(tenants.Router);
+        both.AddDbContextFactory<AuditTestContext>(options =>
+            options.UseSqlite("Data Source=:memory:")
+        );
+        both.AddTasselliAuditSealer<AuditTestContext>(_ => { });
+        both.AddTasselliAuditTenantSealer<AuditTestContext>(_ => { });
+        await using (ServiceProvider provider = both.BuildServiceProvider())
+        {
+            OptionsValidationException error =
+                Assert.Throws<OptionsValidationException>(() =>
+                    provider
+                        .GetRequiredService<
+                            IOptions<AuditTenantSealerOptions>
+                        >()
+                        .Value
+                );
+            Assert.Contains("cannot be combined", error.Message);
+        }
+    }
+
+    private static async Task ThreeTenantsAndAnAccountAsync(bool postgres)
+    {
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres,
+            3
+        );
+        using AuditTenantSealer sealer = tenants.Sealer();
+        foreach (short index in new short[] { 1, 2, 3 })
+        {
+            await tenants.WriteAsync(index, $"s{index}.c-acme");
+            await tenants.WriteAsync(index, $"s{index}.c-acme");
+            await tenants.WriteAsync(index, $"s{index}.c-zeta");
+        }
+        await tenants.WriteAccountAsync("s0.c-account");
+        await tenants.WriteAccountAsync("s0.c-account");
+
+        long total = 0;
+        foreach (TenantDatabase database in tenants.Databases)
+        {
+            total += await sealer.SealDatabaseAsync(database);
+        }
+        Assert.Equal(11, total);
+        foreach (short index in new short[] { 1, 2, 3 })
+        {
+            AuditFixture fixture = tenants.Tenant(index);
+            Assert.Equal(3, await tenants.SealedAsync(index));
+            AuditFixture.Consistent(
+                await tenants.VerifyAsync(fixture, $"Records:s{index}.c-acme")
+            );
+            AuditFixture.Consistent(
+                await tenants.VerifyAsync(fixture, $"Records:s{index}.c-zeta")
+            );
+        }
+        Assert.Equal(2, await tenants.SealedAccountAsync());
+        AuditFixture.Consistent(
+            await new AuditChainVerifier([]).VerifySourceAsync(
+                tenants.AccountSource(),
+                "Records:s0.c-account",
+                tenants.Signer.PublicKeys,
+                new AuditVerificationOptions()
+            )
+        );
+        // Nothing left: a pass reports no work.
+        foreach (TenantDatabase database in tenants.Databases)
+        {
+            Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        }
+    }
+
+    private static async Task LegacyChainsAsync(bool postgres)
+    {
+        var anchor = new RecordingAnchor();
+        await using TenantDatabases tenants = await TenantDatabases.CreateAsync(
+            postgres,
+            2
+        );
+        using AuditTenantSealer sealer = tenants.Sealer(anchor);
+
+        // Database 1: entries written before the upgrade, some sealed by the
+        // single-database sealer with a checkpoint, two still pending.
+        await tenants.WriteAsync(1, "default");
+        await tenants.WriteAsync(1, "default");
+        await tenants
+            .LegacySealer()
+            .SealAsync(
+                tenants.Tenant(1).Source,
+                "Records:default",
+                "old-node",
+                default
+            );
+        await tenants.WriteAsync(1, "default");
+        await tenants.WriteAsync(1, "default");
+        // Database 2: everything sealed and covered by a checkpoint that was
+        // never anchored.
+        await tenants.WriteAsync(2, "default");
+        await tenants
+            .LegacySealer(checkpointEvery: 1)
+            .SealAsync(
+                tenants.Tenant(2).Source,
+                "Records:default",
+                "old-node",
+                default
+            );
+        AuditCheckpoint covering = (
+            await tenants
+                .Tenant(2)
+                .Source.LastCheckpointAsync("Records:default", default)
+        )!;
+        Assert.Null(covering.ExternalReceipt);
+
+        // The first pass seals the pending entries; the chains are not
+        // closed while they were active within OrphanAge.
+        Assert.Equal(2, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[1]));
+        Assert.Null(await tenants.HeadOwnerAsync(1));
+
+        tenants.Advance(TimeSpan.FromHours(2));
+        foreach (TenantDatabase database in tenants.Databases)
+        {
+            Assert.Equal(0, await sealer.SealDatabaseAsync(database));
+        }
+
+        foreach (short index in new short[] { 1, 2 })
+        {
+            Assert.Equal(
+                "tasselli:closed:s" + index,
+                await tenants.HeadOwnerAsync(index)
+            );
+            AuditFixture fixture = tenants.Tenant(index);
+            AuditChainHead head = (
+                await fixture.Source.ReadHeadAsync("Records:default", default)
+            )!;
+            AuditCheckpoint final = (
+                await fixture.Source.LastCheckpointAsync(
+                    "Records:default",
+                    default
+                )
+            )!;
+            Assert.Equal(head.Sequence, final.Sequence);
+            Assert.Equal("receipt:" + final.Id, final.ExternalReceipt);
+            Assert.Contains(anchor.Anchored, item => item.Id == final.Id);
+            AuditVerificationReport report = await tenants.VerifyAsync(
+                fixture,
+                "Records:default"
+            );
+            Assert.Empty(report.Issues);
+        }
+        // Database 2 kept its covering checkpoint: no duplicate was signed.
+        Assert.Equal(
+            covering.Id,
+            (
+                await tenants
+                    .Tenant(2)
+                    .Source.LastCheckpointAsync("Records:default", default)
+            )!.Id
+        );
+
+        // An old node writes again: the entry stays pending, unsealed, and
+        // the chain still verifies at its final checkpoint.
+        await tenants.WriteAsync(1, "default");
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        tenants.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(0, await sealer.SealDatabaseAsync(tenants.Databases[0]));
+        Assert.Equal(4, await tenants.SealedAsync(1));
+        Assert.Empty(
+            (
+                await tenants.VerifyAsync(tenants.Tenant(1), "Records:default")
+            ).Issues
+        );
+    }
+
+    private static async Task<int> SealedAsync(AuditFixture fixture)
+    {
+        await using AuditTestContext context = fixture.CreateDbContext();
+        return await context.Set<AuditSealRecord>().CountAsync();
+    }
+
+    private sealed class RecordingAnchor : IAuditCheckpointAnchor
+    {
+        public ConcurrentQueue<AuditCheckpoint> Anchored { get; } = new();
+
+        public ValueTask<string?> AnchorAsync(
+            AuditCheckpoint checkpoint,
+            CancellationToken cancellationToken
+        )
+        {
+            Anchored.Enqueue(checkpoint);
+            return ValueTask.FromResult<string?>("receipt:" + checkpoint.Id);
+        }
+    }
+}
+
+[AuditedRecord]
+internal sealed class AuditAccountProfile
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Tenant { get; set; } = "";
+    public string Email { get; set; } = "";
+    public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+// The account database has its own context type with the audit tables.
+internal sealed class AuditAccountContext(
+    DbContextOptions<AuditAccountContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.ApplyTasselliAuditTables();
+        modelBuilder.Entity<AuditAccountProfile>(profile =>
+        {
+            profile.ToTable("profiles");
+            profile.Property(row => row.Version).IsConcurrencyToken();
+            profile.IsAuditedRecord(options => options.EntityType("profile"));
+        });
+    }
+}
+
+// An account database without the audit trail.
+internal sealed class PlainAccountContext(
+    DbContextOptions<PlainAccountContext> options
+) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<AuditNote>().ToTable("notes");
+}
+
+// Tenant databases 1 to N (AuditTestContext) and the account database 0
+// (another context type) behind a test router.
+internal sealed class TenantDatabases : IAsyncDisposable
+{
+    private static readonly AuditActor Worker = new(
+        "worker-1",
+        AuditActorKind.Service
+    );
+
+    private readonly Dictionary<short, AuditFixture> _tenants = [];
+    private readonly DbContextOptions _account;
+    private readonly bool _postgres;
+    private readonly string _accountPath;
+
+    private TenantDatabases(bool postgres, int count, bool plainAccount)
+    {
+        _postgres = postgres;
+        for (short index = 1; index <= count; index++)
+        {
+            _tenants[index] = new AuditFixture(postgres, tenants: true);
+        }
+        Clock = _tenants[1].Clock;
+        _accountPath = Path.Combine(
+            Path.GetTempPath(),
+            "tasselli-account-" + Guid.NewGuid().ToString("N") + ".db"
+        );
+        if (plainAccount)
+        {
+            var options = new DbContextOptionsBuilder<PlainAccountContext>();
+            Configure(options);
+            _account = options.Options;
+        }
+        else
+        {
+            var options = new DbContextOptionsBuilder<AuditAccountContext>();
+            Configure(options);
+            _account = options
+                .UseTasselliAuditTrail(_tenants[1].Services)
+                .Options;
+        }
+        Signer = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        Databases =
+        [
+            .. _tenants.Keys.Select(index => new TenantDatabase(index)),
+            new TenantDatabase(0),
+        ];
+        Router = new TestRouter(this);
+    }
+
+    public TestClock Clock { get; }
+
+    // A delegate, so the router hands each context to its caller to dispose.
+    public Func<short, DbContext> Open =>
+        index => index == 0 ? OpenAccount() : _tenants[index].CreateDbContext();
+
+    public PemAuditCheckpointSigner Signer { get; }
+
+    public IReadOnlyList<TenantDatabase> Databases { get; }
+
+    public ITenantDatabaseRouter Router { get; }
+
+    public static async Task<TenantDatabases> CreateAsync(
+        bool postgres,
+        int count,
+        bool plainAccount = false
+    )
+    {
+        var databases = new TenantDatabases(postgres, count, plainAccount);
+        foreach (AuditFixture fixture in databases._tenants.Values)
+        {
+            await fixture.InitializeAsync();
+        }
+        await using DbContext account = databases.OpenAccount();
+        await account.Database.EnsureCreatedAsync();
+        return databases;
+    }
+
+    public bool Owns(short index) => index >= 1 && _tenants.ContainsKey(index);
+
+    public AuditFixture Tenant(short index) => _tenants[index];
+
+    public AuditTenantSealer Sealer(IAuditCheckpointAnchor? anchor = null) =>
+        new(
+            Router,
+            [],
+            [],
+            Options.Create(
+                new AuditTenantSealerOptions
+                {
+                    BatchSize = 3,
+                    CheckpointEvery = 3,
+                }
+            ),
+            Signer,
+            anchor is null ? [] : [anchor],
+            Clock,
+            NullLogger<AuditTenantSealer>.Instance
+        );
+
+    // The single-database sealer of 0.31.0, signing with the same key.
+    public AuditChainSealer LegacySealer(long checkpointEvery = 3) =>
+        new(
+            new AuditSealerSettings
+            {
+                BatchSize = 3,
+                CheckpointEvery = checkpointEvery,
+            },
+            Signer,
+            [],
+            Clock
+        );
+
+    public void Advance(TimeSpan by)
+    {
+        foreach (AuditFixture fixture in _tenants.Values)
+        {
+            fixture.Clock.Advance(by);
+        }
+    }
+
+    public async Task WriteAsync(short index, string partition)
+    {
+        AuditFixture fixture = _tenants[index];
+        using (fixture.Scope.RunAs(Worker))
+        {
+            await using AuditTestContext context = fixture.CreateDbContext();
+            context.Add(new AuditBatch { Tenant = partition, Name = "n" });
+            await context.SaveChangesAsync();
+        }
+    }
+
+    public async Task WriteAccountAsync(string partition)
+    {
+        using (_tenants[1].Scope.RunAs(Worker))
+        {
+            await using DbContext context = OpenAccount();
+            context.Add(new AuditAccountProfile { Tenant = partition });
+            await context.SaveChangesAsync();
+        }
+    }
+
+    public async Task<int> SealedAsync(short index)
+    {
+        await using AuditTestContext context = _tenants[index]
+            .CreateDbContext();
+        return await context.Set<AuditSealRecord>().CountAsync();
+    }
+
+    public async Task<int> SealedAccountAsync()
+    {
+        await using DbContext context = OpenAccount();
+        return await context.Set<AuditSealRecord>().CountAsync();
+    }
+
+    public async Task<string?> HeadOwnerAsync(short index)
+    {
+        await using AuditTestContext context = _tenants[index]
+            .CreateDbContext();
+        return await context
+            .Set<AuditChainHeadRecord>()
+            .Where(head => head.ChainId == "Records:default")
+            .Select(head => head.LeaseOwner)
+            .SingleAsync();
+    }
+
+    public EfRecordsChainSource<DbContext> AccountSource() =>
+        new(_ => ValueTask.FromResult(OpenAccount()));
+
+    public Task<AuditVerificationReport> VerifyAsync(
+        AuditFixture fixture,
+        string chainId
+    ) =>
+        new AuditChainVerifier([]).VerifySourceAsync(
+            fixture.Source,
+            chainId,
+            Signer.PublicKeys,
+            new AuditVerificationOptions()
+        );
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_postgres)
+        {
+            await using DbContext account = OpenAccount();
+            await account.Database.EnsureDeletedAsync();
+        }
+        else if (File.Exists(_accountPath))
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(_accountPath);
+        }
+        foreach (AuditFixture fixture in _tenants.Values)
+        {
+            await fixture.DisposeAsync();
+        }
+        Signer.Dispose();
+    }
+
+    private DbContext OpenAccount() =>
+        _account switch
+        {
+            DbContextOptions<AuditAccountContext> audited =>
+                new AuditAccountContext(audited),
+            DbContextOptions<PlainAccountContext> plain =>
+                new PlainAccountContext(plain),
+            _ => throw new InvalidOperationException(),
+        };
+
+    private void Configure(DbContextOptionsBuilder options)
+    {
+        if (_postgres)
+        {
+            TestServer.Use(options, "auditacct");
+        }
+        else
+        {
+            options.UseSqlite(
+                "Data Source="
+                    + _accountPath
+                    + ";Pooling=False;Default Timeout=30"
+            );
+        }
+    }
+
+    private sealed class TestRouter(TenantDatabases owner)
+        : ITenantDatabaseRouter
+    {
+        public TenantDatabase AccountDatabase { get; } = new(0);
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult(
+                owner.Databases.FirstOrDefault(item => item.Index == index)
+            );
+
+        public async IAsyncEnumerable<TenantDatabase> AllAsync(
+            [EnumeratorCancellation] CancellationToken cancellationToken
+        )
+        {
+            await Task.CompletedTask;
+            foreach (TenantDatabase database in owner.Databases)
+            {
+                yield return database;
+            }
+        }
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<short?>(null);
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(owner.Open(database.Index));
+    }
+}

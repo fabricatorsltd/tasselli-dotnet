@@ -534,7 +534,8 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.15, )",
-          "Tasselli.Auditing": "[0.31.0, )"
+          "Tasselli.Auditing": "[0.31.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.31.0, )"
         }
       },
       "tasselli.authentication": {
