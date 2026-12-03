@@ -399,6 +399,187 @@ public sealed class SubjectErasureTests
         Assert.Equal(1, await h.ErasureEventsAsync());
     }
 
+    // O-1: with StopProductsAfterFailure the first failed participant stops
+    // the product participants not yet run; Tasselli stores, the identity
+    // stage and the mail second pass still run, and a rerun finishes.
+    [Fact]
+    public async Task AStopAfterFailureLeavesLaterProductsForARerun()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var mail = new RecordingParticipant(
+            "product.mail",
+            SubjectErasureStage.Mail,
+            ["mail"]
+        );
+        var first = new RecordingParticipant(
+            "product.first",
+            SubjectErasureStage.Product,
+            ["orders"]
+        )
+        {
+            Throw = true,
+        };
+        var later = new RecordingParticipant(
+            "product.later",
+            SubjectErasureStage.Product,
+            ["users", "tokens"]
+        );
+        var store = new ThrowingStore();
+        var options = new SubjectErasureOptions
+        {
+            StopProductsAfterFailure = true,
+        };
+        var id = Guid.NewGuid();
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [store],
+                participants: [mail, first, later],
+                options: options
+            )
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.True(report.EventWritten);
+        Assert.Equal(0, later.Calls);
+        Assert.Equal(2, mail.Calls);
+        Assert.Equal(1, store.Calls);
+        Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
+        Assert.Equal(
+            SubjectErasureErrors.ParticipantFailed,
+            report
+                .Stores.Single(item => item.Participant == "product.first")
+                .ErrorCode
+        );
+        SubjectErasureStoreReport[] skipped =
+        [
+            .. report.Stores.Where(item => item.Participant == "product.later"),
+        ];
+        Assert.Equal(["users", "tokens"], skipped.Select(item => item.Store));
+        Assert.All(skipped, item =>
+        {
+            Assert.Equal(SubjectErasureOutcome.Skipped, item.Outcome);
+            Assert.Equal(
+                SubjectErasureErrors.ParticipantNotRun,
+                item.ErrorCode
+            );
+        });
+
+        first.Throw = false;
+        SubjectErasureReport retry = await h.Eraser(
+                stores: [store],
+                participants: [mail, first, later],
+                options: options
+            )
+            .EraseAsync(new(h.A, "staff-1") { ErasureId = id }, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, retry.Status);
+        Assert.False(retry.EventWritten);
+        Assert.Equal(1, later.Calls);
+        Assert.All(retry.Stores, item => Assert.Null(item.ErrorCode));
+    }
+
+    [Fact]
+    public async Task ByDefaultAFailedParticipantDoesNotStopTheOthers()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var first = new RecordingParticipant(
+            "product.first",
+            SubjectErasureStage.Product,
+            ["orders"]
+        )
+        {
+            Throw = true,
+        };
+        var later = new RecordingParticipant(
+            "product.later",
+            SubjectErasureStage.Product,
+            ["users"]
+        );
+
+        SubjectErasureReport report = await h.Eraser(
+                participants: [first, later]
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(1, later.Calls);
+        Assert.Equal(
+            SubjectErasureOutcome.Done,
+            report
+                .Stores.Single(item => item.Participant == "product.later")
+                .Outcome
+        );
+    }
+
+    // O-2: a participant sees the store reports of the run before its call;
+    // in the second pass they include the identity stage.
+    [Fact]
+    public async Task ParticipantsSeeTheEarlierStoresOfTheRun()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await h.SeedAsync();
+        var mail = new RecordingParticipant(
+            "product.mail",
+            SubjectErasureStage.Mail,
+            ["mail"]
+        );
+        var first = new RecordingParticipant(
+            "product.first",
+            SubjectErasureStage.Product,
+            ["orders"]
+        );
+        var later = new RecordingParticipant(
+            "product.later",
+            SubjectErasureStage.Product,
+            ["users"]
+        );
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [new ThrowingStore()],
+                participants: [mail, first, later]
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        Assert.Empty(mail.Seen[0]);
+        Assert.Equal(
+            [
+                "product.mail/mail/Done/1",
+                "test.failing/test/Done/0",
+                "product.first/orders/Done/1",
+            ],
+            later.Seen.Single().Select(Line)
+        );
+        ImmutableArray<SubjectErasureStoreReport> second = mail.Seen[1];
+        Assert.Contains(second, item =>
+            item.Participant == SubjectErasureNames.Identity
+            && item.Store == "authentication_accounts"
+        );
+        Assert.Equal(
+            "product.later/users/Done/1",
+            Line(second.Single(item => item.Participant == "product.later"))
+        );
+        // Every report before the call, in report order; the final report
+        // then adds this call's counts to its first-pass entry.
+        Assert.Equal(
+            report
+                .Stores.Take(second.Length)
+                .Select(item => item.Participant + "/" + item.Store),
+            second.Select(item => item.Participant + "/" + item.Store)
+        );
+        Assert.Equal(report.Stores.Length, second.Length);
+
+        static string Line(SubjectErasureStoreReport item) =>
+            item.Participant
+            + "/"
+            + item.Store
+            + "/"
+            + item.Outcome
+            + "/"
+            + item.Deleted;
+    }
+
     // M-1: the second mail pass keeps what the first pass left: rows pending
     // or unreadable there and its worse outcome stay in the merged report.
     [Fact]
@@ -611,10 +792,15 @@ public sealed class SubjectErasureTests
         var product = new ProductParticipant(["users"], "users");
         string before = await h.SnapshotAsync(withAudit: false);
 
+        var stop = new SubjectErasureOptions
+        {
+            StopProductsAfterFailure = true,
+        };
         SubjectErasureReport decoy = await h.Eraser(
                 catalog: catalog,
                 signals: signals,
-                participants: [product]
+                participants: [product],
+                options: stop
             )
             .EraseAsync(
                 new(h.A, "staff-1")
@@ -656,7 +842,8 @@ public sealed class SubjectErasureTests
         SubjectErasureReport real = await h.Eraser(
                 catalog: catalog,
                 signals: signals,
-                participants: [new ProductParticipant(["users"], "users", 0)]
+                participants: [new ProductParticipant(["users"], "users", 0)],
+                options: stop
             )
             .EraseAsync(
                 new(empty, "staff-1") { PreviewTexts = ["Al", "Ada Lovelace"] },
@@ -1344,6 +1531,48 @@ public sealed class SubjectErasureTests
             return Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
                 report,
             ]);
+        }
+    }
+
+    // Records the earlier store reports of every call.
+    private sealed class RecordingParticipant(
+        string name,
+        SubjectErasureStage stage,
+        ImmutableArray<string> stores
+    ) : ISubjectErasureParticipant
+    {
+        public bool Throw { get; set; }
+
+        public int Calls { get; private set; }
+
+        public List<ImmutableArray<SubjectErasureStoreReport>> Seen { get; } =
+        [];
+
+        public string Name => name;
+
+        public SubjectErasureStage Stage => stage;
+
+        public ImmutableArray<string> Stores => stores;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureContext context,
+            CancellationToken cancellationToken
+        )
+        {
+            Calls++;
+            Seen.Add(context.EarlierStores);
+            return Throw
+                ? throw new InvalidOperationException("participant down")
+                : Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                    .. stores.Select(store => new SubjectErasureStoreReport(
+                        name,
+                        store,
+                        SubjectErasureOutcome.Done
+                    )
+                    {
+                        Deleted = 1,
+                    }),
+                ]);
         }
     }
 
