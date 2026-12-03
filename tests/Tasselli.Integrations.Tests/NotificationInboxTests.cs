@@ -122,6 +122,47 @@ public sealed class NotificationInboxTests
     }
 
     [Fact]
+    public async Task AGroupRowInTheAccountScopeIsNeverVisible()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        long now = fixture.Clock.Now.UtcTicks;
+        await using (DbContext context = fixture.Open(0))
+        {
+            // Written outside the writer, which refuses it.
+            context
+                .Set<NotificationRecord>()
+                .Add(
+                    new()
+                    {
+                        Id = Guid.NewGuid(),
+                        Scope = NotificationKeys.AccountScope,
+                        PublisherApp = "tasselli",
+                        Type = SecurityType,
+                        AudienceKind = InboxAudienceKind.Group,
+                        AudienceKey = "staff",
+                        SourceKey = "forged",
+                        Mandatory = true,
+                        CreatedUtcTicks = now,
+                        ExpiresUtcTicks = now + TimeSpan.TicksPerDay,
+                    }
+                );
+            await context.SaveChangesAsync();
+        }
+        ClaimsPrincipal reader = fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1),
+            null,
+            new InboxGroup("staff", DateTimeOffset.UnixEpoch)
+        );
+
+        InboxPage page = await fixture.Inbox.ListAsync(reader, "a/1", null, 10);
+
+        Assert.Empty(page.Items);
+        Assert.Equal(0, page.Unread);
+    }
+
+    [Fact]
     public async Task UnreadIsCappedAt999()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();

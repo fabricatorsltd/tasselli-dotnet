@@ -14,7 +14,9 @@ namespace Tasselli.Infrastructure.Notifications;
 // opens; the scope's store and the account store are read with the same
 // keyset and merged, and the cursor carries one position per store index.
 // Visibility is one LINQ predicate whose group part is a balanced OR of
-// captured parameters, at most 256 groups and 512 parameters.
+// captured parameters: at most 256 groups, 512 group parameters plus a few
+// fixed ones. Type exclusions from the registry are SQL constants, so the
+// parameter count does not grow with the registered types.
 internal sealed class EfNotificationInbox(
     IInboxAccess access,
     ITenantDatabaseRouter router,
@@ -459,6 +461,28 @@ internal sealed class EfNotificationInbox(
             property.Parameters
         );
 
+    // Equality disjunction of SQL constants, for registered type keys: their
+    // grammar admits no quote, and the parameter count stays fixed.
+    internal static Expression<Func<T, bool>> Constants<T>(
+        Expression<Func<T, string>> property,
+        IReadOnlyList<string> values
+    ) =>
+        Expression.Lambda<Func<T, bool>>(
+            Balanced(
+                [
+                    .. values.Select(value =>
+                        (Expression)
+                            Expression.Equal(
+                                property.Body,
+                                Expression.Constant(value)
+                            )
+                    ),
+                ],
+                false
+            ),
+            property.Parameters
+        );
+
     private static Expression Balanced(Expression[] parts, bool empty) =>
         parts.Length switch
         {
@@ -693,11 +717,17 @@ internal sealed class EfNotificationInbox(
             .Where(In<NotificationRecord, string>(row => row.Scope, scopes))
             .Where(row => row.ExpiresUtcTicks > now)
             .Where(Audience(key, groups))
+            // A group row in the account scope is never visible, even if one
+            // was written outside the writer.
+            .Where(row =>
+                row.Scope != NotificationKeys.AccountScope
+                || row.AudienceKind == InboxAudienceKind.Subject
+            )
             .Where(row => row.ActorKey == null || row.ActorKey != key);
         if (hidden.Length > 0)
         {
             rows = rows.Where(
-                Not(In<NotificationRecord, string>(row => row.Type, hidden))
+                Not(Constants<NotificationRecord>(row => row.Type, hidden))
             );
         }
         IQueryable<NotificationPreferenceRecord> preferences = context
@@ -717,10 +747,8 @@ internal sealed class EfNotificationInbox(
                 )
             );
         }
-        Expression<Func<NotificationRecord, bool>> optIn = In<
-            NotificationRecord,
-            string
-        >(row => row.Type, optInTypes);
+        Expression<Func<NotificationRecord, bool>> optIn =
+            Constants<NotificationRecord>(row => row.Type, optInTypes);
         Expression<Func<NotificationRecord, bool>> opened = row =>
             preferences.Any(preference =>
                 preference.Scope == row.Scope

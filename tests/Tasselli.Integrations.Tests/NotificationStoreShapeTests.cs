@@ -79,7 +79,7 @@ public sealed partial class NotificationStoreShapeTests
     }
 
     [Fact]
-    public void TheInboxPredicateWith256GroupsStaysBelowTheSqlServerParameterLimit()
+    public void TheInboxPredicateWith256GroupsAndManyTypesStaysBelowTheSqlServerParameterLimit()
     {
         using var context = new ShapeContext(SqlServer());
         ImmutableArray<InboxGroup> groups =
@@ -93,11 +93,11 @@ public sealed partial class NotificationStoreShapeTests
         ];
         string[] hidden =
         [
-            .. Enumerable.Range(0, 20).Select(index => "a.hidden" + index),
+            .. Enumerable.Range(0, 2000).Select(index => "a.hidden" + index),
         ];
         string[] optIn =
         [
-            .. Enumerable.Range(0, 20).Select(index => "a.optin" + index),
+            .. Enumerable.Range(0, 2000).Select(index => "a.optin" + index),
         ];
 
         string sql = EfNotificationInbox
@@ -116,7 +116,9 @@ public sealed partial class NotificationStoreShapeTests
             .ToQueryString();
 
         int parameters = Declared().Count(sql);
-        Assert.InRange(parameters, 2 * groups.Length, 2100);
+        // 4000 registered type exclusions are constants: the parameters are
+        // the 512 group values plus a fixed few, far below 2100.
+        Assert.InRange(parameters, 2 * groups.Length, 2 * groups.Length + 16);
         // Every group key and join instant is its own parameter, never a
         // literal or a collection.
         string query = sql[sql.IndexOf("SELECT", StringComparison.Ordinal)..];
