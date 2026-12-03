@@ -51,7 +51,7 @@ public sealed partial class SessionHttpTests
     }
 
     [Fact]
-    public async Task AuditRoutesWithoutThePrefixOptInNeverServeAnotherDatabase()
+    public async Task AuditRoutesUnderAHostRouterServeOnlyTheDatabaseThePrefixNames()
     {
         await using AccessChainFixture<AccessChainContext> chain =
             await SealedChainAsync();
@@ -61,11 +61,28 @@ public sealed partial class SessionHttpTests
                 chain.Signer
             );
         await using var host = new HttpFixture();
-        // A multi-database router that forgot the opt-in, with a factory for
-        // the one registered Records source.
+        // A host router without the opt-in still routes by the prefix: its
+        // writer refuses unprefixed partitions, so they are legacy here.
         await StartTenantAuditAsync(host, chain, router, optIn: false);
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
-        foreach (string partition in new[] { "s5.c-acme", "s1.c-acme" })
+        using (
+            HttpResponseMessage exported = await caller.SendAsync(
+                "/audit/records/export?partition=s1.c-acme",
+                null,
+                (StepUpHeader, await StepUpAsync(caller))
+            )
+        )
+        {
+            exported.EnsureSuccessStatusCode();
+            // Database 1's entries, never the copy planted in database 2.
+            Assert.Equal(
+                3,
+                AuditTenantExportTests
+                    .Bundle(await exported.Content.ReadAsByteArrayAsync())
+                    .Entries
+            );
+        }
+        foreach (string partition in new[] { "s5.c-acme", "default" })
         {
             foreach (
                 (string operation, object? body) in new (string, object?)[]
@@ -83,7 +100,7 @@ public sealed partial class SessionHttpTests
                 Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
             }
         }
-        Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
+        Assert.Equal(1, await chain.CountAsync(AuditInspection.Exported));
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
     }
 

@@ -77,11 +77,12 @@ public sealed class AuditTenantExportTests
     }
 
     [Fact]
-    public async Task OnlyThePrefixedPartitionOptInRoutesByThePrefix()
+    public async Task AHostRouterOrTheOptInRoutesByThePrefix()
     {
         await using var router = new TestTenantRouter(false);
 
-        // A router alone does not route: unprefixed chains may still be live.
+        // A host router routes without the opt-in: its writer already
+        // refuses unprefixed partitions, so an unprefixed chain is legacy.
         await using (
             ServiceProvider plain = ExportServices(router, optIn: false)
         )
@@ -91,11 +92,16 @@ public sealed class AuditTenantExportTests
             );
             IAuditChainSources sources =
                 plain.GetRequiredService<IAuditChainSources>();
-            Assert.Null(
-                await sources.ForChainAsync("Records:s1.c-acme", default)
+            IAuditChainSource? routed = await sources.ForChainAsync(
+                "Records:s1.c-acme",
+                default
             );
-            Assert.Same(
-                registered,
+            Assert.NotNull(routed);
+            Assert.NotSame(registered, routed);
+            Assert.Null(
+                await sources.ForChainAsync("Records:s5.c-acme", default)
+            );
+            Assert.Null(
                 await sources.ForChainAsync("Records:default", default)
             );
         }
@@ -140,6 +146,82 @@ public sealed class AuditTenantExportTests
                 )
                 .Message
         );
+    }
+
+    // Setup, partition, whether the writer accepts it; the export sources
+    // must reach exactly the chains the writer accepts.
+    [Theory]
+    [InlineData("none", "default", true)]
+    [InlineData("none", "s0.c-x", true)]
+    [InlineData("none", "s1.c-x", false)]
+    [InlineData("built-in", "default", true)]
+    [InlineData("built-in", "s0.c-x", true)]
+    [InlineData("built-in", "s1.c-x", false)]
+    [InlineData("built-in+opt-in", "default", false)]
+    [InlineData("built-in+opt-in", "s0.c-x", true)]
+    [InlineData("built-in+opt-in", "s1.c-x", false)]
+    [InlineData("host", "default", false)]
+    [InlineData("host", "s0.c-x", true)]
+    [InlineData("host", "s1.c-x", true)]
+    [InlineData("host+opt-in", "default", false)]
+    [InlineData("host+opt-in", "s0.c-x", true)]
+    [InlineData("host+opt-in", "s1.c-x", true)]
+    public async Task TheWriterAndTheExportSourcesFollowOneRule(
+        string setup,
+        string partition,
+        bool written
+    )
+    {
+        await using var tenant = new AuditFixture();
+        var host = new IndexRouter();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IDbContextFactory<AuditTestContext>>(tenant);
+        if (setup.StartsWith("built-in", StringComparison.Ordinal))
+        {
+            services.AddTasselliSingleTenantDatabase<AuditTestContext>();
+        }
+        else if (setup.StartsWith("host", StringComparison.Ordinal))
+        {
+            services.AddSingleton<ITenantDatabaseRouter>(host);
+        }
+        services.Configure<AuditPartitionOptions>(options =>
+            options.PrefixedPartitionsOnly = setup.EndsWith(
+                "+opt-in",
+                StringComparison.Ordinal
+            )
+        );
+        services.AddTasselliAuditTrail<AuditTestContext>();
+        services.AddTasselliAuditExport();
+        await using ServiceProvider provider = services.BuildServiceProvider(
+            validateScopes: true
+        );
+
+        // The writer's context is on the database the partition names.
+        host.Index = partition.StartsWith("s1.", StringComparison.Ordinal)
+            ? (short)1
+            : (short)0;
+        await using AuditTestContext context = tenant.CreateDbContext();
+        bool accepted;
+        try
+        {
+            await provider
+                .GetRequiredService<AuditEntryWriter>()
+                .GuardAsync(context, partition, default);
+            accepted = true;
+        }
+        catch (AuditException error)
+            when (error.Code == AuditErrorCodes.InvalidPartition)
+        {
+            accepted = false;
+        }
+        bool reached =
+            await provider
+                .GetRequiredService<IAuditChainSources>()
+                .ForChainAsync("Records:" + partition, default)
+            is not null;
+        Assert.Equal(written, accepted);
+        Assert.Equal(accepted, reached);
     }
 
     [Fact]
@@ -802,6 +884,49 @@ internal sealed class WriterRouter(short index) : ITenantDatabaseRouter
         DbContext context,
         CancellationToken cancellationToken
     ) => ValueTask.FromResult<short?>(index);
+
+    public ValueTask<DbContext> OpenAsync(
+        TenantDatabase database,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
+}
+
+/// <summary>
+/// A host router over databases 0 and 1; every context is on Index.
+/// </summary>
+internal sealed class IndexRouter : ITenantDatabaseRouter
+{
+    public short Index { get; set; }
+
+    public TenantDatabase AccountDatabase { get; } = new(0);
+
+    public ValueTask<TenantDatabase?> ForScopeAsync(
+        string scope,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+    public ValueTask<TenantDatabase?> ForIndexAsync(
+        short index,
+        CancellationToken cancellationToken
+    ) =>
+        ValueTask.FromResult(
+            index is 0 or 1 ? new TenantDatabase(index) : null
+        );
+
+    public async IAsyncEnumerable<TenantDatabase> AllAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await Task.CompletedTask;
+        yield return new TenantDatabase(0);
+        yield return new TenantDatabase(1);
+    }
+
+    public ValueTask<short?> IndexOfAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<short?>(Index);
 
     public ValueTask<DbContext> OpenAsync(
         TenantDatabase database,
