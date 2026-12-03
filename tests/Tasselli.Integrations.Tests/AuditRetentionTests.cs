@@ -1,0 +1,604 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Tasselli.Application.Auditing;
+using Tasselli.Auditing;
+using Tasselli.Auditing.EntityFrameworkCore;
+using Tasselli.Authentication.EntityFrameworkCore;
+
+namespace Tasselli.Integrations.Tests;
+
+public sealed class AuditRetentionTests
+{
+    [Theory]
+    [InlineData("Records:s12.c-acme.r2", "r2")]
+    [InlineData("Records:s12.c-acme", "")]
+    [InlineData("Records:c-acme.r2", "r2")]
+    [InlineData("Records:default", "")]
+    [InlineData("Records:t1", "")]
+    [InlineData("Records:s3.c-acme.r2.x", null)]
+    [InlineData("Records:s3.c-acme.2r", null)]
+    [InlineData("Records:s3.c-", null)]
+    [InlineData("nope", null)]
+    public void TheRetentionClassComesFromTheChainId(
+        string chainId,
+        string? expected
+    ) => Assert.Equal(expected, AuditRetirements.RetentionClass(chainId));
+
+    [Fact]
+    public async Task CheckpointKeysNeverVerifyRetirementsAndTheReverse()
+    {
+        using var checkpointKeys = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        using var retentionKeys = new PemAuditCheckpointSigner(
+            new AuditCheckpointSigningOptions
+            {
+                Keys = [new("r1", AuditFixture.Pem())],
+            }
+        );
+        string hash = AuditHashes.Genesis(AuditRetentionFixture.Chain);
+        var unsigned = new AuditRetirement(
+            Guid.NewGuid(),
+            AuditRetentionFixture.Chain,
+            3,
+            hash,
+            Guid.NewGuid(),
+            1,
+            2,
+            Guid.NewGuid(),
+            3,
+            "r1",
+            PemAuditCheckpointSigner.Es256,
+            ""
+        );
+        AuditRetirement retirement = unsigned with
+        {
+            Signature = AuditChainVerifier.Encode(
+                await retentionKeys.SignAsync(
+                    "r1",
+                    AuditRetirements.Payload(unsigned, "r1", "ES256"),
+                    default
+                )
+            ),
+        };
+        Assert.True(
+            AuditRetirements.SignatureValid(
+                retirement,
+                retentionKeys.PublicKeys
+            )
+        );
+        // The same key id published as a checkpoint key does not help: a
+        // checkpoint key never verifies a retirement.
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement,
+                checkpointKeys.PublicKeys
+            )
+        );
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement,
+                [checkpointKeys.PublicKeys[0] with { KeyId = "r1" }]
+            )
+        );
+
+        // A checkpoint signed by the retention key verifies with no
+        // checkpoint key, and its signature never verifies a retirement.
+        byte[] checkpointPayload = AuditHashes.CheckpointPayload(
+            AuditRetentionFixture.Chain,
+            3,
+            hash,
+            1,
+            "r1",
+            "ES256"
+        );
+        var checkpoint = new AuditCheckpoint(
+            Guid.NewGuid(),
+            AuditRetentionFixture.Chain,
+            3,
+            hash,
+            1,
+            "r1",
+            "ES256",
+            AuditChainVerifier.Encode(
+                await retentionKeys.SignAsync("r1", checkpointPayload, default)
+            )
+        );
+        Assert.False(
+            AuditChainVerifier.SignatureValid(
+                checkpoint,
+                checkpointKeys.PublicKeys
+            )
+        );
+        Assert.False(
+            AuditRetirements.SignatureValid(
+                retirement with
+                {
+                    Signature = checkpoint.Signature,
+                },
+                retentionKeys.PublicKeys
+            )
+        );
+    }
+
+    [Fact]
+    public Task RetiresThroughACheckpointAndTheChainStillVerifies() =>
+        RetiresAndVerifies(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresRetiresThroughACheckpointAndTheChainStillVerifies() =>
+        RetiresAndVerifies(true);
+
+    [Fact]
+    public Task CrashAfterTheRowThenResume() => CrashThenResume(false, 1);
+
+    [Fact]
+    public Task CrashAfterHalfTheDeletesThenResume() =>
+        CrashThenResume(false, 5);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresCrashAfterTheRowThenResume() =>
+        CrashThenResume(true, 1);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresCrashAfterHalfTheDeletesThenResume() =>
+        CrashThenResume(true, 5);
+
+    [Fact]
+    public async Task ASealTimeTooEarlyIsRefusedAndTheEventStays()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(7);
+        f.Clock.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        // The access sealer's clock is a month behind: its seal time is
+        // earlier than the checkpoint plus the minimum retention.
+        f.AccessClock.Advance(
+            AuditRetentionFixture.Year - TimeSpan.FromDays(30)
+        );
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.True(refused);
+        Assert.Equal(0, await f.CountAsync<AuditRetirementRecord>());
+        Assert.Equal(7, await f.CountAsync<AuditEntryRecord>());
+        Assert.Single(await f.RetiredEventsAsync());
+        AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    [Fact]
+    public async Task AnUnsealedEventTimesOutAndRefusesTheRun()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        f.Recorder.Seals = false;
+        f.Options.AttestationTimeout = TimeSpan.FromSeconds(1);
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.True(refused);
+        Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
+        Assert.Single(await f.RetiredEventsAsync());
+    }
+
+    [Fact]
+    public async Task NothingIsRetiredBeforeTheRetentionPeriod()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        f.Advance(AuditRetentionFixture.Year - TimeSpan.FromDays(1));
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.False(refused);
+        Assert.Empty(await f.RetiredEventsAsync());
+    }
+
+    [Fact]
+    public async Task ABrokenRangeIsNeverRetired()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditEntryRecord>()
+                .OrderBy(row => row.RecordedUtcTicks)
+                .Take(1)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(row => row.EntityType, "forged")
+                );
+        }
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.Null(retired);
+        Assert.True(refused);
+        Assert.Empty(await f.RetiredEventsAsync());
+        Assert.Equal(4, await f.CountAsync<AuditEntryRecord>());
+    }
+
+    [Fact]
+    public async Task TheVerifierReportsEveryCauseOfAnInvalidRetirement()
+    {
+        await using AuditRetentionFixture f = await RetiredAsync();
+        AuditRetirement origin = (
+            await f.Source.ReadOriginAsync(AuditRetentionFixture.Chain, default)
+        )!;
+
+        AuditFixture.Consistent(await f.VerifyAsync());
+
+        // Signature: a field changed after signing.
+        await Invalid(f, options =>
+            options with
+            {
+                Origin = origin with
+                {
+                    RetiredUtcTicks = origin.RetiredUtcTicks + 1,
+                },
+            }
+        );
+        // Signature: checkpoint keys in place of the retention keys.
+        await Invalid(f, options =>
+            options with
+            {
+                RetentionKeys = f.Signer.PublicKeys,
+            }
+        );
+        // No minimum retention for the class.
+        await Invalid(f, options => options with { MinimumRetention = [] });
+        // A minimum retention longer than the checkpoint's age at retirement.
+        await Invalid(f, options =>
+            options with
+            {
+                MinimumRetention = ImmutableDictionary<
+                    string,
+                    TimeSpan
+                >.Empty.Add(
+                    "",
+                    AuditRetentionFixture.Year + TimeSpan.FromDays(30)
+                ),
+            }
+        );
+        // A retirement time after now (the verifier's clock is earlier).
+        Assert.Contains(
+            (
+                await f.VerifyAsync(
+                    clock: new TestClock(
+                        new DateTimeOffset(
+                            origin.RetiredUtcTicks,
+                            TimeSpan.Zero
+                        ) - TimeSpan.FromMinutes(1)
+                    )
+                )
+            ).Issues,
+            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+        // The seal of Audit.Retired names another time.
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            await db.Set<AccessSealRecord>()
+                .Where(row => row.AuditId == origin.AccessEventId)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.SealedUtcTicks,
+                        origin.RetiredUtcTicks - 1
+                    )
+                );
+        }
+        await Invalid(f, options => options);
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            await db.Set<AccessSealRecord>()
+                .Where(row => row.AuditId == origin.AccessEventId)
+                .ExecuteUpdateAsync(update =>
+                    update.SetProperty(
+                        row => row.SealedUtcTicks,
+                        origin.RetiredUtcTicks
+                    )
+                );
+        }
+        AuditFixture.Consistent(await f.VerifyAsync());
+
+        // Without the access chain the time is unattested, not invalid.
+        AuditVerificationReport unattested = await f.VerifyAsync(options =>
+            options with
+            {
+                AccessSource = null,
+            }
+        );
+        Assert.Contains(unattested.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.RetirementUnattested
+        );
+        Assert.DoesNotContain(unattested.Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+
+        // An anchor at the origin must carry its hash; anchors below it are
+        // counted, not checked.
+        AuditCheckpoint atOrigin = (
+            await f.Source.LastCheckpointAsync(
+                AuditRetentionFixture.Chain,
+                default
+            )
+        )!;
+        AuditVerificationReport anchored = await f.VerifyAsync(options =>
+            options with
+            {
+                TrustedCheckpoints =
+                [
+                    atOrigin with
+                    {
+                        Sequence = 3,
+                        ChainHash = new string('a', 64),
+                    },
+                ],
+            }
+        );
+        Assert.Equal(1, anchored.AnchorsRetired);
+        AuditFixture.Consistent(anchored);
+
+        // The checkpoint at the origin is gone.
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            await db.Set<AuditCheckpointRecord>()
+                .Where(row => row.Id == origin.CheckpointId)
+                .ExecuteDeleteAsync();
+        }
+        await Invalid(f, options => options);
+    }
+
+    [Fact]
+    public async Task AFullyRetiredChainIsValidWithNoEntries()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(7);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        f.Anchors.Add(new TicksAnchor(f.AccessClock));
+
+        (AuditRetirement? retired, _) = await f.RetireAsync();
+
+        Assert.Equal(7, retired!.ThroughSequence);
+        Assert.Equal(0, await f.CountAsync<AuditEntryRecord>());
+        AuditVerificationReport report = await f.VerifyAsync();
+        Assert.True(report.IsValid, string.Join(",", report.Issues));
+        Assert.Equal(0, report.EntriesChecked);
+        Assert.Equal(7, report.RetiredThrough);
+
+        string bundle = await f.ExportAsync();
+        AuditVerificationReport offline = await VerifyBundleAsync(
+            f,
+            bundle,
+            new TicksReceiptTime()
+        );
+        Assert.True(offline.IsValid, string.Join(",", offline.Issues));
+
+        // Without the origin the same bundle is empty and never valid.
+        Assert.False(
+            (await VerifyBundleAsync(f, WithoutOrigin(bundle), null)).IsValid
+        );
+    }
+
+    [Fact]
+    public async Task ABundleWithoutAReceiptReportsRetirementUnattested()
+    {
+        await using AuditRetentionFixture f = await RetiredAsync();
+        Assert.NotNull(await f.SignHeadAsync());
+        string bundle = await f.ExportAsync();
+
+        AuditVerificationReport report = await VerifyBundleAsync(
+            f,
+            bundle,
+            new TicksReceiptTime()
+        );
+
+        Assert.Equal(
+            [AuditVerificationIssueKind.RetirementUnattested],
+            report.Issues.Select(issue => issue.Kind)
+        );
+        Assert.Equal(7, report.RetiredThrough);
+    }
+
+    [Fact]
+    public async Task ABundleWithATimeStampedReceiptVerifies()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        f.Anchors.Add(new TicksAnchor(f.AccessClock));
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        (AuditRetirement? retired, _) = await f.RetireAsync();
+        Assert.NotNull(retired!.ExternalReceipt);
+        Assert.NotNull(await f.SignHeadAsync());
+
+        string bundle = await f.ExportAsync();
+        JsonObject manifest = JsonNode
+            .Parse(
+                bundle.Split('\n', StringSplitOptions.RemoveEmptyEntries)[^1]
+            )!
+            .AsObject();
+        Assert.Equal(8, manifest["fromSequence"]!.GetValue<long>());
+        Assert.Equal(
+            retired.Signature,
+            manifest["origin"]!["signature"]!.GetValue<string>()
+        );
+
+        AuditVerificationReport report = await VerifyBundleAsync(
+            f,
+            bundle,
+            new TicksReceiptTime()
+        );
+        Assert.True(report.IsValid, string.Join(",", report.Issues));
+        Assert.Equal(1, report.EntriesChecked);
+
+        // A receipt earlier than the retirement time contradicts it.
+        string early = bundle.Replace(
+            retired.ExternalReceipt!,
+            "ts:"
+                + (retired.RetiredUtcTicks - 1).ToString(
+                    System.Globalization.CultureInfo.InvariantCulture
+                ),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            (await VerifyBundleAsync(f, early, new TicksReceiptTime())).Issues,
+            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+    }
+
+    internal static async Task<AuditRetentionFixture> RetiredAsync(
+        bool postgres = false,
+        DateTimeOffset? start = null
+    )
+    {
+        var f = new AuditRetentionFixture(postgres, start);
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+        Assert.False(refused);
+        Assert.NotNull(retired);
+        return f;
+    }
+
+    internal static async Task<AuditVerificationReport> VerifyBundleAsync(
+        AuditRetentionFixture f,
+        string bundle,
+        IAuditReceiptTime? receipts
+    )
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(bundle));
+        return await new AuditChainVerifier([], f.Clock).VerifyBundleAsync(
+            stream,
+            f.Signer.PublicKeys,
+            [],
+            new AuditVerificationOptions
+            {
+                RetentionKeys = f.RetentionKeys,
+                MinimumRetention = f.MinimumRetention,
+                ReceiptTime = receipts,
+            }
+        );
+    }
+
+    private static string WithoutOrigin(string bundle)
+    {
+        string[] lines = bundle.Split(
+            '\n',
+            StringSplitOptions.RemoveEmptyEntries
+        );
+        JsonObject manifest = JsonNode.Parse(lines[^1])!.AsObject();
+        manifest.Remove("origin");
+        lines[^1] = manifest.ToJsonString();
+        return string.Join('\n', lines) + '\n';
+    }
+
+    private static async Task Invalid(
+        AuditRetentionFixture f,
+        Func<AuditVerificationOptions, AuditVerificationOptions> adjust
+    ) =>
+        Assert.Contains((await f.VerifyAsync(adjust)).Issues, issue =>
+            issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+
+    private static async Task RetiresAndVerifies(bool postgres)
+    {
+        await using AuditRetentionFixture f = await RetiredAsync(postgres);
+        AuditRetirement origin = (
+            await f.Source.ReadOriginAsync(AuditRetentionFixture.Chain, default)
+        )!;
+
+        // Checkpoints at 1, 4 and 7, the head of 8 unsigned: the newest due
+        // checkpoint is 7, which stays as the origin.
+        Assert.Equal(7, origin.ThroughSequence);
+        Assert.Equal(7, origin.EntriesRetired);
+        Assert.Equal(1, await f.CountAsync<AuditEntryRecord>());
+        Assert.Equal(1, await f.CountAsync<AuditSealRecord>());
+        Assert.Equal([7L], await CheckpointSequencesAsync(f));
+        Assert.Equal(1, await f.CountAsync<AuditRetirementRecord>());
+        AuthenticationAuditRecord retiredEvent = Assert.Single(
+            await f.RetiredEventsAsync()
+        );
+        Assert.Equal(origin.AccessEventId, retiredEvent.Id);
+        AuditChainItem seal = (
+            await f.Access.FindSealAsync(retiredEvent.Id, default)
+        )!;
+        Assert.Equal(origin.RetiredUtcTicks, seal.Seal.SealedUtcTicks);
+
+        AuditVerificationReport report = await f.VerifyAsync();
+        AuditFixture.Consistent(report);
+        Assert.Equal(8, report.FromSequence);
+        Assert.Equal(1, report.EntriesChecked);
+        Assert.Equal(7, report.RetiredThrough);
+        Assert.Equal(0, report.RetirementPending);
+
+        // New entries keep sealing and checkpointing after the origin.
+        await f.WriteAndSealAsync(4);
+        AuditVerificationReport later = await f.VerifyAsync();
+        AuditFixture.Consistent(later);
+        Assert.Equal(5, later.EntriesChecked);
+    }
+
+    private static async Task CrashThenResume(bool postgres, int failAt)
+    {
+        await using var f = new AuditRetentionFixture(postgres);
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        f.Crash.FailAt = failAt;
+
+        // 1: the first delete after the row; 5: the seals of the second
+        // batch of two, after the first batch committed.
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            f.RetireAsync()
+        );
+
+        f.Crash.FailAt = 0;
+        AuditRetirement origin = (
+            await f.Source.ReadOriginAsync(AuditRetentionFixture.Chain, default)
+        )!;
+        Assert.Equal(7, origin.ThroughSequence);
+        // Leftovers are counted, not reported as an integrity issue.
+        AuditVerificationReport interrupted = await f.VerifyAsync();
+        AuditFixture.Consistent(interrupted);
+        Assert.True(interrupted.RetirementPending > 0);
+        Assert.True(await f.CountAsync<AuditEntryRecord>() > 1);
+
+        (AuditRetirement? again, bool refused) = await f.RetireAsync();
+
+        Assert.Null(again);
+        Assert.False(refused);
+        Assert.Equal(1, await f.CountAsync<AuditRetirementRecord>());
+        Assert.Single(await f.RetiredEventsAsync());
+        Assert.Equal(1, await f.CountAsync<AuditEntryRecord>());
+        Assert.Equal([7L], await CheckpointSequencesAsync(f));
+        AuditVerificationReport resumed = await f.VerifyAsync();
+        AuditFixture.Consistent(resumed);
+        Assert.Equal(0, resumed.RetirementPending);
+        Assert.Equal(1, resumed.EntriesChecked);
+    }
+
+    private static async Task<List<long>> CheckpointSequencesAsync(
+        AuditRetentionFixture f
+    )
+    {
+        await using RetentionContext db = f.CreateDbContext();
+        return await db.Set<AuditCheckpointRecord>()
+            .OrderBy(row => row.Sequence)
+            .Select(row => row.Sequence)
+            .ToListAsync();
+    }
+}
