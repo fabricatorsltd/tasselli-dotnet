@@ -318,6 +318,10 @@ public sealed class AuditPartitionScopeTests
                 AuditErrorCodes.InvalidPartition,
                 await host.SaveBatchAsync(0, "s1.c-acme")
             );
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                await host.SaveBatchAsync(0, "s1.legacy")
+            );
         }
         Assert.Equal(
             ["Records:default", "Records:s0.c-acme"],
@@ -418,7 +422,7 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
-    public async Task AHostWithoutARouterRefusesACompanyPartitionOfAnotherIndex()
+    public async Task AHostWithoutARouterRefusesAnotherIndexAndAPrefixOutsideTheGrammar()
     {
         await using var f = new AuditFixture();
         await f.InitializeAsync();
@@ -445,12 +449,21 @@ public sealed class AuditPartitionScopeTests
             AuditErrorCodes.InvalidPartition,
             await SaveAsync("s1.c-acme")
         );
+        // Prefixed but not the company grammar: no retention class and no
+        // database, so it is refused like a company of another index.
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync("s1.archive")
+        );
+        Assert.Equal(
+            AuditErrorCodes.InvalidPartition,
+            await SaveAsync("s0.legacy")
+        );
         Assert.Null(await SaveAsync("s0.c-acme"));
         f.Clock.Advance(TimeSpan.FromSeconds(1));
-        // Not the company grammar: a partition a 0.31 host may already use.
-        Assert.Null(await SaveAsync("s1.archive"));
+        Assert.Null(await SaveAsync("archive"));
         Assert.Equal(
-            ["Records:s0.c-acme", "Records:s1.archive"],
+            ["Records:s0.c-acme", "Records:archive"],
             (await f.EntriesAsync()).Select(entry => entry.ChainId)
         );
     }
