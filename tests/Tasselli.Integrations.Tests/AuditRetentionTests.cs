@@ -241,12 +241,16 @@ public sealed class AuditRetentionTests
         var logger = new CountingLogger<AuditRetention>();
         using AuditRetention retention = f.Retention(logger);
 
-        AuditRetentionResult result = await retention.RetireDatabaseAsync(
+        AuditRetentionResult first = await retention.RetireDatabaseAsync(
+            new(0)
+        );
+        AuditRetentionResult second = await retention.RetireDatabaseAsync(
             new(0)
         );
 
-        Assert.Equal(1, result.ChainsRetired);
-        Assert.Equal(2, logger.Warnings);
+        Assert.Equal(1, first.ChainsRetired);
+        Assert.Equal(0, second.ChainsRetired);
+        Assert.Equal(4, logger.Warnings);
     }
 
     [Fact]

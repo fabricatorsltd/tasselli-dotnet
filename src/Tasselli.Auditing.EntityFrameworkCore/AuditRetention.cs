@@ -281,6 +281,17 @@ public sealed class AuditRetention : IDisposable
             {
                 if (!BelongsTo(chainId, database))
                 {
+                    if (
+                        !AuditChains.TryParse(
+                            chainId,
+                            out AuditStream kind,
+                            out _
+                        )
+                        || kind != AuditStream.Records
+                    )
+                    {
+                        continue;
+                    }
                     // Sealed here, yet its prefix names no retention class or
                     // another database (a single-database host admits both):
                     // it is never retired, so it must not be kept silently.
