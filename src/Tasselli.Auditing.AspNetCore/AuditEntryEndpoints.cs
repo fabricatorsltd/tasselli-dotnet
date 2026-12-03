@@ -592,8 +592,15 @@ public static class AuditEntryEndpoints
                     Decrypt(field, "new", protector, scope)
                 );
             }
+            // Wrong key, tampered or truncated text, or plaintext that is
+            // not JSON.
             catch (Exception error)
-                when (error is CryptographicException or JsonException or FormatException)
+                when (error
+                        is CryptographicException
+                            or JsonException
+                            or FormatException
+                            or ArgumentException
+                )
             {
                 revealed[name] = null;
             }
