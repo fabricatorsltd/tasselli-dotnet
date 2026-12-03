@@ -1,0 +1,57 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Tasselli.Application.Notifications;
+using Tasselli.Realtime.SignalR;
+
+namespace Tasselli.Notifications.AspNetCore;
+
+public static class NotificationHubRegistration
+{
+    /// <summary>Adds SignalR with Tasselli's defaults (detailed errors off, 64 KiB messages) and TasselliNotificationHub.</summary>
+    public static IServiceCollection AddTasselliNotificationHub(
+        this IServiceCollection services
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        RealtimeHubs.Add<TasselliNotificationHub>(services);
+        services.TryAddSingleton(TimeProvider.System);
+        return services;
+    }
+
+    /// <summary>
+    /// Maps TasselliNotificationHub at route behind the named authorization
+    /// policy, closing connections when their authentication expires. A blank
+    /// route or policy throws ArgumentException; a host without
+    /// AddTasselliNotificationHub or an IInboxAccess throws
+    /// InvalidOperationException.
+    /// </summary>
+    public static HubEndpointConventionBuilder MapTasselliNotificationHub(
+        this IEndpointRouteBuilder endpoints,
+        string route,
+        string authorizationPolicy
+    )
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentException.ThrowIfNullOrWhiteSpace(route);
+        ArgumentException.ThrowIfNullOrWhiteSpace(authorizationPolicy);
+        IServiceProviderIsService services =
+            endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
+        if (
+            !services.IsService(typeof(IInboxAccess))
+            || !services.IsService(typeof(IHubContext<TasselliNotificationHub>))
+        )
+        {
+            throw new InvalidOperationException(
+                "MapTasselliNotificationHub requires AddTasselliNotificationHub and an IInboxAccess."
+            );
+        }
+        return RealtimeHubs.Map<TasselliNotificationHub>(
+            endpoints,
+            route,
+            authorizationPolicy
+        );
+    }
+}

@@ -22,6 +22,12 @@
         "dependencies": {
           "Tasselli.Kernel": "[0.31.0, )"
         }
+      },
+      "tasselli.realtime.signalr": {
+        "type": "Project",
+        "dependencies": {
+          "Tasselli.Application": "[0.31.0, )"
+        }
       }
     }
   }

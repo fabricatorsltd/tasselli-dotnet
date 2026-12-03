@@ -7,5 +7,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Tasselli.Application/Tasselli.Application.csproj" />
     <ProjectReference Include="../Tasselli.Kernel.AspNetCore/Tasselli.Kernel.AspNetCore.csproj" />
+    <ProjectReference Include="../Tasselli.Realtime.SignalR/Tasselli.Realtime.SignalR.csproj" />
   </ItemGroup>
 </Project>
