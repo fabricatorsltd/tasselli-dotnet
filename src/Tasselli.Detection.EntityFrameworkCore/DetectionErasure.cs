@@ -14,7 +14,8 @@ public static class DetectionErasureRegistration
     /// <summary>
     /// Deletes the subject's signals over TContext (after redacting the
     /// deliveries of their alerts) and removes the request's actor keys from
-    /// other signals. Requires AddTasselliSecurityAlerts over TContext.
+    /// other signals. Requires AddTasselliSecurityAlerts over TContext,
+    /// registered first; throws InvalidOperationException otherwise.
     /// </summary>
     public static IServiceCollection AddTasselliDetectionErasure<TContext>(
         this IServiceCollection services
@@ -22,6 +23,20 @@ public static class DetectionErasureRegistration
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(services);
+        // An erasure over a context that holds no signals would report the
+        // detection stage Done while the subject's signals stay.
+        Type detection = DetectionRegistrationState
+            .For(services)
+            .DetectionContext
+            ?? throw new InvalidOperationException(
+                "AddTasselliDetectionErasure needs AddTasselliSecurityAlerts registered first."
+            );
+        if (detection != typeof(TContext))
+        {
+            throw new InvalidOperationException(
+                "AddTasselliDetectionErasure must use the context of AddTasselliSecurityAlerts."
+            );
+        }
         services.TryAddSingleton<EfSecuritySignalEraser<TContext>>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<
