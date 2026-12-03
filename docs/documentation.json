@@ -305,6 +305,22 @@
       ]
     },
     {
+      "id": "subject-erasure",
+      "title": "Erase a data subject",
+      "summary": "Erase or redact what Tasselli and your participants store about one person, with request limits, slices, reruns and a report that says when it is finished.",
+      "group": "Security",
+      "kind": "guide",
+      "status": "released",
+      "source": "docs/content/subject-erasure.md",
+      "keywords": [
+        "GDPR",
+        "erasure",
+        "right to be forgotten",
+        "data subject request",
+        "deletion"
+      ]
+    },
+    {
       "id": "audit-trail",
       "title": "Keep a tamper-evident audit trail",
       "summary": "Record who changed which record and why in your own SaveChanges, chain and sign the entries, and export them for inspection.",

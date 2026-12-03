@@ -1159,7 +1159,7 @@ database mantengono intanto il proprio ritmo.
 
 `AddTasselliNotificationErasure()` aggiunge la fase delle notifiche alla
 cancellazione del soggetto (vedi
-[Cancellare un interessato](doc:access-context#erase-a-data-subject)).
+[Cancellare un interessato](doc:subject-erasure)).
 Chiamalo dopo `AddTasselliNotifications` e `AddTasselliSubjectErasure`:
 
 ```csharp

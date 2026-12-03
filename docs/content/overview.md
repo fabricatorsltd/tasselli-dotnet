@@ -61,7 +61,7 @@ that carried `Fabricators` or `Foundation` now carries `Tasselli`, and stored
 format labels keep their old bytes. Versions 0.28.0 and earlier shipped as
 `Fabricators.*` packages. It also identifies every user by an immutable Guid
 (see [user ids](doc:strong-authentication#user-ids); a breaking change), adds
-[subject erasure](doc:access-context#erase-a-data-subject) and per-account
+[subject erasure](doc:subject-erasure) and per-account
 limits on reset and email-link mail, and adds a subject index to
 [one-time intents](doc:one-time-intents), for which hosts generate a
 migration.

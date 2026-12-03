@@ -1081,7 +1081,7 @@ own schedule meanwhile.
 ## Erasure
 
 `AddTasselliNotificationErasure()` adds the notification stage to the subject
-erasure (see [Erase a data subject](doc:access-context#erase-a-data-subject)).
+erasure (see [Erase a data subject](doc:subject-erasure)).
 Call it after `AddTasselliNotifications` and `AddTasselliSubjectErasure`:
 
 ```csharp

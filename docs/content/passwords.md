@@ -644,7 +644,7 @@ key ends the request silently like an unknown login: no link and no mail, and
 key as a real one does. The key costs one more limiter write on the known-login
 path, inside the `ResetMinimumDuration` padding; with the padding set to zero
 the extra write shows in the timing, as the intent and the mail already do.
-A [subject erasure](doc:access-context#erase-a-data-subject) deletes the
+A [subject erasure](doc:subject-erasure) deletes the
 account key's rows for the windows configured at that time.
 
 Change it with other values, or disable it with an empty array:
@@ -885,7 +885,7 @@ services.AddTasselliPasswordWriteParticipant<AppDbContext, TokenEpoch>();
   participants through the optional `passwordWriteParticipants` constructor
   parameter, which dependency injection fills; a store built by hand without
   it runs none.
-- A [subject erasure](doc:access-context#erase-a-data-subject) does not call it: deleting the
+- A [subject erasure](doc:subject-erasure) does not call it: deleting the
   password is not a password write. A product that ends personal API tokens
   here ends them in its erasure participant too.
 
