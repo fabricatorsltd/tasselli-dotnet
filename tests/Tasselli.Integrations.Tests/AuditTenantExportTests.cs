@@ -195,9 +195,11 @@ public sealed class AuditTenantExportTests
     }
 
     /// <summary>
-    /// Database 1 holds s1.c-acme (3 entries); database 2 holds the legacy
-    /// default chain (3 entries) and a one-entry copy of s1.c-acme that a
-    /// correct router never reads. Every chain is sealed with signer.
+    /// Database 1 holds s1.c-acme (3 entries), written through a router that
+    /// places its contexts on index 1, as the partition guard requires;
+    /// database 2 holds the legacy default chain (3 entries), written as a
+    /// pre-upgrade single database host would. Every chain is sealed with
+    /// signer.
     /// </summary>
     internal static async Task<TestTenantRouter> TenantDatabasesAsync(
         bool postgres,
@@ -211,13 +213,11 @@ public sealed class AuditTenantExportTests
         await second.InitializeAsync();
         await AddEntriesAsync(first, "s1.c-acme", 3);
         await AddEntriesAsync(second, "default", 3);
-        await AddEntriesAsync(second, "s1.c-acme", 1);
         foreach (
             (AuditFixture tenant, string chainId) in new[]
             {
                 (first, "Records:s1.c-acme"),
                 (second, "Records:default"),
-                (second, "Records:s1.c-acme"),
             }
         )
         {
@@ -293,7 +293,7 @@ public sealed class AuditTenantExportTests
         AuditChainVerifier verifier =
             provider.GetRequiredService<AuditChainVerifier>();
 
-        // The prefix names database 1, never the copy in database 2.
+        // The prefix names database 1; database 2 holds no such chain.
         using (var output = new MemoryStream())
         {
             AuditExportResult result = await exporter.ExportAsync(
@@ -664,7 +664,11 @@ internal sealed class TestTenantRouter(bool postgres)
     public IReadOnlyDictionary<short, AuditFixture> Tenants { get; } =
         new Dictionary<short, AuditFixture>
         {
-            [1] = new(postgres, tenants: true),
+            [1] = new(postgres, tenants: true, register: services =>
+                services.AddSingleton<ITenantDatabaseRouter>(
+                    new WriterRouter(1)
+                )
+            ),
             [2] = new(postgres, tenants: true),
         };
 
@@ -716,4 +720,42 @@ internal sealed class TestTenantRouter(bool postgres)
             await tenant.DisposeAsync();
         }
     }
+}
+
+/// <summary>
+/// The router a tenant database's writer sees: every context it opens is on
+/// index, the only database it knows.
+/// </summary>
+internal sealed class WriterRouter(short index) : ITenantDatabaseRouter
+{
+    public TenantDatabase AccountDatabase { get; } = new(index);
+
+    public ValueTask<TenantDatabase?> ForScopeAsync(
+        string scope,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+    public ValueTask<TenantDatabase?> ForIndexAsync(
+        short other,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult(other == index ? AccountDatabase : null);
+
+    public async IAsyncEnumerable<TenantDatabase> AllAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        await Task.CompletedTask;
+        yield return AccountDatabase;
+    }
+
+    public ValueTask<short?> IndexOfAsync(
+        DbContext context,
+        CancellationToken cancellationToken
+    ) => ValueTask.FromResult<short?>(index);
+
+    public ValueTask<DbContext> OpenAsync(
+        TenantDatabase database,
+        TenantDatabaseAccess access,
+        CancellationToken cancellationToken
+    ) => throw new NotSupportedException();
 }

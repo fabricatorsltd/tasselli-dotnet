@@ -295,7 +295,8 @@ internal sealed class AuditFixture
         long checkpointEvery = 3,
         string? seedDatabase = null,
         string signingKeyId = "k1",
-        ImmutableArray<AuditPublicKey> retiredKeys = default
+        ImmutableArray<AuditPublicKey> retiredKeys = default,
+        Action<IServiceCollection>? register = null
     )
     {
         Postgres = postgres;
@@ -314,6 +315,7 @@ internal sealed class AuditFixture
                 TenantPartitionResolver
             >();
         }
+        register?.Invoke(services);
         services.AddTasselliAuditTrail<AuditTestContext>(configure);
         Services = services.BuildServiceProvider(validateScopes: true);
         var options = new DbContextOptionsBuilder<AuditTestContext>();

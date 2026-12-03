@@ -70,7 +70,7 @@ public sealed partial class SessionHttpTests
         );
         Caller caller = await OldSessionAsync(host, SessionProfile.Native);
 
-        // The prefix names database 1; database 2 holds a one-entry copy.
+        // The prefix names database 1; database 2 holds no such chain.
         using (
             HttpResponseMessage exported = await caller.SendAsync(
                 "/audit/records/export?partition=s1.c-acme",
