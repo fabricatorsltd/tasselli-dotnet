@@ -11,12 +11,32 @@ namespace Tasselli.Auditing.EntityFrameworkCore;
 /// nodes can share the tables; contexts come from the given factory, which
 /// for the sealer should connect as the sealer database principal.
 /// </summary>
-public sealed class EfRecordsChainSource<TContext>(
-    IDbContextFactory<TContext> factory
-) : IAuditChainSource
+public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
     where TContext : DbContext
 {
     private const int PageSize = 500;
+
+    private readonly Func<CancellationToken, ValueTask<DbContext>> _open;
+
+    public EfRecordsChainSource(IDbContextFactory<TContext> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        _open = async cancellationToken =>
+            await factory.CreateDbContextAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens every context through open, for example a tenant database
+    /// router's OpenAsync with the Sealer role. The context only needs the
+    /// audit tables mapped, whatever its type.
+    /// </summary>
+    public EfRecordsChainSource(
+        Func<CancellationToken, ValueTask<DbContext>> open
+    )
+    {
+        ArgumentNullException.ThrowIfNull(open);
+        _open = open;
+    }
 
     public AuditStream Stream => AuditStream.Records;
 
@@ -25,9 +45,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         // Oldest backlog first, so busy partitions cannot starve the rest.
         return await context
             .Set<AuditPendingRecord>()
@@ -49,9 +67,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         IQueryable<AuditCheckpointRecord> checkpoints =
             context.Set<AuditCheckpointRecord>();
         return await context
@@ -87,9 +103,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         DbSet<AuditChainHeadRecord> heads = context.Set<AuditChainHeadRecord>();
         for (int attempt = 0; attempt < 2; attempt++)
         {
@@ -161,9 +175,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         await context
             .Set<AuditChainHeadRecord>()
             .Where(head => head.ChainId == chainId && head.LeaseOwner == owner)
@@ -189,9 +201,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
 
         // Inner join with a matching chain: a pending row pointing to a
@@ -240,9 +250,7 @@ public sealed class EfRecordsChainSource<TContext>(
             return true;
         }
         AuditSeal last = seals[^1];
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         IExecutionStrategy strategy =
             context.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
@@ -308,9 +316,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         return await ReadHeadAsync(context, chainId, cancellationToken);
     }
 
@@ -319,9 +325,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         AuditCheckpointRecord? row = await context
             .Set<AuditCheckpointRecord>()
             .AsNoTracking()
@@ -337,9 +341,7 @@ public sealed class EfRecordsChainSource<TContext>(
     )
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         context.Add(
             new AuditCheckpointRecord
             {
@@ -389,9 +391,7 @@ public sealed class EfRecordsChainSource<TContext>(
         {
             throw new AuditException(AuditErrorCodes.InvalidValue);
         }
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         await context
             .Set<AuditCheckpointRecord>()
             .Where(row => row.Id == checkpointId && row.ExternalReceipt == null)
@@ -409,9 +409,7 @@ public sealed class EfRecordsChainSource<TContext>(
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         long next = Math.Max(1, fromSequence);
         while (next <= toSequence)
         {
@@ -469,9 +467,7 @@ public sealed class EfRecordsChainSource<TContext>(
         [EnumeratorCancellation] CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         long next = 0;
         while (true)
         {
@@ -502,9 +498,7 @@ public sealed class EfRecordsChainSource<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await factory.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await _open(cancellationToken);
         IQueryable<long> sequences = context
             .Set<AuditSealRecord>()
             .Where(seal => seal.ChainId == chainId)
@@ -549,7 +543,7 @@ public sealed class EfRecordsChainSource<TContext>(
     }
 
     private static async Task<AuditChainHead?> ReadHeadAsync(
-        TContext context,
+        DbContext context,
         string chainId,
         CancellationToken cancellationToken
     )

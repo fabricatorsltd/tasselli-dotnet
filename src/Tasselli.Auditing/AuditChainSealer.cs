@@ -45,19 +45,37 @@ public sealed class AuditChainSealer(
     ];
 
     // Chains whose head was refused, with the time of the next attempt: a
-    // refused chain is not rescanned on every pass.
-    private readonly ConcurrentDictionary<string, long> _refused = new(
-        StringComparer.Ordinal
-    );
+    // refused chain is not rescanned on every pass. Keyed by database index
+    // and chain id, since an unprefixed legacy chain id such as
+    // Records:default exists in several tenant databases; one database is 0.
+    private readonly ConcurrentDictionary<
+        (short Database, string Chain),
+        long
+    > _refused = new();
 
     /// <summary>
     /// Seals batches until the chain has no pending entry or the lease is
     /// lost. Returns the number of entries sealed.
     /// </summary>
-    public async Task<long> SealAsync(
+    public Task<long> SealAsync(
         IAuditChainSource source,
         string chainId,
         string owner,
+        CancellationToken cancellationToken
+    ) => SealAsync(source, chainId, owner, 0, cancellationToken);
+
+    /// <summary>Signs a checkpoint at the head when due; returns it, or null.</summary>
+    public Task<AuditCheckpoint?> CheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        CancellationToken cancellationToken
+    ) => CheckpointAsync(source, chainId, 0, cancellationToken);
+
+    internal async Task<long> SealAsync(
+        IAuditChainSource source,
+        string chainId,
+        string owner,
+        short database,
         CancellationToken cancellationToken
     )
     {
@@ -116,7 +134,12 @@ public sealed class AuditChainSealer(
                         );
                     }
                 }
-                await CheckpointAsync(source, chainId, cancellationToken);
+                await CheckpointAsync(
+                    source,
+                    chainId,
+                    database,
+                    cancellationToken
+                );
                 if (batch.Count < settings.BatchSize)
                 {
                     return total;
@@ -129,10 +152,10 @@ public sealed class AuditChainSealer(
         }
     }
 
-    /// <summary>Signs a checkpoint at the head when due; returns it, or null.</summary>
-    public async Task<AuditCheckpoint?> CheckpointAsync(
+    internal async Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
+        short database,
         CancellationToken cancellationToken
     )
     {
@@ -162,7 +185,8 @@ public sealed class AuditChainSealer(
                     >= settings.CheckpointInterval.Ticks;
         if (
             !due
-            || _refused.TryGetValue(chainId, out long retry) && now < retry
+            || _refused.TryGetValue((database, chainId), out long retry)
+                && now < retry
         )
         {
             return null;
@@ -183,10 +207,11 @@ public sealed class AuditChainSealer(
         if (!await FollowsAsync(source, head, last, cancellationToken))
         {
             AuditMetrics.CheckpointsRefused.Add(1);
-            _refused[chainId] = now + settings.CheckpointInterval.Ticks;
+            _refused[(database, chainId)] =
+                now + settings.CheckpointInterval.Ticks;
             return null;
         }
-        _refused.TryRemove(chainId, out _);
+        _refused.TryRemove((database, chainId), out _);
         byte[] payload = AuditHashes.CheckpointPayload(
             chainId,
             head.Sequence,
