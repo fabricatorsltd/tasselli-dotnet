@@ -295,7 +295,11 @@ public sealed class AuditExporter(
             )
         )
         {
-            if (checkpoint.Sequence >= from - 1 && checkpoint.Sequence <= to)
+            if (
+                checkpoint.Sequence >= from - 1 && checkpoint.Sequence <= to
+                || origin is not null
+                    && checkpoint.Sequence == origin.ThroughSequence
+            )
             {
                 AuditBundleFormat.WriteCheckpoint(writer, checkpoint);
                 await LineAsync(writer, output, cancellationToken);

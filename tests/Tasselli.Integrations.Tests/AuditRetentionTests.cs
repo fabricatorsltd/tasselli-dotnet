@@ -231,6 +231,32 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public async Task AnUnsealedEntryAboveTheOriginKeepsItsPendingRow()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        Guid unsealed = await f.WriteUnsealedAsync();
+        f.Crash.FailAt = 5;
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            f.RetireAsync()
+        );
+        f.Crash.FailAt = 0;
+
+        await f.RetireAsync();
+
+        await using RetentionContext db = f.CreateDbContext();
+        Assert.True(
+            await db.Set<AuditPendingRecord>().AnyAsync(row => row.EntryId == unsealed)
+        );
+        Assert.True(
+            await db.Set<AuditEntryRecord>().AnyAsync(row => row.Id == unsealed)
+        );
+        Assert.Equal(2, await db.Set<AuditEntryRecord>().CountAsync());
+    }
+
+    [Fact]
     public async Task AnUnsignedRetirementRowNeverDeletesAnything()
     {
         await using var f = new AuditRetentionFixture();

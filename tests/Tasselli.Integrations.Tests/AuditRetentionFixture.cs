@@ -335,6 +335,39 @@ internal sealed class AuditRetentionFixture
         }
     }
 
+    /// <summary>Writes one entry with its pending row and does not seal it.</summary>
+    public async Task<Guid> WriteUnsealedAsync()
+    {
+        await using RetentionContext context = CreateDbContext();
+        var entry = new AuditEntryRecord
+        {
+            Id = Guid.CreateVersion7(),
+            ChainId = Chain,
+            RecordedUtcTicks = Clock.GetUtcNow().UtcTicks,
+            Stream = AuditStream.Records,
+            Action = AuditAction.Modified,
+            EntityType = "batch",
+            EntityKey = "[\"pending\"]",
+            PerformedByKey = "staff-1",
+            ActorKind = AuditActorKind.User,
+            TransactionId = Guid.NewGuid(),
+            PayloadVersion = 1,
+            Payload = "[]",
+        };
+        entry.ContentHash = entry.ToContent().ComputeHash();
+        context.AddRange(
+            entry,
+            new AuditPendingRecord
+            {
+                EntryId = entry.Id,
+                ChainId = Chain,
+                RecordedUtcTicks = entry.RecordedUtcTicks,
+            }
+        );
+        await context.SaveChangesAsync();
+        return entry.Id;
+    }
+
     public Task SealAccessAsync() =>
         _accessSealer.SealAsync(
             Access,

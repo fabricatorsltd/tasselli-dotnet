@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
 
 namespace Tasselli.Integrations.Tests;

@@ -345,6 +345,11 @@ public sealed class AuditRetention : IDisposable
             {
                 return Refused(chainId, "the retirement to resume does not verify");
             }
+            // A run that stopped before anchoring left no receipt.
+            if (origin.ExternalReceipt is null)
+            {
+                origin = await AnchorAsync(source, origin, cancellationToken);
+            }
             await DeleteAsync(source, origin, cancellationToken);
         }
         if (
@@ -480,18 +485,26 @@ public sealed class AuditRetention : IDisposable
             ),
             cancellationToken
         );
-        if (signed is null || !AuditChainVerifier.Attests(sealedEvent, signed))
+        if (signed is null)
         {
             return Refused(
                 chainId,
                 "no retention key is valid at the sealed time"
             );
         }
+        if (!AuditChainVerifier.Attests(sealedEvent, signed))
+        {
+            return Refused(
+                chainId,
+                "the sealed Audit.Retired event does not name this retirement"
+            );
+        }
         AuditRetirement stored = await source.AddRetirementAsync(
             signed,
             cancellationToken
         );
-        if (stored.Id == signed.Id)
+        // A row another run wrote may still lack its receipt.
+        if (stored.ExternalReceipt is null)
         {
             stored = await AnchorAsync(source, stored, cancellationToken);
         }
