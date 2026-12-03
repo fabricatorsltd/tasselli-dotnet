@@ -78,6 +78,9 @@ public enum SubjectErasureStage
     /// <summary>Mail rows; runs first and again after the identity stage.</summary>
     Mail = 100,
 
+    /// <summary>Notification rows in every database the tenant database router lists.</summary>
+    Notifications = 150,
+
     /// <summary>Detection signals.</summary>
     Detection = 200,
 

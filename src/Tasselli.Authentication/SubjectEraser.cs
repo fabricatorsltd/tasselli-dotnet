@@ -10,14 +10,14 @@ namespace Tasselli.Authentication;
 // The subject erasure (design 2 to 7). Step 1 only reads: request
 // validation, the ErasureId conflict check, the optional gate and the
 // fail-closed decoy check; any refusal there touches nothing. Then the
-// stages run in order (mail, detection, legacy, product), the identity
-// stage writes the one event in its transaction, mail runs again and the
-// recreation check reads the account row. A stage that throws is reported
-// Failed and the next stage still runs; every stage is idempotent, so a
-// retry with the same ErasureId finishes the rest. A decoy subject is
-// never erased: the run performs the same lookups without writing,
-// reports what a subject with nothing to erase reports, writes the event
-// and queues one decoy.erasure.attempt signal.
+// stages run in order (mail, notifications, detection, legacy, product),
+// the identity stage writes the one event in its transaction, mail runs
+// again and the recreation check reads the account row. A stage that
+// throws is reported Failed and the next stage still runs; every stage is
+// idempotent, so a retry with the same ErasureId finishes the rest. A
+// decoy subject is never erased: the run performs the same lookups
+// without writing, reports what a subject with nothing to erase reports,
+// writes the event and queues one decoy.erasure.attempt signal.
 internal sealed class SubjectEraser : ISubjectEraser
 {
     private readonly ISubjectErasureIdentity _identity;
@@ -384,6 +384,7 @@ internal sealed class SubjectErasureRun(
     private static readonly SubjectErasureStage[] Ordered =
     [
         SubjectErasureStage.Mail,
+        SubjectErasureStage.Notifications,
         SubjectErasureStage.Detection,
         SubjectErasureStage.Legacy,
         SubjectErasureStage.Product,
