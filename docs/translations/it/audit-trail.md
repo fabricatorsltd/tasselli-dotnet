@@ -1183,6 +1183,151 @@ audit definito dal tuo prodotto richiede un hasher proprio, quindi lo strumento
 lo rifiuta con codice di uscita 2; verificalo con `VerifyBundleAsync` e il tuo
 hasher. Lo strumento legge solo gli export e non ha una modalità database.
 
+## Ritirare le voci vecchie
+
+Una chain cresce per sempre se non ne ritiri le posizioni più vecchie. La
+retention le cancella solo attraverso un checkpoint firmato `S`: ogni posizione
+fino a `S` viene eliminata, il checkpoint a `S` resta e diventa l'origine della
+chain, e una riga firmata di `audit_retirements` registra il ritiro. La verifica
+parte quindi dopo `S` dal `ThroughChainHash` firmato del ritiro, che deve
+coincidere con il checkpoint a `S`.
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(
+    sealerContextFactory: provider => new SealerFactory(provider),
+    retentionContextFactory: provider => new RetentionFactory(provider)
+);
+services.AddTasselliAccessChain<IdentityDbContext>();
+services.AddTasselliAuditRetention(options =>
+{
+    options.Signing = new AuditCheckpointSigningOptions
+    {
+        Keys = [new("retention-2026", retentionPem)],
+    };
+    options.Classes[""] = TimeSpan.FromDays(3653);
+    options.Classes["r2"] = TimeSpan.FromDays(731);
+    options.CheckpointKeys = checkpointPublicKeys;
+});
+```
+
+Mappa `audit_retirements` in ogni context che ritira, esporta o verifica una
+chain ritirata: `modelBuilder.ApplyTasselliAuditRetirements()` accanto ad
+`ApplyTasselliAuditTables()`, poi genera la tua migration. Senza la tabella una
+chain ritirata viene letta dalla sequenza 1 e le posizioni ritirate segnalano
+`MissingEntry` e `SequenceGap`.
+
+La classe di retention è l'ultimo segmento di una partizione di azienda:
+`s12.c-acme.r2` è la classe `r2`, `s12.c-acme` e ogni altra partizione sono la
+classe `""`. Vengono ritirate solo le chain di una classe elencata in `Classes`.
+Poiché la classe fa parte dell'id della chain, ogni checkpoint e ogni ritiro la
+firmano.
+
+`AuditRetention.RetireAsync` passa su ogni database del router;
+`RetireDatabaseAsync` e `RetireChainAsync` prendono un database o una chain.
+`PassInterval` (almeno un minuto) esegue lo stesso passaggio come hosted
+service. Ogni chain attraversa questi passi:
+
+1. Un ritiro interrotto (rimangono righe fino alla sua sequenza) viene
+   completato per primo.
+2. `S` è il checkpoint più recente la cui ora firmata ha almeno il periodo di
+   retention della classe.
+3. L'intervallo fino a `S` viene verificato con le chiavi di checkpoint
+   fidate; qualsiasi problema rifiuta l'esecuzione.
+4. Un `IAuditRetirementArchive`, se registrato, copia l'intervallo su uno
+   storage write-once. Quella copia contiene dati personali e ha bisogno di una
+   propria data di fine.
+5. `Audit.Retired` viene registrato in `Access:<partizione>` con formato
+   `retire`.
+6. L'esecuzione attende, al massimo `AttestationTimeout` (10 minuti), che il
+   sealer di accesso sigilli quell'evento. L'ora del sigillo `T` è l'ora del
+   ritiro, non l'orologio dell'host di retention. Un timeout, o un `T`
+   precedente all'ora del checkpoint più la retention minima della classe,
+   rifiuta l'esecuzione; l'evento resta e documenta il tentativo.
+7. Il ritiro viene firmato con la chiave di retention a `T`, salvato una sola
+   volta (una nuova esecuzione trova la riga tramite l'indice unico
+   `(ChainId, ThroughSequence)`) e passato a ogni
+   `IAuditCheckpointAnchor.AnchorRetirementAsync`.
+8. Sigilli, relative voci e righe pending vengono cancellati per id di voce a
+   blocchi di `DeleteBatchSize`, una transazione ciascuno, poi i checkpoint
+   sotto `S`.
+
+Un'esecuzione rifiutata conta su `tasselli.audit.retirements_refused`; le
+posizioni ritirate contano su `tasselli.audit.entries_retired`.
+
+### Chiavi e chi le detiene
+
+I ritiri sono firmati con chiavi proprie, mai con le chiavi di checkpoint: la
+codifica ha un proprio prefisso, quindi una firma di checkpoint non verifica
+mai un ritiro e viceversa, e `AuditVerificationKeys.RetentionKeys` le elenca
+separate da `Keys`. L'host di retention detiene la chiave di retention e il
+principal di database di retention e non deve detenere la chiave di
+checkpoint. Con entrambi può ritirare solo attraverso checkpoint autentici
+abbastanza vecchi; non può firmare un checkpoint più recente che faccia
+sembrare integra una chain accorciata.
+
+`MinimumRetention` sostituisce, per classe, il minimo che l'ora del ritiro e
+ogni verificatore applicano: `CreatedUtcTicks(S) + MinimumRetention <=
+RetiredUtcTicks <= adesso`. Il valore predefinito è il periodo di retention
+della classe e non può superarlo. Gli host che verificano senza ritirare
+impostano le chiavi pubbliche di retention e la retention minima in
+`AddTasselliAuditExport` (`RetentionKeys`, `MinimumRetention`); un host che
+registra la retention aggiunge le proprie.
+
+L'host non si avvia senza un principal di retention, senza una chiave di
+retention valida adesso o senza la chain di accesso: `AddTasselliAuditRetention`
+richiede `AddTasselliAccessChain`, il cui sigillo di `Audit.Retired` attesta
+l'ora. `AddTasselliAccessChain` oggi chiede a sua volta un firmatario di
+checkpoint, quindi esegui il sealer di accesso sull'host del sealer e tieni la
+chiave privata di checkpoint fuori dall'host di retention (lì basta registrare
+un firmatario con le sole chiavi pubbliche).
+
+### Cosa dimostra la verifica di una chain ritirata
+
+| Dopo il ritiro | Dimostrato da |
+| --- | --- |
+| Ogni voce dopo `S` è inalterata, in ordine, senza buchi | Hash ricalcolati dal `ThroughChainHash` firmato, uguale al checkpoint firmato a `S` |
+| Quando e fino a quale punto le voci sono state ritirate | Il ritiro firmato da una chiave di retention; la sua ora è il sigillo di `Audit.Retired` da parte del sealer di accesso |
+| Il contenuto delle voci ritirate | Niente nel database; solo la tua copia write-once |
+
+Il report indica `RetiredThrough`, conta in `RetirementPending` i residui di
+un'esecuzione interrotta (non è un problema) e in `AnchorsRetired` le ancore
+sotto `S` (le loro voci non ci sono più, quindi non vengono controllate;
+un'ancora a `S` deve coincidere). `RetirementInvalid` significa che il ritiro
+non regge: una firma errata, un checkpoint a `S` mancante o discordante, ore
+che violano la regola sopra, nessuna retention minima per la sua classe, o un
+sigillo di `Audit.Retired` che indica un'altra ora o un altro intervallo.
+`RetirementUnattested` significa che l'ora non è dimostrata: una verifica dal
+database senza la chain di accesso, o un bundle senza una ricevuta con marca
+temporale. Come `Unauthenticated` non è un problema di integrità.
+
+Una chain ritirata del tutto (`S` è la testa) è valida senza voci quando lo è
+la sua origine. Un host di retention che cancella prima del passo 6 lascia una
+chain con voci mancanti e senza origine finché il ritiro non esiste; una
+verifica pianificata con un avviso limita quella finestra.
+
+### Esportazioni e bundle di una chain ritirata
+
+Un'esportazione parte dopo l'origine e scrive il ritiro nel manifest come
+`origin`, insieme al checkpoint a `S`. In un bundle solo una ricevuta di ancora
+con marca temporale attesta l'ora del ritiro: il sigillo di `Audit.Retired` è
+un campo semplice che chi prepara il bundle potrebbe scegliere. Passa a
+`VerifyBundleAsync` un `IAuditReceiptTime` che legga il formato di ricevuta
+della tua ancora; senza una ricevuta leggibile il report aggiunge
+`RetirementUnattested`. Usa un'ancora con marca temporale quando le chain
+ritirate vengono ispezionate da bundle.
+
+`tasselli-audit verify` accetta `--retention-keys keys.json` e un
+`--minimum-retention <classe>=<giorni>d` per classe (`default` indica la classe
+`""`, per esempio `--minimum-retention default=3653d --minimum-retention
+r2=731d`), e rifiuta con codice di uscita 2 un bundle con un'origine quando
+manca uno dei due. Lo strumento non sa leggere il formato di ricevuta di un
+host, quindi lì un bundle ritirato segnala `RetirementUnattested`. Uno
+strumento 0.31 ignora `origin`: tratta un tale bundle come un'esportazione
+parziale che parte dopo il checkpoint a `S` e può dichiararlo valido senza
+controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto
+non ha voci e lì non è mai valido). Verifica i bundle di chain ritirate con lo
+strumento 0.32.
+
 ## Distribuirlo in sicurezza
 
 La chain dimostra l'integrità dopo il sigillo. I permessi del database qui
@@ -1191,7 +1336,8 @@ spetta all'operatore applicarli. Tasselli non fornisce SQL; questi script sono
 esempi da adattare.
 
 1. Crea tre principal del database: l'applicazione, il sealer e un proprietario
-   delle migrazioni che esegue il DDL e non viene usato a runtime.
+   delle migrazioni che esegue il DDL e non viene usato a runtime; aggiungi un
+   principal di retention se ritiri voci.
 2. Applica i grant per il tuo provider, poi passa una `sealerContextFactory`
    con la connessione del principal del sealer sia ad `AddTasselliAuditSealer`
    sia ad `AddTasselliAccessChain`. Solo la prima registra un warning quando la
@@ -1214,28 +1360,36 @@ naming convention. Le colonne mantengono i nomi delle proprietà EF.
 | Applicazione | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
 | Applicazione | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
 | Applicazione | `authentication_access_context` | anche `DELETE`, per pulizia e cancellazione |
-| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain` | `SELECT` |
+| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection` | `SELECT` |
 | Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
 | Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |
 | Sealer | `audit_chain_heads`, `access_chain_heads` | `SELECT`, `INSERT`, `UPDATE`: il sealer crea una testa alla genesi |
 | Sealer | `audit_checkpoints`, `access_checkpoints` | `UPDATE` solo sulla colonna `ExternalReceipt` |
+| Applicazione, Sealer | `audit_retirements` | `SELECT` |
+| Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
+| Retention | `audit_chain_heads` | `SELECT` |
+| Retention | `audit_retirements` | `SELECT`, `INSERT` e `UPDATE` solo sulla colonna `ExternalReceipt` |
 
-Nessun principal ottiene `UPDATE` o `DELETE` su voci, sigilli o
-`authentication_audit`. L'applicazione ha bisogno anche dei tuoi diritti
+Nessun principal ottiene `UPDATE` su voci, sigilli o `authentication_audit`, e
+solo il principal di retention, che non serve alcuna richiesta, ottiene
+`DELETE` su voci e sigilli. Ometti le righe di retention se non ritiri. L'applicazione ha bisogno anche dei tuoi diritti
 abituali sulle altre tabelle delle identità; verificali sul tuo carico di
 lavoro.
 
 PostgreSQL. Racchiudi i nomi delle colonne tra virgolette, perché PostgreSQL
-converte in minuscolo i nomi senza virgolette. I test di Tasselli non
-eseguono questo script, quindi rivedilo prima su una copia:
+converte in minuscolo i nomi senza virgolette. I test PostgreSQL di Tasselli
+eseguono questo script su un database nuovo e ritirano una chain come
+`audit_retention`; rivedilo comunque prima su una copia:
 
 ```sql
--- Give the LOGIN roles a password, or grant audit_app and audit_sealer to your
--- existing login users instead.
+-- Give the LOGIN roles a password, or grant audit_app, audit_sealer and
+-- audit_retention to your existing login users instead.
 CREATE ROLE audit_app LOGIN;
 CREATE ROLE audit_sealer LOGIN;
+CREATE ROLE audit_retention LOGIN;
 
 GRANT USAGE ON SCHEMA audit, security TO audit_app, audit_sealer;
+GRANT USAGE ON SCHEMA audit TO audit_retention;
 
 GRANT INSERT, SELECT ON audit.audit_entries, audit.audit_pending,
     security.authentication_audit, security.authentication_audit_chain,
@@ -1247,7 +1401,8 @@ GRANT SELECT ON audit.audit_seals, audit.audit_chain_heads, audit.audit_checkpoi
 GRANT DELETE ON security.authentication_access_context TO audit_app;
 
 GRANT SELECT ON audit.audit_entries, security.authentication_audit,
-    security.authentication_audit_chain TO audit_sealer;
+    security.authentication_audit_chain, security.authentication_audit_inspection
+    TO audit_sealer;
 GRANT SELECT, DELETE ON audit.audit_pending, security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON audit.audit_seals, security.access_seals,
     audit.audit_checkpoints, security.access_checkpoints TO audit_sealer;
@@ -1255,6 +1410,13 @@ GRANT SELECT, INSERT, UPDATE ON audit.audit_chain_heads,
     security.access_chain_heads TO audit_sealer;
 GRANT UPDATE ("ExternalReceipt") ON audit.audit_checkpoints TO audit_sealer;
 GRANT UPDATE ("ExternalReceipt") ON security.access_checkpoints TO audit_sealer;
+
+GRANT SELECT ON audit.audit_retirements TO audit_app, audit_sealer;
+GRANT SELECT, DELETE ON audit.audit_entries, audit.audit_seals, audit.audit_pending,
+    audit.audit_checkpoints TO audit_retention;
+GRANT SELECT ON audit.audit_chain_heads TO audit_retention;
+GRANT SELECT, INSERT ON audit.audit_retirements TO audit_retention;
+GRANT UPDATE ("ExternalReceipt") ON audit.audit_retirements TO audit_retention;
 ```
 
 SQL Server. **Non verificato su un SQL Server reale.** Provalo prima su una
@@ -1284,6 +1446,7 @@ GRANT DELETE ON OBJECT::security.authentication_access_context TO audit_app;
 GRANT SELECT ON OBJECT::audit.audit_entries TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_chain TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit_inspection TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON OBJECT::audit.audit_seals TO audit_sealer;
@@ -1294,6 +1457,18 @@ GRANT SELECT, INSERT, UPDATE ON OBJECT::audit.audit_chain_heads TO audit_sealer;
 GRANT SELECT, INSERT, UPDATE ON OBJECT::security.access_chain_heads TO audit_sealer;
 GRANT UPDATE (ExternalReceipt) ON OBJECT::audit.audit_checkpoints TO audit_sealer;
 GRANT UPDATE (ExternalReceipt) ON OBJECT::security.access_checkpoints TO audit_sealer;
+
+CREATE ROLE audit_retention;
+ALTER ROLE audit_retention ADD MEMBER [retention_user];
+GRANT SELECT ON OBJECT::audit.audit_retirements TO audit_app;
+GRANT SELECT ON OBJECT::audit.audit_retirements TO audit_sealer;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_entries TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_seals TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_checkpoints TO audit_retention;
+GRANT SELECT ON OBJECT::audit.audit_chain_heads TO audit_retention;
+GRANT SELECT, INSERT ON OBJECT::audit.audit_retirements TO audit_retention;
+GRANT UPDATE (ExternalReceipt) ON OBJECT::audit.audit_retirements TO audit_retention;
 
 ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 ```
@@ -1340,12 +1515,13 @@ Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
 `tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` e
-`tasselli.audit.capture_switches_ignored`. Il
+`tasselli.audit.capture_switches_ignored`. La retention aggiunge
+`tasselli.audit.retirements_refused` e `tasselli.audit.entries_retired`. Il
 sealer dei tenant aggiunge `tasselli.audit.foreign_chains`,
 `tasselli.audit.closed_chain_pending` e `tasselli.audit.chains_closed`, con il
 tag `tasselli.database` che porta l'indice. Imposta avvisi su
-`content_mismatches`, `orphan_entries`, `verification_failures`,
-`foreign_chains` o `closed_chain_pending` diversi da
+`retirements_refused`, `content_mismatches`, `orphan_entries`,
+`verification_failures`, `foreign_chains` o `closed_chain_pending` diversi da
 zero, e su un `seal_lag` in crescita.
 
 Avanti: l'[access context](doc:access-context) e l'[autenticazione

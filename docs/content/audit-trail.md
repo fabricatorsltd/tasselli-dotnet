@@ -1252,7 +1252,8 @@ the application from rewriting history in the first place, and are the operator'
 to apply. Tasselli ships no SQL; these scripts are examples to adapt.
 
 1. Create three database principals: the application, the sealer and a migration
-   owner that runs DDL and is not used at runtime.
+   owner that runs DDL and is not used at runtime; add a retention principal
+   when you retire entries.
 2. Apply the grants for your provider, then pass a `sealerContextFactory` for
    the sealer principal's connection to both `AddTasselliAuditSealer` and
    `AddTasselliAccessChain`. Only the first logs a warning when the factory is

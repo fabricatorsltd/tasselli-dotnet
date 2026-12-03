@@ -251,6 +251,42 @@
   database dell'account con un altro tipo di contesto, il controllo dello store
   (un contesto che il router non sa collocare e lo scope dell'account su un
   database di tenant vengono rifiutati) e il cursore unito tra i database.
+- Aggiunta la retention dell'audit per checkpoint. `AddTasselliAuditRetention`
+  e `AuditRetention` ritirano le posizioni di una chain Records fino a un
+  checkpoint firmato più vecchio del periodo di retention della classe della
+  chain (`AuditRetentionOptions.Classes`, `""` per le partizioni senza classe,
+  `r2` per `s12.c-acme.r2`). Un'esecuzione completa prima un ritiro interrotto,
+  verifica l'intervallo, registra `Audit.Retired` nella chain di accesso, attende
+  fino ad `AttestationTimeout` il sigillo di quell'evento da parte del sealer di
+  accesso e ne usa l'ora come `RetiredUtcTicks`, firma il ritiro con una chiave
+  di retention separata (`AuditRetentionOptions.Signing`, codifica `retirement`
+  propria, mai una chiave di checkpoint), lo salva nella nuova tabella
+  `audit_retirements` (`ApplyTasselliAuditRetirements`, unica per chain e
+  sequenza; i consumer generano una migration), lo ancora con il nuovo membro
+  predefinito `IAuditCheckpointAnchor.AnchorRetirementAsync` e cancella le
+  righe ritirate a blocchi idempotenti. Un'esecuzione con un'ora di sigillo
+  precedente al checkpoint più la retention minima della classe, o che va in
+  timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
+  L'host non si avvia senza un principal di retention o senza la chain di
+  accesso. Il verificatore fa partire una chain ritirata dall'origine firmata
+  (nuovi membri predefiniti `IAuditChainSource.ReadOriginAsync`, `FindSealAsync`
+  e `CountSealedAsync`), segnala `RetirementInvalid` e `RetirementUnattested` e
+  riporta `RetiredThrough`, `RetirementPending` e `AnchorsRetired`;
+  `AuditVerificationKeys` aggiunge `RetentionKeys` e `MinimumRetention`,
+  `AuditExportOptions` le stesse due impostazioni, e la route di verifica le usa
+  insieme alla chain di accesso. Le esportazioni di una chain ritirata scrivono
+  il ritiro come `origin` del manifest; in un bundle solo una ricevuta di ancora
+  con marca temporale, letta da un `IAuditReceiptTime` dell'host, attesta l'ora
+  del ritiro. `tasselli-audit verify` accetta `--retention-keys` e
+  `--minimum-retention <classe>=<giorni>d` e rifiuta senza di essi un bundle con
+  un'origine. Lo strumento 0.31 ignora `origin` e può dichiarare valido un tale
+  bundle come esportazione parziale senza controllare il ritiro: verificare i
+  bundle ritirati con lo strumento 0.32. I permessi documentati aggiungono il
+  principal di retention, `SELECT` su `audit_retirements` per l'applicazione e
+  il sealer e il `SELECT` mancante del sealer su
+  `authentication_audit_inspection`; lo script PostgreSQL ora gira nei test.
+  `AuditInspection.EventId` permette a chi chiama di dare un id all'evento
+  registrato. Chain e hash esistenti non cambiano.
 
 ## 0.31.0 (2026-12-02)
 

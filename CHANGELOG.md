@@ -222,6 +222,40 @@
   account database of another context type, the store guard (a context the
   router cannot place and the account scope on a tenant database are refused),
   and the merged cursor across databases.
+- Add audit retention by checkpoint. `AddTasselliAuditRetention` and
+  `AuditRetention` retire the positions of a Records chain up to a signed
+  checkpoint older than the retention period of the chain's class
+  (`AuditRetentionOptions.Classes`, `""` for partitions without one, `r2` for
+  `s12.c-acme.r2`). A run finishes an interrupted retirement first, verifies
+  the range, records `Audit.Retired` in the access chain, waits up to
+  `AttestationTimeout` for the access sealer's seal of that event and takes its
+  seal time as `RetiredUtcTicks`, signs the retirement with a separate retention
+  key (`AuditRetentionOptions.Signing`, own `retirement` encoding, never a
+  checkpoint key), stores it in the new `audit_retirements` table
+  (`ApplyTasselliAuditRetirements`, unique per chain and sequence; consumers
+  generate a migration), anchors it with the new default member
+  `IAuditCheckpointAnchor.AnchorRetirementAsync`, and deletes the retired rows
+  in idempotent batches. A run whose seal time is earlier than the checkpoint
+  plus the class's minimum retention, or that times out, is refused and counted
+  on `tasselli.audit.retirements_refused`. The host refuses to start without a
+  retention principal or the access chain. The verifier starts a retired chain
+  from the signed origin (new default members `IAuditChainSource.ReadOriginAsync`,
+  `FindSealAsync` and `CountSealedAsync`), reports `RetirementInvalid` and
+  `RetirementUnattested`, and states `RetiredThrough`, `RetirementPending` and
+  `AnchorsRetired`; `AuditVerificationKeys` gains `RetentionKeys` and
+  `MinimumRetention`, `AuditExportOptions` the same two settings, and the verify
+  route uses them with the access chain. Exports of a retired chain write the
+  retirement as the manifest's `origin`; in a bundle only a time-stamped anchor
+  receipt, read by a host `IAuditReceiptTime`, attests the retirement time.
+  `tasselli-audit verify` takes `--retention-keys` and `--minimum-retention
+  <class>=<days>d` and refuses a bundle with an origin without them. The 0.31
+  tool ignores `origin` and can report such a bundle valid as a partial export
+  without checking the retirement: verify retired bundles with the 0.32 tool.
+  The documented grants gain the retention principal, `SELECT` on
+  `audit_retirements` for the application and the sealer, and the missing
+  sealer `SELECT` on `authentication_audit_inspection`; the PostgreSQL script
+  now runs in the tests. `AuditInspection.EventId` lets a caller name the
+  recorded event. Existing chains and hashes are unchanged.
 
 ## 0.31.0 (2026-12-02)
 
