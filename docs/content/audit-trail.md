@@ -1731,6 +1731,169 @@ database until its retention ends, or export it to write-once storage with its
 own end date before you decommission the database. A company's full history is
 then two partitions, and a read takes one partition per request.
 
+## Build a company change log
+
+This recipe builds the "history of this record" a product shows a company's
+staff: what changed, who changed it, why, in the product's own words, with
+protected values behind a fresh step-up. It keeps nothing in the trail that you
+cannot keep for as long as the trail lives (see "Erasure and the audit trail").
+Available since **0.32.0**. A host with a database per tenant sets up the
+partitions first, as in "Run it on a database per tenant"; a host with one
+database writes to `default` or to a resolver partition ("Partitions and
+tenancy") and follows the same steps.
+
+### Step 1: Mark the records and name their fields
+
+Give each entity a stable type name, and each field a stable key and a hint
+that tells readers how to show it:
+
+```csharp
+modelBuilder.Entity<Invoice>(invoice =>
+{
+    invoice.Property(row => row.Version).IsConcurrencyToken();
+    invoice.IsAuditedRecord(options => options
+        .EntityType("sales.invoice")
+        .ReasonRequired(AuditReasonRequirement.OnModifyAndDelete)
+        .Field(row => row.Status, "status", AuditFieldHint.Enum<InvoiceStatus>(status => status.ToKey()))
+        .Field(row => row.CustomerId, "customer", AuditFieldHint.Reference("sales.customer"))
+        .Field(row => row.Total, "total", AuditFieldHint.Decimal)
+        .Protect(row => row.BankDetails));
+});
+```
+
+- The dotted type name lets a reader list a module with `entityType=sales.`.
+- A person or a company in a value is a `Reference`: the entry stores the key
+  and the stable type, and your screen resolves the current name when it
+  renders. A name stored as text stays in the trail for good.
+- Enum labels are stable keys, never translated text. Translate them on the
+  screen.
+- Pin the audited shape with a test of `AuditModelSnapshot.Describe`, so a
+  renamed key fails the build instead of splitting a field's history.
+
+"Stable field keys and display hints" has the rules and what changes when you
+adopt `Field` on a field that already has entries.
+
+### Step 2: Record reasons and actors you can keep
+
+- Ask for a reason on changes and send a code from your own catalogue,
+  `new AuditReason("invoice.approved")`. Leave the text null: it is stored
+  plain and hashed, and it can never be removed, so it must not carry anyone's
+  data.
+- Use `AddTasselliAuditSessionActor`. It leaves `DisplayName` null, and the
+  plain snapshot cannot be erased, so keep it null. The screen resolves
+  `actor.key` through your own user table: the key is
+  `AuthenticationRules.SubjectKey(subject)`, so store it beside each user, or
+  compute it when you render.
+- Do not log a person's data in values you do not need to keep: `Exclude` it,
+  or `Protect` it when readers must see it with a step-up.
+
+### Step 3: Scope and correlate each use case
+
+Open the partition after your own company check, and tie the entries of one
+operation together with the id of your own operation row:
+
+```csharp
+using (auditScope.BeginPartition(partition, "company-member"))
+using (auditScope.Begin(new AuditReason("invoice.approved"), correlationId: operation.Id.ToString("N")))
+{
+    invoice.Approve();
+    await context.SaveChangesAsync(cancellationToken);
+}
+```
+
+A correlation id is at most 64 characters; without one, entries carry the
+current trace id. Keep a longer operation key in your own row and put its row
+id in the scope.
+
+### Step 4: Let a company switch the log off
+
+A company that may turn its change log off needs the chain policy, so the
+trail itself shows when capture stopped and started. Authorize the caller
+first, as "Switch capture per company" explains. A company that never may
+needs nothing here: every entry is captured.
+
+### Step 5: Read the log
+
+Register the reader and your access port, and map the routes as in "Read the
+change log". The port decides, per partition, who reads now and who may reveal:
+
+```csharp
+public sealed class CompanyAuditReaders(ICompanyAccess companies) : IAuditReadAccess
+{
+    public async ValueTask<AuditReader?> ResolveReaderAsync(
+        ClaimsPrincipal principal, string partition, CancellationToken cancellationToken)
+    {
+        string? subject = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (subject is null || !AuditPartitions.TryParse(partition, out AuditCompanyPartition company))
+        {
+            return null;
+        }
+        // Your own check, per tenant database and company key, retention class aside.
+        CompanyRole? role = await companies.RoleAsync(subject, company.Index, company.CompanyKey, cancellationToken);
+        return role is null ? null : new AuditReader(subject, role.MayRevealAudit);
+    }
+}
+```
+
+`ICompanyAccess` and `CompanyRole` are your own. A null answer is a 404, so a
+company the caller may not read looks like one that does not exist. Because
+the partition names a retention class (`s12.c-acme.r2`), the log of one company
+is one partition per class: ask once for each.
+
+A list answers one page, newest first, and each item looks like this (values
+invented):
+
+```json
+{
+  "id": "0197a3c4-5e1b-7c52-9d0e-1f2a3b4c5d6e",
+  "recordedUtc": "2026-12-01T09:14:07.1234567Z",
+  "action": "Modified",
+  "entityType": "sales.invoice",
+  "entityKey": "[\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"]",
+  "actor": { "key": "9b2c...", "kind": "User", "onBehalfOfKey": null, "displayName": null },
+  "reason": { "code": "invoice.approved", "text": null },
+  "authority": "company-member",
+  "correlationId": "5d0c8e0a7b1f4c3a9e6d2b4f8a1c7e30",
+  "targetEntryId": null,
+  "sealed": true,
+  "sequence": 41,
+  "fields": [
+    { "key": "BankDetails", "capture": "protected" },
+    { "key": "customer", "capture": "plain", "old": "c-17", "new": "c-42",
+      "format": "reference", "ref": "sales.customer" },
+    { "key": "total", "capture": "plain", "old": 120.5, "new": 130, "format": "decimal" }
+  ]
+}
+```
+
+Render it from the fields, not from the property names:
+
+- Show `oldLabel` and `newLabel` when present, translated by your screen, and
+  the value otherwise. Show a `reference` through `ref` and the value, with a
+  placeholder when the record is gone.
+- A `protected` field shows that it changed and no value. A reveal adds
+  `revealed: { old, new }` or `revealError: "unavailable"`.
+- A field with `storeGenerated` has no value. An item with
+  `fieldsError: "invalid"` has no `fields`: show the entry and say the detail
+  cannot be read.
+- `sealed: false` means the chain does not cover the entry yet. A page is a
+  view, not a proof: give an inspector an export (below).
+
+### Step 6: Reveal protected values
+
+Map the reveal routes with the step-up of "Reveal protected values". A screen
+asks for the same query on the `/reveal` form after it has the step-up (a proof
+in the step-up header, or an open elevation window), for at most 20 entries a
+page. Show the reason you ask for it: every reveal is recorded in
+`Access:<partition>` with the human present, and a screen that opens a window
+once lets a reader page through one record's history without a proof per page.
+
+### Step 7: Hand an inspector the proof
+
+Export one partition and range as in "Export for inspection", and give the
+inspector the public keys and `tasselli-audit` ("Verify an export"). Export up
+to a checkpoint (`to`) to hand over a fully signed copy.
+
 ## Deploy it safely
 
 The chain proves integrity after sealing. The database permissions below keep
