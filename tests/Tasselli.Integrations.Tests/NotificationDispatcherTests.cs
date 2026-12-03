@@ -73,7 +73,10 @@ public sealed class NotificationDispatcherTests
                 options.AllowedLinkOrigins = ["https://app.example.com"],
             dispatch: options => options.ProductName = "Helpdesk"
         );
-        AuthenticationSubject[] members = [.. Enumerable.Range(1, 5).Select(Subject)];
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 5).Select(Subject),
+        ];
         fixture.Access.Members["team"] = members;
         fixture.Access.Hidden[Subject(4)] = true;
         foreach (AuthenticationSubject member in members.Take(4))
@@ -96,40 +99,42 @@ public sealed class NotificationDispatcherTests
         // Subject 3 is the actor, 4 cannot see the scope, 5 has no address.
         MailOutboxItem[] items = [.. fixture.Outbox.Items];
         Assert.Equal(2, items.Length);
-        Assert.All(
-            items,
-            item =>
-            {
-                Assert.Equal(NotificationMailTemplates.AppId, item.AppId);
-                Assert.Equal(
-                    NotificationMailTemplates.NotificationKey,
-                    item.TemplateKey
-                );
-                Assert.StartsWith("tn:", item.DeduplicationKey, StringComparison.Ordinal);
-                Assert.Equal(
-                    "https://app.example.com/tickets/1",
-                    item.Model.GetProperty("Link").GetString()
-                );
-                Assert.Equal("Helpdesk", item.Model.GetProperty("ProductName").GetString());
-            }
-        );
-        Assert.Contains(
-            items,
-            item =>
-                item.Locale == "it"
-                && item.Model.GetProperty("Title").GetString() == "Ticket per Ada"
+        Assert.All(items, item =>
+        {
+            Assert.Equal(NotificationMailTemplates.AppId, item.AppId);
+            Assert.Equal(
+                NotificationMailTemplates.NotificationKey,
+                item.TemplateKey
+            );
+            Assert.StartsWith(
+                "tn:",
+                item.DeduplicationKey,
+                StringComparison.Ordinal
+            );
+            Assert.Equal(
+                "https://app.example.com/tickets/1",
+                item.Model.GetProperty("Link").GetString()
+            );
+            Assert.Equal(
+                "Helpdesk",
+                item.Model.GetProperty("ProductName").GetString()
+            );
+        });
+        Assert.Contains(items, item =>
+            item.Locale == "it"
+            && item.Model.GetProperty("Title").GetString() == "Ticket per Ada"
         );
         NotificationRecipientRecord[] recipients = await Recipients(fixture);
         Assert.Equal(3, recipients.Length);
         Assert.Equal(
             2,
-            recipients.Count(row => row.State == NotificationRecipientState.Done)
+            recipients.Count(row =>
+                row.State == NotificationRecipientState.Done
+            )
         );
-        Assert.Single(
-            recipients,
-            row =>
-                row.State == NotificationRecipientState.Skipped
-                && row.SubjectKey == Key(Subject(5))
+        Assert.Single(recipients, row =>
+            row.State == NotificationRecipientState.Skipped
+            && row.SubjectKey == Key(Subject(5))
         );
         Assert.Equal(
             recipients
@@ -149,11 +154,15 @@ public sealed class NotificationDispatcherTests
     public async Task ASubjectAudienceIsMailedThroughItsStoredSubject()
     {
         await using NotificationStoreFixture fixture = await CreateAsync(
-            dispatch: options => options.PublicOrigin = "https://app.example.com"
+            dispatch: options =>
+                options.PublicOrigin = "https://app.example.com"
         );
         fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
         await fixture.PublishAsync(
-            Publication("a/1", "s-1") with { Link = "/tickets/1" }
+            Publication("a/1", "s-1") with
+            {
+                Link = "/tickets/1",
+            }
         );
 
         await DrainAsync(Dispatcher(fixture));
@@ -171,10 +180,14 @@ public sealed class NotificationDispatcherTests
     public async Task DigestSwitchOffSkips()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
-        fixture.Access.Members["team"] = [.. Enumerable.Range(1, 4).Select(Subject)];
+        fixture.Access.Members["team"] =
+        [
+            .. Enumerable.Range(1, 4).Select(Subject),
+        ];
         foreach (AuthenticationSubject member in fixture.Access.Members["team"])
         {
-            fixture.Directory.Addresses[member] = "a" + member.UserId.ToString("N")[..8] + "@example.com";
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await using (DbContext context = fixture.Open(0))
         {
@@ -195,27 +208,28 @@ public sealed class NotificationDispatcherTests
             await context.SaveChangesAsync();
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                DigestType
+            )
         );
 
         await DrainAsync(Dispatcher(fixture));
 
         NotificationRecipientRecord[] recipients = await Recipients(fixture);
         Assert.Equal(2, recipients.Length);
-        Assert.Single(
-            recipients,
-            row =>
-                row.SubjectKey == Key(Subject(2))
-                && row.Mode == NotificationRecipientMode.Digest
-                && row.State == NotificationRecipientState.Pending
-                && row.DigestId == null
+        Assert.Single(recipients, row =>
+            row.SubjectKey == Key(Subject(2))
+            && row.Mode == NotificationRecipientMode.Digest
+            && row.State == NotificationRecipientState.Pending
+            && row.DigestId == null
         );
-        Assert.Single(
-            recipients,
-            row =>
-                row.SubjectKey == Key(Subject(4))
-                && row.Mode == NotificationRecipientMode.Immediate
-                && row.State == NotificationRecipientState.Done
+        Assert.Single(recipients, row =>
+            row.SubjectKey == Key(Subject(4))
+            && row.Mode == NotificationRecipientMode.Immediate
+            && row.State == NotificationRecipientState.Done
         );
         Assert.Single(fixture.Outbox.Items);
     }
@@ -252,7 +266,10 @@ public sealed class NotificationDispatcherTests
     public async Task TimeZoneIsReadInStepTwo()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
-        AuthenticationSubject[] members = [.. Enumerable.Range(1, 5).Select(Subject)];
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 5).Select(Subject),
+        ];
         fixture.Access.Members["team"] = members;
         fixture.Access.PageSize = 2;
         fixture.Directory.Zones[Subject(1)] = "Europe/Rome";
@@ -260,10 +277,16 @@ public sealed class NotificationDispatcherTests
         fixture.Directory.Zones[Subject(3)] = "Not/AZone";
         foreach (AuthenticationSubject member in members)
         {
-            fixture.Directory.Addresses[member] = "a" + member.UserId.ToString("N")[..8] + "@example.com";
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("team"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("team"),
+                DigestType
+            )
         );
         NotificationDispatcher dispatcher = Dispatcher(fixture);
 
@@ -326,11 +349,15 @@ public sealed class NotificationDispatcherTests
     public async Task ALeaseLostMidFanOutStopsAndTheRetryReusesTheRecipientIds()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
-        AuthenticationSubject[] members = [.. Enumerable.Range(1, 120).Select(Subject)];
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 120).Select(Subject),
+        ];
         fixture.Access.Members["team"] = members;
         foreach (AuthenticationSubject member in members)
         {
-            fixture.Directory.Addresses[member] = "a" + member.UserId.ToString("N")[..8] + "@example.com";
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await fixture.PublishAsync(
             Publication("a/1", "s-1", InboxAudience.ForGroup("team"))
@@ -362,9 +389,8 @@ public sealed class NotificationDispatcherTests
         Assert.False(await first.FanOutAsync(Database, default));
         NotificationRecipientRecord[] recipients = await Recipients(fixture);
         Assert.Equal(120, recipients.Length);
-        Assert.All(
-            recipients,
-            row => Assert.Equal(NotificationRecipientState.Done, row.State)
+        Assert.All(recipients, row =>
+            Assert.Equal(NotificationRecipientState.Done, row.State)
         );
         Assert.Equal(
             recipients.Select(row => "tn:" + row.Id.ToString("N")).Order(),
@@ -384,12 +410,16 @@ public sealed class NotificationDispatcherTests
         await using NotificationStoreFixture fixture = await CreateAsync(
             configure: options => options.MaxGroupRecipients = 5
         );
-        AuthenticationSubject[] members = [.. Enumerable.Range(1, 8).Select(Subject)];
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 8).Select(Subject),
+        ];
         fixture.Access.Members["team"] = members;
         fixture.Access.PageSize = 3;
         foreach (AuthenticationSubject member in members)
         {
-            fixture.Directory.Addresses[member] = "a" + member.UserId.ToString("N")[..8] + "@example.com";
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await fixture.PublishAsync(
             Publication("a/1", "s-1", InboxAudience.ForGroup("team"))
@@ -414,7 +444,10 @@ public sealed class NotificationDispatcherTests
                 .ExecuteUpdateAsync(update =>
                     update
                         .SetProperty(row => row.Attempts, 6)
-                        .SetProperty(row => row.SnapshotAddress, "old@example.com")
+                        .SetProperty(
+                            row => row.SnapshotAddress,
+                            "old@example.com"
+                        )
                 );
         }
 
@@ -434,7 +467,10 @@ public sealed class NotificationDispatcherTests
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
         await fixture.PublishAsync(
-            Publication("a/1", "old") with { Lifetime = TimeSpan.FromDays(1) }
+            Publication("a/1", "old") with
+            {
+                Lifetime = TimeSpan.FromDays(1),
+            }
         );
         await fixture.PublishAsync(Publication("a/1", "kept"));
         NotificationDispatcher dispatcher = Dispatcher(fixture);
@@ -495,14 +531,20 @@ public sealed class NotificationDispatcherTests
         // notification's mail delivery stays.
         Assert.Equal(
             NotificationDeliveryChannel.Mail,
-            (await check.Set<NotificationDeliveryRecord>().SingleAsync()).Channel
+            (
+                await check.Set<NotificationDeliveryRecord>().SingleAsync()
+            ).Channel
         );
         // Subject 1's read row is under its watermark.
         Assert.Equal(
             Key(Subject(2)),
             (await check.Set<NotificationReadRecord>().SingleAsync()).SubjectKey
         );
-        Assert.Empty(await check.Set<NotificationUnsubscribeTargetRecord>().ToArrayAsync());
+        Assert.Empty(
+            await check
+                .Set<NotificationUnsubscribeTargetRecord>()
+                .ToArrayAsync()
+        );
     }
 
     [PostgresFact, Trait("Category", "Postgres")]
@@ -511,12 +553,16 @@ public sealed class NotificationDispatcherTests
         await using NotificationStoreFixture fixture = await CreateAsync(
             server: true
         );
-        AuthenticationSubject[] members = [.. Enumerable.Range(1, 250).Select(Subject)];
+        AuthenticationSubject[] members =
+        [
+            .. Enumerable.Range(1, 250).Select(Subject),
+        ];
         fixture.Access.Members["team"] = members;
         fixture.Access.PageSize = 40;
         foreach (AuthenticationSubject member in members)
         {
-            fixture.Directory.Addresses[member] = "a" + member.UserId.ToString("N")[..8] + "@example.com";
+            fixture.Directory.Addresses[member] =
+                "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         for (int number = 1; number <= 30; number++)
         {
@@ -539,10 +585,14 @@ public sealed class NotificationDispatcherTests
         ];
 
         await Task.WhenAll(
-            dispatchers.Select(dispatcher => Task.Run(() => DrainAsync(dispatcher)))
+            dispatchers.Select(dispatcher =>
+                Task.Run(() => DrainAsync(dispatcher))
+            )
         );
         await Task.WhenAll(
-            dispatchers.Select(dispatcher => Task.Run(() => DrainAsync(dispatcher)))
+            dispatchers.Select(dispatcher =>
+                Task.Run(() => DrainAsync(dispatcher))
+            )
         );
 
         Assert.Equal(31, fixture.Channel.Notices.Count);
@@ -556,7 +606,9 @@ public sealed class NotificationDispatcherTests
 
     private static async Task RealtimeIsSentAtMostOnceAsync(bool server)
     {
-        await using NotificationStoreFixture fixture = await CreateAsync(server);
+        await using NotificationStoreFixture fixture = await CreateAsync(
+            server
+        );
         for (int number = 1; number <= 40; number++)
         {
             await fixture.PublishAsync(Publication("a/1", "s-" + number));
@@ -577,7 +629,14 @@ public sealed class NotificationDispatcherTests
                 {
                     int total = 0;
                     int round;
-                    while ((round = await dispatcher.SendRealtimeAsync(Database, default)) > 0)
+                    while (
+                        (
+                            round = await dispatcher.SendRealtimeAsync(
+                                Database,
+                                default
+                            )
+                        ) > 0
+                    )
                     {
                         total += round;
                     }
@@ -594,22 +653,21 @@ public sealed class NotificationDispatcherTests
             notices.Select(notice => notice.V).Distinct().Count()
         );
         long[] values = [.. notices.Select(notice => notice.V).Order()];
-        Assert.Contains(
-            values.Zip(values.Skip(1)),
-            pair => pair.Second - pair.First > 1_000_000
+        Assert.Contains(values.Zip(values.Skip(1)), pair =>
+            pair.Second - pair.First > 1_000_000
         );
-        Assert.Single(
-            notices,
-            notice =>
-                notice.AudienceKind == InboxAudienceKind.Group
-                && notice.AudienceKey == "team"
-                && notice.Scope == "a/1"
+        Assert.Single(notices, notice =>
+            notice.AudienceKind == InboxAudienceKind.Group
+            && notice.AudienceKey == "team"
+            && notice.Scope == "a/1"
         );
-        Assert.Contains(
-            notices,
-            notice => notice.AudienceKey == Key(Subject(1))
+        Assert.Contains(notices, notice =>
+            notice.AudienceKey == Key(Subject(1))
         );
-        Assert.Equal(0, await dispatchers[0].SendRealtimeAsync(Database, default));
+        Assert.Equal(
+            0,
+            await dispatchers[0].SendRealtimeAsync(Database, default)
+        );
         Assert.All(
             await Deliveries(fixture, NotificationDeliveryChannel.Realtime),
             row => Assert.Equal(NotificationDeliveryState.Done, row.State)

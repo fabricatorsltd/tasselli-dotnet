@@ -494,14 +494,20 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     {
         private int _calls;
 
-        public ConcurrentDictionary<AuthenticationSubject, string?> Locales { get; } =
-            [];
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            string?
+        > Locales { get; } = [];
 
-        public ConcurrentDictionary<AuthenticationSubject, string> Addresses { get; } =
-            [];
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            string
+        > Addresses { get; } = [];
 
-        public ConcurrentDictionary<AuthenticationSubject, string> Zones { get; } =
-            [];
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            string
+        > Zones { get; } = [];
 
         public int Calls => _calls;
 
@@ -619,11 +625,15 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public int ReaderCalls { get; private set; }
 
-        public ConcurrentDictionary<string, AuthenticationSubject[]> Members { get; } =
-            [];
+        public ConcurrentDictionary<
+            string,
+            AuthenticationSubject[]
+        > Members { get; } = [];
 
-        public ConcurrentDictionary<AuthenticationSubject, bool> Hidden { get; } =
-            [];
+        public ConcurrentDictionary<
+            AuthenticationSubject,
+            bool
+        > Hidden { get; } = [];
 
         public int PageSize { get; set; } = 200;
 
@@ -658,9 +668,17 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         )
         {
-            AuthenticationSubject[] members = Members.GetValueOrDefault(group, []);
-            int start = cursor is null ? 0 : int.Parse(cursor, CultureInfo.InvariantCulture);
-            int end = Math.Min(members.Length, start + Math.Min(limit, PageSize));
+            AuthenticationSubject[] members = Members.GetValueOrDefault(
+                group,
+                []
+            );
+            int start = cursor is null
+                ? 0
+                : int.Parse(cursor, CultureInfo.InvariantCulture);
+            int end = Math.Min(
+                members.Length,
+                start + Math.Min(limit, PageSize)
+            );
             return ValueTask.FromResult(
                 new InboxGroupPage(
                     [.. members[start..end]],
@@ -679,7 +697,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<AuthenticationSubject>>(
-                subjects.Where(subject => !Hidden.ContainsKey(subject)).ToHashSet()
+                subjects
+                    .Where(subject => !Hidden.ContainsKey(subject))
+                    .ToHashSet()
             );
 
         public ValueTask<IReadOnlySet<int>> VisibleItemsAsync(

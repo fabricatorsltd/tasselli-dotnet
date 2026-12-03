@@ -59,9 +59,21 @@ public sealed class NotificationMailTemplateTests
 
         Assert.Equal(2, packaged.Templates.Count);
         Assert.Equal("Helpdesk: Ticket <1>", english.Subject);
-        Assert.Contains("Ticket &lt;1&gt;", english.HtmlBody, StringComparison.Ordinal);
-        Assert.Contains("Open the notification", english.TextBody, StringComparison.Ordinal);
-        Assert.Contains("Apri la notifica", italian.TextBody, StringComparison.Ordinal);
+        Assert.Contains(
+            "Ticket &lt;1&gt;",
+            english.HtmlBody,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Open the notification",
+            english.TextBody,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Apri la notifica",
+            italian.TextBody,
+            StringComparison.Ordinal
+        );
     }
 
     // One store answers; each locale of the chain is looked up in it in
@@ -122,6 +134,10 @@ public sealed class NotificationMailTemplateTests
             Model
         );
         Assert.Equal("Helpdesk: Ticket <1>", replaced.Subject);
-        Assert.Contains("Apri la notifica", replaced.TextBody, StringComparison.Ordinal);
+        Assert.Contains(
+            "Apri la notifica",
+            replaced.TextBody,
+            StringComparison.Ordinal
+        );
     }
 }

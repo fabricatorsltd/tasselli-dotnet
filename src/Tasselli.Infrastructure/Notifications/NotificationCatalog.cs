@@ -48,8 +48,9 @@ internal static class NotificationTelemetry
     public static readonly Counter<long> MailSkipped =
         Meter.CreateCounter<long>("tasselli.notifications.mail.skipped");
 
-    public static readonly Counter<long> LeasesLost =
-        Meter.CreateCounter<long>("tasselli.notifications.mail.leases_lost");
+    public static readonly Counter<long> LeasesLost = Meter.CreateCounter<long>(
+        "tasselli.notifications.mail.leases_lost"
+    );
 
     public static readonly Counter<long> FanOutErrors =
         Meter.CreateCounter<long>("tasselli.notifications.mail.errors");
@@ -61,8 +62,9 @@ internal static class NotificationTelemetry
     public static readonly Counter<long> RecipientCaps =
         Meter.CreateCounter<long>("tasselli.notifications.mail.recipient_caps");
 
-    public static readonly Counter<long> Purged =
-        Meter.CreateCounter<long>("tasselli.notifications.purged");
+    public static readonly Counter<long> Purged = Meter.CreateCounter<long>(
+        "tasselli.notifications.purged"
+    );
 }
 
 internal static class NotificationSubjects

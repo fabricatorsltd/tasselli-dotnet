@@ -63,7 +63,8 @@ public static class NotificationDispatcherRegistration
         services.TryAddSingleton<NotificationDispatcher>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, NotificationDispatcher>(
-                provider => provider.GetRequiredService<NotificationDispatcher>()
+                provider =>
+                    provider.GetRequiredService<NotificationDispatcher>()
             )
         );
         services.TryAddSingleton(

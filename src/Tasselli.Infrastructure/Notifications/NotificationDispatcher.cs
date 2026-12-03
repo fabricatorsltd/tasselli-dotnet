@@ -60,8 +60,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         _scopes = scopes;
         _options = options.Value;
         _notifications = notifications.Value;
-        _locales =
-            _notifications.TryLocales()
+        _locales = _notifications.TryLocales()
             ?? throw new InvalidOperationException(
                 "Invalid notification locales."
             );
@@ -250,7 +249,10 @@ internal sealed class NotificationDispatcher : BackgroundService
             {
                 NotificationTelemetry.RealtimeFailed.Add(
                     1,
-                    new KeyValuePair<string, object?>("error", error.GetType().Name)
+                    new KeyValuePair<string, object?>(
+                        "error",
+                        error.GetType().Name
+                    )
                 );
                 _logger.LogWarning(
                     "A realtime notice of database {Index} failed with {ErrorType}.",
@@ -355,7 +357,9 @@ internal sealed class NotificationDispatcher : BackgroundService
             );
             IQueryable<NotificationDeliveryRecord> deliveries = context
                 .Set<NotificationDeliveryRecord>()
-                .Where(row => expired.Any(item => item.Id == row.NotificationId));
+                .Where(row =>
+                    expired.Any(item => item.Id == row.NotificationId)
+                );
             await context
                 .Set<NotificationRecipientRecord>()
                 .Where(row => deliveries.Any(item => item.Id == row.DeliveryId))
@@ -363,15 +367,21 @@ internal sealed class NotificationDispatcher : BackgroundService
             await deliveries.ExecuteDeleteAsync(cancellationToken);
             await context
                 .Set<NotificationTextRecord>()
-                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .Where(row =>
+                    expired.Any(item => item.Id == row.NotificationId)
+                )
                 .ExecuteDeleteAsync(cancellationToken);
             await context
                 .Set<NotificationMentionRecord>()
-                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .Where(row =>
+                    expired.Any(item => item.Id == row.NotificationId)
+                )
                 .ExecuteDeleteAsync(cancellationToken);
             await context
                 .Set<NotificationReadRecord>()
-                .Where(row => expired.Any(item => item.Id == row.NotificationId))
+                .Where(row =>
+                    expired.Any(item => item.Id == row.NotificationId)
+                )
                 .ExecuteDeleteAsync(cancellationToken);
             int deleted = await expired.ExecuteDeleteAsync(cancellationToken);
             if (deleted > 0)
@@ -507,10 +517,10 @@ internal sealed class NotificationDispatcher : BackgroundService
                     && row.Channel == InboxChannel.Mail
                 )
                 .Where(
-                    EfNotificationInbox.In<NotificationPreferenceRecord, string>(
-                        row => row.SubjectKey,
-                        keys
-                    )
+                    EfNotificationInbox.In<
+                        NotificationPreferenceRecord,
+                        string
+                    >(row => row.SubjectKey, keys)
                 )
                 .Select(row => new { row.SubjectKey, row.Setting })
                 .ToArrayAsync(cancellationToken)
@@ -657,9 +667,9 @@ internal sealed class NotificationDispatcher : BackgroundService
     private static long RandomValue() =>
         BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8));
 
-    private static Expression<
-        Func<NotificationDeliveryRecord, bool>
-    > Claimable(long now) =>
+    private static Expression<Func<NotificationDeliveryRecord, bool>> Claimable(
+        long now
+    ) =>
         row =>
             row.Channel == NotificationDeliveryChannel.Mail
             && (
@@ -676,10 +686,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         long now = Now();
         lock (_gate)
         {
-            if (
-                _maintenanceDue.TryGetValue(index, out long due)
-                && now < due
-            )
+            if (_maintenanceDue.TryGetValue(index, out long due) && now < due)
             {
                 return false;
             }
@@ -956,7 +963,10 @@ internal sealed class NotificationDispatcher : BackgroundService
                         EfNotificationInbox.In<
                             NotificationRecipientRecord,
                             string
-                        >(row => row.SubjectKey, [.. plans.Select(plan => plan.Key)])
+                        >(
+                            row => row.SubjectKey,
+                            [.. plans.Select(plan => plan.Key)]
+                        )
                     )
                     .ToArrayAsync(cancellationToken)
             )
@@ -1036,7 +1046,8 @@ internal sealed class NotificationDispatcher : BackgroundService
                 NotificationRecipientRecord row = rows[plan.Key];
                 if (
                     plan.Address is null
-                    || MailItem(notification, texts, plan, row.Id) is not { } item
+                    || MailItem(notification, texts, plan, row.Id)
+                        is not { } item
                 )
                 {
                     await MarkAsync(
@@ -1099,7 +1110,8 @@ internal sealed class NotificationDispatcher : BackgroundService
                 break;
             }
         }
-        text ??= texts.Values.OrderBy(row => row.Locale, StringComparer.Ordinal)
+        text ??= texts
+            .Values.OrderBy(row => row.Locale, StringComparer.Ordinal)
             .FirstOrDefault();
         if (text is null)
         {
@@ -1252,7 +1264,10 @@ internal sealed class NotificationDispatcher : BackgroundService
                     update
                         .SetProperty(row => row.State, state)
                         .SetProperty(row => row.LeaseToken, (Guid?)null)
-                        .SetProperty(row => row.LeaseExpiresUtcTicks, (long?)null)
+                        .SetProperty(
+                            row => row.LeaseExpiresUtcTicks,
+                            (long?)null
+                        )
                         .SetProperty(row => row.SnapshotAddress, (string?)null)
                         .SetProperty(row => row.LastError, error)
                         .SetProperty(row => row.DueUtcTicks, now),
@@ -1260,7 +1275,10 @@ internal sealed class NotificationDispatcher : BackgroundService
             );
         if (finished == 1 && state == NotificationDeliveryState.Failed)
         {
-            NotificationTelemetry.FanOutFailed.Add(1, new KeyValuePair<string, object?>("error", error));
+            NotificationTelemetry.FanOutFailed.Add(
+                1,
+                new KeyValuePair<string, object?>("error", error)
+            );
             _logger.LogWarning(
                 "A notification mail fan-out failed with {ErrorCode}.",
                 error
