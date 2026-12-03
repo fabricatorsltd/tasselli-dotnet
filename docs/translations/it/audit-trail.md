@@ -1074,6 +1074,13 @@ che ha dimenticato la scelta: una partizione di azienda che indica un altro
 indice (`s5.c-acme`) risponde null e le route rispondono 404, quindi nessuna
 chain viene letta o verificata dal database sbagliato.
 
+Con `PrefixedPartitionsOnly` attivo, una partizione con prefisso che non segue
+la grammatica delle aziende ed è stata scritta prima della 0.32 (per esempio
+`s1.legacy`) indica un prefisso di database ma nessuna azienda:
+`ForChainAsync` risponde null e il parametro `database` la rifiuta perché ha
+un prefisso. Una chain così non è raggiungibile per export o verifica:
+esportala prima di attivare la scelta.
+
 Una partizione con prefisso di un database che il router non conosce risponde
 404, mentre una di un database noto risponde normalmente, anche quando la chain
 è vuota. Chi ha il permesso di export o di verifica può quindi sapere quali

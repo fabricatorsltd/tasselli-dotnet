@@ -1007,6 +1007,12 @@ forgot the opt-in safe: a company partition naming another index
 (`s5.c-acme`) answers null and the routes answer 404, so no chain is read or
 verified from the wrong database.
 
+With `PrefixedPartitionsOnly` on, a prefixed partition that does not follow the
+company grammar and was written before 0.32 (for example `s1.legacy`) names a
+database prefix but no company: `ForChainAsync` answers null, and the
+`database` parameter refuses it because it is prefixed. Such a chain is not
+reachable for export or verify; export it before setting the opt-in.
+
 A prefixed partition of a database the router does not know answers 404, while
 one it knows answers normally, even when that chain is empty. Anyone with the
 export or verify permission can therefore learn which database indexes exist;
