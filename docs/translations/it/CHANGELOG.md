@@ -276,6 +276,10 @@
   righe ritirate a blocchi idempotenti. Un'esecuzione con un'ora di sigillo
   precedente al checkpoint più la retention minima della classe, o che va in
   timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
+  Un'esecuzione si ferma sotto l'ultimo interruttore di cattura di ogni pattern
+  (e ogni interruttore nei due minuti precedenti), così un interruttore ritirato
+  non riattiva mai la cattura; registrare di nuovo lo stesso interruttore
+  permette alla retention di superarlo.
   L'host di retention registra solo sorgente e recorder della chain di accesso
   (nuovo `AddTasselliAccessChainRecorder`) e non si avvia senza di essi, senza un
   principal di retention, con un firmatario di checkpoint o un sealer qualsiasi

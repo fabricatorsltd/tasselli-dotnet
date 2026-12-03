@@ -244,7 +244,10 @@
   `IAuditCheckpointAnchor.AnchorRetirementAsync`, and deletes the retired rows
   in idempotent batches. A run whose seal time is earlier than the checkpoint
   plus the class's minimum retention, or that times out, is refused and counted
-  on `tasselli.audit.retirements_refused`. The retention host registers only the
+  on `tasselli.audit.retirements_refused`. A run stops below the latest capture
+  switch of every pattern (and any switch within two minutes before it), so a
+  retired switch never turns capture back on; recording the same switch again
+  lets retention pass it. The retention host registers only the
   access chain's source and recorder (new `AddTasselliAccessChainRecorder`) and
   refuses to start without them, without a retention principal, with a
   checkpoint signer or any sealer in the same container, or with a retention

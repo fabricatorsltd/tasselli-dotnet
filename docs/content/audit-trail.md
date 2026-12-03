@@ -1416,7 +1416,8 @@ Each chain goes through these steps:
 1. An interrupted retirement (rows at or below its sequence left) is finished
    first.
 2. The newest checkpoint whose signed time is at least the class's retention
-   period old is `S`.
+   period old, and whose sequence is below the latest capture switch of every
+   pattern, is `S`.
 3. The range up to `S` is verified with the trusted checkpoint keys; any issue
    refuses the run.
 4. An `IAuditRetirementArchive`, when registered, copies the range to
@@ -1435,6 +1436,15 @@ Each chain goes through these steps:
 
 A refused run counts on `tasselli.audit.retirements_refused`; retired positions
 count on `tasselli.audit.entries_retired`.
+
+The built-in capture policy reads its switches from the chain, and a pattern
+without a switch entry is captured. Retention therefore keeps, for every
+pattern, its latest switch and any switch recorded within two minutes before
+it, whether it is on or off, and stops at a checkpoint below them; the run logs
+the sequence it stops before at `Information`. A switch that is never recorded
+again holds back retention of everything after it. To let retention pass it,
+record the same value again with `IAuditCaptureSwitch.RecordAsync`: the new
+entry becomes the latest and the old one can be retired.
 
 ### Keys and who holds them
 

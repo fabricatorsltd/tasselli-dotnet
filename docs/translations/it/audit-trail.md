@@ -1507,7 +1507,8 @@ service. Ogni chain attraversa questi passi:
 1. Un ritiro interrotto (rimangono righe fino alla sua sequenza) viene
    completato per primo.
 2. `S` è il checkpoint più recente la cui ora firmata ha almeno il periodo di
-   retention della classe.
+   retention della classe e la cui sequenza è sotto l'ultimo interruttore di
+   cattura di ogni pattern.
 3. L'intervallo fino a `S` viene verificato con le chiavi di checkpoint
    fidate; qualsiasi problema rifiuta l'esecuzione.
 4. Un `IAuditRetirementArchive`, se registrato, copia l'intervallo su uno
@@ -1530,6 +1531,17 @@ service. Ogni chain attraversa questi passi:
 
 Un'esecuzione rifiutata conta su `tasselli.audit.retirements_refused`; le
 posizioni ritirate contano su `tasselli.audit.entries_retired`.
+
+La policy di cattura predefinita legge i suoi interruttori dalla chain, e un
+pattern senza una voce di interruttore viene catturato. Per questo la retention
+conserva, per ogni pattern, il suo ultimo interruttore e ogni interruttore
+registrato nei due minuti precedenti, acceso o spento che sia, e si ferma a un
+checkpoint sotto di essi; l'esecuzione registra nel log a livello
+`Information` la sequenza prima della quale si ferma. Un interruttore che non
+viene più registrato trattiene la retention di tutto ciò che lo segue. Per
+permettere alla retention di superarlo, registra di nuovo lo stesso valore con
+`IAuditCaptureSwitch.RecordAsync`: la nuova voce diventa l'ultima e quella
+vecchia può essere ritirata.
 
 ### Chiavi e chi le detiene
 
