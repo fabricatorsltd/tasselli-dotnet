@@ -385,7 +385,10 @@
   unsubscribe origin, when a type that is not mandatory allows mail. New
   `INotificationUnsubscriber`, `NotificationUnsubscribeKey` and
   `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`.
-  The path holds the token: redact it in proxy and hosting logs.
+  The path holds the token: redact it in proxy and hosting logs. A digest
+  whose switch is off at its send is now Skipped, so an unsubscribe also stops
+  the pending digest. Subject erasure deletes the unsubscribe targets before
+  the other notification rows.
 
 ## 0.31.0 (2026-12-02)
 

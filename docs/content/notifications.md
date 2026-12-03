@@ -415,6 +415,7 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("unsubscribe", http => /* a partition per client address */);
 });
+app.UseRateLimiter();
 app.MapTasselliNotificationUnsubscribe(
     NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
     "unsubscribe");
@@ -436,7 +437,12 @@ type, a larger body, a missing, repeated or different field, a bad token and
 an error of the store all answer the same empty 200, so the answer tells
 nothing about the token. The time an answer takes is not made uniform. With
 the rate limiter, set `RejectionStatusCode` to 429 and a `Retry-After`: the
-kit's forwarders pass a 429 on and turn other statuses into the empty 200.
+kit's forwarders pass a 429 on and turn other statuses into the empty 200, so
+a rejection left at the default 503 reaches the mailbox provider as a success
+and that unsubscribe is lost. One-click POSTs come from the mailbox
+providers' servers, a few addresses that carry every recipient's clicks:
+size the limit for that volume per address, or partition by something other
+than the address, never by a value of the request body.
 
 **Where the URL must point.** Mailbox providers post the form without the
 app's `Origin` and without cookies, which SvelteKit refuses before any hook.
@@ -476,6 +482,12 @@ overwrites a newer choice:
 - a digest token issued before the digest switch last changed is ignored, while
   an edit of the hour or weekday does not void it.
 
+A digest whose switch is off when it is due is Skipped, so an unsubscribe
+also stops the digest already pending. A preference or digest setting is
+inserted only while the target row exists, in the same transaction, and
+subject erasure deletes the targets first, so an unsubscribe racing an erasure
+writes nothing for the erased subject.
+
 So an old mail cannot undo a later choice to turn mail back on. The issue time
 has one-second precision, and a token issued within the second of a later
 write counts as issued before it.
@@ -486,6 +498,11 @@ read per batch of 50 immediate recipients (or per digest), an insert of the
 missing rows and one guarded update of the rows whose expiry falls less than
 30 days beyond the new token's expiry, which moves it 60 days beyond. So a
 busy target is written about once a month, and its expiry is never lowered.
+A row the purge deleted while a batch ran is inserted again, so no mail names
+a purged target. Raising `UnsubscribeTokenLifetime` later does not extend the
+existing rows: their expiry moves only when a new mail reaches the threshold,
+so a link of an earlier mail may stop working before the longer lifetime
+ends.
 The rows outlive the notifications, recipients and digests the retention
 purges, so a link keeps working for its whole lifetime, and they are purged
 at their own expiry.

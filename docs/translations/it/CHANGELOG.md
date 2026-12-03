@@ -429,7 +429,11 @@
   disiscrizione, quando un tipo non obbligatorio consente la posta. Nuovi
   `INotificationUnsubscriber`, `NotificationUnsubscribeKey` e
   `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`. Il
-  percorso contiene il token: oscuralo nei log del proxy e di hosting.
+  percorso contiene il token: oscuralo nei log del proxy e di hosting. Un
+  digest il cui interruttore è spento al momento dell'invio ora è Skipped,
+  così una disiscrizione ferma anche il digest in attesa. La cancellazione del
+  soggetto elimina i target di disiscrizione prima delle altre righe delle
+  notifiche.
 
 ## 0.31.0 (2026-12-02)
 

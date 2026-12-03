@@ -444,6 +444,7 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("unsubscribe", http => /* una partizione per indirizzo del client */);
 });
+app.UseRateLimiter();
 app.MapTasselliNotificationUnsubscribe(
     NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
     "unsubscribe");
@@ -467,7 +468,12 @@ non valido e un errore dello store rispondono tutti lo stesso 200 vuoto, così
 la risposta non dice nulla del token. Il tempo di risposta non è reso
 uniforme. Con il rate limiter, imposta `RejectionStatusCode` a 429 e un
 `Retry-After`: i forwarder del kit inoltrano un 429 e trasformano gli altri
-stati nel 200 vuoto.
+stati nel 200 vuoto, quindi un rifiuto lasciato al 503 predefinito arriva al
+provider di posta come un successo e quella disiscrizione va persa. Le POST
+con un clic arrivano dai server dei provider di posta, pochi indirizzi che
+portano i clic di tutti i destinatari: dimensiona il limite per quel volume
+per indirizzo, o partiziona per qualcosa di diverso dall'indirizzo, mai per
+un valore del corpo della richiesta.
 
 **Dove deve puntare l'URL.** I provider di posta inviano il form senza
 l'`Origin` dell'app e senza cookie, cosa che SvelteKit rifiuta prima di ogni
@@ -512,6 +518,13 @@ sovrascrive mai una scelta più recente:
 - un token di digest emesso prima dell'ultimo cambio dell'interruttore viene
   ignorato, mentre una modifica dell'ora o del giorno non lo annulla.
 
+Un digest il cui interruttore è spento quando arriva il suo istante è
+Skipped, così una disiscrizione ferma anche il digest già in attesa. Una
+preferenza o un'impostazione del digest viene inserita solo finché la riga
+target esiste, nella stessa transazione, e la cancellazione del soggetto
+elimina prima i target, così una disiscrizione in corsa con una cancellazione
+non scrive nulla per il soggetto cancellato.
+
 Così una mail vecchia non può annullare una scelta successiva di riattivare la
 posta. L'istante di emissione ha la precisione di un secondo, e un token
 emesso nello stesso secondo di una scrittura successiva conta come emesso
@@ -523,7 +536,13 @@ mail venga accodata: una lettura per lotto di 50 destinatari immediati (o per
 digest), un inserimento delle righe mancanti e un aggiornamento condizionato
 delle righe la cui scadenza cade meno di 30 giorni oltre la scadenza del nuovo
 token, che la sposta 60 giorni oltre. Così un target molto usato viene scritto
-circa una volta al mese e la sua scadenza non scende mai. Le righe
+circa una volta al mese e la sua scadenza non scende mai. Una riga che la
+conservazione ha eliminato durante un lotto viene inserita di nuovo, così
+nessuna mail nomina un target eliminato. Aumentare `UnsubscribeTokenLifetime`
+in seguito non estende le righe esistenti: la loro scadenza si sposta solo
+quando una nuova mail raggiunge la soglia, quindi il link di una mail
+precedente può smettere di funzionare prima della fine della durata più
+lunga. Le righe
 sopravvivono a notifiche, destinatari e digest che la conservazione elimina,
 così un link funziona per tutta la sua durata, e vengono eliminate alla loro
 scadenza.
