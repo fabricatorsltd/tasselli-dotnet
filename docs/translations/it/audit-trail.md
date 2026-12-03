@@ -1205,7 +1205,9 @@ app.MapTasselliAuditEntries(options =>
   envelope di Tasselli: 400 per una partizione, una query o un cursore non
   validi, 403 senza un permesso o il diritto di rivelazione, 404 quando la
   porta risponde null, il database è sconosciuto o l'id appartiene a un'altra
-  partizione, 429 dal rate limiter. Ogni risposta è `Cache-Control: no-store`.
+  partizione, 429 dal rate limiter. Ogni risposta scritta dalle route e dallo
+  step-up è `Cache-Control: no-store`; il rate limiter scrive da sé il suo 429,
+  quindi imposta l'header nel suo `OnRejected` se ti serve anche lì.
 - `order=recorded` (predefinito) mette prima le voci più recenti per
   `RecordedUtc`, l'orologio dell'applicazione al `SaveChanges`, preso prima del
   commit. Una transazione che esegue il commit in ritardo può finire dietro un

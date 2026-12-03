@@ -1847,5 +1847,9 @@
   "The seal sequence; null while the entry is not sealed.",
   "What an inspection event (Audit.Exported, Audit.Verified, Audit.Revealed, Audit.Viewed, Audit.Retired) inspected; written with its authentication_audit row when mapped. Insert-only.",
   "Who reads a partition's Records chain, and whether they may reveal Protected values.",
-  "Writes Audit.Viewed for every list and get; off by default."
+  "Writes Audit.Viewed for every list and get; off by default.",
+  "Maps GET {prefix}/records/entries, GET {prefix}/records/entries/{id}, GET {prefix}/records/entries/reveal and GET {prefix}/records/entries/{id}/reveal, each with ?partition=. Reads need ReadPermission, an IAuditReadAccess that resolves a reader for the partition (null answers 404) and ReadRateLimitPolicy; reveals add RevealPermission, the reader's MayReveal, the step-up of RequireStepUp, RevealRateLimitPolicy and at most 20 entries a page, and record Audit.Revealed before any value is written; a failed record answers 503. Throws InvalidOperationException when an option, AddTasselliAuditEntryReader, IAuditReadAccess, an IAuditInspectionRecorder or an ISecretProtector is missing, or when the step-up is below MultiFactor or older than RevealMaximumAge.",
+  "The upper bound of RevealMaximumAge.",
+  "Registers IAuditEntryReader over the audit tables. With AuditPartitionOptions.PrefixedPartitionsOnly a partition is read from the database its s{Index}. prefix names through the registered ITenantDatabaseRouter, opened as the application principal; an unprefixed partition or an unknown index is not found. Without it the IDbContextFactory of TContext answers, and a company partition of another index than 0 is not found.",
+  "The largest page the reveal routes serve."
 ]

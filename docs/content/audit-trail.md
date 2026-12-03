@@ -1131,8 +1131,10 @@ app.MapTasselliAuditEntries(options =>
   another query answers 400. Errors use the Tasselli result envelope: 400 for
   an invalid partition, query or cursor, 403 without a permission or the
   reveal right, 404 when the port answers null, the database is unknown or
-  the id belongs to another partition, 429 from the rate limiter. Every answer
-  is `Cache-Control: no-store`.
+  the id belongs to another partition, 429 from the rate limiter. Every
+  response the routes and the step-up write is `Cache-Control: no-store`; the
+  rate limiter writes its 429 itself, so set the header in its
+  `OnRejected` if you need it there.
 - `order=recorded` (default) is newest first by `RecordedUtc`, the application
   clock at `SaveChanges`, taken before commit. A transaction that commits late
   can land behind a cursor already returned, and this order can differ from the
