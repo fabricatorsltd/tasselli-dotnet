@@ -429,7 +429,8 @@ lease, so two drivers never seal a chain twice. The sealer also seals the
 registered sealing targets, such as the access chain of
 `AddTasselliAccessChain`. The host refuses to start when
 `AddTasselliAuditSealer` is also registered. One database uses
-`AddTasselliAuditSealer`.
+`AddTasselliAuditSealer`; with a router of your own registered it refuses to
+start too and names `AddTasselliAuditTenantSealer`, which is the one to use.
 
 To drive it from your own scheduler, resolve `AuditTenantSealer` and call
 `SealDatabaseAsync(database)`, `MaintainDatabaseAsync(database)` and

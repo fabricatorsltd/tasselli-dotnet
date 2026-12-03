@@ -288,6 +288,10 @@
   A `DefaultLocale` other than en or it makes start fail unless the operator
   supplies every security key in that locale's base catalog. No
   authentication flow changes.
+- `AddTasselliAuditSealer` (the single-database sealer) now refuses to start
+  when the host registers its own `ITenantDatabaseRouter`: its partitions name
+  databases, so use `AddTasselliAuditTenantSealer`. The built-in single
+  database router still starts with it.
 
 ## 0.31.0 (2026-12-02)
 

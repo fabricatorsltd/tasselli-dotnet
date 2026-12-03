@@ -323,6 +323,10 @@
   fallire l'avvio, a meno che l'operatore non fornisca ogni chiave di
   sicurezza nel catalogo base di quella lingua. Nessun flusso di
   autenticazione cambia.
+- `AddTasselliAuditSealer` (il sealer a database singolo) ora rifiuta di
+  avviarsi quando l'host registra un proprio `ITenantDatabaseRouter`: le sue
+  partizioni indicano i database, quindi usa `AddTasselliAuditTenantSealer`. Il
+  router integrato a database singolo si avvia ancora con esso.
 
 ## 0.31.0 (2026-12-02)
 

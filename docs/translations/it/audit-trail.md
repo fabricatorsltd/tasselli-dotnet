@@ -462,7 +462,8 @@ sotto il lease della sua testa, quindi due driver non sigillano mai due volte
 una chain. Il sealer sigilla anche i target di sigillatura registrati, come la
 access chain di `AddTasselliAccessChain`. L'host rifiuta di avviarsi quando è
 registrato anche `AddTasselliAuditSealer`. Un solo database usa
-`AddTasselliAuditSealer`.
+`AddTasselliAuditSealer`; con un tuo router registrato anche questo rifiuta di
+avviarsi e indica `AddTasselliAuditTenantSealer`, quello da usare.
 
 Per guidarlo dal tuo scheduler, risolvi `AuditTenantSealer` e chiama
 `SealDatabaseAsync(database)`, `MaintainDatabaseAsync(database)` e
