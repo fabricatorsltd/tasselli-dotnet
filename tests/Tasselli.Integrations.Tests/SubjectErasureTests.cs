@@ -479,6 +479,104 @@ public sealed class SubjectErasureTests
         Assert.All(retry.Stores, item => Assert.Null(item.ErrorCode));
     }
 
+    // O-1: a store left unreported, an undeclared store and a Mail-stage
+    // failure in the first pass all stop the later products; the failing
+    // Mail-stage participant still gets its second pass.
+    [Fact]
+    public async Task EveryKindOfParticipantFailureStopsLaterProducts()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var failingMail = new RecordingParticipant(
+            "product.mail",
+            SubjectErasureStage.Mail,
+            ["mail"]
+        )
+        {
+            Throw = true,
+        };
+        (ISubjectErasureParticipant Failing, string Code)[] cases =
+        [
+            (
+                new ProductParticipant(["users", "orders"], "users"),
+                SubjectErasureErrors.StoreNotReported
+            ),
+            (
+                new ProductParticipant(["users"], "elsewhere"),
+                SubjectErasureErrors.ParticipantFailed
+            ),
+            (failingMail, SubjectErasureErrors.ParticipantFailed),
+        ];
+        foreach ((ISubjectErasureParticipant failing, string code) in cases)
+        {
+            var later = new RecordingParticipant(
+                "product.later",
+                SubjectErasureStage.Product,
+                ["tokens"]
+            );
+
+            SubjectErasureReport report = await h.Eraser(
+                    participants: [failing, later],
+                    options: new() { StopProductsAfterFailure = true }
+                )
+                .EraseAsync(new(h.A, "staff-1"), default);
+
+            Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+            Assert.Contains(report.Stores, item =>
+                item.Participant == failing.Name
+                && item.Outcome == SubjectErasureOutcome.Failed
+                && item.ErrorCode == code
+            );
+            Assert.Equal(0, later.Calls);
+            SubjectErasureStoreReport skipped = Assert.Single(
+                report.Stores,
+                item => item.Participant == "product.later"
+            );
+            Assert.Equal(SubjectErasureOutcome.Skipped, skipped.Outcome);
+            Assert.Equal(
+                SubjectErasureErrors.ParticipantNotRun,
+                skipped.ErrorCode
+            );
+        }
+        Assert.Equal(2, failingMail.Calls);
+    }
+
+    // A run held back by the stop still reports the rerun a store owes.
+    [Fact]
+    public async Task AStoppedRunStillOwesTheRerunAStoreAsksFor()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        var first = new RecordingParticipant(
+            "product.first",
+            SubjectErasureStage.Product,
+            ["orders"]
+        )
+        {
+            Throw = true,
+        };
+        var later = new RecordingParticipant(
+            "product.later",
+            SubjectErasureStage.Product,
+            ["users"]
+        );
+
+        SubjectErasureReport report = await h.Eraser(
+                stores: [new DelayingStore()],
+                participants: [first, later],
+                options: new() { StopProductsAfterFailure = true }
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Incomplete, report.Status);
+        Assert.Equal(TimeSpan.FromMinutes(1), report.RerunAfter);
+        Assert.Equal(0, later.Calls);
+        Assert.Equal(
+            SubjectErasureErrors.ParticipantNotRun,
+            report
+                .Stores.Single(item => item.Participant == "product.later")
+                .ErrorCode
+        );
+    }
+
     [Fact]
     public async Task ByDefaultAFailedParticipantDoesNotStopTheOthers()
     {
@@ -1574,6 +1672,24 @@ public sealed class SubjectErasureTests
                     }),
                 ]);
         }
+    }
+
+    private sealed class DelayingStore : ISubjectErasureStore
+    {
+        public string Name => "test.delaying";
+
+        public SubjectErasureStage Stage => SubjectErasureStage.Detection;
+
+        public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
+            SubjectErasureScope scope,
+            CancellationToken cancellationToken
+        ) =>
+            Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                new(Name, "signals", SubjectErasureOutcome.Done)
+                {
+                    RerunAfter = TimeSpan.FromMinutes(1),
+                },
+            ]);
     }
 
     private sealed class ThrowingStore : ISubjectErasureStore
