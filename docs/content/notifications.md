@@ -1138,7 +1138,7 @@ Check each item before the first notification reaches a person.
   ([Per-tenant databases](doc:notifications#per-tenant-databases)).
 - With several nodes, the hub has the product's SignalR backplane and a
   distributed `ISessionEndChannel` is registered
-  ([Realtime hub](doc:notifications#realtime-hub)).
+  ([Immediate close on revocation](doc:strong-authentication#immediate-close-on-revocation)).
 - The `mail_outbox_markers` table is mapped in the outbox's context, and
   `MailOutboxOptions.MarkerRetention` covers the notification lifetime plus the
   retry window ([Retention](doc:notifications#retention)).
@@ -1245,7 +1245,7 @@ identifier or a value; logs carry error types and codes only.
 
 | Metric | Counts | Tags |
 | --- | --- | --- |
-| `tasselli.notifications.text_fallbacks` | A candidate text failed and resolution moved on | type, locale, reason |
+| `tasselli.notifications.text_fallbacks` | A candidate text failed and resolution moved on | type, locale, reason, tenant (true or false) |
 | `tasselli.notifications.stale_catalogs` | A last good catalog snapshot served because the source failed or timed out | |
 | `tasselli.notifications.start_check_warnings` | A start check failure in a locale other than the default | |
 | `tasselli.notifications.realtime.sent` | Notices sent | |
@@ -1263,7 +1263,7 @@ identifier or a value; logs carry error types and codes only.
 | `tasselli.notifications.digest.errors` | Digest sends that threw and will be retried | |
 | `tasselli.notifications.digest.failed` | Digests that ended Failed | |
 | `tasselli.notifications.digest.roll_overs` | Attaches that moved to the next period | `result=immediate` when an item gave up on the digest |
-| `tasselli.notifications.purged` | Rows deleted by the retention purge | table |
+| `tasselli.notifications.purged` | Expired notifications deleted by the retention purge (tag `table=notifications`) | |
 | `tasselli.notifications.security.failed` | Security notices that failed or ran out of their budget | type, error type |
 | `tasselli.notifications.unsubscribes` | One-click requests | outcome: `Applied`, `Unchanged`, `Superseded`, `Refused` |
 | `tasselli.notifications.unsubscribe.refused_bodies` | POSTs refused before the token was read | |

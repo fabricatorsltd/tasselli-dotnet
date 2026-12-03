@@ -54,5 +54,5 @@ The notification store follows the same rules. Its digest target stores an
 empty type instead of null, so that the unique index needs no filter and
 PostgreSQL and SQL Server agree. Retention differs by table family: the
 unsubscribe targets, the digests and the delivery rows each have their own
-purge, and the subject erasure removes every row of a subject by its account
-key (see the [notification guide](../content/notifications.md#erasure)).
+purge, and the subject erasure deletes or redacts every row of a subject by its
+account key (see the [notification guide](../content/notifications.md#erasure)).

@@ -28,7 +28,7 @@ only in the integration layer that actually needs it.
 | Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](doc:bff-authentication) |
 | Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](doc:api.tasselli.auditing) |
 | Per-tenant databases (since 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](doc:tenant-databases) |
-| Notification inbox routes and hub (since 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
+| Notification inbox routes, hub and one-click unsubscribe route (since 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifications](doc:notifications#http-routes) |
 | Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](doc:intrusion-detection) |
 | Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](doc:security-drill) |
 | Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](doc:audit-trail#verify-an-export) |
