@@ -17,6 +17,7 @@ internal sealed class RealtimeConnection
     // them with InteractiveSessionDefaults.
     internal const string SessionScheme = "TasselliSession";
     internal const string SessionIdClaim = "tasselli:session_id";
+    internal const string ActorKeyClaim = "tasselli:actor_key";
 
     // The request parts the session scheme reads.
     private static readonly string[] CapturedHeaders =
@@ -43,6 +44,13 @@ internal sealed class RealtimeConnection
 
     internal string SubjectKey { get; }
 
+    // The staff account of an impersonation session: the store ends such a
+    // session with every subject-wide end of its staff account.
+    internal string? ActorKey { get; }
+
+    internal string[] AccountKeys =>
+        ActorKey is null ? [SubjectKey] : [SubjectKey, ActorKey];
+
     // The access ticket's expiry; the hub's expiry close ends it there. A
     // long polling handshake context carries no authenticate result, so the
     // first successful check fills it in.
@@ -52,9 +60,11 @@ internal sealed class RealtimeConnection
         HubCallerContext context,
         string sessionKey,
         string subjectKey,
+        string? actorKey,
         HttpContext? request
     )
     {
+        ActorKey = actorKey;
         _context = context;
         SessionKey = sessionKey;
         SubjectKey = subjectKey;
@@ -92,7 +102,13 @@ internal sealed class RealtimeConnection
         string? subject = identity?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         return session is null || subject is null
             ? null
-            : new(context, session, subject, context.GetHttpContext());
+            : new(
+                context,
+                session,
+                subject,
+                identity!.FindFirst(ActorKeyClaim)?.Value,
+                context.GetHttpContext()
+            );
     }
 
     internal void Abort() => _context.Abort();

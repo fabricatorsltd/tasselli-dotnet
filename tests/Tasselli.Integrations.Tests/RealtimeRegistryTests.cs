@@ -56,6 +56,42 @@ public sealed class RealtimeRegistryTests
     }
 
     [Fact]
+    public void AStaffEndClosesTheImpersonationsOfThatStaffMember()
+    {
+        RealtimeConnectionRegistry registry = Registry();
+        var acting = new Caller(
+            Guid.NewGuid().ToString("N"),
+            Principal(Alice, Guid.NewGuid(), actor: Bob)
+        );
+        Assert.Equal(
+            RegistrationOutcome.Admitted,
+            registry.Register(RealtimeConnection.From(acting)!)
+        );
+        Caller own = Register(registry, Alice, Guid.NewGuid());
+
+        // A session end of Bob names only Bob's session ids.
+        registry.Apply(End(Bob, Guid.NewGuid()));
+        Assert.Equal(0, acting.Aborts);
+
+        registry.Apply(End(Bob, null));
+
+        Assert.Equal(1, acting.Aborts);
+        Assert.Equal(0, own.Aborts);
+        // A late registration meets the staff tombstone too.
+        Assert.Equal(
+            RegistrationOutcome.Recheck,
+            registry.Register(
+                RealtimeConnection.From(
+                    new Caller(
+                        Guid.NewGuid().ToString("N"),
+                        Principal(Alice, Guid.NewGuid(), actor: Bob)
+                    )
+                )!
+            )
+        );
+    }
+
+    [Fact]
     public void ASubjectEndSparesTheKeptSession()
     {
         RealtimeConnectionRegistry registry = Registry();
@@ -107,7 +143,7 @@ public sealed class RealtimeRegistryTests
         );
         // A raised session lives on: only its old credentials ended.
         Assert.Equal(
-            RegistrationOutcome.Recheck,
+            RegistrationOutcome.RecheckRaised,
             Outcome(registry, Alice, raised)
         );
         Assert.Equal(
@@ -241,6 +277,10 @@ public sealed class RealtimeRegistryTests
             InteractiveSessionDefaults.SessionIdClaim,
             RealtimeConnection.SessionIdClaim
         );
+        Assert.Equal(
+            InteractiveSessionDefaults.ActorKeyClaim,
+            RealtimeConnection.ActorKeyClaim
+        );
         foreach (
             AuthenticationSubject subject in new[]
             {
@@ -301,7 +341,8 @@ public sealed class RealtimeRegistryTests
     internal static ClaimsPrincipal Principal(
         AuthenticationSubject subject,
         Guid session,
-        string scheme = InteractiveSessionDefaults.Scheme
+        string scheme = InteractiveSessionDefaults.Scheme,
+        AuthenticationSubject? actor = null
     ) =>
         new(
             new ClaimsIdentity(
@@ -314,6 +355,15 @@ public sealed class RealtimeRegistryTests
                         InteractiveSessionDefaults.SessionIdClaim,
                         session.ToString("N")
                     ),
+                    .. actor is null
+                        ? Array.Empty<Claim>()
+                        :
+                        [
+                            new Claim(
+                                InteractiveSessionDefaults.ActorKeyClaim,
+                                AuthenticationRules.SubjectKey(actor)
+                            ),
+                        ],
                 ],
                 scheme
             )

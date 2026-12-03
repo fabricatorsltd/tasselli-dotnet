@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -159,6 +160,7 @@ public sealed partial class InteractiveSessionService(
     }
 
     /// <summary>Also publishes a SessionEnd to every ISessionEndChannel after each committed write that ends sessions.</summary>
+    [OverloadResolutionPriority(-1)]
     public InteractiveSessionService(
         IInteractiveSessionStore store,
         ISessionPrincipalSource principals,
@@ -186,6 +188,7 @@ public sealed partial class InteractiveSessionService(
     }
 
     /// <summary>The intrusion detection constructor that also publishes a SessionEnd to every ISessionEndChannel.</summary>
+    [OverloadResolutionPriority(-1)]
     public InteractiveSessionService(
         IInteractiveSessionStore store,
         ISessionPrincipalSource principals,

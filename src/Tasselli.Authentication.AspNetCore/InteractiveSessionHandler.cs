@@ -29,6 +29,9 @@ public static class InteractiveSessionDefaults
     public const string SessionIdClaim = "tasselli:session_id";
     public const string RestrictionClaim = "tasselli:session_restriction";
 
+    /// <summary>Impersonation sessions only: the account key of the staff subject, so the realtime registry closes the session with the staff account's ends.</summary>
+    public const string ActorKeyClaim = "tasselli:actor_key";
+
     /// <summary>Advisory only: the end of the session's elevation window in Unix seconds. Authorize sensitive operations with StrongAuthenticationService.RequireCurrentAssuranceAsync, never with this claim.</summary>
     public const string ElevatedUntilClaim = "tasselli:elevated_until";
 }
@@ -147,6 +150,15 @@ public sealed class InteractiveSessionHandler(
                         new Claim(
                             InteractiveSessionDefaults.RestrictionClaim,
                             kind.Kind.ToString()
+                        ),
+                    }
+                    : [],
+                .. identity.Session.Actor is { } actor
+                    ? new[]
+                    {
+                        new Claim(
+                            InteractiveSessionDefaults.ActorKeyClaim,
+                            AuthenticationRules.SubjectKey(actor.Subject)
                         ),
                     }
                     : [],

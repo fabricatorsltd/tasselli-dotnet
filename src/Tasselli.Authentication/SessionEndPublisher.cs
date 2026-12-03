@@ -34,16 +34,17 @@ internal static class SessionEndPublisher
             ? Task.CompletedTask
             : Task.WhenAll(channels.Select(channel => OneAsync(channel, end)));
 
-    internal static async Task PublishAsync(
+    // Every end at once, so a slow channel costs one 2 second limit, not
+    // one per ended session.
+    internal static Task PublishAsync(
         ISessionEndChannel[] channels,
         IEnumerable<SessionEnd> ends
-    )
-    {
-        foreach (SessionEnd end in ends)
-        {
-            await PublishAsync(channels, end);
-        }
-    }
+    ) =>
+        Task.WhenAll(
+            ends.SelectMany(end =>
+                channels.Select(channel => OneAsync(channel, end))
+            )
+        );
 
     // The ended impersonation sessions of a store cascade, each by its id:
     // their subject is the target, never the account that was revoked.

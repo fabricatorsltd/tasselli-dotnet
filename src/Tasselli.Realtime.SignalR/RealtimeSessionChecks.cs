@@ -138,7 +138,11 @@ internal sealed class RealtimeSessionFilter(
         RegistrationOutcome outcome = registry.Register(connection);
         try
         {
-            if (outcome == RegistrationOutcome.Recheck)
+            if (
+                outcome
+                is RegistrationOutcome.Recheck
+                    or RegistrationOutcome.RecheckRaised
+            )
             {
                 outcome = await checks.CheckAsync(
                     connection,
@@ -146,6 +150,13 @@ internal sealed class RealtimeSessionFilter(
                 ) switch
                 {
                     SessionCheck.Live => RegistrationOutcome.Admitted,
+                    // Old credentials of a raised session: an unnamed close,
+                    // so the client renews and reconnects instead of stopping.
+                    SessionCheck.Ended
+                        when outcome == RegistrationOutcome.RecheckRaised =>
+                        throw new InvalidOperationException(
+                            "The session was raised; its earlier credentials ended."
+                        ),
                     SessionCheck.Ended => RegistrationOutcome.Revoked,
                     // Unnamed close: the client may retry after a check that
                     // could not run.

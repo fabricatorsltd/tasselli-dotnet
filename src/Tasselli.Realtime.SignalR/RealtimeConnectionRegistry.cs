@@ -168,29 +168,39 @@ public sealed class RealtimeConnectionRegistry
             RemoveLocked(connection.ConnectionId);
             _connections[connection.ConnectionId] = connection;
             Index(_bySession, connection.SessionKey).Add(connection);
-            Index(_bySubject, connection.SubjectKey).Add(connection);
+            foreach (string key in connection.AccountKeys)
+            {
+                Index(_bySubject, key).Add(connection);
+            }
             // A session tombstone never compares instants: the end was taken
             // before its commit, and the handshake may have read the row
             // before that commit too.
             List<Tombstone>? sessions = _sessionTombstones.GetValueOrDefault(
                 connection.SessionKey
             );
-            List<Tombstone>? subjects = _subjectTombstones.GetValueOrDefault(
-                connection.SubjectKey
-            );
+            // An impersonation also meets the ends of its staff account.
+            Tombstone[] subjects =
+            [
+                .. connection.AccountKeys.SelectMany(key =>
+                    _subjectTombstones.GetValueOrDefault(key) ?? []
+                ),
+            ];
             outcome =
                 sessions?.Any(value =>
                     value.SubjectKey == connection.SubjectKey && !value.Recheck
                 ) == true
                     ? RegistrationOutcome.Revoked
+                : subjects.Any(value =>
+                    value.KeepSessionKey != connection.SessionKey
+                )
+                || now < _overflowUntil
+                    ? RegistrationOutcome.Recheck
+                // Only a raise: the session lives on, so a failed check is
+                // not a revocation the client should stop on.
                 : sessions?.Any(value =>
                     value.SubjectKey == connection.SubjectKey
                 ) == true
-                || subjects?.Any(value =>
-                    value.KeepSessionKey != connection.SessionKey
-                ) == true
-                || now < _overflowUntil
-                    ? RegistrationOutcome.Recheck
+                    ? RegistrationOutcome.RecheckRaised
                 : RegistrationOutcome.Admitted;
         }
         if (outcome != RegistrationOutcome.Admitted)
@@ -300,7 +310,10 @@ public sealed class RealtimeConnectionRegistry
         if (_connections.Remove(connectionId, out RealtimeConnection? removed))
         {
             Unindex(_bySession, removed.SessionKey, removed);
-            Unindex(_bySubject, removed.SubjectKey, removed);
+            foreach (string key in removed.AccountKeys)
+            {
+                Unindex(_bySubject, key, removed);
+            }
         }
     }
 
@@ -380,4 +393,5 @@ internal enum RegistrationOutcome
     Admitted,
     Revoked,
     Recheck,
+    RecheckRaised,
 }

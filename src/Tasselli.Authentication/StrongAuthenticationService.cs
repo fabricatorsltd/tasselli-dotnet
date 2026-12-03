@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
@@ -95,6 +96,7 @@ public sealed partial class StrongAuthenticationService(
     }
 
     /// <summary>Also publishes a SessionEnd to every ISessionEndChannel after each committed factor write that ends sessions.</summary>
+    [OverloadResolutionPriority(-1)]
     public StrongAuthenticationService(
         IStrongAuthenticationStore store,
         IStrongAuthenticationAuthority authority,
@@ -120,6 +122,7 @@ public sealed partial class StrongAuthenticationService(
     }
 
     /// <summary>The display name constructor that also publishes a SessionEnd to every ISessionEndChannel.</summary>
+    [OverloadResolutionPriority(-1)]
     public StrongAuthenticationService(
         IStrongAuthenticationStore store,
         IStrongAuthenticationAuthority authority,

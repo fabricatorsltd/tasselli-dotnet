@@ -1698,5 +1698,6 @@
   "Most session end tombstones kept at once, 100 to 1 000 000; when full the oldest is dropped and connections that register in the next window are authenticated again. Default 10 000.",
   "How the periodic check authenticates a connection again.",
   "The whole session authentication, the product's ISessionPrincipalSource included.",
-  "The session row and its access token only, for a principal source that is expensive to call."
+  "The session row and its access token only, for a principal source that is expensive to call.",
+  "Impersonation sessions only: the account key of the staff subject, so the realtime registry closes the session with the staff account's ends."
 ]

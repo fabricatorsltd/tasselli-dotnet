@@ -1719,5 +1719,6 @@
   "The session row and its access token only, for a principal source that is expensive to call.": "Solo la riga della sessione e il suo access token, per una sorgente del principal costosa da chiamare.",
   "The session was raised to MultiFactor after a factor enrollment and its earlier credentials ended; the session itself lives on.": "La sessione è stata innalzata a MultiFactor dopo la registrazione di un fattore e le sue credenziali precedenti sono terminate; la sessione continua.",
   "The whole session authentication, the product's ISessionPrincipalSource included.": "L'intera autenticazione della sessione, compreso l'ISessionPrincipalSource del prodotto.",
-  "Tombstones live for the hub handshake timeout (15 seconds by default) plus 15 seconds.": "Le tombstone durano il timeout di handshake dell'hub (15 secondi per impostazione predefinita) più 15 secondi."
+  "Tombstones live for the hub handshake timeout (15 seconds by default) plus 15 seconds.": "Le tombstone durano il timeout di handshake dell'hub (15 secondi per impostazione predefinita) più 15 secondi.",
+  "Impersonation sessions only: the account key of the staff subject, so the realtime registry closes the session with the staff account's ends.": "Solo sessioni di impersonazione: la chiave dell'account del soggetto dello staff, così il registro realtime chiude la sessione con le fini dell'account dello staff."
 }
