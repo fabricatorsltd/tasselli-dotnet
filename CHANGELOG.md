@@ -110,14 +110,18 @@
   types and `tasselli:` scopes and `Grant` refuses the publisher app
   `tasselli`; Tasselli's own notices never spend the publish budget, which is
   per publisher app. Notification keys refuse unpaired surrogates.
-- Hub connections now close on revocation. `AddTasselliRealtime` registers
+- Behavior change: hub connections now close on revocation, on the hub of
+  `AddTasselliRealtime<THub>` and the notification hub (a hub only mapped with
+  `MapTasselliRealtime` keeps the expiry close). `AddTasselliRealtime` registers
   every TasselliSession connection in a `RealtimeConnectionRegistry`, and the
   Tasselli services publish a `SessionEnd` to every `ISessionEndChannel` after
   each committed write that ends sessions (logout, revocations, invalidation,
   impersonation, refresh replay, password and factor writes, factor reset,
   erasure, enrollment raise), so matching connections are aborted at once. A
   periodic re-authentication (every 60 seconds by default, `Full` or
-  `StoreOnly`) bounds a missed end. `LocalSessionEndChannel` covers one
+  `StoreOnly`) bounds a missed end. It is on by default in `Full` mode, so an
+  existing host calls its principal source again once a minute per connection;
+  `StoreOnly` reads only the session row, and a null interval turns it off. `LocalSessionEndChannel` covers one
   process; several hub processes need a distributed channel, and
   `RequireDistributedChannel` fails the start without one. New constructor
   overloads take `IEnumerable<ISessionEndChannel>`; the existing constructors

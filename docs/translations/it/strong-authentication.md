@@ -339,11 +339,15 @@ comportamento; in caso contrario la connessione resta aperta come prima.
 
 Disponibile dalla **0.32.0**.
 
-AddTasselliRealtime aggiunge un filtro dell'hub che registra ogni connessione
-dello schema TasselliSession con il suo id di sessione e la sua chiave di
-soggetto prima che venga eseguito OnConnectedAsync dell'hub. Le connessioni di
-altri schemi non vengono registrate e mantengono solo la chiusura alla
-scadenza. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
+`AddTasselliRealtime<THub>` aggiunge un filtro dell'hub a THub, e
+`AddTasselliNotificationHub` lo aggiunge all'hub delle notifiche. Il filtro
+registra ogni connessione dello schema TasselliSession con il suo id di
+sessione e la sua chiave di soggetto prima che venga eseguito OnConnectedAsync
+dell'hub. Le connessioni di altri schemi non vengono registrate e mantengono
+solo la chiusura alla scadenza, come ogni connessione di un hub senza il
+filtro: `MapTasselliRealtime<THub>` aggiunge la chiusura alla scadenza, non il
+filtro, quindi un hub mappato con esso deve essere il THub di
+`AddTasselliRealtime<THub>` o l'hub delle notifiche. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
 `SessionEnd` dopo il commit: logout, revoca di una, di tutte o delle altre
 sessioni, invalidazione del soggetto, avvio e fine di un'impersonazione (e le
 impersonazioni terminate da una cascata, ciascuna con il suo id di sessione),

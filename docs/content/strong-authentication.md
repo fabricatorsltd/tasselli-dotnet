@@ -294,10 +294,14 @@ before.
 
 Available since **0.32.0**.
 
-AddTasselliRealtime adds a hub filter that registers every connection of the
-TasselliSession scheme under its session id and subject key before the hub's
-OnConnectedAsync runs. Connections of other schemes are not registered and keep
-the expiry close only. Every Tasselli service write that ends sessions
+`AddTasselliRealtime<THub>` adds a hub filter to THub, and
+`AddTasselliNotificationHub` adds it to the notification hub. The filter
+registers every connection of the TasselliSession scheme under its session id
+and subject key before the hub's OnConnectedAsync runs. Connections of other
+schemes are not registered and keep the expiry close only, and so does every
+connection of a hub without the filter: `MapTasselliRealtime<THub>` adds the
+expiry close, not the filter, so a hub mapped with it must be the THub of
+`AddTasselliRealtime<THub>` or the notification hub. Every Tasselli service write that ends sessions
 publishes a `SessionEnd` after it commits: logout, revoke one, all or the
 others, subject invalidation, impersonation start and end (and the
 impersonations a cascade ended, each by its session id), a refresh-token

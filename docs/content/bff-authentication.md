@@ -307,8 +307,10 @@ a child `traceparent`, the trace secret when one is set and the browser's
 `Sec-WebSocket-Extensions`, forwarding headers or a query string. So:
 
 - Map hubs with `MapTasselliRealtime<THub>(route, policy)`, not plain `MapHub`:
-  the connection closes at access expiry and gets the immediate-close registry
-  of [strong authentication](doc:strong-authentication#immediate-close-on-revocation),
+  the connection closes at access expiry. Register the same hub with
+  `AddTasselliRealtime<THub>` (the notification hub registers itself) to get
+  the immediate-close registry of
+  [strong authentication](doc:strong-authentication#immediate-close-on-revocation),
   which closes it as soon as its session is revoked and authenticates it again
   every 60 seconds.
 - Keep `EnableDetailedErrors` off and keep internal detail out of `HubException`

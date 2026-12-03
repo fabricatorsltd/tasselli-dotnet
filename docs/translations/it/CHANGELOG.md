@@ -124,8 +124,10 @@
   `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
   Tasselli non consumano mai il budget di pubblicazione, che è per app
   publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
-- Le connessioni degli hub ora si chiudono alla revoca. `AddTasselliRealtime`
-  registra ogni connessione TasselliSession in un
+- Cambio di comportamento: le connessioni degli hub ora si chiudono alla
+  revoca, sull'hub di `AddTasselliRealtime<THub>` e sull'hub delle notifiche
+  (un hub solo mappato con `MapTasselliRealtime` mantiene la chiusura alla
+  scadenza). `AddTasselliRealtime` registra ogni connessione TasselliSession in un
   `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un `SessionEnd`
   verso ogni `ISessionEndChannel` dopo ogni scrittura confermata che termina
   sessioni (logout, revoche, invalidazione, impersonazione, replay del refresh,
@@ -133,7 +135,10 @@
   innalzamento alla registrazione), quindi le connessioni corrispondenti
   vengono interrotte subito. Una riautenticazione periodica (ogni 60 secondi
   per impostazione predefinita, `Full` o `StoreOnly`) limita una fine non
-  consegnata. `LocalSessionEndChannel` copre un solo processo; più processi
+  consegnata. È attiva per impostazione predefinita in modalità `Full`, quindi
+  un host esistente chiama di nuovo la sua sorgente del principal una volta al
+  minuto per connessione; `StoreOnly` legge solo la riga della sessione, e un
+  intervallo null la disattiva. `LocalSessionEndChannel` copre un solo processo; più processi
   dell'hub richiedono un canale distribuito e `RequireDistributedChannel` fa
   fallire l'avvio senza. Nuovi overload dei costruttori accettano
   `IEnumerable<ISessionEndChannel>`; i costruttori esistenti restano e non
