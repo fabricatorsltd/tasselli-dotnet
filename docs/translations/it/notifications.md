@@ -416,7 +416,11 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
 1. Espande i destinatari fuori da ogni transazione: `IInboxAccess.ExpandAsync`
    a pagine di 200 per un gruppo, oppure il soggetto della pubblicazione, che
    il writer memorizza nel cursore della consegna. L'autore è escluso.
-   `MaxGroupRecipients` chiude l'espansione. Poi una chiamata a
+   `MaxGroupRecipients` chiude l'espansione: conta le righe di destinatario
+   scritte dalle pagine precedenti più i membri di questa pagina, quindi i
+   membri saltati prima (non visibili, posta Off, digest spento) non contano
+   e l'espansione può leggere più membri del limite. Il limite di pagine più
+   sotto conta le pagine lette, non le righe. Poi una chiamata a
    `VisibleToAsync` (diritti attuali e `JoinedAt`), una a
    `IInboxRecipientDirectory` (indirizzo, lingua, fuso orario) e una lettura
    delle preferenze e delle impostazioni del digest della pagina.

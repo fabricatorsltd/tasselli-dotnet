@@ -395,7 +395,11 @@ again at once while the fan-out has pages left. A page:
 1. Expands the audience outside any transaction: `IInboxAccess.ExpandAsync`
    with pages of 200 for a group, or the publication's subject, which the
    writer stores in the delivery's cursor. The actor is left out.
-   `MaxGroupRecipients` ends the expansion. Then one `VisibleToAsync` call
+   `MaxGroupRecipients` ends the expansion: it counts the recipient rows
+   earlier pages wrote plus the members of this page, so members skipped
+   earlier (not visible, mail Off, digest off) do not count and the
+   expansion may read more members than the cap. The page cap below counts
+   pages read, not rows. Then one `VisibleToAsync` call
    (rights now and `JoinedAt`), one `IInboxRecipientDirectory` call (address,
    locale, time zone) and one read of the page's preferences and digest
    settings.
