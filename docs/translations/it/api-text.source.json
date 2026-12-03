@@ -1027,6 +1027,7 @@
   "The EF delivery log. It truncates text to the lengths the host maps, so a narrower existing column never fails a write, and never writes a column the host ignores.",
   "The https origin that turns a relative notification link into the absolute link of a mail, such as \"https://app.example.com\"; null, the default, leaves relative links out of mail.",
   "The mail templates the dispatcher sends with, shipped in en and it. Serve them through the host's template store: combine Packaged with the host's own package, or sync it into the EF store.",
+  "The notification work hint as an EF Core interceptor, registered by AddTasselliNotificationDispatcher; add it to context options built by hand. It resolves the hint at the first save, so a router that needs the context's own factory is not resolved while the options are built.",
   "The packaged templates, loaded and checked on first use.",
   "The payload format the fields need: 2 when any field has a hint, else 1.",
   "The Tasselli OIDC login outcome between the provider callback and the finish route.",
