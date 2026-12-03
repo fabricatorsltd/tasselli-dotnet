@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -146,6 +147,51 @@ public sealed class AuditTenantExportTests
                 )
                 .Message
         );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSingleDatabaseSealerRefusesAHostRouter(bool hostRouter)
+    {
+        await using var tenant = new AuditFixture();
+        await tenant.InitializeAsync();
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton<IDbContextFactory<AuditTestContext>>(
+            tenant
+        );
+        if (hostRouter)
+        {
+            builder.Services.AddSingleton<ITenantDatabaseRouter>(
+                new IndexRouter()
+            );
+        }
+        else
+        {
+            builder.Services.AddTasselliSingleTenantDatabase<AuditTestContext>();
+        }
+        builder.Services.AddTasselliAuditTrail<AuditTestContext>();
+        builder.Services.AddTasselliAuditSealer<AuditTestContext>(options =>
+            options.Signing = new AuditCheckpointSigningOptions
+            {
+                Keys = [new("k1", AuditFixture.Pem())],
+            }
+        );
+        using IHost host = builder.Build();
+        if (hostRouter)
+        {
+            Assert.Contains(
+                "AddTasselliAuditTenantSealer",
+                (
+                    await Assert.ThrowsAsync<OptionsValidationException>(() =>
+                        host.StartAsync()
+                    )
+                ).Message
+            );
+            return;
+        }
+        await host.StartAsync();
+        await host.StopAsync();
     }
 
     // Setup, partition, whether the writer accepts it; the export sources
