@@ -159,6 +159,43 @@ public sealed class NotificationDigestTests
     }
 
     [Fact]
+    public async Task AnItemWithoutTextIsLeftOutOfTheCounts()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
+        await fixture.PublishAsync(Publication("a/1", "s-1", type: DigestType));
+        await fixture.PublishAsync(Publication("a/1", "s-2", type: DigestType));
+        NotificationDispatcher dispatcher = Dispatcher(fixture);
+        await DrainAsync(dispatcher);
+        await using (DbContext context = fixture.Open(0))
+        {
+            Guid first = await context
+                .Set<NotificationRecord>()
+                .Where(row => row.SourceKey == "s-1")
+                .Select(row => row.Id)
+                .SingleAsync();
+            await context
+                .Set<NotificationTextRecord>()
+                .Where(row => row.NotificationId == first)
+                .ExecuteDeleteAsync();
+        }
+
+        fixture.Clock.Now = new(2026, 12, 4, 8, 0, 0, TimeSpan.Zero);
+        await DrainAsync(dispatcher);
+
+        MailOutboxItem mail = Assert.Single(fixture.Outbox.Items);
+        Assert.Equal(1, mail.Model.GetProperty("Count").GetInt32());
+        Assert.Equal(1, mail.Model.GetProperty("Items").GetArrayLength());
+        NotificationRecipientRecord[] rows = await Recipients(fixture);
+        Assert.Single(rows, row =>
+            row.State == NotificationRecipientState.Done
+        );
+        Assert.Single(rows, row =>
+            row.State == NotificationRecipientState.Skipped
+        );
+    }
+
+    [Fact]
     public async Task AttachesAndInsertsRunInAscendingSubjectKeyOrder()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -199,16 +236,11 @@ public sealed class NotificationDigestTests
         string[] inserted =
         [
             .. commands
-                .Where(command =>
-                    command.Text.Contains(
-                        "INSERT INTO \"notification_digests\"",
-                        StringComparison.Ordinal
-                    )
-                )
-                .Select(command =>
+                .Where(command => IsDigestInsert(command.Text))
+                .SelectMany(command =>
                     command
                         .Values.OfType<string>()
-                        .Single(value => keys.ContainsValue(value))
+                        .Where(value => keys.ContainsValue(value))
                 ),
         ];
         string[] attached =
@@ -217,11 +249,11 @@ public sealed class NotificationDigestTests
                 .Where(command =>
                     command.Text.StartsWith("UPDATE", StringComparison.Ordinal)
                     && command.Text.Contains(
-                        "\"notification_digests\"",
+                        "notification_digests",
                         StringComparison.Ordinal
                     )
                     && command.Text.Contains(
-                        "\"ItemCount\"",
+                        "ItemCount",
                         StringComparison.Ordinal
                     )
                 )
@@ -672,10 +704,7 @@ public sealed class NotificationDigestTests
         fixture.Commands.AfterReader = async command =>
         {
             if (
-                command.CommandText.Contains(
-                    "FROM notification_digests",
-                    StringComparison.Ordinal
-                )
+                IsDigestQuery(command.CommandText)
                 && Interlocked.Exchange(ref fired, 1) == 0
             )
             {
@@ -690,12 +719,7 @@ public sealed class NotificationDigestTests
 
         fixture.Commands.Recording = false;
         Assert.Equal(1, fired);
-        Assert.Contains(fixture.Commands.Failed, text =>
-            text.Contains(
-                "INSERT INTO notification_digests",
-                StringComparison.Ordinal
-            )
-        );
+        Assert.Contains(fixture.Commands.Failed, IsDigestInsert);
         NotificationDigestRecord[] digests = await Digests(fixture);
         Assert.Equal(2, digests.Length);
         Assert.All(digests, row => Assert.Equal(1, row.ItemCount));
@@ -713,7 +737,10 @@ public sealed class NotificationDigestTests
     }
 
     // Two fan-outs of different notifications reach the same subjects in
-    // opposite member order and the same new period at once.
+    // the same order and the same new period at once. On the test server
+    // both transactions A read before either inserts, so one batch insert
+    // meets the other's rows: it is rolled back to its savepoint and the
+    // rows are read, in the same transaction and the first attempt.
     private static async Task TwoFanOutsCreateOneDigestPerSubjectAsync(
         bool server
     )
@@ -725,8 +752,8 @@ public sealed class NotificationDigestTests
         [
             .. Enumerable.Range(1, 60).Select(Subject),
         ];
-        fixture.Access.Members["up"] = members;
-        fixture.Access.Members["down"] = [.. members.Reverse()];
+        fixture.Access.Members["first"] = members;
+        fixture.Access.Members["second"] = members;
         fixture.Access.PageSize = 15;
         foreach (AuthenticationSubject member in members)
         {
@@ -734,16 +761,48 @@ public sealed class NotificationDigestTests
                 "a" + member.UserId.ToString("N")[..8] + "@example.com";
         }
         await fixture.PublishAsync(
-            Publication("a/1", "s-1", InboxAudience.ForGroup("up"), DigestType)
+            Publication(
+                "a/1",
+                "s-1",
+                InboxAudience.ForGroup("first"),
+                DigestType
+            )
         );
         await fixture.PublishAsync(
             Publication(
                 "a/1",
                 "s-2",
-                InboxAudience.ForGroup("down"),
+                InboxAudience.ForGroup("second"),
                 DigestType
             )
         );
+        if (server)
+        {
+            // SQLite serializes the transactions, so only the server can
+            // hold both reads before the inserts.
+            int arrived = 0;
+            var both = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            fixture.Commands.AfterReader = async command =>
+            {
+                if (!IsDigestQuery(command.CommandText))
+                {
+                    return;
+                }
+                int place = Interlocked.Increment(ref arrived);
+                if (place > 2)
+                {
+                    return;
+                }
+                if (place == 2)
+                {
+                    both.TrySetResult();
+                }
+                await both.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            };
+            fixture.Commands.Recording = true;
+        }
         using IHost other = fixture.Build();
         NotificationDispatcher[] dispatchers =
         [
@@ -756,12 +815,18 @@ public sealed class NotificationDigestTests
                 Task.Run(() => FanOutAsync(dispatcher))
             )
         );
+        fixture.Commands.AfterReader = null;
+        fixture.Commands.Recording = false;
         await Task.WhenAll(
             dispatchers.Select(dispatcher =>
                 Task.Run(() => DrainAsync(dispatcher))
             )
         );
 
+        if (server)
+        {
+            Assert.Contains(fixture.Commands.Failed, IsDigestInsert);
+        }
         NotificationDigestRecord[] digests = await Digests(fixture);
         Assert.Equal(60, digests.Length);
         Assert.All(digests, row =>
@@ -949,6 +1014,17 @@ public sealed class NotificationDigestTests
 
     private static string Key(AuthenticationSubject subject) =>
         NotificationSubjects.Key(subject);
+
+    // The read of transaction A, whatever the provider's quoting.
+    private static bool IsDigestQuery(string text) =>
+        text.TrimStart()
+            .StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+        && text.Contains("notification_digests", StringComparison.Ordinal);
+
+    // SQL Server prefixes a batch with SET statements.
+    private static bool IsDigestInsert(string text) =>
+        text.Contains("INSERT INTO", StringComparison.OrdinalIgnoreCase)
+        && text.Contains("notification_digests", StringComparison.Ordinal);
 
     // A Guid parameter, which a provider may bind as text.
     private static Guid? AsGuid(object? value) =>
