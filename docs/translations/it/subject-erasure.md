@@ -80,14 +80,28 @@ Il tuo codice ha tre doveri che Tasselli non può verificare:
   utente del soggetto; qualsiasi altro valore viene rifiutato con
   `Erasure.InvalidRequest`.
 
-**La posta viene confrontata per grafia del destinatario, non per
-proprietario.** Tasselli non può sapere a chi appartiene oggi un indirizzo.
-Ogni riga il cui destinatario è uguale a uno dei `MailAddresses` viene
-eliminata o oscurata, chiunque fosse il destinatario. Quando un indirizzo
-usato dal soggetto ora appartiene a qualcun altro (una casella condivisa, un
-indirizzo riassegnato, un collega che ha preso un indirizzo di ruolo),
-passarlo elimina la posta in attesa di quella persona e oscura la sua posta
-inviata. Passa solo le grafie esatte a cui hai scritto al soggetto, e solo
+**La posta viene trovata prima con la chiave del soggetto.** Dalla 0.33.0
+l'outbox salva con ogni posta in coda la chiave di account di
+`MailOutboxItem.Subject`, e la fase di posta trova ogni riga con la chiave del
+soggetto qualunque sia la grafia del destinatario: non serve ricordare gli
+indirizzi usati dal soggetto. La posta delle notifiche e dei digest porta la
+chiave; imposta `Subject` sulla posta che accodi tu, come i link di reset
+della password e di login via email (vedi
+[accodare dentro la tua transazione](doc:background-work#enqueue-inside-your-transaction)).
+Una riga con la chiave di un altro soggetto non viene mai eliminata né
+oscurata per grafia, anche quando il suo destinatario è uguale a uno dei
+`MailAddresses`; il report la conta in `Protected`.
+
+**La posta senza chiave viene confrontata per grafia del destinatario, non
+per proprietario.** Le righe accodate prima della 0.33.0, senza `Subject` o in
+un host che ignora la colonna non hanno chiave, e Tasselli non può sapere a
+chi appartiene oggi il loro indirizzo. Ogni riga di questo tipo il cui
+destinatario è uguale a uno dei `MailAddresses` viene eliminata o oscurata,
+chiunque fosse il destinatario. Quando un indirizzo usato dal soggetto ora
+appartiene a qualcun altro (una casella condivisa, un indirizzo riassegnato,
+un collega che ha preso un indirizzo di ruolo), passarlo elimina la posta in
+attesa senza chiave di quella persona e oscura la sua posta inviata senza
+chiave. Passa solo le grafie esatte a cui hai scritto al soggetto, e solo
 finché il soggetto le possedeva. Questo controllo spetta a te.
 
 I login sono più sicuri: dalla 0.33.0 la fase di identità chiede al tuo
@@ -134,7 +148,7 @@ SubjectErasureReport report = await eraser.EraseAsync(
     {
         ErasureId = claim.ErasureId,                  // riusalo per completare un'esecuzione incompleta
         Logins = ["ada@example.com", "ada"],          // al massimo 16
-        MailAddresses = ["ada@example.com"],          // grafie esatte usate per scrivere, al massimo 16
+        MailAddresses = ["ada@example.com"],          // grafie esatte per la posta senza chiave, al massimo 16
         MailMarkerKeys = ["welcome:" + userId],       // al massimo 64
         ActorKeys = ["staff-ada"],                    // chiavi usate come staff, al massimo 16
         PreviewTexts = ["Ada Lovelace"],              // nomi da sostituire nelle anteprime, al massimo 8
@@ -224,9 +238,10 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Righe di access context del soggetto e delle sue chiavi attore | Eliminate, senza un secondo evento; `Failed` con `Erasure.StoreUnreachable` quando lo store di access context registrato è su un altro contesto |
 | Segnali di detection del soggetto | Eliminati dopo aver tolto sorgente e dettaglio dalle consegne dei loro alert |
 | Altri segnali che nominano una delle `ActorKeys` | Attore tolto |
-| Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Eliminata |
-| Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload rimossi |
-| Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>` |
+| Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) con la chiave del soggetto, oppure senza chiave a una grafia indicata | Eliminata |
+| Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) trovata allo stesso modo | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload e chiave di account rimossi |
+| Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>`; il log delle consegne di una riga trovata per chiave si trova tramite `OutboxItemId`, qualunque sia la grafia |
+| Righe di posta e del log delle consegne a una grafia indicata la cui riga di outbox ha la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected` |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
 | Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
 | Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router (dalla 0.32.0) | Eliminate |
@@ -266,9 +281,10 @@ partecipanti che dichiarano quella fase, nell'ordine in cui li hai registrati.
 Un partecipante che dichiara la fase `Mail` o `Notifications` viene eseguito
 due volte per esecuzione, al passo 1 o 2 e di nuovo al passo 7.
 
-Ogni fase viene eseguita anche se una precedente è fallita: l'errore viene
-registrato come `Failed` e l'esecuzione prosegue. Un partecipante quindi non
-può dare per scontato che uno precedente sia riuscito. Ne seguono due regole:
+Per impostazione predefinita ogni fase viene eseguita anche se una precedente
+è fallita: l'errore viene registrato come `Failed` e l'esecuzione prosegue,
+così cancella il più possibile. Un partecipante quindi non può dare per
+scontato che uno precedente sia riuscito. Ne seguono due regole:
 
 - **Registra prima un partecipante che dipende da un altro.** Quando un
   partecipante ha bisogno di righe che un altro elimina (per esempio gli id
@@ -278,6 +294,41 @@ può dare per scontato che uno precedente sia riuscito. Ne seguono due regole:
   nuovo dopo un errore in qualsiasi punto, e con lo stesso `ErasureId` non deve
   cambiare altro e deve riportare gli stessi store.
 
+### Fermarsi dopo un partecipante fallito
+
+Quando ordine e idempotenza non bastano, perché un partecipante successivo non
+deve partire se uno precedente è fallito (elimina le righe che quello fallito
+deve ancora leggere), attiva `StopProductsAfterFailure` (dalla 0.33.0):
+
+```csharp
+builder.Services.AddTasselliSubjectErasure(options =>
+    options.StopProductsAfterFailure = true
+);
+```
+
+Dopo il primo partecipante con uno store `Failed`, i partecipanti `Product`
+non ancora eseguiti non vengono chiamati. Ogni loro store dichiarato viene
+riportato `Skipped` con `Erasure.ParticipantNotRun` e l'esecuzione è
+`Incomplete`; una ripetizione con lo stesso `ErasureId` li esegue. I
+partecipanti delle fasi precedenti, gli store di Tasselli, la fase di identità
+e il secondo passaggio di notifiche e posta vengono sempre eseguiti, quindi
+l'evento viene scritto e la posta arrivata tardi viene comunque cancellata.
+Un'esecuzione su un decoy non chiama mai i partecipanti e risponde come prima.
+Lascia l'opzione disattivata a meno che i tuoi partecipanti non dipendano
+l'uno dall'altro: con l'opzione attiva, un solo partecipante che fallisce
+trattiene la cancellazione di ogni store di prodotto successivo fino alla
+ripetizione.
+
+### Vedere gli esiti precedenti
+
+`SubjectErasureContext.EarlierStores` (dalla 0.33.0) contiene i report degli
+store della stessa esecuzione prima della chiamata, nell'ordine del report:
+store di Tasselli e partecipanti, e nel secondo passaggio anche la fase di
+identità. Un partecipante può controllare lì se uno store da cui dipende è
+finito `Done` prima di eliminare qualcosa. È un'istantanea solo di questa
+esecuzione: in una ripetizione uno store precedente può riportare zeri perché
+le sue righe sono sparite in un'esecuzione precedente.
+
 ## Leggere il report
 
 Il report contiene conteggi per partecipante e store, mai chiavi, indirizzi o
@@ -286,7 +337,7 @@ testi. Decidi in base a `Status`, mai sui soli conteggi:
 | `Status` | Quando | Cosa fare |
 | --- | --- | --- |
 | `Completed` | Ogni store `Done` o `Skipped`, nulla `Pending` o `Unreadable`, nessun `RerunAfter` e la riga dell'account eliminata | Nient'altro per questa richiesta (o questo blocco) |
-| `Incomplete` | Uno store `Failed` o `Partial`, righe `Pending` o `Unreadable`, un `RerunAfter`, oppure `AccountRecreated` | Risolvi la causa indicata dalla tabella qui sotto, poi esegui di nuovo con lo stesso `ErasureId` |
+| `Incomplete` | Uno store `Failed` o `Partial`, un partecipante non eseguito (`Erasure.ParticipantNotRun`), righe `Pending` o `Unreadable`, un `RerunAfter`, oppure `AccountRecreated` | Risolvi la causa indicata dalla tabella qui sotto, poi esegui di nuovo con lo stesso `ErasureId` |
 | `Refused` | Una richiesta non valida (`Erasure.InvalidRequest`), un gate che non ha confermato (`Erasure.NotConfirmed`) o una chiamata legacy su un id utente attuale (`Erasure.NotLegacy`) | Nulla è stato toccato; correggi la richiesta o la presa in carico |
 
 Uno store `Partial` ha sempre reso l'esecuzione `Incomplete`. Dalla 0.33.0 lo
@@ -300,11 +351,14 @@ un'esecuzione così poteva rispondere `Completed`.
 | Uno store `Failed` con `Erasure.ParticipantFailed` | Quella fase ha lanciato un'eccezione | Esegui di nuovo; se continua a fallire, leggi i tuoi log |
 | Uno store `Failed` con `Erasure.StoreUnreachable` | Uno store di intent, un action limiter o uno store di access context registrato tiene le sue righe fuori dal contesto della cancellazione di identità | Mappa quelle tabelle in quel contesto, oppure registra su di esso gli store EF di Tasselli |
 | Uno store `Failed` con `Erasure.StoreNotReported` | Il tuo partecipante non ha restituito una voce per uno store che dichiara | Correggi il partecipante (vedi [i tuoi partecipanti](doc:subject-erasure#your-participants)) |
+| Uno store `Skipped` con `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` ha trattenuto questo partecipante dopo il fallimento di uno precedente | Risolvi l'errore, poi esegui di nuovo con lo stesso `ErasureId` |
 | Uno store `Partial` | Alcune righe sono rimaste per una ripetizione; `action_limits` è `Partial` quando il tuo resolver ha lanciato un'eccezione per un login | Esegui di nuovo |
 | `Pending` sopra zero | C'era posta in volo | Esegui di nuovo più tardi |
 | `Unreadable` sopra zero | Delle righe non si decifrano | Vedi sotto; richiedono un tuo intervento |
 | `LoginsSkipped` sopra zero | Login i cui limiti di tentativi sono stati conservati: il tuo resolver ora li associa a un altro account, oppure ha lanciato un'eccezione | Nulla quando appartengono a un altro account; quando ha lanciato, l'esecuzione è `Incomplete` e una ripetizione li controlla di nuovo |
 | `PreviewTextsSkipped` sopra zero | Testi di anteprima di 1 o 2 caratteri non sono stati sostituiti | Mascherali tu oppure accettali |
+| `Protected` sopra zero su `mail_outbox` o `mail_delivery_log` | Righe a una grafia che hai indicato che appartengono alla posta di un altro soggetto; non toccate | Nulla: non sono del soggetto |
+| `MatchedBySubjectKey` e `MatchedByText` | Come sono state trovate le righe eliminate e oscurate di `mail_outbox` e `mail_delivery_log`: con la chiave del soggetto, oppure per grafia su una riga senza chiave | Nulla; `MatchedByText` scende a zero quando tutta la posta che accodi porta `Subject` |
 
 Un nuovo `ErasureId` è una nuova cancellazione con il suo evento; riusa l'id
 finché l'esecuzione non risponde `Completed`.
@@ -388,6 +442,8 @@ ha come chiave il tuo id utente):
   fallire ogni store di quel partecipante;
 - sii idempotente per `ErasureId` e non lanciare eccezioni per "niente
   trovato";
+- leggi `context.EarlierStores` quando dipendi da uno store eseguito prima di
+  te (vedi [esiti precedenti](doc:subject-erasure#see-earlier-outcomes));
 - lancia un'eccezione in caso di errore: l'esecuzione registra `Failed` e
   prosegue, e non copia mai il messaggio dell'eccezione;
 - non scrivere mai righe in `authentication_audit`;
@@ -458,7 +514,8 @@ richiesto, l'esecuzione termina allo stesso modo, senza toccare nulla.
 | Limiti di tentativi sotto una finestra cambiata o una chiave di partizione ruotata | La loro scadenza |
 | Limiti di tentativi di un login che ora si risolve in un altro account (`LoginsSkipped`) | Appartengono a quell'account; non sono del soggetto da cancellare |
 | Limiti di tentativi di un login ora usato da un account che il tuo resolver non restituisce (disattivato o non idoneo, quindi risponde null) | Nessuno: vengono azzerati con quelli del soggetto, e con loro i contatori di quell'account |
-| Grafie di destinatario, chiavi marker o testi che non hai indicato | Il tuo partecipante |
+| Posta senza chiave a una grafia di destinatario che non hai indicato, chiavi marker o testi che non hai indicato | Il tuo partecipante |
+| Righe del log delle consegne di posta con chiave la cui riga di outbox è già stata eliminata, a una grafia che non hai indicato | `DeliveryLogRetention`, oppure una tua pulizia |
 | Testi di anteprima di 1 o 2 caratteri (`PreviewTextsSkipped`) | Il tuo partecipante, oppure accettati |
 | Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |
 | Anteprime di posta altrui che citano il soggetto, nomi che non hai passato | Retention delle anteprime, al massimo 365 giorni |
@@ -490,10 +547,12 @@ toccate solo le righe che risultano appartenere alla vecchia chiave o alla
 coppia esatta; nulla con la chiave di un id utente attuale. I limiti della
 richiesta, i blocchi e il report descritti sopra valgono anche qui.
 
-I `MailAddresses` vengono applicati così come sono, e un soggetto registrato
-di nuovo spesso conserva il suo indirizzo. Indica solo indirizzi che il
-soggetto attuale non usa più: altrimenti la cancellazione legacy elimina la
-sua posta in attesa e oscura la sua posta inviata. Dalla 0.33.0 un login che
+Un soggetto registrato di nuovo spesso conserva il suo indirizzo. Dalla 0.33.0
+la posta con la chiave del soggetto attuale, o di qualsiasi account, non viene
+toccata ed è contata in `Protected`. I `MailAddresses` vengono ancora
+applicati così come sono alla posta senza chiave: indica solo indirizzi che il
+soggetto attuale non usa più, altrimenti la cancellazione legacy elimina la
+sua posta in attesa senza chiave e oscura la sua posta inviata senza chiave. Dalla 0.33.0 un login che
 il tuo resolver associa al soggetto attuale (o a qualsiasi altro account)
 viene saltato e contato in `LoginsSkipped`, quindi i suoi limiti di tentativi
 restano; senza resolver ogni login viene applicato così com'è.

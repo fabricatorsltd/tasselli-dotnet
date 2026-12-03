@@ -32,6 +32,13 @@
   associa all'account sostitutivo, così il login attuale di un soggetto
   registrato di nuovo conserva i suoi limiti. Gli host senza resolver non
   cambiano.
+- Breaking (schema): `MailOutboxConfiguration` mappa una nuova colonna
+  `SubjectKey` nullable (64 caratteri) su `mail_outbox` con un indice non
+  filtrato. Genera e applica la migrazione prima del deploy; contiene un
+  `AddColumn` e un `CreateIndex` su SQLite, PostgreSQL e SQL Server. Senza di
+  essa ogni accodamento e ogni lettura del dispatcher falliscono. Un host che
+  non può ancora aggiungere la colonna chiama `Ignore(r => r.SubjectKey)`
+  nell'hook `customize` e mantiene la cancellazione solo per grafia.
 - Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
   viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
   `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
@@ -44,6 +51,27 @@
   richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella
   degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
   l'avviso sulla grafia degli indirizzi di posta.
+- `MailOutboxItem.Subject` indica l'account a cui è destinata una posta;
+  l'outbox ne salva solo la chiave di account. La fase di posta della
+  cancellazione del soggetto trova ogni riga con la chiave del soggetto
+  qualunque sia la grafia del destinatario, con le sue righe del log delle
+  consegne (tramite `OutboxItemId`) e la sua anteprima, e rimuove la chiave
+  quando oscura la riga. Una riga con la chiave di un altro soggetto non viene
+  mai eliminata né oscurata per grafia. Le righe senza chiave mantengono il
+  confronto per grafia. La posta delle notifiche e dei digest porta il
+  soggetto; impostalo sulla posta che accodi tu. `SubjectErasureStoreReport`
+  aggiunge `MatchedBySubjectKey`, `MatchedByText` e `Protected`, che conta le
+  righe a una grafia indicata che appartengono a un altro soggetto.
+- `SubjectErasureOptions.StopProductsAfterFailure`, disattivata per
+  impostazione predefinita, ferma i partecipanti `Product` non ancora eseguiti
+  dopo il primo partecipante con uno store `Failed`. I loro store sono
+  `Skipped` con il nuovo `Erasure.ParticipantNotRun`, l'esecuzione è
+  `Incomplete` e una ripetizione con lo stesso `ErasureId` li esegue; gli store
+  di Tasselli, la fase di identità e il secondo passaggio di notifiche e posta
+  vengono sempre eseguiti.
+- `SubjectErasureContext.EarlierStores` contiene i report degli store
+  dell'esecuzione prima della chiamata di un partecipante, nell'ordine del
+  report.
 - Gli utenti che accedono solo tramite provider possono riautenticarsi presso il
   loro provider OIDC e ottenere una prova di verifica rafforzata Primary, così
   la registrazione di un TOTP o di una passkey porta la loro sessione a
