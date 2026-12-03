@@ -23,6 +23,9 @@ public static class SubjectErasureErrors
 
     /// <summary>A participant returned no entry for one of its declared stores; that store is Failed and the run Incomplete.</summary>
     public const string StoreNotReported = "Erasure.StoreNotReported";
+
+    /// <summary>A product participant was not run because an earlier participant failed and SubjectErasureOptions.StopProductsAfterFailure is on; its stores are Skipped with this code and the run Incomplete.</summary>
+    public const string ParticipantNotRun = "Erasure.ParticipantNotRun";
 }
 
 /// <summary>
@@ -103,6 +106,10 @@ public sealed record SubjectErasureContext(
     DateTimeOffset Now
 )
 {
+    /// <summary>The store reports of this run before this call, in report order: Tasselli stores and participants alike. In the second pass after the identity stage it holds the first pass and the identity stage too.</summary>
+    public ImmutableArray<SubjectErasureStoreReport> EarlierStores { get; init; } =
+    [];
+
     /// <summary>Redacted.</summary>
     public override string ToString() => "[subject erasure context]";
 }
@@ -141,7 +148,7 @@ public enum SubjectErasureStatus
     /// <summary>Every store finished, no rerun is owed and the account row is gone.</summary>
     Completed = 1,
 
-    /// <summary>A store failed or was partial, rows were in flight or unreadable, a rerun is owed (RerunAfter) or the account row exists again; run again with the same ErasureId.</summary>
+    /// <summary>A store failed, was partial or was not run, rows were in flight or unreadable, a rerun is owed (RerunAfter) or the account row exists again; run again with the same ErasureId.</summary>
     Incomplete = 2,
 
     /// <summary>Nothing was touched: an invalid request or a gate that did not confirm.</summary>
@@ -157,7 +164,7 @@ public enum SubjectErasureOutcome
     /// <summary>The store's part threw.</summary>
     Failed = 2,
 
-    /// <summary>The host does not map the store.</summary>
+    /// <summary>The host does not map the store; with ErrorCode Erasure.ParticipantNotRun, the participant was not run and the run is Incomplete.</summary>
     Skipped = 3,
 
     /// <summary>Some rows were left for a retry.</summary>
@@ -232,7 +239,7 @@ public sealed record SubjectErasureStoreReport(
     /// <summary>Run the erasure again with the same ErasureId after this delay.</summary>
     public TimeSpan? RerunAfter { get; init; }
 
-    /// <summary>The failure code of a Failed store.</summary>
+    /// <summary>The failure code of a Failed store, or Erasure.ParticipantNotRun on a Skipped store whose participant was not run.</summary>
     public string? ErrorCode { get; init; }
 
     /// <summary>Redacted.</summary>
@@ -244,6 +251,15 @@ public sealed class SubjectErasureOptions
 {
     /// <summary>How long the erasure waits for the gate; 10 seconds by default, 1 second to 5 minutes.</summary>
     public TimeSpan GateTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Off by default: every stage runs even after a failure. When on, the
+    /// first participant with a Failed store stops the Product participants
+    /// not yet run; their stores are Skipped with Erasure.ParticipantNotRun
+    /// and a rerun with the same ErasureId runs them. Tasselli stores, the
+    /// identity stage and the second notification and mail pass always run.
+    /// </summary>
+    public bool StopProductsAfterFailure { get; set; }
 
     /// <summary>True when the bounds are valid.</summary>
     public bool IsValid() =>

@@ -14,8 +14,9 @@ namespace Tasselli.Authentication;
 // the identity stage writes the one event in its transaction,
 // notifications and mail run again and the recreation check reads the
 // account row. A stage that throws is reported Failed and the next stage
-// still runs; every stage is idempotent, so a retry with the same
-// ErasureId finishes the rest. A decoy subject is never erased: the run
+// still runs, unless StopProductsAfterFailure holds back the product
+// participants not yet run; every stage is idempotent, so a retry with the
+// same ErasureId finishes the rest. A decoy subject is never erased: the run
 // performs the same lookups without writing, reports what a subject with
 // nothing to erase reports, writes the event and queues one
 // decoy.erasure.attempt signal.
@@ -176,7 +177,10 @@ internal sealed class SubjectEraser : ISubjectEraser
             _identity,
             _stages,
             _clock
-        ).RunAsync(
+        )
+        {
+            StopProductsAfterFailure = _options.StopProductsAfterFailure,
+        }.RunAsync(
             scope,
             request.ActorKey,
             preflight,
@@ -414,6 +418,10 @@ internal sealed class SubjectErasureRun(
         ReferenceEqualityComparer.Instance
     );
     private readonly HashSet<int> _merged = [];
+    private bool _stopped;
+
+    // Off for the legacy erasure, which runs no product participant.
+    public bool StopProductsAfterFailure { get; init; }
 
     public async Task<SubjectErasureReport> RunAsync(
         SubjectErasureScope scope,
@@ -508,6 +516,7 @@ internal sealed class SubjectErasureRun(
                 report.Outcome
                     is SubjectErasureOutcome.Failed
                         or SubjectErasureOutcome.Partial
+                || report.ErrorCode == SubjectErasureErrors.ParticipantNotRun
                 || report.Pending > 0
                 || report.Unreadable > 0
             )
@@ -722,13 +731,41 @@ internal sealed class SubjectErasureRun(
         )
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Add(
-                participant,
-                await ParticipantAsync(participant, scope, cancellationToken),
-                second
-            );
+            ImmutableArray<SubjectErasureStoreReport> reports =
+                _stopped && stage == SubjectErasureStage.Product
+                    ? NotRun(participant)
+                    : await ParticipantAsync(
+                        participant,
+                        scope,
+                        [.. _reports],
+                        cancellationToken
+                    );
+            _stopped |=
+                StopProductsAfterFailure
+                && reports.Any(report =>
+                    report.Outcome == SubjectErasureOutcome.Failed
+                );
+            Add(participant, reports, second);
         }
     }
+
+    // A product participant the stop left out: Skipped with a code, so the
+    // run stays Incomplete and a rerun with the same ErasureId runs it.
+    private static ImmutableArray<SubjectErasureStoreReport> NotRun(
+        ISubjectErasureParticipant participant
+    ) =>
+        [
+            .. (participant.Stores.IsDefault ? [] : participant.Stores).Select(
+                store => new SubjectErasureStoreReport(
+                    participant.Name,
+                    store,
+                    SubjectErasureOutcome.Skipped
+                )
+                {
+                    ErrorCode = SubjectErasureErrors.ParticipantNotRun,
+                }
+            ),
+        ];
 
     // One report per declared store, in declared order, on every run. A
     // decoy run never calls a product participant: decoys have real product
@@ -741,6 +778,7 @@ internal sealed class SubjectErasureRun(
     > ParticipantAsync(
         ISubjectErasureParticipant participant,
         SubjectErasureScope scope,
+        ImmutableArray<SubjectErasureStoreReport> earlier,
         CancellationToken cancellationToken
     )
     {
@@ -762,7 +800,7 @@ internal sealed class SubjectErasureRun(
         try
         {
             returned = await participant.EraseAsync(
-                new(scope.Request, scope.Now),
+                new(scope.Request, scope.Now) { EarlierStores = earlier },
                 cancellationToken
             );
             if (
