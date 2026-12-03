@@ -140,7 +140,8 @@
   name the database the context is connected to, else
   `Audit.InvalidPartition` and nothing is added; unprefixed partitions,
   `default` included, are refused from the first deploy, with no setting that
-  admits them. Single-database hosts keep their partitions.
+  admits them. Single-database hosts (no router, or the built-in one) keep their
+  partitions and run no guard.
   `IAuditCapturePolicy` decides per partition and entity type whether an entry
   is written (skips counted on `tasselli.audit.capture_skipped`);
   `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which

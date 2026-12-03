@@ -356,9 +356,11 @@ unprefixed partition: from the first deploy of this version a write to
 business change rolls back. Change the partition resolution or the
 `BeginPartition` calls in the same deploy.
 
-A host with one database (no router, or `AddTasselliSingleTenantDatabase`)
-needs no prefix and keeps its partitions; a partition that starts like a
-prefix (`s`, digits, `.`) must follow the grammar and name index 0.
+A host without a registered `ITenantDatabaseRouter`, or with
+`AddTasselliSingleTenantDatabase`, is a single-database host: it needs no
+prefix, keeps its partitions and runs no database guard. A host with a
+database per tenant must register its router before the first write, or its
+writes are not guarded.
 
 ### Seal a database per tenant
 

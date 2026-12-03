@@ -384,10 +384,11 @@ partizione senza prefisso) fallisce in un host di questo tipo, e la sua
 modifica di business viene annullata. Cambia la risoluzione delle partizioni o
 le chiamate a `BeginPartition` nello stesso rilascio.
 
-Un host con un solo database (nessun router, oppure
-`AddTasselliSingleTenantDatabase`) non ha bisogno del prefisso e mantiene le
-sue partizioni; una partizione che inizia come un prefisso (`s`, cifre, `.`)
-deve seguire la grammatica e nominare l'indice 0.
+Un host senza un `ITenantDatabaseRouter` registrato, oppure con
+`AddTasselliSingleTenantDatabase`, è un host con un solo database: non ha
+bisogno del prefisso, mantiene le sue partizioni e non esegue la protezione
+del database. Un host con un database per tenant deve registrare il suo router
+prima della prima scrittura, altrimenti le sue scritture non sono protette.
 
 ### Sigillare un database per tenant
 

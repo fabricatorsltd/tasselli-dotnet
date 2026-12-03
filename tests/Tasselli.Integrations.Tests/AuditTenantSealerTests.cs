@@ -24,7 +24,8 @@ public sealed class AuditTenantSealerTests
 
     [Theory]
     [InlineData("Records:s1.c-acme", "Own")]
-    [InlineData("Records:s1.", "Own")]
+    [InlineData("Records:s1.", "Foreign")]
+    [InlineData("Records:s1.other", "Foreign")]
     [InlineData("Records:s2.c-acme", "Foreign")]
     [InlineData("Records:s01.c-acme", "Foreign")]
     [InlineData("Records:s99999.c-acme", "Foreign")]
@@ -949,7 +950,20 @@ internal sealed class TenantDatabases : IAsyncDisposable
         )
         {
             Interlocked.Increment(ref owner._indexQueries[0]);
-            return ValueTask.FromResult<short?>(null);
+            // The writer's database guard: a SQLite tenant is known by its file.
+            string? connection = context.Database.GetConnectionString();
+            return ValueTask.FromResult(
+                owner
+                    ._tenants.Where(tenant =>
+                        !tenant.Value.Postgres
+                        && connection?.Contains(
+                            tenant.Value.Path,
+                            StringComparison.Ordinal
+                        ) == true
+                    )
+                    .Select(tenant => (short?)tenant.Key)
+                    .FirstOrDefault()
+            );
         }
 
         public ValueTask<DbContext> OpenAsync(

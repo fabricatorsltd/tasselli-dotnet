@@ -720,10 +720,11 @@ internal static class AuditChainClosing
         + ":s"
         + index.ToString(CultureInfo.InvariantCulture);
 
-    // Where a Records chain belongs from database index: its s{Index}.
-    // prefix names this database (Own) or another (Foreign); a chain without
-    // the prefix is a legacy chain. A prefix that names no valid index, or an
-    // id that is not a Records chain, is Foreign: never sealed.
+    // Where a Records chain belongs from database index: a partition of the
+    // AuditPartitions grammar names this database (Own) or another
+    // (Foreign); a chain without the prefix is a legacy chain. A prefixed
+    // partition outside the grammar, which no writer accepts, or an id that
+    // is not a Records chain, is Foreign: never sealed.
     public static ChainPlace Classify(string chainId, short index)
     {
         if (
@@ -737,33 +738,13 @@ internal static class AuditChainClosing
         {
             return ChainPlace.Foreign;
         }
-        if (
-            partition.Length < 3
-            || partition[0] != 's'
-            || !char.IsAsciiDigit(partition[1])
-        )
+        if (!AuditPartitions.IsPrefixed(partition))
         {
             return ChainPlace.Legacy;
         }
-        int dot = 1;
-        while (dot < partition.Length && char.IsAsciiDigit(partition[dot]))
-        {
-            dot++;
-        }
-        if (dot == partition.Length || partition[dot] != '.')
-        {
-            return ChainPlace.Legacy;
-        }
-        ReadOnlySpan<char> digits = partition.AsSpan(1, dot - 1);
         return
-            (digits.Length == 1 || digits[0] != '0')
-            && short.TryParse(
-                digits,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out short named
-            )
-            && named == index
+            AuditPartitions.TryParse(partition, out AuditCompanyPartition named)
+            && named.Index == index
             ? ChainPlace.Own
             : ChainPlace.Foreign;
     }

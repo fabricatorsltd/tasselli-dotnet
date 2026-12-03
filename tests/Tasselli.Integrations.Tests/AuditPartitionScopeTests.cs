@@ -300,7 +300,7 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
-    public async Task ASingleDatabaseHostKeepsUnprefixedPartitionsAndRefusesAnotherIndex()
+    public async Task ASingleDatabaseHostKeepsItsPartitionsWithoutAGuard()
     {
         await using PartitionHost host = await PartitionHost.CreateAsync(
             false,
@@ -310,17 +310,10 @@ public sealed class AuditPartitionScopeTests
         {
             Assert.Null(await host.SaveBatchAsync(0, null));
             Assert.Null(await host.SaveBatchAsync(0, "s0.c-acme"));
-            Assert.Equal(
-                AuditErrorCodes.InvalidPartition,
-                await host.SaveBatchAsync(0, "s1.c-acme")
-            );
-            Assert.Equal(
-                AuditErrorCodes.InvalidPartition,
-                await host.SaveBatchAsync(0, "s0.anything")
-            );
+            Assert.Null(await host.SaveBatchAsync(0, "s1.c-acme"));
         }
         Assert.Equal(
-            ["Records:default", "Records:s0.c-acme"],
+            ["Records:default", "Records:s0.c-acme", "Records:s1.c-acme"],
             (await host.EntriesAsync(0)).Select(entry => entry.ChainId)
         );
     }
