@@ -693,8 +693,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     internal sealed class FakeAccess : IInboxAccess
     {
-        private int _expansions;
-
         public Dictionary<string, InboxReader?> Readers { get; } = [];
 
         public HashSet<string> GroupLocales { get; } = [];
@@ -725,8 +723,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         // VisibleItemsAsync answers no item when set.
         public bool HiddenItems { get; set; }
-
-        public int Expansions => _expansions;
 
         // Every page answers the first members again with a next cursor.
         public bool Cycling { get; set; }
@@ -762,7 +758,6 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         )
         {
-            Interlocked.Increment(ref _expansions);
             AuthenticationSubject[] members = Members.GetValueOrDefault(
                 group,
                 []
@@ -850,7 +845,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     }
 
     // Records the text and parameter values of commands while Recording,
-    // failed ones in Failed; AfterReader runs once a query has executed.
+    // failed ones in Failed, and every error message in Errors; AfterReader
+    // runs once a query has executed.
     internal sealed class CommandLog : DbCommandInterceptor
     {
         public bool Recording { get; set; }
@@ -861,6 +857,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         )> Executed { get; } = [];
 
         public ConcurrentQueue<string> Failed { get; } = [];
+
+        // The message of every failed command, recorded or not.
+        public ConcurrentQueue<string> Errors { get; } = [];
 
         public Func<DbCommand, Task>? AfterReader { get; set; }
 
@@ -896,6 +895,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken = default
         )
         {
+            Errors.Enqueue(eventData.Exception.Message);
             if (Recording)
             {
                 Failed.Enqueue(command.CommandText);

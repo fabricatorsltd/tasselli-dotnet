@@ -827,6 +827,7 @@ public sealed class NotificationDigestTests
         {
             Assert.Contains(fixture.Commands.Failed, IsDigestInsert);
         }
+        Assert.DoesNotContain(fixture.Commands.Errors, IsDeadlock);
         NotificationDigestRecord[] digests = await Digests(fixture);
         Assert.Equal(60, digests.Length);
         Assert.All(digests, row =>
@@ -910,9 +911,9 @@ public sealed class NotificationDigestTests
             dispatchers.Select(dispatcher =>
                 Task.Run(async () =>
                 {
-                    // Claims start once some pages have attached.
+                    // Claims start once an attach has committed.
                     while (
-                        fixture.Access.Expansions < 3 && !attaching.IsCompleted
+                        !attaching.IsCompleted && !await AttachedAsync(fixture)
                     )
                     {
                         await Task.Delay(1);
@@ -932,6 +933,9 @@ public sealed class NotificationDigestTests
             )
         );
 
+        // No deadlock victim on any provider: on SQL Server a finishing
+        // digest once scanned recipient rows a transaction B was inserting.
+        Assert.DoesNotContain(fixture.Commands.Errors, IsDeadlock);
         Dictionary<Guid, NotificationDigestRecord> digests = (
             await Digests(fixture)
         ).ToDictionary(row => row.Id);
@@ -1021,6 +1025,10 @@ public sealed class NotificationDigestTests
             .StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
         && text.Contains("notification_digests", StringComparison.Ordinal);
 
+    // SQL Server error 1205 and PostgreSQL 40P01.
+    private static bool IsDeadlock(string message) =>
+        message.Contains("deadlock", StringComparison.OrdinalIgnoreCase);
+
     // SQL Server prefixes a batch with SET statements.
     private static bool IsDigestInsert(string text) =>
         text.Contains("INSERT INTO", StringComparison.OrdinalIgnoreCase)
@@ -1054,6 +1062,16 @@ public sealed class NotificationDigestTests
             SubjectAuthority = subject.Authority,
             SubjectUserId = subject.UserId,
         };
+
+    private static async Task<bool> AttachedAsync(
+        NotificationStoreFixture fixture
+    )
+    {
+        await using DbContext context = fixture.Open(0);
+        return await context
+            .Set<NotificationRecipientRecord>()
+            .AnyAsync(row => row.DigestId != null);
+    }
 
     private static async Task<NotificationDigestRecord[]> Digests(
         NotificationStoreFixture fixture
