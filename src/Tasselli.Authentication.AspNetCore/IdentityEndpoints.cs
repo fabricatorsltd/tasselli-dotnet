@@ -227,6 +227,13 @@ public static partial class IdentityEndpoints
                 .RefuseImpersonation(ImpersonationActions.Password)
                 .AllowRestrictedSessionKinds(routes.RepairKinds);
         }
+        if (
+            endpoints.ServiceProvider.GetService<OidcReauthenticationRegistration>()
+            is not null
+        )
+        {
+            MapProviderReauthentication(group, routes);
+        }
         MapFactors(group, routes);
         MapStepUp(group, routes);
         MapPasskeyLogin(group, "browser", SessionProfile.Browser);
@@ -296,6 +303,66 @@ public static partial class IdentityEndpoints
                 }
             );
         });
+
+    // AddTasselliIdentityOidcReauthentication: begin answers the provider's
+    // authorization URL, complete the Primary step-up proof.
+    private static void MapProviderReauthentication(
+        RouteGroupBuilder group,
+        TasselliIdentityRouteOptions routes
+    )
+    {
+        group
+            .MapPost(
+                "/reauthentication/external/{providerId}/begin",
+                (HttpContext http, string providerId) =>
+                    HandleAsync(http, async () =>
+                    {
+                        SessionHttpIdentityFeature feature = Feature(http);
+                        RefuseImpersonation(http, feature);
+                        ReauthenticationInput input =
+                            await SessionEndpoints.ReadAsync<ReauthenticationInput>(
+                                http
+                            );
+                        if (string.IsNullOrEmpty(input.ReturnPath))
+                        {
+                            throw new StrongAuthenticationException(
+                                "Authentication.InvalidInput"
+                            );
+                        }
+                        string location =
+                            await TasselliOidcReauthentication.BeginAsync(
+                                http,
+                                feature,
+                                providerId,
+                                input.ReturnPath
+                            );
+                        return Ok(new { authorizationUrl = location });
+                    })
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
+            .AllowRestrictedSessionKinds(routes.RepairKinds);
+        group
+            .MapPost(
+                "/reauthentication/external/complete",
+                (Delegate)((HttpContext http) => HandleAsync(http, async () =>
+                        {
+                            SessionHttpIdentityFeature feature = Feature(http);
+                            RefuseImpersonation(http, feature);
+                            await SessionEndpoints.ReadAsync<EmptyInput>(http);
+                            AuthenticationTicket proof =
+                                await TasselliOidcReauthentication.RedeemAsync(
+                                    http,
+                                    feature,
+                                    Passkeys(http)
+                                );
+                            return Ok(Proof(proof));
+                        }))
+            )
+            .RequireAuthorization(SessionScheme)
+            .RefuseImpersonation(ImpersonationActions.StepUp)
+            .AllowRestrictedSessionKinds(routes.RepairKinds);
+    }
 
     private static void MapFactors(
         RouteGroupBuilder group,
@@ -1300,6 +1367,8 @@ public static partial class IdentityEndpoints
     private sealed record ImpersonationRefusal(string Action);
 
     private sealed record EmptyInput;
+
+    private sealed record ReauthenticationInput(string? ReturnPath);
 
     private sealed record PasswordInput(string Password)
     {

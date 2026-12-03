@@ -450,6 +450,47 @@ public sealed class SessionHttpTransport(
             CookieOptions(clock.GetUtcNow())
         );
 
+    // The provider reauthentication handoff, set on the callback like the
+    // login outcome and read once by POST /reauthentication/external/complete.
+    internal string ReauthenticationCookie =>
+        _options.CookiePrefix + "reauthentication";
+
+    internal void WriteReauthentication(
+        HttpContext context,
+        ReauthenticationHandoff handoff
+    ) =>
+        context.Response.Cookies.Append(
+            ReauthenticationCookie,
+            Seal("reauthentication", handoff),
+            CookieOptions(handoff.ExpiresAt)
+        );
+
+    // Null when the cookie is missing, unreadable or expired.
+    internal ReauthenticationHandoff? ReadReauthentication(HttpContext context)
+    {
+        try
+        {
+            ReauthenticationHandoff handoff = Unseal<ReauthenticationHandoff>(
+                "reauthentication",
+                Cookie(context, ReauthenticationCookie)
+            );
+            DateTimeOffset now = clock.GetUtcNow();
+            return handoff.CreatedAt <= now && handoff.ExpiresAt > now
+                ? handoff
+                : null;
+        }
+        catch (StrongAuthenticationException)
+        {
+            return null;
+        }
+    }
+
+    internal void ClearReauthentication(HttpContext context) =>
+        context.Response.Cookies.Delete(
+            ReauthenticationCookie,
+            CookieOptions(clock.GetUtcNow())
+        );
+
     private string SealClient(SessionClient client, DateTimeOffset expiresAt) =>
         Seal(
             "client",
@@ -609,6 +650,26 @@ public sealed class SessionHttpTransport(
         public DateTimeOffset? RegistrationExpiresAt { get; init; }
 
         public override string ToString() => "[OIDC login outcome]";
+    }
+
+    /// <summary>A provider reauthentication validated at the callback: the one-time intent that makes it single use, the session it was begun in and the account versions captured at begin.</summary>
+    internal sealed record ReauthenticationHandoff(
+        Guid IntentId,
+        string Secret,
+        string ProviderId,
+        string Authority,
+        Guid UserId,
+        Guid SessionId,
+        string BindingHash,
+        DateTimeOffset AuthenticatedAt,
+        long SecurityVersion,
+        long SessionVersion,
+        long CredentialVersion,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset ExpiresAt
+    )
+    {
+        public override string ToString() => "[reauthentication handoff]";
     }
 
     private sealed record ClientEnvelope(

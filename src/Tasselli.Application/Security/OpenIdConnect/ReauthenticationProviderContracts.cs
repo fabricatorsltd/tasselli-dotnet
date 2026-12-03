@@ -44,6 +44,20 @@ public interface ILoginProviderLinks
         );
 
     /// <summary>
+    /// The link of subject to providerId as stored: the issuer and the provider's stable subject, never looked up by
+    /// email. Null when the subject has no link to providerId, or more than one. The built-in provider
+    /// reauthentication binds the provider's answer to this link.
+    /// </summary>
+    Task<LoginProviderLink?> FindLinkAsync(
+        AuthenticationSubject subject,
+        string providerId,
+        CancellationToken cancellationToken
+    ) =>
+        throw new NotSupportedException(
+            "The links port must implement FindLinkAsync for provider reauthentication."
+        );
+
+    /// <summary>
     /// Removes the link to providerId. The port refuses atomically, in its own transaction, and returns false when
     /// keepAtLeastOne is set and this is the subject's last link.
     /// True only when a link was removed.
@@ -58,4 +72,10 @@ public interface ILoginProviderLinks
         throw new NotSupportedException(
             "The links port must implement UnlinkAsync for the unlink route."
         );
+}
+
+/// <summary>A stored login provider link: the exact issuer and the provider's stable subject (sub).</summary>
+public sealed record LoginProviderLink(string Issuer, string ExternalSubject)
+{
+    public override string ToString() => "[login provider link]";
 }
