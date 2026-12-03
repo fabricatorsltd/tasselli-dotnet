@@ -175,6 +175,13 @@ volta per testo distinto in `PreviewTextsSkipped`. Quando quel conteggio non è
 zero, quei testi non sono stati mascherati da nessuna parte: mascherali nei
 tuoi store oppure accettali.
 
+La lunghezza conta le unità di codice UTF-16, non le lettere. Un nome di due
+ideogrammi come `李明`, un nome di due lettere e una singola emoji ricadono
+tutti nel salto e restano non mascherati nelle anteprime e nei testi delle
+notifiche. Un'esecuzione con testi saltati risponde comunque `Completed`: una
+ripetizione li salterebbe di nuovo, quindi `Incomplete` non si chiuderebbe
+mai. Controlla `PreviewTextsSkipped` in ogni report e gestisci tu quei nomi.
+
 ### Cancellare a blocchi
 
 Quando un soggetto ha più login, indirizzi, chiavi marker, chiavi attore o
@@ -450,6 +457,7 @@ richiesto, l'esecuzione termina allo stesso modo, senza toccare nulla.
 | Righe pair dei limiti di tentativi | La tua finestra pair più lunga, al massimo 366 giorni; indicala nel registro dei trattamenti |
 | Limiti di tentativi sotto una finestra cambiata o una chiave di partizione ruotata | La loro scadenza |
 | Limiti di tentativi di un login che ora si risolve in un altro account (`LoginsSkipped`) | Appartengono a quell'account; non sono del soggetto da cancellare |
+| Limiti di tentativi di un login ora usato da un account che il tuo resolver non restituisce (disattivato o non idoneo, quindi risponde null) | Nessuno: vengono azzerati con quelli del soggetto, e con loro i contatori di quell'account |
 | Grafie di destinatario, chiavi marker o testi che non hai indicato | Il tuo partecipante |
 | Testi di anteprima di 1 o 2 caratteri (`PreviewTextsSkipped`) | Il tuo partecipante, oppure accettati |
 | Dati personali in modelli, oggetti, contesti o chiavi della posta di altre persone | Fino all'invio o alla pulizia |

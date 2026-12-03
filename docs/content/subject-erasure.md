@@ -164,6 +164,13 @@ every stage, your participants included, and counted once per distinct text
 in `PreviewTextsSkipped`. When that count is not zero, those texts were not
 masked anywhere: mask them in your own stores or accept them.
 
+The length counts UTF-16 code units, not letters. A two-ideograph name such as
+`李明`, a two-letter name and a single emoji all fall under the skip and stay
+unmasked in previews and notification texts. A run with skipped texts still
+answers `Completed`: a rerun would skip them again, so `Incomplete` would
+never clear. Check `PreviewTextsSkipped` on every report and handle those
+names yourself.
+
 ### Erase in slices
 
 When a subject has more logins, addresses, marker keys, actor keys or preview
@@ -424,6 +431,7 @@ with nothing touched.
 | Attempt limit pair rows | Your longest pair window, at most 366 days; state it in your records of processing |
 | Attempt limits under a changed window or a rotated partition key | Their expiry |
 | Attempt limits of a login another account resolves to now (`LoginsSkipped`) | That account's; they are not the subject's to erase |
+| Attempt limits of a login now held by an account your resolver does not return (disabled or not eligible, so it answers null) | None: they are reset with the subject's, which resets that account's counters too |
 | Recipient spellings, marker keys or texts you did not name | Your participant |
 | Preview texts of 1 or 2 characters (`PreviewTextsSkipped`) | Your participant, or accepted |
 | Personal data in mail models, subjects, contexts or keys of other people's mail | Until sent or purged |
