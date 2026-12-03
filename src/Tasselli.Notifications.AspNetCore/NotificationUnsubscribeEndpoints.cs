@@ -286,7 +286,11 @@ public static partial class NotificationUnsubscribeEndpoints
             return true;
         }
         catch (Exception error)
-            when (error is IOException or InvalidDataException or DecoderFallbackException)
+            when (error
+                    is IOException
+                        or InvalidDataException
+                        or DecoderFallbackException
+            )
         {
             return false;
         }

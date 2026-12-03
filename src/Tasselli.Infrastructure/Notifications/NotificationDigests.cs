@@ -285,10 +285,7 @@ internal sealed partial class NotificationDispatcher
         );
         mail = mail with
         {
-            ListUnsubscribe = ListUnsubscribe(
-                index,
-                target[digest.SubjectKey]
-            ),
+            ListUnsubscribe = ListUnsubscribe(index, target[digest.SubjectKey]),
         };
         // The ports may have outlasted the lease: renew it under its token,
         // so a digest another node took over is not mailed from here too.

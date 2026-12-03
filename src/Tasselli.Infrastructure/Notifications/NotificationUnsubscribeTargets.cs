@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Mailing;
-using Tasselli.Application.Notifications;
 
 namespace Tasselli.Infrastructure.Notifications;
 
@@ -43,7 +42,11 @@ internal sealed partial class NotificationDispatcher
             );
         var stale = new List<Guid>();
         foreach (
-            TargetRow row in await ReadTargetsAsync(rows, keys, cancellationToken)
+            TargetRow row in await ReadTargetsAsync(
+                rows,
+                keys,
+                cancellationToken
+            )
         )
         {
             targets[row.SubjectKey] = row.Id;
@@ -62,10 +65,8 @@ internal sealed partial class NotificationDispatcher
                 )
                 .Where(row => row.ExpiresUtcTicks < threshold)
                 .ExecuteUpdateAsync(
-                    update => update.SetProperty(
-                        row => row.ExpiresUtcTicks,
-                        expires
-                    ),
+                    update =>
+                        update.SetProperty(row => row.ExpiresUtcTicks, expires),
                     cancellationToken
                 );
         }
@@ -101,8 +102,10 @@ internal sealed partial class NotificationDispatcher
         foreach (string key in missing)
         {
             if (
-                (await ReadTargetsAsync(rows, [key], cancellationToken))
-                    .FirstOrDefault() is { } found
+                (
+                    await ReadTargetsAsync(rows, [key], cancellationToken)
+                ).FirstOrDefault() is
+                { } found
             )
             {
                 targets[key] = found.Id;
@@ -126,7 +129,9 @@ internal sealed partial class NotificationDispatcher
                 context.ChangeTracker.Clear();
                 targets[key] = (
                     await ReadTargetsAsync(rows, [key], cancellationToken)
-                ).Single().Id;
+                )
+                    .Single()
+                    .Id;
             }
             finally
             {

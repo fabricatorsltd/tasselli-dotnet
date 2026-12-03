@@ -83,10 +83,14 @@ public sealed class NotificationDispatcherOptions
         && (PublicOrigin is null || IsOrigin(PublicOrigin))
         && ProductName is { Length: <= 100 }
         && !ProductName.Any(char.IsControl)
-        && (PublicUnsubscribeOrigin is null || IsOrigin(PublicUnsubscribeOrigin))
+        && (
+            PublicUnsubscribeOrigin is null || IsOrigin(PublicUnsubscribeOrigin)
+        )
         && IsUnsubscribePath(UnsubscribePath)
-        && (UnsubscribeBase() is not { } unsubscribe
-            || unsubscribe.Length <= MaximumUnsubscribeBaseLength);
+        && (
+            UnsubscribeBase() is not { } unsubscribe
+            || unsubscribe.Length <= MaximumUnsubscribeBaseLength
+        );
 
     /// <summary>The unsubscribe URL before the token, or null without an origin.</summary>
     public string? UnsubscribeBase() =>

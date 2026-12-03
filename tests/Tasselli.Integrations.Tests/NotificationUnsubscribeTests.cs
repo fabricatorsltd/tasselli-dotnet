@@ -23,7 +23,8 @@ namespace Tasselli.Integrations.Tests;
 public sealed partial class NotificationUnsubscribeTests
 {
     private const string Prefix =
-        UnsubscribeOrigin + NotificationDispatcherOptions.DefaultUnsubscribePath;
+        UnsubscribeOrigin
+        + NotificationDispatcherOptions.DefaultUnsubscribePath;
     private const string Route = "/notifications/unsubscribe/";
     private const string MultipartType = "multipart/form-data; boundary=b";
     private static readonly TenantDatabase Database = new(0);
@@ -66,9 +67,17 @@ public sealed partial class NotificationUnsubscribeTests
             (UnsubscribeKey.Id, (short)0, target.Id),
             (claims.KeyId, claims.Index, claims.Target)
         );
-        Assert.Equal(fixture.Clock.Now.ToUnixTimeSeconds(), claims.IssuedSeconds);
         Assert.Equal(
-            (Key(Subject(1)), "a/1", NotificationUnsubscribeKind.Type, TicketType),
+            fixture.Clock.Now.ToUnixTimeSeconds(),
+            claims.IssuedSeconds
+        );
+        Assert.Equal(
+            (
+                Key(Subject(1)),
+                "a/1",
+                NotificationUnsubscribeKind.Type,
+                TicketType
+            ),
             (target.SubjectKey, target.Scope, target.Kind, target.Type)
         );
         Assert.Equal(
@@ -152,10 +161,7 @@ public sealed partial class NotificationUnsubscribeTests
                 Form("Unsubscribe=One-Click"),
                 Form(""),
                 new("text/plain", "List-Unsubscribe=One-Click"),
-                new(
-                    "application/json",
-                    """{"List-Unsubscribe":"One-Click"}"""
-                ),
+                new("application/json", """{"List-Unsubscribe":"One-Click"}"""),
                 Multipart("List-Unsubscribe", "Yes"),
                 Multipart("List-Unsubscribe", "One-Click") with
                 {
@@ -229,7 +235,10 @@ public sealed partial class NotificationUnsubscribeTests
             // Wrong key with the same id, and an unknown key id.
             NotificationUnsubscribeTokens.Issue(other, 0, target.Id, now),
             NotificationUnsubscribeTokens.Issue(
-                other with { Id = 9 },
+                other with
+                {
+                    Id = 9,
+                },
                 0,
                 target.Id,
                 now
@@ -386,8 +395,8 @@ public sealed partial class NotificationUnsubscribeTests
             missing.Message,
             StringComparison.Ordinal
         );
-        using IHost originless = fixture.Build(
-            dispatch: options => options.PublicUnsubscribeOrigin = null
+        using IHost originless = fixture.Build(dispatch: options =>
+            options.PublicUnsubscribeOrigin = null
         );
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             originless.StartAsync()
@@ -396,9 +405,11 @@ public sealed partial class NotificationUnsubscribeTests
             Action<NotificationOptions> bad in new Action<NotificationOptions>[]
             {
                 options =>
-                    options.UnsubscribeKeys =
-                    [
-                        UnsubscribeKey with { Secret = [.. new byte[31]] },
+                    options.UnsubscribeKeys = [
+                        UnsubscribeKey with
+                        {
+                            Secret = [.. new byte[31]],
+                        },
                     ],
                 options =>
                     options.UnsubscribeKeys = [UnsubscribeKey with { Id = 0 }],
@@ -414,10 +425,12 @@ public sealed partial class NotificationUnsubscribeTests
             using IHost host = fixture.Build(bad);
             await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
         }
-        foreach (string path in new[] { "unsubscribe/", "/u", "/a//b/", "/../" })
+        foreach (
+            string path in new[] { "unsubscribe/", "/u", "/a//b/", "/../" }
+        )
         {
-            using IHost host = fixture.Build(
-                dispatch: options => options.UnsubscribePath = path
+            using IHost host = fixture.Build(dispatch: options =>
+                options.UnsubscribePath = path
             );
             await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
         }
@@ -456,7 +469,11 @@ public sealed partial class NotificationUnsubscribeTests
         );
         string fresh = Token(fixture.Outbox.Items.Last());
         Assert.False(
-            NotificationUnsubscribeTokens.TryRead(fresh, [UnsubscribeKey], out _)
+            NotificationUnsubscribeTokens.TryRead(
+                fresh,
+                [UnsubscribeKey],
+                out _
+            )
         );
         Assert.True(
             NotificationUnsubscribeTokens.TryRead(
@@ -573,7 +590,10 @@ public sealed partial class NotificationUnsubscribeTests
         await Dispatcher(fixture).MaintainAsync(Database, default);
 
         Assert.Equal(0, await fixture.CountAsync<NotificationRecord>());
-        Assert.Equal(0, await fixture.CountAsync<NotificationRecipientRecord>());
+        Assert.Equal(
+            0,
+            await fixture.CountAsync<NotificationRecipientRecord>()
+        );
         Assert.Single(await Targets(fixture));
         Assert.Equal(
             NotificationUnsubscribeOutcome.Applied,
@@ -657,7 +677,10 @@ public sealed partial class NotificationUnsubscribeTests
             line.Category.StartsWith("Tasselli", StringComparison.Ordinal)
             && (
                 line.Text.Contains(token[3..20], StringComparison.Ordinal)
-                || line.Text.Contains("unsubscribe/u1", StringComparison.Ordinal)
+                || line.Text.Contains(
+                    "unsubscribe/u1",
+                    StringComparison.Ordinal
+                )
             )
         );
     }
@@ -747,7 +770,10 @@ public sealed partial class NotificationUnsubscribeTests
         await DrainAsync(Dispatcher(fixture));
         Assert.Equal(
             MailType,
-            await TypeOf(fixture, Assert.Single(fixture.Outbox.Items.Skip(sent)))
+            await TypeOf(
+                fixture,
+                Assert.Single(fixture.Outbox.Items.Skip(sent))
+            )
         );
     }
 
@@ -882,9 +908,8 @@ public sealed partial class NotificationUnsubscribeTests
         string[] quiet = await TargetCommandsAsync(fixture, dispatcher);
         Assert.Single(quiet);
         Assert.DoesNotContain(quiet, IsWrite);
-        Assert.All(
-            await Targets(fixture),
-            row => Assert.Equal(expiry, row.ExpiresUtcTicks)
+        Assert.All(await Targets(fixture), row =>
+            Assert.Equal(expiry, row.ExpiresUtcTicks)
         );
         Assert.Equal(6, fixture.Outbox.Items.Count);
 
@@ -896,13 +921,11 @@ public sealed partial class NotificationUnsubscribeTests
         );
         string[] extended = await TargetCommandsAsync(fixture, dispatcher);
         Assert.Single(extended, IsWrite);
-        Assert.All(
-            await Targets(fixture),
-            row =>
-                Assert.Equal(
-                    fixture.Clock.Now.AddDays(240).UtcTicks,
-                    row.ExpiresUtcTicks
-                )
+        Assert.All(await Targets(fixture), row =>
+            Assert.Equal(
+                fixture.Clock.Now.AddDays(240).UtcTicks,
+                row.ExpiresUtcTicks
+            )
         );
         Assert.Equal(
             first.Select(row => row.Id).Order(),
@@ -965,7 +988,10 @@ public sealed partial class NotificationUnsubscribeTests
             ("b/1", TicketType, InboxChannel.Mail, InboxSetting.Off),
             (row.Scope, row.Type, row.Channel, row.Setting)
         );
-        Assert.Equal(0, await fixture.CountAsync<NotificationPreferenceRecord>(1));
+        Assert.Equal(
+            0,
+            await fixture.CountAsync<NotificationPreferenceRecord>(1)
+        );
     }
 
     // Sends one TicketType mail to subject 1 and returns its token.
@@ -985,9 +1011,7 @@ public sealed partial class NotificationUnsubscribeTests
     )
     {
         fixture.Directory.Addresses[Subject(1)] = "ada@example.com";
-        await fixture.PublishAsync(
-            Publication("a/1", "s-1", type: DigestType)
-        );
+        await fixture.PublishAsync(Publication("a/1", "s-1", type: DigestType));
         NotificationDispatcher dispatcher = Dispatcher(fixture);
         await DrainAsync(dispatcher);
         Assert.Empty(fixture.Outbox.Items);
@@ -1019,10 +1043,7 @@ public sealed partial class NotificationUnsubscribeTests
         using var content = new ByteArrayContent(
             Encoding.UTF8.GetBytes(body.Text)
         );
-        content.Headers.TryAddWithoutValidation(
-            "Content-Type",
-            body.MediaType
-        );
+        content.Headers.TryAddWithoutValidation("Content-Type", body.MediaType);
         using HttpResponseMessage response = await client.PostAsync(
             new Uri(Route + token, UriKind.Relative),
             content
@@ -1110,8 +1131,7 @@ public sealed partial class NotificationUnsubscribeTests
         bool failing = false
     )
     {
-        WebApplication app = Builder(fixture, configure, logs, failing)
-            .Build();
+        WebApplication app = Builder(fixture, configure, logs, failing).Build();
         app.UseRateLimiter();
         app.MapTasselliNotificationUnsubscribe(
             NotificationUnsubscribeEndpoints.DefaultPattern,
@@ -1290,7 +1310,7 @@ public sealed partial class NotificationUnsubscribeTests
     private sealed class Logs : ILoggerProvider
     {
         public ConcurrentQueue<(string Category, string Text)> Lines { get; } =
-            [];
+        [];
 
         public ILogger CreateLogger(string categoryName) =>
             new Recorder(categoryName, Lines);

@@ -41,9 +41,7 @@ internal static class NotificationUnsubscribeTokens
         BinaryPrimitives.WriteInt64BigEndian(issued, issuedSeconds);
         issued[1..].CopyTo(payload[19..]);
         string signed = Prefix + Base64Url.EncodeToString(payload);
-        return signed
-            + "."
-            + Base64Url.EncodeToString(Sign(key, signed));
+        return signed + "." + Base64Url.EncodeToString(Sign(key, signed));
     }
 
     // True only for a token in canonical form, signed by one of the keys.

@@ -102,9 +102,16 @@ internal sealed class EfNotificationUnsubscriber(
                 cancellationToken
             );
         }
-        return registry.Find(target.Type) is { Mandatory: false } type
+        return
+            registry.Find(target.Type) is { Mandatory: false } type
             && type.Allows(InboxChannel.Mail)
-            ? await TypeOffAsync(context, target, issued, now, cancellationToken)
+            ? await TypeOffAsync(
+                context,
+                target,
+                issued,
+                now,
+                cancellationToken
+            )
             : NotificationUnsubscribeOutcome.Unchanged;
     }
 
@@ -209,10 +216,7 @@ internal sealed class EfNotificationUnsubscriber(
                     update =>
                         update
                             .SetProperty(row => row.Enabled, false)
-                            .SetProperty(
-                                row => row.EnabledChangedUtcTicks,
-                                now
-                            )
+                            .SetProperty(row => row.EnabledChangedUtcTicks, now)
                             .SetProperty(row => row.UpdatedUtcTicks, now),
                     cancellationToken
                 );

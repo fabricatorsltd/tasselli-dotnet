@@ -138,7 +138,8 @@ public sealed class NotificationOptions
             key is not null
             && key.Id >= 1
             && !key.Secret.IsDefault
-            && key.Secret.Length >= NotificationUnsubscribeKey.MinimumSecretBytes
+            && key.Secret.Length
+                >= NotificationUnsubscribeKey.MinimumSecretBytes
         )
         && keys.Select(key => key.Id).Distinct().Count() == keys.Count;
 
