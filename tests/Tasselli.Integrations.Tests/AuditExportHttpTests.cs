@@ -529,6 +529,14 @@ public sealed partial class SessionHttpTests
                     )
                 );
             Assert.Contains("step-up", error.Message);
+            InvalidOperationException verify =
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    caller.SendAsync(
+                        prefix + "/access/verify?partition=default",
+                        new { }
+                    )
+                );
+            Assert.Contains("step-up", verify.Message);
         }
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Exported));
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
