@@ -22,7 +22,19 @@ your customer directory, tenant membership, database migrations or frontend.
 
 ## Release and scope
 
-This bundle describes **0.32.0**. It adds
+This bundle describes **0.33.0**. Provider-only users can
+[reauthenticate at their OIDC provider](doc:identity-http#reauthenticate-through-an-external-provider)
+and get a Primary step-up proof, so a TOTP or passkey enrollment raises their
+session to MultiFactor. The [subject erasure](doc:subject-erasure) has its own
+guide; it matches queued mail by the subject's key and leaves mail of another
+subject at the same address alone, keeps the attempt limits of a login that now
+belongs to another account, and reports a run `Incomplete` while a rerun is
+owed, when the account was recreated or when a participant leaves a declared
+store out ([read the report](doc:subject-erasure#read-the-report)). Hosts
+generate the `mail_outbox` migration for the new `SubjectKey` column and
+register `AddTasselliSecurityAlerts` before `AddTasselliDetectionErasure`
+(breaking changes).
+Version 0.32.0 adds
 [notifications](doc:notifications): an inbox store, realtime and mail
 delivery with a digest, one-click unsubscribe and Tasselli's own security
 notices, with inbox routes and a hub in the new

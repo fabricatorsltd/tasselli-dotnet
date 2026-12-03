@@ -1,0 +1,72 @@
+# Choose packages by responsibility
+
+Use the smallest dependency surface needed by each layer. The current family is
+0.33.0; pin an explicit release and keep its packages aligned. Installing an
+adapter does not configure middleware, credentials, data, jobs or access policy.
+
+Stable releases are available from nuget.org. Use the fabricators GitHub
+Packages feed for prereleases. See [package sources](/tasselli-dotnet/0.33.0/en/getting-started#configure-package-sources).
+
+## Start with the code's role
+
+| Layer | Package | Boundary |
+| --- | --- | --- |
+| Domain/shared values | `Tasselli.Kernel` | Results/errors and identity primitives; no DI, EF or ASP.NET dependency |
+| Use cases/contracts | `Tasselli.Application` | CQRS and provider-neutral ports; product orchestration remains yours |
+| HTTP host | `Tasselli.Kernel.AspNetCore` | Explicit HTTP/session-adjacent security bindings, endpoints, module composition and presentation |
+| Relational integration | `Tasselli.Infrastructure` | EF repositories/model contributions/factories and existing compatibility adapters |
+
+For a first host, use the [API tutorial](/tasselli-dotnet/0.33.0/en/first-api). A console/cache integration
+can start with [the independent consumer](/tasselli-dotnet/0.33.0/en/getting-started). Add an EF provider
+only in the integration layer that actually needs it.
+
+## Add a capability
+
+| Capability | Package(s) | Integration path |
+| --- | --- | --- |
+| Strong authentication and local sessions | `Tasselli.Authentication`, `Tasselli.Authentication.AspNetCore`, `Tasselli.Authentication.EntityFrameworkCore` | [Choose authentication](/tasselli-dotnet/0.33.0/en/authentication-paths) |
+| Google/Apple/Microsoft sign-in | `Tasselli.Authentication.OpenIdConnect` | [BFF and OIDC](/tasselli-dotnet/0.33.0/en/bff-authentication) |
+| Operation audit trail (since 0.27.0) | `Tasselli.Auditing`, `Tasselli.Auditing.EntityFrameworkCore`, `Tasselli.Auditing.AspNetCore` | [Reference](/tasselli-dotnet/0.33.0/en/api.tasselli.auditing) |
+| Per-tenant databases (since 0.32.0) | `Tasselli.Tenancy.EntityFrameworkCore` | [Tenant databases](/tasselli-dotnet/0.33.0/en/tenant-databases) |
+| Notification inbox routes, hub and one-click unsubscribe route (since 0.32.0) | `Tasselli.Notifications.AspNetCore` | [Notifications](/tasselli-dotnet/0.33.0/en/notifications#http-routes) |
+| Intrusion detection (since 0.28.0) | `Tasselli.Detection`, `Tasselli.Detection.EntityFrameworkCore`, `Tasselli.Detection.AspNetCore` | [Decoys and alerts](/tasselli-dotnet/0.33.0/en/intrusion-detection) |
+| Security drill CLI (since 0.28.0) | `Tasselli.Detection.Drill.Tool` | [Drill](/tasselli-dotnet/0.33.0/en/security-drill) |
+| Offline audit export verification CLI (since 0.29.0) | `Tasselli.Auditing.Tool` | [Verify an export](/tasselli-dotnet/0.33.0/en/audit-trail#verify-an-export) |
+| Protected persisted secrets | `Tasselli.Security.DataProtection`, `Tasselli.Security.DataProtection.EntityFrameworkCore` | [Key ring and runtime secrets](/tasselli-dotnet/0.33.0/en/secret-protection) |
+| Cache without EF | `Tasselli.Caching.FusionCache` | [Scope and invalidation](/tasselli-dotnet/0.33.0/en/caching) |
+| Structured logs and OTLP | `Tasselli.Observability` | [Observability](/tasselli-dotnet/0.33.0/en/observability) |
+| HTTP/EF timing | `Tasselli.Observability.AspNetCore`, `Tasselli.Observability.EntityFrameworkCore` | [Disclosure authorization](/tasselli-dotnet/0.33.0/en/authorization) |
+| OpenAPI and Scalar | `Tasselli.OpenApi` | [First API](/tasselli-dotnet/0.33.0/en/first-api) |
+| Realtime transport | `Tasselli.Realtime.SignalR` | [Reference](/tasselli-dotnet/0.33.0/en/api.tasselli.realtime.signalr) |
+| Cron calculation | `Tasselli.Scheduling.Cronos` | [Background work](/tasselli-dotnet/0.33.0/en/background-work) |
+| Connection dispatch and SMTP/Graph sending | `Tasselli.Mailing`, `Tasselli.Mailing.MailKit`, `Tasselli.Mailing.MicrosoftGraph` | [Outgoing mail](/tasselli-dotnet/0.33.0/en/mail-setup) |
+| Gmail API system sending (since 0.22.0) | `Tasselli.Mailing.Google` | [Transactional mail](/tasselli-dotnet/0.33.0/en/transactional-mail) |
+| Reviewed JSON-data templates | `Tasselli.Templating.Scriban` | [Mail composition](/tasselli-dotnet/0.33.0/en/connected-mail) |
+| Validators and handler decorators | `Tasselli.Validation` | [Authoring](/tasselli-dotnet/0.33.0/en/authoring) |
+| Progressive application MCP | `Tasselli.Mcp.Contracts`, `Tasselli.Mcp`, `Tasselli.Mcp.AspNetCore` | [MCP boundaries](/tasselli-dotnet/0.33.0/en/mcp) |
+| Developer documentation MCP | `Tasselli.DeveloperMcp` tool | [MCP setup](/tasselli-dotnet/0.33.0/en/mcp) |
+| Source conventions | `Tasselli.Authoring`, `Tasselli.Authoring.Tool` | [Checks for contributors](/tasselli-dotnet/0.33.0/en/authoring) |
+| Documentation export | `Tasselli.Documentation`, `Tasselli.Documentation.Tool` | [Content contract](/tasselli-dotnet/0.33.0/en/documentation) |
+
+Consult the
+[compiled reference](/tasselli-dotnet/0.33.0/en/api-reference) for exact public contracts.
+
+## Keep product ownership visible
+
+Tasselli does not own your customer directory, Company/Party model, accounting,
+licenses, tenant provisioning or business recurrence. User registration, linking,
+mail OAuth storage/refresh, outbox orchestration and effective tenant permissions
+remain product integrations behind explicit ports.
+
+Incoming Graph/IMAP reader contracts do not include a polling/webhook engine.
+Cron calculation does not include durable scheduling. Generic confirmation DTOs
+do not enforce a destructive action. These are deliberate boundaries, not
+services enabled merely by adding a package.
+
+## Upgrade deliberately
+
+Read the changelog, update central versions/lockfiles and run your consumer's
+build, real-provider/database tests and runtime acceptance checks. Do not rewrite
+applied migrations or assume unchanged app bytes/receipts after a dependency
+upgrade. [Troubleshooting](/tasselli-dotnet/0.33.0/en/troubleshooting#upgrading-a-consumer) covers the
+verification sequence; the API reference and guides use the selected release.

@@ -1,7 +1,7 @@
 # Create your first API
 
 Build a small .NET 10 HTTP service with invariant technical JSON, structured logs
-and an OpenAPI document. This tutorial uses the published 0.32.0 packages. It needs
+and an OpenAPI document. This tutorial uses the published 0.33.0 packages. It needs
 no database, identity provider, collector or frontend.
 
 ## Before you start
@@ -14,9 +14,9 @@ The source repository is not required: the application references NuGet packages
 
 ```sh
 dotnet new web --framework net10.0 --name FirstApi
-dotnet add FirstApi package Tasselli.Kernel.AspNetCore --version 0.32.0
-dotnet add FirstApi package Tasselli.OpenApi --version 0.32.0
-dotnet add FirstApi package Tasselli.Observability --version 0.32.0
+dotnet add FirstApi package Tasselli.Kernel.AspNetCore --version 0.33.0
+dotnet add FirstApi package Tasselli.OpenApi --version 0.33.0
+dotnet add FirstApi package Tasselli.Observability --version 0.33.0
 ```
 
 Replace `FirstApi/Program.cs` with this complete program:

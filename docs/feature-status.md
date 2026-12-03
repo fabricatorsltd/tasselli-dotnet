@@ -1,6 +1,6 @@
 # Tasselli capability status
 
-Release candidate: **0.32.0**. Consumer upgrades and product deployment remain
+Release candidate: **0.33.0**. Consumer upgrades and product deployment remain
 explicit operations; a package version alone does not establish either.
 
 ## SQL Server verification
@@ -44,6 +44,22 @@ Other editions, case-sensitive collations and Azure SQL are not verified.
 CI status: the `sqlserver` job is configured but has not run. It runs on
 pushes to `main`, pull requests and manual dispatch, so a branch push alone
 does not start it; confirmation is the first successful run of that job.
+
+Version **0.33.0** adds provider reauthentication for provider-only users
+(`AddTasselliIdentityOidcReauthentication`, browser and native routes, a Primary
+step-up proof that lets a factor enrollment raise the session to MultiFactor)
+and `ILoginProviderLinks.FindLinkAsync`. The subject erasure keys queued mail
+by its subject (`MailOutboxItem.Subject`, the `SubjectKey` column) and counts
+rows of another subject at a named spelling as `Protected`, skips 1 or 2
+character preview texts (`PreviewTextsSkipped`) and logins the resolver maps to
+another account (`LoginsSkipped`), can stop later product participants after a
+failure (`StopProductsAfterFailure`) and shows participants the earlier stores.
+Breaking: a run is `Incomplete` while a detection rerun is owed, when
+`AccountRecreated` is true and when a declared store is not reported;
+`AddTasselliDetectionErasure` needs `AddTasselliSecurityAlerts` registered
+first; hosts generate the `mail_outbox` migration for `SubjectKey` or ignore the
+column. Audit retention picks the capture switch it keeps as the capture policy
+does. See [the changelog](../CHANGELOG.md).
 
 Version **0.32.0** adds notifications (inbox store, dispatcher with realtime,
 mail and digest delivery, one-click unsubscribe, security notifications and

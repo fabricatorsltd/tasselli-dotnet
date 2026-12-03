@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.0 (2026-12-03)
 
 - Breaking: un'esecuzione di cancellazione del soggetto è `Incomplete` finché è
   dovuta una ripetizione per la detection e quando `AccountRecreated` è vero;
@@ -111,7 +111,7 @@
   dell'SDK e risponde la prova nella stessa richiesta autenticata dal token.
   `returnPath` deve essere un percorso locale. L'avvio dell'applicazione
   fallisce quando l'`ILoginProviderLinks` mantiene il `FindLinkAsync`
-  predefinito. L'avvio usa i nuovi limiti `external.reauth` ed
+  predefinito. La route di avvio usa i nuovi limiti `external.reauth` ed
   `external.network`, come ogni completamento nativo. Richiede un
   `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` restituisce il

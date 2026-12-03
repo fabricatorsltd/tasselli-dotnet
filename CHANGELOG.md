@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.33.0 (2026-12-03)
 
 - Breaking: a subject erasure run is `Incomplete` while a detection rerun is
   owed and when `AccountRecreated` is true; both used to answer `Completed`.

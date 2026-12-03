@@ -54,7 +54,7 @@
       "tasselli.application": {
         "type": "Project",
         "dependencies": {
-          "Tasselli.Kernel": "[0.32.0, )"
+          "Tasselli.Kernel": "[0.33.0, )"
         }
       },
       "tasselli.kernel": {

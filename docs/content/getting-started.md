@@ -42,7 +42,7 @@ must match your configuration. Never interpolate a token into a command argument
 
 ```sh
 dotnet new console --framework net10.0
-dotnet add package Tasselli.Caching.FusionCache --version 0.32.0
+dotnet add package Tasselli.Caching.FusionCache --version 0.33.0
 ```
 
 Replace Program.cs with this complete example. The verification runner compiles
