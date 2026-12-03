@@ -22,6 +22,9 @@ public static class NotificationMailTemplates
     /// <summary>The template of one notification mail.</summary>
     public const string NotificationKey = "tasselli.notification";
 
+    /// <summary>The template of one digest mail.</summary>
+    public const string DigestKey = "tasselli.notification-digest";
+
     private static readonly Lazy<PackagedMailTemplates> Templates = new(() =>
         PackagedMailTemplates.FromAssembly(
             typeof(NotificationMailTemplates).Assembly,

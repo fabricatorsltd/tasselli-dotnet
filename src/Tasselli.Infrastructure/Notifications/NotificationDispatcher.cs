@@ -17,12 +17,12 @@ using Tasselli.Tenancy;
 namespace Tasselli.Infrastructure.Notifications;
 
 // Delivers notifications, one pass per database of the router. A pass sends
-// one batch of realtime notices, runs one page of one mail fan-out and, every
-// MaintenanceInterval, the retention purge. Every state change of a delivery
+// one batch of realtime notices, runs one page of one mail fan-out, sends the
+// digests that are due and, every MaintenanceInterval, the retention purge. Every state change of a delivery
 // is a conditional ExecuteUpdate keyed by its id (and lease token), so
 // dispatchers on several nodes can share a database; none goes through a
 // tracked save, which would trigger the work hint for the database itself.
-internal sealed class NotificationDispatcher : BackgroundService
+internal sealed partial class NotificationDispatcher : BackgroundService
 {
     internal const int PageSize = 200;
     internal const int MaxAttempts = 6;
@@ -110,6 +110,7 @@ internal sealed class NotificationDispatcher : BackgroundService
     {
         bool found = await SendRealtimeAsync(database, cancellationToken) > 0;
         found |= await FanOutAsync(database, cancellationToken);
+        found |= await SendDigestsAsync(database, cancellationToken) > 0;
         if (TakeMaintenance(database.Index))
         {
             try
@@ -583,7 +584,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                 : recipient?.Address;
             if (type.Mandatory)
             {
-                plans.Add(new(key, recipient, address, null));
+                plans.Add(new(allowed[index], key, recipient, address, null, null));
                 continue;
             }
             InboxSetting setting = stored.TryGetValue(
@@ -595,7 +596,9 @@ internal sealed class NotificationDispatcher : BackgroundService
             switch (setting)
             {
                 case InboxSetting.Immediate:
-                    plans.Add(new(key, recipient, address, null));
+                    plans.Add(
+                        new(allowed[index], key, recipient, address, null, null)
+                    );
                     break;
                 case InboxSetting.Daily or InboxSetting.Weekly:
                     InboxDigestSettings digest = digests.TryGetValue(
@@ -606,17 +609,19 @@ internal sealed class NotificationDispatcher : BackgroundService
                         : InboxDigestSettings.Default;
                     if (digest.Enabled)
                     {
+                        var rule = new DigestRule(
+                            Zone(recipient?.TimeZone),
+                            setting,
+                            digest
+                        );
                         plans.Add(
                             new(
+                                allowed[index],
                                 key,
                                 recipient,
                                 address,
-                                DigestPeriod(
-                                    Zone(recipient?.TimeZone),
-                                    setting,
-                                    digest,
-                                    now
-                                )
+                                rule.Next(now),
+                                rule
                             )
                         );
                     }
@@ -952,13 +957,33 @@ internal sealed class NotificationDispatcher : BackgroundService
             delivery.SnapshotAddress,
             cancellationToken
         );
+        // Transaction A: the digest rows the page attaches to.
+        Dictionary<string, Guid> digests = await PrepareDigestsAsync(
+            context,
+            lease,
+            notification.Scope,
+            plans,
+            cancellationToken
+        );
         Dictionary<string, NotificationRecipientRecord>? rows =
             await WriteRecipientsAsync(
                 context,
                 lease,
                 plans,
+                digests,
                 cancellationToken
             );
+        if (rows is not null)
+        {
+            rows = await RollOverAsync(
+                context,
+                lease,
+                notification.Scope,
+                plans,
+                rows,
+                cancellationToken
+            );
+        }
         if (rows is null)
         {
             NotificationTelemetry.LeasesLost.Add(1);
@@ -989,8 +1014,12 @@ internal sealed class NotificationDispatcher : BackgroundService
 
     // Transaction B: the guarded renewal first, so on PostgreSQL and SQL
     // Server its row lock holds off a concurrent claim until the commit;
-    // then the recipient rows the page does not have yet. Returns the page's
-    // rows by subject key, or null when the lease was lost.
+    // then the digest attaches in ascending subject key order, so two
+    // fan-outs lock digest rows in the same order; then the recipient rows
+    // the page does not have yet. A digest subject whose row was claimed or
+    // finished since transaction A gets a row without a digest, which
+    // RollOverAsync attaches to a later period. Returns the page's rows by
+    // subject key, or null when the lease was lost.
     private async Task<Dictionary<
         string,
         NotificationRecipientRecord
@@ -998,6 +1027,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         DbContext context,
         Lease lease,
         IReadOnlyList<RecipientPlan> plans,
+        Dictionary<string, Guid> digests,
         CancellationToken cancellationToken
     )
     {
@@ -1012,6 +1042,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                     context,
                     lease,
                     plans,
+                    digests,
                     cancellationToken
                 );
             });
@@ -1024,6 +1055,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         DbContext context,
         Lease lease,
         IReadOnlyList<RecipientPlan> plans,
+        Dictionary<string, Guid> digests,
         CancellationToken cancellationToken
     )
     {
@@ -1059,10 +1091,40 @@ internal sealed class NotificationDispatcher : BackgroundService
                 rows[row.SubjectKey] = row;
             }
             DateTimeOffset now = _clock.GetUtcNow();
-            foreach (RecipientPlan plan in plans)
+            foreach (
+                RecipientPlan plan in plans.OrderBy(
+                    plan => plan.Key,
+                    StringComparer.Ordinal
+                )
+            )
             {
-                if (rows.ContainsKey(plan.Key))
+                rows.TryGetValue(
+                    plan.Key,
+                    out NotificationRecipientRecord? existing
+                );
+                if (existing is not null && !Unattached(existing))
                 {
+                    continue;
+                }
+                Guid? attached =
+                    plan.Digest is not null
+                    && digests.TryGetValue(plan.Key, out Guid digestId)
+                    && await AttachAsync(context, digestId, cancellationToken)
+                        ? digestId
+                        : null;
+                if (existing is not null)
+                {
+                    // Written by an attempt that stopped before its
+                    // roll-over finished.
+                    if (attached is not null)
+                    {
+                        await SetDigestAsync(
+                            context,
+                            existing,
+                            attached.Value,
+                            cancellationToken
+                        );
+                    }
                     continue;
                 }
                 var row = new NotificationRecipientRecord
@@ -1074,6 +1136,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                         ? NotificationRecipientMode.Immediate
                         : NotificationRecipientMode.Digest,
                     State = NotificationRecipientState.Pending,
+                    DigestId = attached,
                 };
                 context.Set<NotificationRecipientRecord>().Add(row);
                 rows[plan.Key] = row;
@@ -1192,35 +1255,16 @@ internal sealed class NotificationDispatcher : BackgroundService
         Guid recipientId
     )
     {
-        NotificationTextRecord? text = null;
-        foreach (string locale in _locales.Chain(plan.Recipient?.Locale))
-        {
-            if (texts.TryGetValue(locale, out text))
-            {
-                break;
-            }
-        }
-        text ??= texts
-            .Values.OrderBy(row => row.Locale, StringComparer.Ordinal)
-            .FirstOrDefault();
-        if (text is null)
+        if (PickText(texts, plan.Recipient?.Locale) is not { } text)
         {
             return null;
         }
-        string? link = notification.Link switch
-        {
-            null => null,
-            ['/', ..] => _options.PublicOrigin is { } origin
-                ? origin + notification.Link
-                : null,
-            _ => notification.Link,
-        };
         JsonElement model = JsonSerializer.SerializeToElement(
             new Dictionary<string, string?>
             {
                 ["Title"] = text.Title,
                 ["Text"] = text.Text,
-                ["Link"] = link,
+                ["Link"] = MailLink(notification.Link),
                 ["Tone"] = ToneName(notification.Tone),
                 ["ProductName"] = _options.ProductName,
             }
@@ -1236,6 +1280,35 @@ internal sealed class NotificationDispatcher : BackgroundService
             DeduplicationKey = "tn:" + recipientId.ToString("N"),
         };
     }
+
+    // The stored text in the first locale of the fallback chain, else any.
+    private NotificationTextRecord? PickText(
+        Dictionary<string, NotificationTextRecord> texts,
+        string? locale
+    )
+    {
+        foreach (string candidate in _locales.Chain(locale))
+        {
+            if (texts.TryGetValue(candidate, out NotificationTextRecord? text))
+            {
+                return text;
+            }
+        }
+        return texts
+            .Values.OrderBy(row => row.Locale, StringComparer.Ordinal)
+            .FirstOrDefault();
+    }
+
+    // A relative link made absolute with PublicOrigin, or left out.
+    private string? MailLink(string? link) =>
+        link switch
+        {
+            null => null,
+            ['/', ..] => _options.PublicOrigin is { } origin
+                ? origin + link
+                : null,
+            _ => link,
+        };
 
     private static string ToneName(InboxTone tone) =>
         tone switch
@@ -1300,7 +1373,8 @@ internal sealed class NotificationDispatcher : BackgroundService
     }
 
     // Step 4: Immediate recipients a retry could not reach again (the group
-    // changed between attempts) are skipped, then the delivery is Done.
+    // changed between attempts), and digest recipients it left without a
+    // digest, are skipped, then the delivery is Done.
     private async Task<bool> CompleteAsync(
         DbContext context,
         Lease lease,
@@ -1311,8 +1385,11 @@ internal sealed class NotificationDispatcher : BackgroundService
             .Set<NotificationRecipientRecord>()
             .Where(row =>
                 row.DeliveryId == lease.Id
-                && row.Mode == NotificationRecipientMode.Immediate
                 && row.State == NotificationRecipientState.Pending
+                && (
+                    row.Mode == NotificationRecipientMode.Immediate
+                    || row.DigestId == null
+                )
             )
             .ExecuteUpdateAsync(
                 update =>
@@ -1385,15 +1462,29 @@ internal sealed class NotificationDispatcher : BackgroundService
         public int Pages { get; set; }
     }
 
-    /// <summary>One subject of a page: Digest is null for an Immediate mail.</summary>
+    /// <summary>One subject of a page: Digest and Rule are null for an Immediate mail.</summary>
     internal sealed record RecipientPlan(
+        AuthenticationSubject Subject,
         string Key,
         InboxRecipient? Recipient,
         string? Address,
-        DigestSlot? Digest
+        DigestSlot? Digest,
+        DigestRule? Rule
     );
 
     internal sealed record DigestSlot(DateTimeOffset Due, string PeriodKey);
+
+    // What the period of a digest subject is computed from, so a roll-over
+    // can take the period after a given one.
+    internal sealed record DigestRule(
+        TimeZoneInfo Zone,
+        InboxSetting Setting,
+        InboxDigestSettings Settings
+    )
+    {
+        public DigestSlot Next(DateTimeOffset after) =>
+            DigestPeriod(Zone, Setting, Settings, after);
+    }
 }
 
 // The fan-out position stored in a mail delivery's Cursor: null starts a

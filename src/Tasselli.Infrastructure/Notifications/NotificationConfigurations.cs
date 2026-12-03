@@ -19,6 +19,7 @@ public static class NotificationModel
     public const int CursorLength = 200;
     public const int AddressLength = 320;
     public const int PeriodKeyLength = 32;
+    public const int AuthorityLength = 128;
 
     /// <summary>Applies the eleven configurations with their default table names.</summary>
     public static ModelBuilder ApplyTasselliNotifications(
@@ -268,6 +269,9 @@ public sealed class NotificationDigestConfiguration(
             .Property(row => row.PeriodKey)
             .IsRequired()
             .HasMaxLength(NotificationModel.PeriodKeyLength);
+        builder
+            .Property(row => row.SubjectAuthority)
+            .HasMaxLength(NotificationModel.AuthorityLength);
         builder
             .Property(row => row.LastError)
             .HasMaxLength(NotificationModel.ErrorLength);

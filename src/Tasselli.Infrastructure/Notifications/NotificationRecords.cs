@@ -167,6 +167,13 @@ public sealed class NotificationDigestRecord
     /// <summary>An error code, never a message.</summary>
     public string? LastError { get; set; }
 
+    /// <summary>
+    /// The authority and user id of the subject, which the send passes to the
+    /// product ports (the key is a hash); cleared when the digest ends.
+    /// </summary>
+    public string? SubjectAuthority { get; set; }
+    public Guid? SubjectUserId { get; set; }
+
     public override string ToString() => "[notification digest record]";
 }
 

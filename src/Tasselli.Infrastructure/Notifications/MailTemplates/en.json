@@ -8,6 +8,12 @@
       "subject": "{{ if ProductName != \"\" }}{{ ProductName }}: {{ end }}{{ Title }}",
       "text": "{{ Title }}\n\n{{ Text }}\n{{ if Link }}\nOpen the notification: {{ Link }}\n{{ end }}",
       "html": "<p><strong>{{ Title }}</strong></p><p style=\"white-space: pre-line\">{{ Text }}</p>{{ if Link }}<p><a href=\"{{ Link }}\">Open the notification</a></p>{{ end }}"
+    },
+    {
+      "key": "tasselli.notification-digest",
+      "subject": "{{ if ProductName != \"\" }}{{ ProductName }}: {{ end }}{{ if Count == 1 }}1 new notification{{ else }}{{ Count }} new notifications{{ end }}",
+      "text": "{{ for item in Items }}{{ item.Title }}\n{{ item.Text }}\n{{ if item.Link }}Open the notification: {{ item.Link }}\n{{ end }}\n{{ end }}{{ if More > 0 }}{{ More }} more in the app.\n{{ end }}",
+      "html": "{{ for item in Items }}<p><strong>{{ item.Title }}</strong></p><p style=\"white-space: pre-line\">{{ item.Text }}</p>{{ if item.Link }}<p><a href=\"{{ item.Link }}\">Open the notification</a></p>{{ end }}{{ end }}{{ if More > 0 }}<p>{{ More }} more in the app.</p>{{ end }}"
     }
   ]
 }

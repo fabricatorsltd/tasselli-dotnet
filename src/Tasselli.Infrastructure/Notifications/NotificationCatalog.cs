@@ -68,6 +68,21 @@ internal static class NotificationTelemetry
     // with the type and the error type only.
     public static readonly Counter<long> SecurityFailures =
         Meter.CreateCounter<long>("tasselli.notifications.security.failed");
+
+    public static readonly Counter<long> DigestsSent =
+        Meter.CreateCounter<long>("tasselli.notifications.digest.sent");
+
+    // Nothing left to send, or no address.
+    public static readonly Counter<long> DigestsSkipped =
+        Meter.CreateCounter<long>("tasselli.notifications.digest.skipped");
+
+    public static readonly Counter<long> DigestsFailed =
+        Meter.CreateCounter<long>("tasselli.notifications.digest.failed");
+
+    // An attach found its period claimed or finished and moved to the next
+    // one; tagged "immediate" when it gave up and mailed at once.
+    public static readonly Counter<long> DigestRollOvers =
+        Meter.CreateCounter<long>("tasselli.notifications.digest.roll_overs");
 }
 
 internal static class NotificationSubjects
