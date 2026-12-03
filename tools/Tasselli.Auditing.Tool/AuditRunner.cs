@@ -95,6 +95,14 @@ internal static class AuditRunner
         {
             keys = await ReadKeysAsync(arguments.KeysFile, cancellationToken);
         }
+        IReadOnlyList<AuditPublicKey> retentionKeys = [];
+        if (arguments.RetentionKeysFile is not null)
+        {
+            retentionKeys = await ReadKeysAsync(
+                arguments.RetentionKeysFile,
+                cancellationToken
+            );
+        }
         ImmutableArray<AuditCheckpoint> anchors = [];
         if (arguments.CheckpointsFile is not null)
         {
@@ -111,11 +119,49 @@ internal static class AuditRunner
             64 * 1024,
             FileOptions.Asynchronous | FileOptions.SequentialScan
         );
+        // A bundle that starts after a retirement needs the retention keys
+        // and the minimum retention of its class; without them the origin
+        // could not be checked, so nothing is verified.
+        AuditBundleManifest manifest = await ReadManifestAsync(
+            bundle,
+            cancellationToken
+        );
+        if (manifest.Origin is not null)
+        {
+            string? retentionClass = AuditRetirements.RetentionClass(
+                manifest.ChainId
+            );
+            if (
+                retentionKeys.Count == 0
+                || retentionClass is null
+                || !arguments.MinimumRetention.ContainsKey(retentionClass)
+            )
+            {
+                await stderr.WriteLineAsync(
+                    "tasselli-audit: the bundle starts after a retirement of retention class "
+                        + (
+                            retentionClass is { Length: > 0 }
+                                ? retentionClass
+                                : AuditArguments.DefaultClass
+                        )
+                        + ": give --retention-keys and --minimum-retention for that class."
+                );
+                return ExitCodes.Usage;
+            }
+        }
         AuditVerificationReport report =
             await new AuditChainVerifier([]).VerifyBundleAsync(
                 bundle,
                 keys,
                 anchors,
+                new AuditVerificationOptions
+                {
+                    RetentionKeys = [.. retentionKeys],
+                    MinimumRetention =
+                        arguments.MinimumRetention.ToImmutableDictionary(
+                            StringComparer.Ordinal
+                        ),
+                },
                 cancellationToken
             );
         string status = Status(report);
@@ -137,10 +183,41 @@ internal static class AuditRunner
             return "valid";
         }
         return report.Issues.All(issue =>
-            issue.Kind == AuditVerificationIssueKind.Unauthenticated
+            issue.Kind
+                is AuditVerificationIssueKind.Unauthenticated
+                    or AuditVerificationIssueKind.RetirementUnattested
         )
             ? "unauthenticated"
             : "broken";
+    }
+
+    // The manifest is the last line; the stream is rewound for the verifier.
+    private static async Task<AuditBundleManifest> ReadManifestAsync(
+        Stream bundle,
+        CancellationToken cancellationToken
+    )
+    {
+        AuditBundleManifest? manifest = null;
+        await foreach (
+            JsonElement line in AuditBundleFormat.ReadLinesAsync(
+                bundle,
+                cancellationToken
+            )
+        )
+        {
+            if (
+                line.ValueKind == JsonValueKind.Object
+                && line.TryGetProperty("type", out JsonElement type)
+                && type.ValueKind == JsonValueKind.String
+                && type.GetString() == "manifest"
+            )
+            {
+                manifest = AuditBundleFormat.ReadManifest(line);
+            }
+        }
+        bundle.Position = 0;
+        return manifest
+            ?? throw new InvalidDataException("The bundle has no manifest.");
     }
 
     private static async Task<IReadOnlyList<AuditPublicKey>> ReadKeysAsync(
@@ -257,6 +334,17 @@ internal static class AuditRunner
                     ? "Keys: from the bundle (not trusted)\n"
                     : "Keys: from the keys file\n"
             );
+        if (report.RetiredThrough is { } retired)
+        {
+            text.Append(
+                    CultureInfo.InvariantCulture,
+                    $"Retired through: {retired}\n"
+                )
+                .Append(
+                    CultureInfo.InvariantCulture,
+                    $"Anchors retired: {report.AnchorsRetired}\n"
+                );
+        }
         foreach (AuditVerificationIssue issue in report.Issues)
         {
             text.Append(CultureInfo.InvariantCulture, $"Issue: {issue.Kind}")
@@ -275,7 +363,7 @@ internal static class AuditRunner
                 "valid" =>
                     "Result: VALID. The bundle is consistent and a trusted key signed a checkpoint that covers it.\n",
                 "unauthenticated" =>
-                    "Result: CONSISTENT BUT NOT AUTHENTICATED. No tampering was found, but no checkpoint signed by a trusted key covers the last entry, so the origin is unproven. Give --keys with the published public keys, and --checkpoints with checkpoints kept outside the database.\n",
+                    "Result: CONSISTENT BUT NOT AUTHENTICATED. No tampering was found, but no checkpoint signed by a trusted key covers the last entry, or the time of the retirement the bundle starts after is unproven. Give --keys with the published public keys, and --checkpoints with checkpoints kept outside the database; a retirement time is proven by its anchor receipt or from the database.\n",
                 _ =>
                     "Result: BROKEN. The issues above show where the bundle no longer matches its chain.\n",
             }
@@ -300,6 +388,8 @@ internal static class AuditRunner
                 checkpointsVerified = report.CheckpointsVerified,
                 unsignedTail = report.UnsignedTail,
                 firstBreak = report.FirstBreak,
+                retiredThrough = report.RetiredThrough,
+                anchorsRetired = report.AnchorsRetired,
                 issues = report.Issues.Select(issue => new
                 {
                     kind = issue.Kind.ToString(),

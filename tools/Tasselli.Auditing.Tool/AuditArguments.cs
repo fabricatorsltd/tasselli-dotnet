@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Tasselli.Auditing.Tool;
 
 // The parsed command line. A refusal names the option and says what is wrong.
@@ -8,9 +10,24 @@ internal sealed record AuditArguments(
     bool Json
 )
 {
+    // The retention class "" (partitions without one) is named "default".
+    public const string DefaultClass = "default";
+
+    /// <summary>Trusted retention public keys, in the --keys format.</summary>
+    public string? RetentionKeysFile { get; init; }
+
+    /// <summary>Minimum retention per retention class ("" for partitions without one).</summary>
+    public IReadOnlyDictionary<
+        string,
+        TimeSpan
+    > MinimumRetention { get; init; } = new Dictionary<string, TimeSpan>();
+
     public const string Usage = """
         Usage: tasselli-audit verify <bundle> [--keys <keys.json>]
-                                     [--checkpoints <anchors.jsonl>] [--json]
+                                     [--checkpoints <anchors.jsonl>]
+                                     [--retention-keys <keys.json>]
+                                     [--minimum-retention <class>=<days>d]...
+                                     [--json]
 
         Verifies an exported audit bundle (JSON Lines) without the application:
         sequence density, content hashes, the hash chain and every checkpoint.
@@ -35,6 +52,17 @@ internal sealed record AuditArguments(
                                 range (the manifest is not signed), so for a
                                 partial export give only checkpoints up to
                                 its end.
+          --retention-keys <file>
+                                Trusted retention public keys, in the --keys
+                                format. They verify the retirement a bundle of
+                                a retired chain starts after (its manifest's
+                                "origin"), never a checkpoint.
+          --minimum-retention <class>=<days>d
+                                The minimum retention of a retention class,
+                                repeatable; "default" names partitions without
+                                a class, for example default=3653d r2=731d. A
+                                bundle with an origin is refused without
+                                --retention-keys and a value for its class.
           --json                Print the result as JSON.
           -h, --help            Show this text.
 
@@ -43,7 +71,12 @@ internal sealed record AuditArguments(
         A broken chain, an altered entry or a removed tail is reported
         under its own issue kind. Entries that end before the manifest's
         toSequence are Truncated, and a bundle without entries is never
-        valid.
+        valid unless it is the origin of a fully retired chain.
+
+        RetirementUnattested is not tampering either: the tool cannot read a
+        host's anchor receipt format, so the time of a retirement is unproven
+        here. Verify the receipt with the anchor's own tooling, or verify the
+        chain from the database, where the access chain attests it.
         """;
 
     public static bool TryParse(
@@ -74,6 +107,8 @@ internal sealed record AuditArguments(
         string? bundle = null;
         string? keys = null;
         string? checkpoints = null;
+        string? retentionKeys = null;
+        var minimum = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         bool json = false;
         for (int index = 1; index < args.Count; index++)
         {
@@ -88,6 +123,28 @@ internal sealed record AuditArguments(
                     }
                     json = true;
                     break;
+                case "--minimum-retention":
+                    if (
+                        index + 1 >= args.Count
+                        || !TryMinimum(
+                            args[++index],
+                            out string retentionClass,
+                            out TimeSpan period
+                        )
+                    )
+                    {
+                        error =
+                            "--minimum-retention needs <class>=<days>d, for example default=3653d.";
+                        return false;
+                    }
+                    if (!minimum.TryAdd(retentionClass, period))
+                    {
+                        error =
+                            "--minimum-retention is given twice for one class.";
+                        return false;
+                    }
+                    break;
+                case "--retention-keys":
                 case "--keys":
                 case "--checkpoints":
                     if (
@@ -100,7 +157,15 @@ internal sealed record AuditArguments(
                         return false;
                     }
                     string value = args[++index];
-                    if ((arg == "--keys" ? keys : checkpoints) is not null)
+                    if (
+                        arg switch
+                        {
+                            "--keys" => keys,
+                            "--checkpoints" => checkpoints,
+                            _ => retentionKeys,
+                        }
+                        is not null
+                    )
                     {
                         error = arg + " is given twice.";
                         return false;
@@ -109,9 +174,13 @@ internal sealed record AuditArguments(
                     {
                         keys = value;
                     }
-                    else
+                    else if (arg == "--checkpoints")
                     {
                         checkpoints = value;
+                    }
+                    else
+                    {
+                        retentionKeys = value;
                     }
                     break;
                 default:
@@ -134,7 +203,51 @@ internal sealed record AuditArguments(
             error = "The bundle path is required.";
             return false;
         }
-        parsed = new AuditArguments(bundle, keys, checkpoints, json);
+        parsed = new AuditArguments(bundle, keys, checkpoints, json)
+        {
+            RetentionKeysFile = retentionKeys,
+            MinimumRetention = minimum,
+        };
+        return true;
+    }
+
+    // <class>=<days>d with a whole number of days from 1 to 36500; "default"
+    // is the class of partitions without one.
+    private static bool TryMinimum(
+        string value,
+        out string retentionClass,
+        out TimeSpan period
+    )
+    {
+        retentionClass = "";
+        period = default;
+        int equals = value.IndexOf('=', StringComparison.Ordinal);
+        if (equals < 1 || !value.EndsWith('d'))
+        {
+            return false;
+        }
+        string name = value[..equals];
+        if (
+            !int.TryParse(
+                value[(equals + 1)..^1],
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int days
+            ) || days is < 1 or > 36500
+        )
+        {
+            return false;
+        }
+        retentionClass = name == DefaultClass ? "" : name;
+        if (
+            retentionClass.Length > 0
+            && AuditRetirements.RetentionClass("Records:c-x." + retentionClass)
+                != retentionClass
+        )
+        {
+            return false;
+        }
+        period = TimeSpan.FromDays(days);
         return true;
     }
 }
