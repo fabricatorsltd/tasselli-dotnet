@@ -180,7 +180,7 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             );
 #pragma warning disable CA1849 // The synchronous save must stay synchronous.
         List<AuditEntryRecord> rows = sync
-            ? query.ToList()
+            ? [.. query]
             : await query.ToListAsync(cancellationToken);
 #pragma warning restore CA1849
         long latest = now + ClockSkew.Ticks;
@@ -275,7 +275,7 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             .Select(row => row.EntryId);
 #pragma warning disable CA1849 // The synchronous save must stay synchronous.
         List<Guid> found = sync
-            ? [.. pending.ToList(), .. seals.ToList()]
+            ? [.. pending, .. seals]
             :
             [
                 .. await pending.ToListAsync(cancellationToken),
