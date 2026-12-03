@@ -6,6 +6,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Security.Secrets;
+using Tasselli.Kernel.Common;
 using Tasselli.Tenancy;
 
 namespace Tasselli.Auditing.EntityFrameworkCore;
@@ -55,7 +57,10 @@ public static class AuditTrailRegistration
             ServiceDescriptor.Singleton<
                 IAuditChainSource,
                 EfRecordsChainSource<TContext>
-            >()
+            >(provider => new EfRecordsChainSource<TContext>(
+                provider.GetService<IDbContextFactory<TContext>>()
+                    ?? new MissingAuditContextFactory<TContext>()
+            ))
         );
         services.ConfigureDbContext<TContext>(
             (provider, options) =>
@@ -307,9 +312,12 @@ public static class AuditTrailRegistration
     }
 
     /// <summary>
-    /// Registers IAuditExporter and AuditChainVerifier over every registered
-    /// IAuditChainSource. Export records Audit.Exported through every
-    /// IAuditInspectionRecorder before it streams.
+    /// Registers IAuditExporter, AuditChainVerifier and IAuditChainSources
+    /// over every registered IAuditChainSource. With a host
+    /// ITenantDatabaseRouter, Records chains are read from the database
+    /// their s{Index}. prefix names, opened as the application principal, so
+    /// no IDbContextFactory is needed. Export records Audit.Exported through
+    /// every IAuditInspectionRecorder before it streams.
     /// </summary>
     public static IServiceCollection AddTasselliAuditExport(
         this IServiceCollection services,
@@ -338,7 +346,19 @@ public static class AuditTrailRegistration
             options.PublicKeys,
             provider.GetService<IAuditCheckpointSigner>()
         ));
-        services.TryAddSingleton<IAuditExporter, AuditExporter>();
+        services.TryAddSingleton<IAuditChainSources>(
+            provider => new TenantAuditChainSources(provider)
+        );
+        services.TryAddSingleton<IAuditExporter>(provider => new AuditExporter(
+            [],
+            provider.GetServices<IAuditInspectionRecorder>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IAuditCheckpointSigner>(),
+            provider.GetService<AuditVerificationKeys>(),
+            provider.GetService<ISecretProtector>(),
+            provider.GetService<IZonedClock>(),
+            provider.GetRequiredService<IAuditChainSources>()
+        ));
         services.TryAddSingleton<AuditChainVerifier>();
         return services;
     }

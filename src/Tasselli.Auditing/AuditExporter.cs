@@ -42,6 +42,13 @@ public sealed record AuditExportRequest(
     /// <summary>Impersonation: the subject whose session the exporter used.</summary>
     public string? ExporterOnBehalfOf { get; init; }
 
+    /// <summary>
+    /// The index of the database that holds an unprefixed legacy Records
+    /// chain in a host with a database per tenant; refused with
+    /// Audit.InvalidPartition for an Access chain or a prefixed partition.
+    /// </summary>
+    public short? Database { get; init; }
+
     public static AuditExportRequest For(
         AuditStream stream,
         string partition,
@@ -68,7 +75,10 @@ public interface IAuditExporter
     );
 }
 
-/// <summary>Exports any registered IAuditChainSource.</summary>
+/// <summary>
+/// Exports any registered IAuditChainSource; with chains, the source comes
+/// from IAuditChainSources and sources is not read.
+/// </summary>
 public sealed class AuditExporter(
     IEnumerable<IAuditChainSource> sources,
     IEnumerable<IAuditInspectionRecorder> recorders,
@@ -76,7 +86,8 @@ public sealed class AuditExporter(
     IAuditCheckpointSigner? signer = null,
     AuditVerificationKeys? keys = null,
     ISecretProtector? protector = null,
-    IZonedClock? zone = null
+    IZonedClock? zone = null,
+    IAuditChainSources? chains = null
 ) : IAuditExporter
 {
     private static readonly string TasselliVersion = typeof(AuditExporter)
@@ -86,7 +97,8 @@ public sealed class AuditExporter(
 
     private static readonly byte[] NewLine = [(byte)'\n'];
 
-    private readonly IAuditChainSource[] _sources = [.. sources];
+    private readonly IAuditChainSources _chains = chains
+        ?? new AuditChainSources(sources);
     private readonly IAuditInspectionRecorder[] _recorders = [.. recorders];
 
     public async Task<AuditExportResult> ExportAsync(
@@ -107,11 +119,20 @@ public sealed class AuditExporter(
         {
             throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-        IAuditChainSource source = _sources.FirstOrDefault(item =>
-            item.Stream == stream
+        IAuditChainSource source = (
+            request.Database is { } database
+                ? await _chains.ForDatabaseAsync(
+                    request.ChainId,
+                    database,
+                    cancellationToken
+                )
+                : await _chains.ForChainAsync(
+                    request.ChainId,
+                    cancellationToken
+                )
         )
             ?? throw new InvalidOperationException(
-                "No audit chain source is registered for the stream."
+                "No audit chain source holds the chain."
             );
         if (request.IncludeProtectedValues && stream == AuditStream.Access)
         {

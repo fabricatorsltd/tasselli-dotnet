@@ -25,6 +25,14 @@ public sealed class AuditExportRouteOptions
     public string ProtectedValuesPermission { get; set; } = "";
 
     /// <summary>
+    /// Optional, admin-only: required in addition to the export or verify
+    /// permission for the database query parameter, which reaches an
+    /// unprefixed legacy Records chain in the tenant database with that
+    /// index. Empty: the parameter is refused with 400.
+    /// </summary>
+    public string LegacyChainPermission { get; set; } = "";
+
+    /// <summary>
     /// Required: applies the fresh step-up the routes demand, for example
     /// routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
     /// Each request also checks that its endpoint carries an assurance
@@ -133,7 +141,8 @@ public static class AuditExportEndpoints
                     long? to,
                     DateTimeOffset? fromUtc,
                     DateTimeOffset? toUtc,
-                    bool? @protected
+                    bool? @protected,
+                    short? database
                 ) =>
                 {
                     if (
@@ -150,20 +159,20 @@ public static class AuditExportEndpoints
                     }
                     if (
                         @protected == true
-                        && !(
-                            await http
-                                .RequestServices.GetRequiredService<IAuthorizationService>()
-                                .AuthorizeAsync(
-                                    http.User,
-                                    http,
-                                    new TasselliPermissionRequirement(
-                                        options.ProtectedValuesPermission
-                                    )
-                                )
-                        ).Succeeded
+                        && !await GrantedAsync(
+                            http,
+                            options.ProtectedValuesPermission
+                        )
                     )
                     {
                         return Results.Forbid();
+                    }
+                    if (
+                        await SourceAsync(http, options, chainId, database) is
+                        { Refused: { } refused }
+                    )
+                    {
+                        return refused;
                     }
                     (string? subject, string? onBehalfOf) =
                         await InspectorAsync(http);
@@ -176,6 +185,7 @@ public static class AuditExportEndpoints
                         IncludeProtectedValues = @protected == true,
                         ExporterSubject = subject,
                         ExporterOnBehalfOf = onBehalfOf,
+                        Database = database,
                     };
                     http.Response.ContentType =
                         kind == AuditExportFormat.Csv
@@ -202,6 +212,7 @@ public static class AuditExportEndpoints
                     HttpContext http,
                     string stream,
                     string partition,
+                    short? database,
                     AuditVerifyInput? input
                 ) =>
                 {
@@ -220,17 +231,11 @@ public static class AuditExportEndpoints
                         return Results.BadRequest();
                     }
                     IServiceProvider services = http.RequestServices;
-                    IAuditChainSource? source = services
-                        .GetServices<IAuditChainSource>()
-                        .FirstOrDefault(item =>
-                            chainId.StartsWith(
-                                AuditChains.Name(item.Stream) + ":",
-                                StringComparison.Ordinal
-                            )
-                        );
+                    (IAuditChainSource? source, IResult? refused) =
+                        await SourceAsync(http, options, chainId, database);
                     if (source is null)
                     {
-                        return Results.NotFound();
+                        return refused!;
                     }
                     AuditVerificationKeys keys =
                         services.GetService<AuditVerificationKeys>()
@@ -297,6 +302,64 @@ public static class AuditExportEndpoints
             ? AuditChains.ChainId(value, partition)
             : null;
     }
+
+    // Legacy reach: only for an unprefixed Records partition, only when the
+    // host configured LegacyChainPermission and the caller holds it; the
+    // checks run before anything is read or recorded. 404 when no source or
+    // database holds the chain.
+    private static async Task<(
+        IAuditChainSource? Source,
+        IResult? Refused
+    )> SourceAsync(
+        HttpContext http,
+        AuditExportRouteOptions options,
+        string chainId,
+        short? database
+    )
+    {
+        if (database is { } index)
+        {
+            if (
+                string.IsNullOrWhiteSpace(options.LegacyChainPermission)
+                || index < 0
+                || !AuditChains.TryParse(
+                    chainId,
+                    out AuditStream stream,
+                    out string partition
+                )
+                || stream != AuditStream.Records
+                || AuditChainSources.NamesDatabase(partition)
+            )
+            {
+                return (null, Results.BadRequest());
+            }
+            if (!await GrantedAsync(http, options.LegacyChainPermission))
+            {
+                return (null, Results.Forbid());
+            }
+        }
+        IServiceProvider services = http.RequestServices;
+        IAuditChainSources chains = services.GetService<IAuditChainSources>()
+            ?? new AuditChainSources(services.GetServices<IAuditChainSource>());
+        IAuditChainSource? source = database is { } value
+            ? await chains.ForDatabaseAsync(chainId, value, http.RequestAborted)
+            : await chains.ForChainAsync(chainId, http.RequestAborted);
+        return source is null ? (null, Results.NotFound()) : (source, null);
+    }
+
+    private static async Task<bool> GrantedAsync(
+        HttpContext http,
+        string permission
+    ) =>
+        (
+            await http
+                .RequestServices.GetRequiredService<IAuthorizationService>()
+                .AuthorizeAsync(
+                    http.User,
+                    http,
+                    new TasselliPermissionRequirement(permission)
+                )
+        ).Succeeded;
 
     private static AuditExportFormat? Format(string? format) =>
         format switch
