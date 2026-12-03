@@ -387,8 +387,10 @@ le chiamate a `BeginPartition` nello stesso rilascio.
 Un host senza un `ITenantDatabaseRouter` registrato, oppure con
 `AddTasselliSingleTenantDatabase`, è un host con un solo database: non ha
 bisogno del prefisso, mantiene le sue partizioni e non esegue la protezione
-del database. Un host con un database per tenant deve registrare il suo router
-prima della prima scrittura, altrimenti le sue scritture non sono protette.
+del database, salvo che una partizione della grammatica delle aziende che
+nomina un indice diverso da 0 (`s1.c-acme`) fallisce con
+`Audit.InvalidPartition`, così un host con un database per tenant che ha
+dimenticato di registrare il suo router fallisce alla prima scrittura.
 
 ### Sigillare un database per tenant
 

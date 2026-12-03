@@ -141,7 +141,10 @@
   `Audit.InvalidPartition` and nothing is added; unprefixed partitions,
   `default` included, are refused from the first deploy, with no setting that
   admits them. Single-database hosts (no router, or the built-in one) keep their
-  partitions and run no guard.
+  partitions and run no guard, but refuse a company partition of another
+  index. Upgrade note: the tenant sealer treats a pre-0.32 chain named like
+  `s<n>.x` (prefixed, outside the company grammar) as foreign and never seals
+  it; rename such partitions before adopting the tenant sealer.
   `IAuditCapturePolicy` decides per partition and entity type whether an entry
   is written (skips counted on `tasselli.audit.capture_skipped`);
   `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which

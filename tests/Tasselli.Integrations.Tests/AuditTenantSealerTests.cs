@@ -688,7 +688,16 @@ internal sealed class TenantDatabases : IAsyncDisposable
         AuditActorKind.Service
     );
 
+    // The database a seeding write claims: the writer's guard checks the
+    // context against it, so a test can place a chain in any database.
+    private static readonly AsyncLocal<short?> Claimed = new();
+
     private readonly Dictionary<short, AuditFixture> _tenants = [];
+    private readonly Dictionary<
+        short,
+        DbContextOptions<AuditTestContext>
+    > _seeded = [];
+    private readonly ServiceProvider _seeder;
     private readonly int[] _indexQueries = [0];
     private readonly DbContextOptions _account;
     private readonly bool _postgres;
@@ -746,6 +755,35 @@ internal sealed class TenantDatabases : IAsyncDisposable
             new TenantDatabase(0),
         ];
         Router = new TestRouter(this);
+        var seeding = new ServiceCollection();
+        seeding.AddLogging();
+        seeding.AddSingleton<TimeProvider>(Clock);
+        seeding.AddSingleton<ISecretProtector>(AuditFixture.Protector);
+        seeding.AddSingleton<
+            IAuditPartitionResolver,
+            TenantPartitionResolver
+        >();
+        seeding.AddSingleton<ITenantDatabaseRouter>(new SeedingRouter());
+        seeding.AddTasselliAuditTrail<AuditTestContext>();
+        _seeder = seeding.BuildServiceProvider();
+        foreach ((short index, AuditFixture fixture) in _tenants)
+        {
+            string connection;
+            using (AuditTestContext context = fixture.CreateDbContext())
+            {
+                connection = context.Database.GetConnectionString()!;
+            }
+            var options = new DbContextOptionsBuilder<AuditTestContext>();
+            if (postgres)
+            {
+                TestServer.UseConnection(options, connection);
+            }
+            else
+            {
+                options.UseSqlite(connection);
+            }
+            _seeded[index] = options.UseTasselliAuditTrail(_seeder).Options;
+        }
     }
 
     public static async Task<TenantDatabases> CreateAsync(
@@ -811,9 +849,18 @@ internal sealed class TenantDatabases : IAsyncDisposable
     public async Task WriteAsync(short index, string partition)
     {
         AuditFixture fixture = _tenants[index];
+        // A company partition goes through a writer whose router places it
+        // where the test wants; a legacy one through the unrouted fixture.
+        bool company = AuditPartitions.TryParse(
+            partition,
+            out AuditCompanyPartition named
+        );
+        Claimed.Value = company ? named.Index : null;
         using (fixture.Scope.RunAs(Worker))
         {
-            await using AuditTestContext context = fixture.CreateDbContext();
+            await using AuditTestContext context = company
+                ? new AuditTestContext(_seeded[index])
+                : fixture.CreateDbContext();
             context.Add(new AuditBatch { Tenant = partition, Name = "n" });
             await context.SaveChangesAsync();
         }
@@ -886,6 +933,7 @@ internal sealed class TenantDatabases : IAsyncDisposable
         {
             await fixture.DisposeAsync();
         }
+        await _seeder.DisposeAsync();
         Signer.Dispose();
     }
 
@@ -913,6 +961,39 @@ internal sealed class TenantDatabases : IAsyncDisposable
                     + ";Pooling=False;Default Timeout=30"
             );
         }
+    }
+
+    private sealed class SeedingRouter : ITenantDatabaseRouter
+    {
+        public TenantDatabase AccountDatabase => new(0);
+
+        public ValueTask<TenantDatabase?> ForScopeAsync(
+            string scope,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult<TenantDatabase?>(null);
+
+        public ValueTask<TenantDatabase?> ForIndexAsync(
+            short index,
+            CancellationToken cancellationToken
+        ) =>
+            ValueTask.FromResult<TenantDatabase?>(
+                index >= 0 ? new TenantDatabase(index) : null
+            );
+
+        public IAsyncEnumerable<TenantDatabase> AllAsync(
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+
+        public ValueTask<short?> IndexOfAsync(
+            DbContext context,
+            CancellationToken cancellationToken
+        ) => ValueTask.FromResult(Claimed.Value);
+
+        public ValueTask<DbContext> OpenAsync(
+            TenantDatabase database,
+            TenantDatabaseAccess access,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
     }
 
     private sealed class TestRouter(TenantDatabases owner)

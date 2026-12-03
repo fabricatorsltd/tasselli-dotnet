@@ -358,9 +358,10 @@ business change rolls back. Change the partition resolution or the
 
 A host without a registered `ITenantDatabaseRouter`, or with
 `AddTasselliSingleTenantDatabase`, is a single-database host: it needs no
-prefix, keeps its partitions and runs no database guard. A host with a
-database per tenant must register its router before the first write, or its
-writes are not guarded.
+prefix, keeps its partitions and runs no database guard, except that a
+partition of the company grammar naming an index other than 0 (`s1.c-acme`)
+fails with `Audit.InvalidPartition`, so a host with a database per tenant that
+forgot to register its router fails on its first write.
 
 ### Seal a database per tenant
 

@@ -158,8 +158,13 @@
   grammatica e nominare il database a cui il contesto è connesso, altrimenti
   `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni senza
   prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
-  impostazioni che le ammettano. Gli host con un solo database (nessun router, o quello incluso)
-  mantengono le loro partizioni e non eseguono la protezione. `IAuditCapturePolicy` decide per partizione e tipo di
+  impostazioni che le ammettano. Gli host con un solo database (nessun router,
+  o quello incluso) mantengono le loro partizioni e non eseguono la
+  protezione, ma rifiutano una partizione di azienda di un altro indice. Nota
+  di aggiornamento: il sealer dei tenant tratta una chain precedente alla 0.32
+  con un nome come `s<n>.x` (con prefisso, fuori dalla grammatica delle
+  aziende) come estranea e non la sigilla mai; rinomina queste partizioni
+  prima di adottare il sealer dei tenant. `IAuditCapturePolicy` decide per partizione e tipo di
   entità se una voce viene scritta (le voci saltate si contano su
   `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
   registra `ChainAuditCapturePolicy`, che segue le voci di interruttore

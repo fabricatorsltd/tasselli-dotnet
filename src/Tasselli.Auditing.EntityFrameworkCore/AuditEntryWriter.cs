@@ -195,7 +195,8 @@ internal sealed class AuditEntryWriter(
     /// (a router other than the built-in single one) the partition must
     /// follow the company grammar, name a database the router knows, and be
     /// the database the context is connected to. A single-database host (no
-    /// router, or the built-in single one) is not checked.
+    /// router, or the built-in single one) only refuses a company partition
+    /// of another index.
     /// </summary>
     public async ValueTask GuardAsync(
         DbContext context,
@@ -207,6 +208,18 @@ internal sealed class AuditEntryWriter(
             services.GetService<ITenantDatabaseRouter>();
         if (!IsMultiDatabase(router))
         {
+            // A company partition of another database in a host without a
+            // router is a host that forgot to register it: refuse loudly.
+            if (
+                AuditPartitions.TryParse(
+                    partition,
+                    out AuditCompanyPartition named
+                )
+                && named.Index != 0
+            )
+            {
+                throw new AuditException(AuditErrorCodes.InvalidPartition);
+            }
             return;
         }
         if (
