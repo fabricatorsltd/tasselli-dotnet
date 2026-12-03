@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Tasselli.Application.Notifications;
 using Tasselli.Infrastructure.Notifications;
 using Tasselli.Notifications.AspNetCore;
@@ -259,16 +261,48 @@ public sealed class NotificationHubTests
         Assert.Null(await CompletionErrorAsync(socket));
     }
 
+    [Fact]
+    public async Task AReaderFailureIsLoggedWithItsTypeOnly()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Access.Reader("ada", "a/1", Subject(1));
+        fixture.Access.ReaderFailure = new InvalidOperationException("secret");
+        using var logs = new HubLogs();
+        await using WebApplication app = await StartAsync(fixture, logs);
+        await using HubConnection connection = Connect(app, "ada");
+        await connection.StartAsync();
+
+        await Assert.ThrowsAsync<HubException>(() =>
+            connection.InvokeAsync("Watch", "a/1")
+        );
+        (LogLevel level, string message, Exception? error) = Assert.Single(
+            logs.Entries
+        );
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains(
+            nameof(InvalidOperationException),
+            message,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("secret", message, StringComparison.Ordinal);
+        Assert.Null(error);
+    }
+
     private static string Expected(string code) =>
         "An unexpected error occurred invoking 'Watch' on the server. HubException: "
         + code;
 
     private static async Task<WebApplication> StartAsync(
-        NotificationStoreFixture fixture
+        NotificationStoreFixture fixture,
+        ILoggerProvider? logs = null
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         fixture.AddServices(builder.Services);
         builder.Services.AddTasselliNotificationHub();
         builder
@@ -358,6 +392,44 @@ public sealed class NotificationHubTests
                         : null;
                 }
             }
+        }
+    }
+
+    // Records the hub's own log entries.
+    private sealed class HubLogs : ILoggerProvider
+    {
+        public ConcurrentQueue<(
+            LogLevel Level,
+            string Message,
+            Exception? Error
+        )> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(TasselliNotificationHub).FullName
+                ? new Recorder(Entries)
+                : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public void Dispose() { }
+
+        private sealed class Recorder(
+            ConcurrentQueue<(LogLevel, string, Exception?)> entries
+        ) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            ) =>
+                entries.Enqueue(
+                    (logLevel, formatter(state, exception), exception)
+                );
         }
     }
 }
