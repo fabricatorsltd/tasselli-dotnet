@@ -128,11 +128,19 @@ internal static class NotificationUnsubscribeTokens
                 return false;
             }
         }
-        if (
-            !Base64Url.TryDecodeFromChars(text, bytes, out int written)
-            || written != bytes.Length
-        )
+        try
         {
+            if (
+                !Base64Url.TryDecodeFromChars(text, bytes, out int written)
+                || written != bytes.Length
+            )
+            {
+                return false;
+            }
+        }
+        catch (FormatException)
+        {
+            // Bits left over in the last character.
             return false;
         }
         Span<char> again = stackalloc char[text.Length];
