@@ -434,6 +434,7 @@ internal sealed class SubjectErasureRun(
             );
         }
         bool eventWritten = false;
+        int loginsSkipped = 0;
         try
         {
             SubjectErasureIdentityResult result = await identity.EraseAsync(
@@ -444,6 +445,7 @@ internal sealed class SubjectErasureRun(
             );
             _reports.AddRange(result.Stores);
             eventWritten = result.EventWritten;
+            loginsSkipped = result.LoginsSkipped;
         }
         catch (Exception error) when (!Cancelled(error, cancellationToken))
         {
@@ -518,6 +520,7 @@ internal sealed class SubjectErasureRun(
             AccountRecreated = recreated,
             RerunAfter = rerunAfter,
             PreviewTextsSkipped = scope.PreviewTextsSkipped,
+            LoginsSkipped = loginsSkipped,
         };
     }
 

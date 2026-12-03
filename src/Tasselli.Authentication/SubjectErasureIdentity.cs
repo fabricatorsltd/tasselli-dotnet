@@ -59,6 +59,10 @@ internal sealed record SubjectErasureIdentityResult(
     bool EventWritten
 )
 {
+    // Logins left out of the attempt limit digests because another account
+    // resolves them now, or the resolver could not tell.
+    public int LoginsSkipped { get; init; }
+
     public override string ToString() => "[subject erasure identity result]";
 }
 

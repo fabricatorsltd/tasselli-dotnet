@@ -53,7 +53,7 @@ public sealed record SubjectErasureRequest(
     /// <summary>Reuse the id of an incomplete run to finish it; a new id is a new erasure.</summary>
     public Guid ErasureId { get; init; } = Guid.NewGuid();
 
-    /// <summary>Login texts the subject used (username, email); finds login-keyed attempt limits. At most 16.</summary>
+    /// <summary>Login texts the subject used (username, email); finds login-keyed attempt limits. At most 16, 256 characters each. A login the account resolver maps to another account is skipped and counted in SubjectErasureReport.LoginsSkipped.</summary>
     public ImmutableArray<string> Logins { get; init; } = [];
 
     /// <summary>Exact recipient spellings the product mailed the subject at. At most 16, 320 characters each.</summary>
@@ -184,6 +184,9 @@ public sealed record SubjectErasureReport(
 
     /// <summary>Distinct PreviewTexts of 1 or 2 characters that were not replaced anywhere: too short to replace safely. Mask them yourself or accept them.</summary>
     public int PreviewTextsSkipped { get; init; }
+
+    /// <summary>Distinct Logins whose attempt limits were kept because the account resolver maps them to another account now, or failed to answer (the run is then Incomplete).</summary>
+    public int LoginsSkipped { get; init; }
 
     /// <summary>Refused runs only: Erasure.InvalidRequest, Erasure.NotConfirmed or Erasure.NotLegacy.</summary>
     public string? ErrorCode { get; init; }

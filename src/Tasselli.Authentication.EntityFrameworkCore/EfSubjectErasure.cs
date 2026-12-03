@@ -898,19 +898,23 @@ internal sealed class EfIdentityErasure<TContext>(
     )
     {
         ActionLimiterOptions limiter = limits.Value;
-        ImmutableArray<string> digests = limiter.IsValid()
-            ? ActionLimitDigest.Erasure(
+        ImmutableArray<string> digests = default;
+        LoginOwnership logins = new([], 0, false);
+        if (limiter.IsValid())
+        {
+            logins = await OwnLoginsAsync(scope, cancellationToken);
+            digests = ActionLimitDigest.Erasure(
                 limiter.PartitionKey,
                 scope.AccountKey,
-                scope.Logins,
+                logins.Kept,
                 passwords.Value,
                 identity.Value,
                 services
                     .GetService<IOptions<TasselliEmailConfirmationOptions>>()
                     ?.Value
                     ?? new()
-            )
-            : default;
+            );
+        }
         SubjectErasureIdentityResult result = await _store.EraseIdentityAsync(
             scope,
             actorKey,
@@ -918,7 +922,25 @@ internal sealed class EfIdentityErasure<TContext>(
             digests,
             cancellationToken
         );
-        return result with { Stores = [.. result.Stores.Select(Reached)] };
+        return result with
+        {
+            Stores =
+            [
+                .. result
+                    .Stores.Select(Reached)
+                    .Select(report =>
+                        logins.Unchecked
+                        && report.Store == "action_limits"
+                        && report.Outcome == SubjectErasureOutcome.Done
+                            ? report with
+                            {
+                                Outcome = SubjectErasureOutcome.Partial,
+                            }
+                            : report
+                    ),
+            ],
+            LoginsSkipped = logins.Skipped,
+        };
     }
 
     public Task<bool> AccountExistsAsync(
@@ -942,6 +964,85 @@ internal sealed class EfIdentityErasure<TContext>(
         );
 
     public override string ToString() => "[identity erasure]";
+
+    // A login the product resolves to another account now (a recycled
+    // address, a reused username) keys that person's attempt limits:
+    // deleting them would reset a live account's brute-force counters. Only
+    // logins the resolver does not know or resolves to this subject are
+    // erased. A resolver that throws leaves the login's rows in place and
+    // the action_limits store Partial, so the run stays Incomplete. Without
+    // a resolver no account owns a login and every one is erased.
+    private async Task<LoginOwnership> OwnLoginsAsync(
+        SubjectErasureScope scope,
+        CancellationToken cancellationToken
+    )
+    {
+        IAuthenticationAccountResolver? resolver =
+            services.GetService<IAuthenticationAccountResolver>();
+        if (resolver is null || scope.Logins.IsDefaultOrEmpty)
+        {
+            return new(scope.Logins.IsDefault ? [] : scope.Logins, 0, false);
+        }
+        List<string> kept = [];
+        int skipped = 0;
+        bool unknown = false;
+        foreach (string login in scope.Logins)
+        {
+            // The digests skip a login the resolver would never see.
+            if (PasswordCredentialService.Login(login) is not { } normalized)
+            {
+                kept.Add(login);
+                continue;
+            }
+            AccountResolution? owner;
+            try
+            {
+                owner = await resolver.ResolveLoginAsync(
+                    normalized,
+                    cancellationToken
+                );
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                skipped++;
+                unknown = true;
+                continue;
+            }
+            if (owner is null || Owns(owner.Subject, scope.AccountKey))
+            {
+                kept.Add(login);
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+        return new([.. kept], skipped, unknown);
+    }
+
+    private static bool Owns(AuthenticationSubject? subject, string accountKey)
+    {
+        try
+        {
+            return subject is not null
+                && string.Equals(
+                    AuthenticationRules.SubjectKey(subject),
+                    accountKey,
+                    StringComparison.Ordinal
+                );
+        }
+        catch (Exception error)
+            when (error is StrongAuthenticationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private sealed record LoginOwnership(
+        ImmutableArray<string> Kept,
+        int Skipped,
+        bool Unchecked
+    );
 
     private SubjectErasureStoreReport Reached(SubjectErasureStoreReport report)
     {
