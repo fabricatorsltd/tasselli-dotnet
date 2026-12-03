@@ -247,6 +247,11 @@
   uno proprio prima, o lo sostituisca con `AddSingleton`: `inbox` con `{ v }` al gruppo dell'hub che `Watch` apre per lo scope
   e i destinatari della notifica, così gli avvisi inviati raggiungono solo chi
   osserva quello scope.
+- Documentate le notifiche con un database per tenant: il router dell'host, un
+  database dell'account con un altro tipo di contesto, il controllo dello store
+  (un contesto che il router non sa collocare e lo scope dell'account su un
+  database di tenant vengono rifiutati), il cursore unito tra i database e i
+  tempi del dispatcher per database.
 
 ## 0.31.0 (2026-12-02)
 

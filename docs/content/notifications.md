@@ -267,6 +267,38 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   `Notifications.InvalidSetting`.
 
 
+### Per-tenant databases
+
+A host with a database per tenant registers its own `ITenantDatabaseRouter`
+before `AddTasselliNotifications`, once for notifications and audit. Every
+database the router lists maps the eleven tables, the account database
+included; the account database may use another `DbContext` type than the
+tenant databases, since the router hands out plain `DbContext` instances.
+
+- `ForScopeAsync` maps a product scope to exactly one database, so scope
+  strings must be unique across tenants. A null answer is
+  `Notifications.NotFound` on reads.
+- `IndexOfAsync` answers which database a caller's context is on, from the
+  product's own tenant resolution (for example a tag it sets on the contexts it
+  opens). The writer refuses with `Notifications.WrongStore`, before adding
+  anything, a context the router cannot place (null), a context on another
+  database than the scope's, and a `tasselli:account` publication on any
+  database but `AccountDatabase`.
+- Reads open the scope's database and the account database with
+  `TenantDatabaseAccess.Application`, only after the reader resolved. The list
+  merges both newest first; on an equal creation instant the scope's row comes
+  first, and the cursor keeps one position per database index, so a database
+  that runs out of rows leaves the other paging. Mark read writes in the
+  database that holds the notification; read-all writes one watermark in each.
+- Indexes are non-negative, unique and stable across restarts: the cursor and
+  the dispatcher name a database by its index.
+
+The dispatcher passes each database on `TenantDatabasePasses` with the
+notification timing: a database without work waits 2, 4, 8 and 16 seconds and
+then `IdleInterval` (30 seconds); a failing database is skipped for 30
+seconds, work hints included, while the others keep their schedule; a commit
+of delivery rows on the publishing node passes that database at once.
+
 ## HTTP routes
 
 `Tasselli.Notifications.AspNetCore` maps the inbox for the signed-in caller:

@@ -281,6 +281,42 @@ venga aperto.
   `Notifications.InvalidSetting`.
 
 
+### Database per tenant
+
+Un host con un database per tenant registra il proprio `ITenantDatabaseRouter`
+prima di `AddTasselliNotifications`, una sola volta per notifiche e audit.
+Ogni database elencato dal router mappa le undici tabelle, compreso il
+database dell'account; il database dell'account può usare un tipo di
+`DbContext` diverso da quello dei database dei tenant, perché il router
+restituisce semplici istanze di `DbContext`.
+
+- `ForScopeAsync` associa uno scope del prodotto a un solo database, quindi le
+  stringhe di scope devono essere uniche tra i tenant. Una risposta null è
+  `Notifications.NotFound` nelle letture.
+- `IndexOfAsync` indica su quale database si trova il contesto del chiamante,
+  in base alla risoluzione del tenant del prodotto (per esempio un tag che
+  imposta sui contesti che apre). Lo scrittore rifiuta con
+  `Notifications.WrongStore`, prima di aggiungere qualsiasi cosa, un contesto
+  che il router non sa collocare (null), un contesto su un database diverso da
+  quello dello scope e una pubblicazione `tasselli:account` su un database
+  diverso da `AccountDatabase`.
+- Le letture aprono il database dello scope e quello dell'account con
+  `TenantDatabaseAccess.Application`, solo dopo aver risolto il lettore.
+  L'elenco li unisce dalla più recente; a parità di istante di creazione viene
+  prima la riga dello scope, e il cursore tiene una posizione per indice di
+  database, così un database che esaurisce le righe lascia scorrere l'altro.
+  Segna come letta scrive nel database che contiene la notifica; leggi tutto
+  scrive un watermark in ciascuno.
+- Gli indici sono non negativi, unici e stabili tra i riavvii: il cursore e il
+  dispatcher identificano un database con il suo indice.
+
+Il dispatcher passa ogni database con `TenantDatabasePasses` e i tempi delle
+notifiche: un database senza lavoro attende 2, 4, 8 e 16 secondi e poi
+`IdleInterval` (30 secondi); un database in errore viene saltato per 30
+secondi, segnali di lavoro compresi, mentre gli altri mantengono il proprio
+ritmo; il commit di righe di consegna sul nodo che pubblica passa subito quel
+database.
+
 ## Route HTTP
 
 `Tasselli.Notifications.AspNetCore` mappa la inbox per il chiamante
