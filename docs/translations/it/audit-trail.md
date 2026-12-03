@@ -1719,7 +1719,7 @@ public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider serv
 `AddTasselliAuditTrail`; uno che il router costruisce con `new` no, e i suoi
 salvataggi non scrivono voci, quindi il router lo aggiunge con
 `UseTasselliAuditTrail`, che richiede `AddTasselliAuditTrail` nel container. Il
-controllo qui sopra lascia l'host di retention, che non la registra, con un
+controllo qui sopra lascia l'host di retention, che non lo registra, con un
 context semplice: apre comunque un context `Application` all'avvio, solo per
 leggere il modello, quindi il suo router deve saperne costruire uno. Un context
 che non scrive non ha bisogno dell'interceptor: i context `Sealer` e `Retention`
@@ -1765,7 +1765,7 @@ conservare per un obbligo di legge e quelle che non devi conservare vanno in
 classi di retention diverse, che sono partizioni diverse: vedi "Cancellazione e
 audit trail".
 
-### Passo 4: sigillare con un sealer dei tenant
+### Passo 4: sigillare con un solo sealer dei tenant
 
 ```csharp
 services.AddTasselliAuditTrail<TenantDbContext>();
@@ -1843,7 +1843,7 @@ della prima esecuzione.
 
 Una chain non si sposta mai: la sua partizione nomina il database in cui è nata e
 ogni anello ne fa l'hash. Tasselli non ha un'operazione che sposti un'azienda,
-quindi i passi sono tuoi. Scrivi una ultima voce nella vecchia chain che nomini
+quindi i passi sono tuoi. Scrivi un'ultima voce nella vecchia chain che nomini
 la nuova partizione e lascia che un checkpoint la copra; apri la nuova chain
 dell'azienda nel database di destinazione con il prefisso di destinazione, con
 una prima voce che nomini l'id della vecchia chain e l'hash del suo checkpoint
@@ -1902,12 +1902,12 @@ quando adotti `Field` su un campo che ha già delle voci.
   `new AuditReason("invoice.approved")`. Lascia il testo null: viene memorizzato
   in chiaro e con hash, e non può mai essere rimosso, quindi non deve portare i
   dati di nessuno.
-- Usa `AddTasselliAuditSessionActor`. Lascia `DisplayName` null, e lo snapshot in
+- Usa `AddTasselliAuditSessionActor`: questo attore lascia `DisplayName` a null, e lo snapshot in
   chiaro non può essere cancellato, quindi tienilo null. La schermata risolve
   `actor.key` tramite la tua tabella utenti: la chiave è
   `AuthenticationRules.SubjectKey(subject)`, quindi memorizzala accanto a ogni
   utente, oppure calcolala quando disegni.
-- Tieni fuori dal trail i dati che non ti serve conservare: `Exclude`. `Protect`
+- Tieni fuori dal trail i dati che non ti serve conservare: escludili con `Exclude`. `Protect`
   limita chi può leggere un valore, non quanto resta: un valore protetto viene
   conservato fino al ritiro della sua chain, come ogni altro.
 
@@ -2014,7 +2014,7 @@ Disegnalo dai campi, non dai nomi delle proprietà:
 ### Passo 6: rivelare i valori protetti
 
 Mappa le route di rivelazione con lo step-up di "Rivelare i valori protetti".
-Una schermata chiede la stessa query sulla forma `/reveal` dopo aver ottenuto lo
+Una schermata chiede la stessa query sulla variante `/reveal` dopo aver ottenuto lo
 step-up (una prova nell'header di step-up, o una finestra di elevazione aperta),
 per al massimo 20 voci a pagina. Mostra il motivo per cui lo chiedi: ogni
 rivelazione viene registrata in `Access:<partition>` con la persona presente, e
@@ -2054,11 +2054,11 @@ Cosa ne segue:
   altro tipo di entità ha bisogno di una propria base e di un periodo più breve:
   scrivilo in una chain con un'altra classe di retention
   (`AuditPartitions.Company(index, company, "r2")`) e dai a quella classe un
-  periodo più breve in `AuditRetentionOptions.Classes`. La retention funziona per
+  periodo più breve in `AuditRetentionOptions.Classes`. Il ritiro funziona per
   chain, quindi ogni classe si ritira con la propria tempistica. Le voci
   conservate sono trattate solo per lo scopo della retention e lette solo con il
-  permesso del registro delle modifiche. Se si applichi loro una limitazione
-  dell'articolo 18 lo decide il consulente.
+  permesso del registro delle modifiche. Spetta al consulente decidere se si applichi loro
+  una limitazione dell'articolo 18.
 - Un flusso scrive una partizione, e un `BeginPartition` annidato con un'altra
   partizione lancia un'eccezione a meno che lo scope esterno sia
   cross-partition, quindi un caso d'uso che modifica entità di due classi le
@@ -2066,7 +2066,7 @@ Cosa ne segue:
 - La copia write-once di un `IAuditRetirementArchive` è una copia di dati
   personali. Ha bisogno di una propria data di fine e di una propria
   cancellazione, o sopravvive al periodo per cui è stata fatta.
-- Le chiavi attore sono pseudonimi, non anonime. La chiave è lo SHA-256 in
+- Le chiavi attore sono pseudonimi, non dati anonimi. La chiave è lo SHA-256 in
   esadecimale minuscolo dell'authority, un byte zero e l'id utente, quindi
   chiunque abbia un id utente e l'authority può calcolarla, e l'`EntityKey` di un
   record utente o persona può portare quell'id utente. È la stessa
@@ -2258,7 +2258,7 @@ si connette il tuo context delle identità: la access chain, gli eventi di
 ispezione e `Audit.Retired` stanno lì, a qualunque tenant appartenga una chain.
 
 Non eseguire gli script qui sopra invariati in un database di tenant. Lo script
-PostgreSQL nomina entrambi gli schemi in singole istruzioni (`GRANT USAGE ON
+PostgreSQL nomina entrambi gli schemi nella stessa istruzione (`GRANT USAGE ON
 SCHEMA audit, security`, e ogni `GRANT` sulle tabelle `audit.` insieme alle
 tabelle `security.`), quindi fallisce dove lo schema `security` non esiste.
 Dividilo per schema: tieni gli oggetti `audit` e `USAGE ON SCHEMA audit` per i
@@ -2278,7 +2278,7 @@ Tasselli non può vederlo per un tuo router: un router che apre `Sealer` o
 `Retention` come principal applicativo elimina la separazione che queste
 tabelle descrivono, e Tasselli non lo rileva (vedi [database dei
 tenant](doc:tenant-databases)). Solo il router integrato rifiuta all'avvio un
-principal di retention mancante. Prova i ruoli da te: apri ciascuno e prova un
+principal di retention mancante. Prova i ruoli da te: aprili uno per uno e prova un
 `UPDATE` di `audit_entries`, che ogni principal deve vedersi rifiutare.
 
 ## Errori e metriche
@@ -2317,7 +2317,7 @@ zero, e su un `seal_lag` in crescita.
 
 ## Aggiornare dalla 0.31.0
 
-Cosa non cambia: nessun contenuto di hash, quindi ogni chain scritta dalla 0.31.0
+Cosa non cambia: nessun contenuto incluso nell'hash, quindi ogni chain scritta dalla 0.31.0
 verifica invariata e resta sigillabile. I test di Tasselli conservano un database
 che la 0.31.0 ha scritto e sigillato (cinque voci, cinque sigilli, un checkpoint
 firmato) e controllano che le sue voci mantengano i loro hash, che verifichi e
@@ -2362,7 +2362,7 @@ modifica di schema per te. Procedi con questi passi in ordine:
      che fa nominare i database alle partizioni: `AddTasselliAuditSealer`
      rifiuta di avviarsi accanto a esso, e ogni scrittura su `default` o su
      un'altra partizione senza prefisso fallisce con `Audit.InvalidPartition`.
-     Quindi va in produzione insieme alle voci seguenti, mai prima.
+     Quindi va in produzione insieme ai punti seguenti, mai prima.
    - Cambia la risoluzione delle partizioni, o le chiamate a `BeginPartition`,
      così che ogni partizione sia `s{Index}.c-{company}`. Da questo rilascio una
      scrittura su `default`, o su qualsiasi partizione senza il prefisso,
