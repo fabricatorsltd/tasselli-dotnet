@@ -98,6 +98,16 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                 nameof(inspection)
             );
         }
+        // A valid chain id never holds '@', so the "{chainId}@{index}"
+        // storage of InspectionRow cannot be forged without a database, and
+        // a negative index would not read back.
+        if (
+            !AuditChains.TryParse(inspection.ChainId, out _, out _)
+            || inspection.Database < 0
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidPartition);
+        }
         string? performer = Bounded(inspection.SubjectKey);
         string? onBehalfOf = Bounded(inspection.OnBehalfOfKey);
         (string? account, string? actor) = (
@@ -201,6 +211,20 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         {
             Database = database,
         };
+    }
+
+    // The inspection rows of one inspected chain: stored as the chain id, or
+    // as "{chainId}@{index}" when a legacy reach named the database.
+    internal static IQueryable<AuthenticationAuditInspectionRecord> InspectionsOf(
+        IQueryable<AuthenticationAuditInspectionRecord> rows,
+        string chainId
+    )
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        string withDatabase = chainId + "@";
+        return rows.Where(row =>
+            row.ChainId == chainId || row.ChainId.StartsWith(withDatabase)
+        );
     }
 
     /// <summary>
