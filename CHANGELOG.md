@@ -296,6 +296,28 @@
   when the host registers its own `ITenantDatabaseRouter`: its partitions name
   databases, so use `AddTasselliAuditTenantSealer`. The built-in single
   database router still starts with it.
+- Add the audit read API. `AuditPayload.Read` parses stored payloads of
+  formats 1 and 2 without Protected or Excluded values. `IAuditEntryReader`,
+  `AuditEntryQuery`, `AuditEntryView`, `AuditEntryPage`, `AuditEntryOrder`,
+  `IAuditReadAccess` and `AuditReader` (in `Tasselli.Auditing`) page one
+  partition's Records chain newest first by recorded time or by seal sequence,
+  with an opaque cursor bound to its query, an entity type or `app.` prefix,
+  entity key, action and time range; `AddTasselliAuditEntryReader<TContext>()`
+  registers the EF reader, which follows the export rule for tenant databases.
+  `MapTasselliAuditEntries` (in `Tasselli.Auditing.AspNetCore`) maps
+  `GET {prefix}/records/entries`, `/{id}` and their `/reveal` forms behind
+  `ReadPermission`, `IAuditReadAccess` (null answers 404) and
+  `ReadRateLimitPolicy`; reveals add `RevealPermission`, `MayReveal`, a fresh
+  step-up of at least `MultiFactor` within `RevealMaximumAge` (5 minutes by
+  default, at most 15, checked at mapping and per request),
+  `RevealRateLimitPolicy`, refuse impersonation, serve at most 20 entries and
+  record `Audit.Revealed` before the body (503 when that fails).
+  `RecordViews` (off by default) records `Audit.Viewed`. Migration:
+  `audit_entries` gains the index `(ChainId, EntityType, EntityKey,
+  RecordedUtcTicks, Id)` and `(ChainId, RecordedUtcTicks)` becomes
+  `(ChainId, RecordedUtcTicks, Id)`; `Format` of
+  `authentication_audit_inspection` widens from 16 to 80 characters. No hashed
+  content changes.
 
 ## 0.31.0 (2026-12-02)
 
