@@ -345,6 +345,8 @@ dell'account:
 | --- | --- |
 | Notifiche indirizzate al soggetto | Eliminate con testi, menzioni, letture, consegne (compreso lo snapshot dell'indirizzo) e righe dei destinatari |
 | Notifiche scritte dal soggetto (`Actor`, o un valore di `ActorKeys`) o che lo menzionano | Conservate: autore rimosso, ogni valore di `PreviewTexts` sostituito con `[redacted]` in titoli e testi (tagliati a 160 e 1000 caratteri), parametri impostati a `{}`, la riga di menzione del soggetto eliminata |
+| Notifiche `tasselli:account` la cui chiave sorgente contiene la chiave dell'account del soggetto (un membro dello staff in un evento di impersonificazione) | Conservate e oscurate come sopra; la chiave dell'account nella chiave sorgente sostituita con un token casuale `erased-` |
+| Snapshot dell'indirizzo delle consegne uguali a uno dei `MailAddresses` | Rimossi |
 | Letture, watermark di lettura, preferenze, impostazioni del digest, digest, righe dei destinatari e target di disiscrizione del soggetto | Eliminati |
 
 Le notifiche di gruppo che non menzionano il soggetto non vengono toccate. La

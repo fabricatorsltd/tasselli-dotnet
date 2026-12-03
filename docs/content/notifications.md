@@ -325,6 +325,8 @@ the subject by its account key:
 | --- | --- |
 | Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
 | Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `PreviewTexts` value replaced with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted |
+| `tasselli:account` notifications whose source key holds the subject's account key (a staff member in an impersonation event) | Kept and redacted as above; the account key in the source key replaced with a random `erased-` token |
+| Delivery address snapshots equal to one of `MailAddresses` | Cleared |
 | Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
 
 Group notifications that do not mention the subject are not touched. Mail the
