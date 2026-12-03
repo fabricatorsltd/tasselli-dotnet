@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Tenancy;
 
 namespace Tasselli.Auditing.EntityFrameworkCore;
 
@@ -178,6 +179,88 @@ public static class AuditTrailRegistration
             ServiceDescriptor.Singleton<IHostedService, AuditSealer>(provider =>
                 provider.GetRequiredService<AuditSealer>()
             )
+        );
+        return services;
+    }
+
+    /// <summary>
+    /// Registers AuditTenantSealer for a host with a database per tenant: the
+    /// hosted driver over every database of the registered
+    /// ITenantDatabaseRouter, the default PEM checkpoint signer unless the
+    /// host registered its own, and a work hint on TContext that seals a
+    /// database once its audit entries commit. Call it after
+    /// AddTasselliAuditTrail. A host with one database uses
+    /// AddTasselliAuditSealer; the host refuses to start with both, or with
+    /// the built-in single database router.
+    /// </summary>
+    public static IServiceCollection AddTasselliAuditTenantSealer<TContext>(
+        this IServiceCollection services,
+        Action<AuditTenantSealerOptions> configure
+    )
+        where TContext : DbContext
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<AuditTenantSealerOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Invalid audit tenant sealer configuration."
+            )
+            .Validate<TimeProvider>(
+                (options, clock) =>
+                    options.Signing.Keys.IsDefaultOrEmpty
+                    || options.Signing.Keys.Any(key =>
+                        PemAuditCheckpointSigner.IsValidAt(
+                            key,
+                            clock.GetUtcNow()
+                        )
+                    ),
+                "No audit checkpoint signing key is valid now."
+            )
+            .Validate<IServiceProviderIsService>(
+                (_, registered) => !registered.IsService(typeof(AuditSealer)),
+                "AddTasselliAuditTenantSealer and AddTasselliAuditSealer cannot be combined."
+            )
+            // Every partition of the built-in router is index 0, where an
+            // unprefixed chain is live, not legacy: the tenant sealer would
+            // close it.
+            .Validate<ITenantDatabaseRouter>(
+                (_, router) =>
+                    router.GetType().Assembly
+                    != typeof(ITenantDatabaseRouter).Assembly,
+                "AddTasselliAuditTenantSealer needs the host's own ITenantDatabaseRouter; with one database use AddTasselliAuditSealer."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Sealer);
+        services.TryAddSingleton<IAuditCheckpointSigner>(
+            provider => new PemAuditCheckpointSigner(
+                provider
+                    .GetRequiredService<IOptions<AuditTenantSealerOptions>>()
+                    .Value.Signing
+            )
+        );
+        services.TryAddSingleton<AuditTenantSealer>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, AuditTenantSealer>(
+                provider => provider.GetRequiredService<AuditTenantSealer>()
+            )
+        );
+        services.TryAddSingleton(
+            provider => new TenantDatabaseWorkHintInterceptor<AuditPendingRecord>(
+                provider.GetRequiredService<ITenantDatabaseRouter>(),
+                provider.GetRequiredService<AuditTenantSealer>().Passes
+            )
+        );
+        services.TryAddSingleton<AuditWorkHintForwarder>();
+        services.ConfigureDbContext<TContext>(
+            (provider, options) =>
+                options.AddInterceptors(
+                    provider.GetRequiredService<AuditWorkHintForwarder>()
+                )
         );
         return services;
     }

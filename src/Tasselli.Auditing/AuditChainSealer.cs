@@ -53,6 +53,8 @@ public sealed class AuditChainSealer(
         long
     > _refused = new();
 
+    internal bool Anchored => _anchors.Length > 0;
+
     /// <summary>
     /// Seals batches until the chain has no pending entry or the lease is
     /// lost. Returns the number of entries sealed.
@@ -152,10 +154,28 @@ public sealed class AuditChainSealer(
         }
     }
 
-    internal async Task<AuditCheckpoint?> CheckpointAsync(
+    internal Task<AuditCheckpoint?> CheckpointAsync(
         IAuditChainSource source,
         string chainId,
         short database,
+        CancellationToken cancellationToken
+    ) => CheckpointAsync(source, chainId, database, false, cancellationToken);
+
+    // The checkpoint that closes a legacy chain: signed at the head whatever
+    // the due rule, or the last one when it already covers the head, and
+    // anchored when it has no receipt yet. Null when none can be signed.
+    internal Task<AuditCheckpoint?> FinalCheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        short database,
+        CancellationToken cancellationToken
+    ) => CheckpointAsync(source, chainId, database, true, cancellationToken);
+
+    private async Task<AuditCheckpoint?> CheckpointAsync(
+        IAuditChainSource source,
+        string chainId,
+        short database,
+        bool final,
         CancellationToken cancellationToken
     )
     {
@@ -178,11 +198,29 @@ public sealed class AuditChainSealer(
         );
         long now = clock.GetUtcNow().UtcTicks;
         long since = head.Sequence - (last?.Sequence ?? 0);
+        if (final && last is not null && since == 0)
+        {
+            if (
+                !AuditChainVerifier.SignatureValid(
+                    last,
+                    [.. signer.PublicKeys, .. _verificationKeys]
+                )
+            )
+            {
+                return null;
+            }
+            return last.ExternalReceipt is null
+                ? await AnchorAsync(source, last, cancellationToken)
+                : last;
+        }
         bool due =
             since >= settings.CheckpointEvery
             || since > 0
-                && now - (last?.CreatedUtcTicks ?? 0)
-                    >= settings.CheckpointInterval.Ticks;
+                && (
+                    final
+                    || now - (last?.CreatedUtcTicks ?? 0)
+                        >= settings.CheckpointInterval.Ticks
+                );
         if (
             !due
             || _refused.TryGetValue((database, chainId), out long retry)
@@ -237,8 +275,26 @@ public sealed class AuditChainSealer(
         );
         if (!await source.AddCheckpointAsync(checkpoint, cancellationToken))
         {
-            return null;
+            // Another sealer signed this head first; a close reuses its one.
+            return final
+                ? await CheckpointAsync(
+                    source,
+                    chainId,
+                    database,
+                    true,
+                    cancellationToken
+                )
+                : null;
         }
+        return await AnchorAsync(source, checkpoint, cancellationToken);
+    }
+
+    private async Task<AuditCheckpoint> AnchorAsync(
+        IAuditChainSource source,
+        AuditCheckpoint checkpoint,
+        CancellationToken cancellationToken
+    )
+    {
         foreach (IAuditCheckpointAnchor anchor in _anchors)
         {
             try

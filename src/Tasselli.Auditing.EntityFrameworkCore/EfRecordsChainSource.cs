@@ -40,27 +40,10 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
 
     public AuditStream Stream => AuditStream.Records;
 
-    public async Task<IReadOnlyList<string>> ListPendingChainsAsync(
+    public Task<IReadOnlyList<string>> ListPendingChainsAsync(
         int limit,
         CancellationToken cancellationToken
-    )
-    {
-        await using DbContext context = await _open(cancellationToken);
-        // Oldest backlog first, so busy partitions cannot starve the rest.
-        return await context
-            .Set<AuditPendingRecord>()
-            .GroupBy(row => row.ChainId)
-            .Select(group => new
-            {
-                ChainId = group.Key,
-                Oldest = group.Min(row => row.RecordedUtcTicks),
-            })
-            .OrderBy(row => row.Oldest)
-            .ThenBy(row => row.ChainId)
-            .Select(row => row.ChainId)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
-    }
+    ) => ListPendingChainsAsync(limit, [], cancellationToken);
 
     public async Task<IReadOnlyList<string>> ListUncheckpointedChainsAsync(
         int limit,
@@ -526,6 +509,141 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
             .OrderByDescending(sequence => sequence)
             .FirstAsync(cancellationToken);
         return (first[0], last);
+    }
+
+    // Pending chains oldest first, without the excluded ones: foreign and
+    // closed chains never drain, so they must not take the pass's slots.
+    internal async Task<IReadOnlyList<string>> ListPendingChainsAsync(
+        int limit,
+        IReadOnlyCollection<string> excluded,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        IQueryable<AuditPendingRecord> pending =
+            context.Set<AuditPendingRecord>();
+        if (excluded.Count > 0)
+        {
+            string[] skip = [.. excluded];
+            pending = pending.Where(row => !skip.Contains(row.ChainId));
+        }
+        // Oldest backlog first, so busy partitions cannot starve the rest.
+        return await pending
+            .GroupBy(row => row.ChainId)
+            .Select(group => new
+            {
+                ChainId = group.Key,
+                Oldest = group.Min(row => row.RecordedUtcTicks),
+            })
+            .OrderBy(row => row.Oldest)
+            .ThenBy(row => row.ChainId)
+            .Select(row => row.ChainId)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    // Whether the contexts map the Records tables: a database whose model
+    // has none (an account database without the audit trail) is skipped.
+    internal async Task<bool> MapsTablesAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return context.Model.FindEntityType(typeof(AuditPendingRecord))
+                is not null
+            && context.Model.FindEntityType(typeof(AuditChainHeadRecord))
+                is not null;
+    }
+
+    // Heads that are not closed, by chain id after the given one.
+    internal async Task<IReadOnlyList<string>> ListOpenHeadsAsync(
+        string after,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditChainHeadRecord>()
+            .Where(head =>
+                head.ChainId.CompareTo(after) > 0
+                && (
+                    head.LeaseOwner == null
+                    || !head.LeaseOwner.StartsWith(AuditChainClosing.Owner)
+                )
+            )
+            .OrderBy(head => head.ChainId)
+            .Select(head => head.ChainId)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    internal async Task<bool> IsClosedAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditChainHeadRecord>()
+            .AnyAsync(
+                head =>
+                    head.ChainId == chainId
+                    && head.LeaseOwner != null
+                    && head.LeaseOwner.StartsWith(AuditChainClosing.Owner),
+                cancellationToken
+            );
+    }
+
+    // When the entry at the head was sealed; null for a head at genesis.
+    internal async Task<long?> HeadSealedUtcTicksAsync(
+        AuditChainHead head,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditSealRecord>()
+            .Where(seal =>
+                seal.ChainId == head.ChainId && seal.Sequence == head.Sequence
+            )
+            .Select(seal => (long?)seal.SealedUtcTicks)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    // Turns the lease into the permanent closed owner: the conditional
+    // update fails when the lease moved, and no sealer can take the lease
+    // again, so the chain gets no further seal and its head never moves.
+    internal async Task<bool> CloseAsync(
+        AuditChainHead lease,
+        string owner,
+        string closedOwner,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+                .Set<AuditChainHeadRecord>()
+                .Where(head =>
+                    head.ChainId == lease.ChainId
+                    && head.Version == lease.Version
+                    && head.Sequence == lease.Sequence
+                    && head.LeaseOwner == owner
+                )
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(head => head.LeaseOwner, closedOwner)
+                            .SetProperty(
+                                head => head.LeaseUntilUtcTicks,
+                                long.MaxValue
+                            )
+                            .SetProperty(
+                                head => head.Version,
+                                head => head.Version + 1
+                            ),
+                    cancellationToken
+                ) == 1;
     }
 
     // A row whose strings no longer encode (a NUL written by hand) cannot

@@ -230,6 +230,49 @@ public sealed class AuditTrailMaintenance<TContext>(
 ) : IAuditMaintenance
     where TContext : DbContext
 {
+    private readonly AuditRecordsMaintenance _records = new(
+        async cancellationToken =>
+            await application.CreateDbContextAsync(cancellationToken),
+        async cancellationToken =>
+            await sealer.Factory.CreateDbContextAsync(cancellationToken),
+        options.Value.OrphanAge,
+        options.Value.OrphanWindow,
+        clock,
+        logger
+    );
+
+    public Task MaintainAsync(CancellationToken cancellationToken) =>
+        _records.MaintainAsync(cancellationToken);
+
+    public Task<long> CountOrphansAsync(CancellationToken cancellationToken) =>
+        _records.CountOrphansAsync(cancellationToken);
+
+    /// <summary>Re-inserts pending rows for orphaned entries; returns how many.</summary>
+    public Task<long> RequeueOrphansAsync(
+        CancellationToken cancellationToken = default
+    ) => _records.RequeueOrphansAsync(cancellationToken);
+
+    /// <summary>
+    /// Deletes pending rows recorded within OrphanWindow and older than
+    /// OrphanAge that point to no entry of their chain, or to an entry
+    /// already sealed; returns how many.
+    /// </summary>
+    public Task<int> CleanupPendingAsync(
+        CancellationToken cancellationToken = default
+    ) => _records.CleanupPendingAsync(cancellationToken);
+}
+
+// The maintenance of one database's Records tables, over two openers: the
+// application principal reads and requeues, the sealer principal cleans up.
+internal sealed class AuditRecordsMaintenance(
+    Func<CancellationToken, ValueTask<DbContext>> application,
+    Func<CancellationToken, ValueTask<DbContext>> sealer,
+    TimeSpan orphanAge,
+    TimeSpan orphanWindow,
+    TimeProvider clock,
+    ILogger logger
+)
+{
     private const int PageSize = 500;
 
     public async Task MaintainAsync(CancellationToken cancellationToken)
@@ -258,22 +301,20 @@ public sealed class AuditTrailMaintenance<TContext>(
         CancellationToken cancellationToken
     )
     {
-        await using TContext context = await application.CreateDbContextAsync(
-            cancellationToken
-        );
+        await using DbContext context = await application(cancellationToken);
         return await Orphans(context).LongCountAsync(cancellationToken);
     }
 
-    /// <summary>Re-inserts pending rows for orphaned entries; returns how many.</summary>
     public async Task<long> RequeueOrphansAsync(
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken
     )
     {
         long total = 0;
         while (true)
         {
-            await using TContext context =
-                await application.CreateDbContextAsync(cancellationToken);
+            await using DbContext context = await application(
+                cancellationToken
+            );
             List<AuditPendingRecord> page = await Orphans(context)
                 .OrderBy(entry => entry.RecordedUtcTicks)
                 .Take(PageSize)
@@ -310,20 +351,14 @@ public sealed class AuditTrailMaintenance<TContext>(
         }
     }
 
-    /// <summary>
-    /// Deletes pending rows recorded within OrphanWindow and older than
-    /// OrphanAge that point to no entry of their chain, or to an entry
-    /// already sealed; returns how many.
-    /// </summary>
     public async Task<int> CleanupPendingAsync(
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken
     )
     {
         long now = clock.GetUtcNow().UtcTicks;
-        long after = now - options.Value.OrphanWindow.Ticks;
-        long before = now - options.Value.OrphanAge.Ticks;
-        await using TContext context =
-            await sealer.Factory.CreateDbContextAsync(cancellationToken);
+        long after = now - orphanWindow.Ticks;
+        long before = now - orphanAge.Ticks;
+        await using DbContext context = await sealer(cancellationToken);
         IQueryable<AuditEntryRecord> entries = context.Set<AuditEntryRecord>();
         IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();
         return await context
@@ -341,11 +376,11 @@ public sealed class AuditTrailMaintenance<TContext>(
             .ExecuteDeleteAsync(cancellationToken);
     }
 
-    private IQueryable<AuditEntryRecord> Orphans(TContext context)
+    private IQueryable<AuditEntryRecord> Orphans(DbContext context)
     {
         long now = clock.GetUtcNow().UtcTicks;
-        long from = now - options.Value.OrphanWindow.Ticks;
-        long to = now - options.Value.OrphanAge.Ticks;
+        long from = now - orphanWindow.Ticks;
+        long to = now - orphanAge.Ticks;
         IQueryable<AuditPendingRecord> pending =
             context.Set<AuditPendingRecord>();
         IQueryable<AuditSealRecord> seals = context.Set<AuditSealRecord>();

@@ -124,4 +124,22 @@ internal static class AuditMetrics
 
     public static readonly Counter<long> ObserverFailures =
         Telemetry.CreateCounter<long>("tasselli.audit.observer_failures");
+
+    public static readonly Counter<long> ForeignChains =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.foreign_chains",
+            description: "Pending chains whose s{Index}. prefix names another tenant database; never sealed there."
+        );
+
+    public static readonly Counter<long> ClosedChainPending =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.closed_chain_pending",
+            description: "Closed legacy chains that have pending entries again; never sealed."
+        );
+
+    public static readonly Counter<long> ChainsClosed =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.chains_closed",
+            description: "Legacy unprefixed chains closed with their final checkpoint."
+        );
 }
