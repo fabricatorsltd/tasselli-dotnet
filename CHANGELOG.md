@@ -83,7 +83,11 @@
   sealed and is counted on `tasselli.audit.foreign_chains`. Unprefixed legacy
   chains such as `Records:default` are sealed, then closed with an anchored
   final checkpoint once quiet for `OrphanAge`; a closed chain gets no further
-  seal (`tasselli.audit.closed_chain_pending`). `EfRecordsChainSource` gains a
+  seal (`tasselli.audit.closed_chain_pending`) and the `tasselli:closed` lease
+  owner is reserved. The host must set `PrefixedPartitionsOnly` to state that
+  no node writes unprefixed partitions any more. The new default interface
+  method `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)`
+  receives the database index of a legacy chain's final checkpoint. `EfRecordsChainSource` gains a
   constructor that opens contexts through a delegate, and checkpoint refusals
   are kept per database and chain. No schema or hash change: existing chains
   verify unchanged.

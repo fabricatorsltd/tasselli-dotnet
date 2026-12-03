@@ -372,6 +372,7 @@ services.AddSingleton<ITenantDatabaseRouter, AppTenantRouter>();
 services.AddTasselliAuditTrail<TenantDbContext>();
 services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 {
+    options.PrefixedPartitionsOnly = true;
     options.Signing.Keys = [new("audit-2026", signingKeyPem)];
     options.CheckpointInterval = TimeSpan.FromHours(24);
 });
@@ -380,6 +381,13 @@ services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 Ogni partizione di un database del tenant inizia con l'indice del database,
 `s{Index}.`, per esempio `s12.c-acme` nel database 12. Il prefisso indica il
 database in cui una chain è nata; una chain non si sposta mai.
+
+`PrefixedPartitionsOnly` è obbligatorio: impostandolo l'host dichiara che
+nessun nodo scrive più partizioni senza prefisso, quindi il sealer tratta
+ogni chain senza prefisso come una chain legacy e la chiude. L'host rifiuta
+di avviarsi finché è false. Impostalo nello stesso rilascio che porta ogni
+scrittore a partizioni con prefisso, mai su un host che scrive ancora
+`default`.
 
 `AuditTenantSealer` elabora ogni database elencato dal router, al massimo
 `Parallelism` alla volta, e apre ciascuno con `OpenAsync(database,
@@ -401,6 +409,7 @@ TenantDatabaseAccess.Sealer)`. In ogni passata:
 | `PollInterval` | 2 s | intervallo di un database dopo che ha sigillato voci o dopo un suggerimento di lavoro |
 | `IdleInterval` | 60 s | tetto dell'intervallo, che raddoppia finché un database non ha nulla da sigillare |
 | `CheckpointScanInterval` | 5 min | ricerca delle chain inattive che devono ricevere un checkpoint e delle chain legacy |
+| `PrefixedPartitionsOnly` | false | obbligatorio: nessun nodo scrive più partizioni senza prefisso |
 
 Le opzioni di batch, lease, checkpoint, manutenzione e firma sono quelle di
 `AddTasselliAuditSealer`. Un database la cui passata sigilla voci viene
@@ -421,8 +430,8 @@ Più nodi possono eseguire il sealer dei tenant: ogni chain viene sigillata
 sotto il lease della sua testa, quindi due driver non sigillano mai due volte
 una chain. Il sealer sigilla anche i target di sigillatura registrati, come la
 access chain di `AddTasselliAccessChain`. L'host rifiuta di avviarsi quando è
-registrato anche `AddTasselliAuditSealer`, o quando il router è il router
-integrato per un solo database: un solo database usa `AddTasselliAuditSealer`.
+registrato anche `AddTasselliAuditSealer`. Un solo database usa
+`AddTasselliAuditSealer`.
 
 Per guidarlo dal tuo scheduler, risolvi `AuditTenantSealer` e chiama
 `SealDatabaseAsync(database)`, `MaintainDatabaseAsync(database)` e
@@ -441,11 +450,20 @@ sealer dei tenant:
    checkpoint finale sulla testa (o mantiene l'ultimo se copre già la testa),
    lo ancora quando è registrato un `IAuditCheckpointAnchor` e chiude la
    chain. Una firma o un ancoraggio falliti lasciano la chain aperta per la
-   ricerca successiva.
+   ricerca successiva. Una testa legacy ancora senza sigilli non ha nulla da
+   firmare e resta aperta.
+
+Il checkpoint finale viene ancorato tramite
+`IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, cancellationToken)`.
+Sovrascrivilo per registrare l'indice del database insieme alla ricevuta;
+l'implementazione predefinita ancora solo il checkpoint, e allora solo il
+proprietario di chiusura descritto sotto registra l'indice.
 
 Una chain chiusa non riceve altri sigilli né checkpoint: il lease della sua
 testa resta per sempre al proprietario `tasselli:closed:s{Index}`, che
-registra il database in cui è stata chiusa. Le voci in attesa che arrivano a
+registra il database in cui è stata chiusa. Il prefisso di proprietario
+`tasselli:closed` è riservato: un sealer che lo usa viene rifiutato, quindi
+nessun nodo può rilasciare o riaprire una chain chiusa. Le voci in attesa che arrivano a
 una chain chiusa restano non sigillate e vengono contate su
 `tasselli.audit.closed_chain_pending`. La chain si esporta e si verifica
 ancora; il suo checkpoint finale ancorato e l'indice registrato distinguono le

@@ -345,6 +345,7 @@ services.AddSingleton<ITenantDatabaseRouter, AppTenantRouter>();
 services.AddTasselliAuditTrail<TenantDbContext>();
 services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 {
+    options.PrefixedPartitionsOnly = true;
     options.Signing.Keys = [new("audit-2026", signingKeyPem)];
     options.CheckpointInterval = TimeSpan.FromHours(24);
 });
@@ -353,6 +354,12 @@ services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
 Each partition of a tenant database starts with the database index,
 `s{Index}.`, for example `s12.c-acme` in database 12. The prefix names the
 database a chain was born in; a chain never moves.
+
+`PrefixedPartitionsOnly` is required: by setting it the host states that no
+node writes unprefixed partitions any more, so the sealer treats every chain
+without the prefix as a legacy chain and closes it. The host refuses to start
+while it is false. Set it in the same deploy that moves every writer to
+prefixed partitions, never on a host that still writes `default`.
 
 `AuditTenantSealer` passes every database the router lists, at most
 `Parallelism` at a time, and opens each one with `OpenAsync(database,
@@ -373,6 +380,7 @@ TenantDatabaseAccess.Sealer)`. In each pass it:
 | `PollInterval` | 2 s | interval of a database after it sealed entries or after a work hint |
 | `IdleInterval` | 60 s | ceiling of the interval, which doubles while a database has nothing to seal |
 | `CheckpointScanInterval` | 5 min | scan for idle chains due a checkpoint and for legacy chains |
+| `PrefixedPartitionsOnly` | false | required: no node writes unprefixed partitions any more |
 
 The batch, lease, checkpoint, maintenance and signing options are those of
 `AddTasselliAuditSealer`. A database whose pass seals entries is passed again
@@ -391,8 +399,8 @@ Several nodes can run the tenant sealer: every chain is sealed under its head
 lease, so two drivers never seal a chain twice. The sealer also seals the
 registered sealing targets, such as the access chain of
 `AddTasselliAccessChain`. The host refuses to start when
-`AddTasselliAuditSealer` is also registered, or when the router is the
-built-in single database router: one database uses `AddTasselliAuditSealer`.
+`AddTasselliAuditSealer` is also registered. One database uses
+`AddTasselliAuditSealer`.
 
 To drive it from your own scheduler, resolve `AuditTenantSealer` and call
 `SealDatabaseAsync(database)`, `MaintainDatabaseAsync(database)` and
@@ -410,11 +418,18 @@ upgrade, names no database and exists in several. The tenant sealer:
    at its head (or keeps the last one when it already covers the head),
    anchors it when an `IAuditCheckpointAnchor` is registered, and closes the
    chain. A failed signature or anchor leaves the chain open for the next
-   scan.
+   scan. A legacy head with no seal yet has nothing to sign and stays open.
+
+The final checkpoint is anchored through
+`IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, cancellationToken)`.
+Override it to record the database index with the receipt; the default
+implementation anchors the checkpoint alone, and then only the closed owner
+below records the index.
 
 A closed chain gets no further seal or checkpoint: its head lease is held for
 good by the owner `tasselli:closed:s{Index}`, which records the database it
-was closed in. Pending entries that reach a closed chain stay unsealed and are
+was closed in. The `tasselli:closed` owner prefix is reserved: a sealer that
+passes it is refused, so no node can release or reopen a closed chain. Pending entries that reach a closed chain stay unsealed and are
 counted on `tasselli.audit.closed_chain_pending`. The chain still exports and
 verifies; its anchored final checkpoint and the recorded index tell copies in
 different databases apart. Finish moving every writer to prefixed partitions

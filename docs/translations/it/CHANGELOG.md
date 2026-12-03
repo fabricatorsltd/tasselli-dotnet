@@ -94,7 +94,12 @@
   contata su `tasselli.audit.foreign_chains`. Le chain legacy senza prefisso
   come `Records:default` vengono sigillate, poi chiuse con un checkpoint
   finale ancorato dopo `OrphanAge` senza attività; una chain chiusa non riceve
-  altri sigilli (`tasselli.audit.closed_chain_pending`). `EfRecordsChainSource`
+  altri sigilli (`tasselli.audit.closed_chain_pending`) e il proprietario di
+  lease `tasselli:closed` è riservato. L'host deve impostare
+  `PrefixedPartitionsOnly` per dichiarare che nessun nodo scrive più
+  partizioni senza prefisso. Il nuovo metodo di interfaccia predefinito
+  `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)` riceve
+  l'indice del database del checkpoint finale di una chain legacy. `EfRecordsChainSource`
   ottiene un costruttore che apre i contesti tramite un delegato, e i rifiuti
   dei checkpoint sono tenuti per database e chain. Nessuna modifica allo
   schema o agli hash: le chain esistenti si verificano come prima.
