@@ -74,15 +74,33 @@ public static partial class NotificationKeys
     public static bool IsPublisherApp(string? value) =>
         LocalizedMailTemplates.IsIdentifier(value);
 
-    /// <summary>A source or group key: 1 to 200 characters, not blank, no control or format characters.</summary>
+    /// <summary>A source or group key: 1 to 200 characters, not blank, no control or format characters, no unpaired surrogate.</summary>
     public static bool IsKey(string? value) =>
         value is { Length: > 0 and <= MaximumKeyLength }
         && !string.IsNullOrWhiteSpace(value)
-        && !value.Any(character =>
-            char.GetUnicodeCategory(character)
-                is UnicodeCategory.Control
-                    or UnicodeCategory.Format
-        );
+        && IsKeyText(value);
+
+    private static bool IsKeyText(string value)
+    {
+        ReadOnlySpan<char> rest = value;
+        while (!rest.IsEmpty)
+        {
+            // An unpaired surrogate cannot be stored as UTF-8 or compared
+            // reliably, so it fails like a control character.
+            if (
+                Rune.DecodeFromUtf16(rest, out Rune rune, out int consumed)
+                    != System.Buffers.OperationStatus.Done
+                || Rune.GetUnicodeCategory(rune)
+                    is UnicodeCategory.Control
+                        or UnicodeCategory.Format
+            )
+            {
+                return false;
+            }
+            rest = rest[consumed..];
+        }
+        return true;
+    }
 
     /// <summary>A category: 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit.</summary>
     public static bool IsCategory(string? value) =>
@@ -107,7 +125,9 @@ public static partial class NotificationKeys
     /// <summary>
     /// An undefined element (no parameters), or an object of at most 20
     /// properties in at most 2048 UTF-8 bytes whose names follow the formatter
-    /// grammar and whose values are strings or safe integers.
+    /// grammar and whose values are strings or safe integers. The bytes are
+    /// the raw JSON text as given, whitespace and escapes included, which is
+    /// also what the store keeps.
     /// </summary>
     public static bool AreParameters(JsonElement value)
     {

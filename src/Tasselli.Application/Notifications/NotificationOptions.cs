@@ -1,3 +1,5 @@
+using Tasselli.Application.Mailing;
+
 namespace Tasselli.Application.Notifications;
 
 /// <summary>
@@ -6,6 +8,9 @@ namespace Tasselli.Application.Notifications;
 /// </summary>
 public sealed class NotificationOptions
 {
+    public const int DefaultMaxGroupRecipients = 10_000;
+    public const int MaximumGroupRecipients = 1_000_000;
+
     /// <summary>Lifetime of a publication without its own; 1 to 365 days.</summary>
     public TimeSpan DefaultLifetime { get; set; } = TimeSpan.FromDays(90);
 
@@ -16,10 +21,76 @@ public sealed class NotificationOptions
     /// </summary>
     public IList<string> AllowedLinkOrigins { get; set; } = [];
 
+    /// <summary>
+    /// The locales texts are stored in, at most 16, the default included. A
+    /// publication stores the default and the recipients' locales.
+    /// </summary>
+    public IList<string> Locales { get; set; } = ["en"];
+
+    /// <summary>The locale every publication stores; one of Locales.</summary>
+    public string DefaultLocale { get; set; } = "en";
+
+    /// <summary>
+    /// The authority of the translation catalogs that hold the type patterns,
+    /// passed to ITranslationCatalogSource; 1 to 128 characters.
+    /// </summary>
+    public string CatalogAuthority { get; set; } = "app";
+
+    /// <summary>
+    /// How long a catalog snapshot is reused; zero reads the source on every
+    /// publication. 0 to 1 hour, default 30 seconds. When the source fails
+    /// the last good snapshot is used at any age.
+    /// </summary>
+    public TimeSpan CatalogCacheDuration { get; set; } =
+        TimeSpan.FromSeconds(30);
+
+    /// <summary>How long one catalog read may take before the last good snapshot is used; 100 ms to 30 seconds.</summary>
+    public TimeSpan CatalogTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>The most subjects one publication reaches through a group; 1 to 1 000 000, default 10 000.</summary>
+    public int MaxGroupRecipients { get; set; } = DefaultMaxGroupRecipients;
+
+    /// <summary>
+    /// An optional budget per publisher app, kept by the registered
+    /// IActionLimiter; null, the default, turns it off. A publication over the
+    /// budget throws ActionLimit.Exceeded before anything is added.
+    /// </summary>
+    public NotificationPublishBudget? PublishBudget { get; set; }
+
     public bool IsValid() =>
         IsLifetime(DefaultLifetime)
         && AllowedLinkOrigins is not null
-        && AllowedLinkOrigins.All(IsOrigin);
+        && AllowedLinkOrigins.All(IsOrigin)
+        && TryLocales() is not null
+        && CatalogAuthority is { Length: > 0 and <= 128 }
+        && !string.IsNullOrWhiteSpace(CatalogAuthority)
+        && !CatalogAuthority.Any(char.IsControl)
+        && CatalogCacheDuration >= TimeSpan.Zero
+        && CatalogCacheDuration <= TimeSpan.FromHours(1)
+        && CatalogTimeout >= TimeSpan.FromMilliseconds(100)
+        && CatalogTimeout <= TimeSpan.FromSeconds(30)
+        && MaxGroupRecipients is >= 1 and <= MaximumGroupRecipients
+        && (PublishBudget is null || PublishBudget.IsValid());
+
+    /// <summary>The locales as a fallback chain, or null when Locales or DefaultLocale is invalid.</summary>
+    public MailTemplateLocales? TryLocales()
+    {
+        if (
+            Locales is null
+            || Locales.Count is 0 or > NotificationKeys.MaximumLocales
+        )
+        {
+            return null;
+        }
+        try
+        {
+            return new MailTemplateLocales(Locales, DefaultLocale);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>True for 1 to 365 days, the range of a publication's lifetime.</summary>
     public static bool IsLifetime(TimeSpan value) =>
@@ -37,4 +108,13 @@ public sealed class NotificationOptions
             value,
             StringComparison.OrdinalIgnoreCase
         );
+}
+
+/// <summary>At most Max publications per Window for one publisher app; Max 1 to 1000, Window 1 second to 366 days.</summary>
+public sealed record NotificationPublishBudget(TimeSpan Window, int Max)
+{
+    public bool IsValid() =>
+        Window >= TimeSpan.FromSeconds(1)
+        && Window <= TimeSpan.FromDays(366)
+        && Max is >= 1 and <= 1000;
 }

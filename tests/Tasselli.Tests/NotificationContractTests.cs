@@ -475,6 +475,129 @@ public sealed class NotificationContractTests
         );
     }
 
+    [Fact]
+    public void Keys_refuse_unpaired_surrogates_and_accept_pairs()
+    {
+        Assert.False(NotificationKeys.IsKey("a\ud800"));
+        Assert.False(NotificationKeys.IsKey("\udc00b"));
+        Assert.False(NotificationKeys.IsKey("a\udc00\ud800b"));
+        Assert.True(NotificationKeys.IsKey("a\ud83d\ude00b"));
+        Assert.False(NotificationKeys.IsKey("a\u200bb"));
+    }
+
+    [Fact]
+    public void Parameter_bytes_count_the_raw_json_with_its_whitespace()
+    {
+        string value = new('a', 2000);
+        Assert.True(
+            NotificationKeys.AreParameters(Json("{\"v\":\"" + value + "\"}"))
+        );
+        // The same object with whitespace padding crosses the cap.
+        Assert.False(
+            NotificationKeys.AreParameters(
+                Json("{\"v\":\"" + value + "\"" + new string(' ', 60) + "}")
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(10_000, true)]
+    [InlineData(1_000_000, true)]
+    [InlineData(1_000_001, false)]
+    public void Options_check_the_group_recipient_cap(int value, bool valid)
+    {
+        Assert.Equal(10_000, new NotificationOptions().MaxGroupRecipients);
+        Assert.Equal(
+            valid,
+            new NotificationOptions { MaxGroupRecipients = value }.IsValid()
+        );
+    }
+
+    [Fact]
+    public void Options_check_the_budget_locales_and_catalog_bounds()
+    {
+        Assert.Null(new NotificationOptions().PublishBudget);
+        Assert.True(
+            new NotificationOptions
+            {
+                PublishBudget = new(TimeSpan.FromMinutes(1), 100),
+            }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions
+            {
+                PublishBudget = new(TimeSpan.FromMinutes(1), 0),
+            }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions
+            {
+                PublishBudget = new(TimeSpan.Zero, 10),
+            }.IsValid()
+        );
+        Assert.True(
+            new NotificationOptions
+            {
+                Locales = ["en", "it", "it-CH"],
+                DefaultLocale = "it",
+            }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions { Locales = ["en"], DefaultLocale = "it" }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions
+            {
+                Locales = [.. Enumerable.Range(0, 17).Select(index => "x" + (char)('a' + index))],
+                DefaultLocale = "xa",
+            }.IsValid()
+        );
+        Assert.False(new NotificationOptions { CatalogAuthority = " " }.IsValid());
+        Assert.True(
+            new NotificationOptions { CatalogCacheDuration = TimeSpan.Zero }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions
+            {
+                CatalogCacheDuration = TimeSpan.FromHours(2),
+            }.IsValid()
+        );
+        Assert.False(
+            new NotificationOptions { CatalogTimeout = TimeSpan.Zero }.IsValid()
+        );
+    }
+
+    [Fact]
+    public void Notification_exceptions_map_their_codes()
+    {
+        Assert.Equal(
+            Tasselli.Kernel.Common.ErrorType.NotFound,
+            new NotificationException(NotificationErrors.NotFound).ClientError!.Type
+        );
+        Assert.Equal(
+            Tasselli.Kernel.Common.ErrorType.Conflict,
+            new NotificationException(NotificationErrors.Mandatory).ClientError!.Type
+        );
+        Assert.Equal(
+            Tasselli.Kernel.Common.ErrorType.Failure,
+            new NotificationException(NotificationErrors.InvalidSetting)
+                .ClientError!
+                .Type
+        );
+        var limit = new NotificationException("ActionLimit.Exceeded", 7);
+        Assert.Equal(
+            7,
+            Assert
+                .IsType<Tasselli.Kernel.Common.RetryAfterError>(limit.ClientError)
+                .RetryAfterSeconds
+        );
+        Assert.Null(
+            new NotificationException(NotificationErrors.WrongStore).ClientError
+        );
+    }
+
     private static NotificationTypeBuilder Catalogued(
         NotificationTypeBuilder type
     ) => type.Catalog("helpdesk", "notify.title", "notify.text");

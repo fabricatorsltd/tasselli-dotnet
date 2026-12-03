@@ -22,6 +22,12 @@ public static class NotificationTypeRegistration
         // A throwaway builder reports a bad key or grant at the call site.
         configure(new NotificationTypeRegistryBuilder());
         services.AddSingleton(new NotificationTypeContribution(configure));
+        return AddRegistry(services);
+    }
+
+    // The registry and its start check, also when no type is registered.
+    internal static IServiceCollection AddRegistry(IServiceCollection services)
+    {
         services.TryAddSingleton(provider =>
             NotificationTypeRegistry.Create(
                 provider.GetServices<NotificationTypeContribution>()
