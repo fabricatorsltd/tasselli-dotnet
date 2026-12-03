@@ -20,5 +20,6 @@
     </ItemGroup>
     <ItemGroup>
         <EmbeddedResource Include="Notifications/MailTemplates/*.json" LogicalName="Tasselli.Infrastructure.Notifications.MailTemplates.%(Filename)%(Extension)" WithCulture="false" />
+        <EmbeddedResource Include="Notifications/SecurityCatalog/*.json" LogicalName="Tasselli.Infrastructure.Notifications.SecurityCatalog.%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 </Project>

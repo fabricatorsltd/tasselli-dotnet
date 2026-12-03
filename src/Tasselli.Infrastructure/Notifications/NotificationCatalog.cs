@@ -63,6 +63,11 @@ internal static class NotificationTelemetry
     public static readonly Counter<long> Purged = Meter.CreateCounter<long>(
         "tasselli.notifications.purged"
     );
+
+    // A security notification that failed or ran out of its budget; tagged
+    // with the type and the error type only.
+    public static readonly Counter<long> SecurityFailures =
+        Meter.CreateCounter<long>("tasselli.notifications.security.failed");
 }
 
 internal static class NotificationSubjects
@@ -120,11 +125,17 @@ internal sealed class NotificationCatalogCache(
         timeout.CancelAfter(settings.CatalogTimeout);
         try
         {
-            TranslationCatalogSnapshot? snapshot = await source.ReadAsync(
-                new(settings.CatalogAuthority, app, tenant),
-                locale,
-                timeout.Token
+            TranslationCatalogScope scope = new(
+                settings.CatalogAuthority,
+                app,
+                tenant
             );
+            TranslationCatalogSnapshot? snapshot =
+                SecurityNotificationCatalog.Compose(
+                    scope,
+                    locale,
+                    await source.ReadAsync(scope, locale, timeout.Token)
+                );
             _entries[key] = new(snapshot, now);
             return new(true, snapshot);
         }
@@ -142,7 +153,14 @@ internal sealed class NotificationCatalogCache(
                 locale,
                 error.GetType().Name
             );
-            return new(false, null);
+            // The security types still have their packaged texts.
+            TranslationCatalogSnapshot? packaged =
+                SecurityNotificationCatalog.Compose(
+                    new(settings.CatalogAuthority, app, tenant),
+                    locale,
+                    null
+                );
+            return new(packaged is not null, packaged);
         }
     }
 

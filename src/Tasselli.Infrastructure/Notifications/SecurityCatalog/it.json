@@ -1,0 +1,27 @@
+{
+  "locale": "it",
+  "messages": {
+    "tasselli.security.signed-in.title": "Nuovo accesso al tuo account",
+    "tasselli.security.signed-in.text": "È stato effettuato un accesso al tuo account{method, plural, =1 { con la password} =2 { con una passkey} =4 { tramite un provider esterno} =8 { con un link via email} other {}}. Se non sei stato tu, cambia la password e controlla i tuoi metodi di accesso.",
+    "tasselli.security.password-changed.title": "La password è stata cambiata",
+    "tasselli.security.password-changed.text": "La password del tuo account è stata impostata o cambiata. Se non sei stato tu, reimpostala subito.",
+    "tasselli.security.password-reset.title": "La password è stata reimpostata",
+    "tasselli.security.password-reset.text": "La password del tuo account è stata reimpostata. Se non sei stato tu, reimpostala di nuovo subito e controlla i tuoi metodi di accesso.",
+    "tasselli.security.password-reset-issued.title": "È stata emessa una reimpostazione della password",
+    "tasselli.security.password-reset-issued.text": "Un amministratore ha emesso una reimpostazione della password per il tuo account.",
+    "tasselli.security.factor-added.title": "È stato aggiunto un metodo di accesso",
+    "tasselli.security.factor-added.text": "{method, plural, =1 {Una passkey è stata aggiunta} =2 {Un'app di autenticazione è stata aggiunta} =4 {Un insieme di codici di recupero è stato aggiunto} other {Un metodo di accesso è stato aggiunto}} al tuo account. Se non sei stato tu, controlla subito i tuoi metodi di accesso.",
+    "tasselli.security.factor-removed.title": "È stato rimosso un metodo di accesso",
+    "tasselli.security.factor-removed.text": "{method, plural, =1 {Una passkey è stata rimossa} =2 {Un'app di autenticazione è stata rimossa} =4 {Un insieme di codici di recupero è stato rimosso} other {Un metodo di accesso è stato rimosso}} dal tuo account. Se non sei stato tu, controlla subito i tuoi metodi di accesso.",
+    "tasselli.security.recovery-codes-regenerated.title": "Nuovi codici di recupero",
+    "tasselli.security.recovery-codes-regenerated.text": "Sono stati generati nuovi codici di recupero per il tuo account; i codici precedenti non funzionano più.",
+    "tasselli.security.factors-reset.title": "I metodi di accesso sono stati reimpostati",
+    "tasselli.security.factors-reset.text": "Un amministratore ha reimpostato i secondi metodi di accesso del tuo account. Potrebbe esserti chiesto di configurarli di nuovo.",
+    "tasselli.security.login-provider-unlinked.title": "È stato rimosso un accesso esterno",
+    "tasselli.security.login-provider-unlinked.text": "Un provider di accesso esterno è stato scollegato dal tuo account.",
+    "tasselli.security.impersonation-started.title": "Accesso del personale iniziato",
+    "tasselli.security.impersonation-started.text": "Un membro del personale ha iniziato ad agire sul tuo account.",
+    "tasselli.security.impersonation-ended.title": "Accesso del personale terminato",
+    "tasselli.security.impersonation-ended.text": "Un membro del personale ha smesso di agire sul tuo account."
+  }
+}

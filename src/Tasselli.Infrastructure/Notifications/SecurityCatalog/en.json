@@ -1,0 +1,27 @@
+{
+  "locale": "en",
+  "messages": {
+    "tasselli.security.signed-in.title": "New sign-in to your account",
+    "tasselli.security.signed-in.text": "Your account was signed in to{method, plural, =1 { with your password} =2 { with a passkey} =4 { through an external provider} =8 { with an email link} other {}}. If this was not you, change your password and review your sign-in methods.",
+    "tasselli.security.password-changed.title": "Your password was changed",
+    "tasselli.security.password-changed.text": "The password of your account was set or changed. If this was not you, reset your password right away.",
+    "tasselli.security.password-reset.title": "Your password was reset",
+    "tasselli.security.password-reset.text": "The password of your account was reset. If this was not you, reset it again right away and review your sign-in methods.",
+    "tasselli.security.password-reset-issued.title": "A password reset was issued",
+    "tasselli.security.password-reset-issued.text": "An administrator issued a password reset for your account.",
+    "tasselli.security.factor-added.title": "A sign-in method was added",
+    "tasselli.security.factor-added.text": "{method, plural, =1 {A passkey} =2 {An authenticator app} =4 {A set of recovery codes} other {A sign-in method}} was added to your account. If this was not you, review your sign-in methods right away.",
+    "tasselli.security.factor-removed.title": "A sign-in method was removed",
+    "tasselli.security.factor-removed.text": "{method, plural, =1 {A passkey} =2 {An authenticator app} =4 {A set of recovery codes} other {A sign-in method}} was removed from your account. If this was not you, review your sign-in methods right away.",
+    "tasselli.security.recovery-codes-regenerated.title": "New recovery codes",
+    "tasselli.security.recovery-codes-regenerated.text": "New recovery codes were generated for your account; the earlier codes no longer work.",
+    "tasselli.security.factors-reset.title": "Your sign-in methods were reset",
+    "tasselli.security.factors-reset.text": "An administrator reset the second sign-in methods of your account. You may be asked to set them up again.",
+    "tasselli.security.login-provider-unlinked.title": "An external sign-in was removed",
+    "tasselli.security.login-provider-unlinked.text": "An external sign-in provider was unlinked from your account.",
+    "tasselli.security.impersonation-started.title": "Staff access started",
+    "tasselli.security.impersonation-started.text": "A staff member started acting on your account.",
+    "tasselli.security.impersonation-ended.title": "Staff access ended",
+    "tasselli.security.impersonation-ended.text": "A staff member stopped acting on your account."
+  }
+}
