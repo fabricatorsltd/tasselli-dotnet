@@ -1581,8 +1581,8 @@ changed origin, not a removed one: the manifest is not signed, so a bundle
 without `origin` verifies as a partial export from its `FromSequence`. For a
 verdict on a retired chain, verify from the database or require the
 time-stamped receipt. A 0.31 tool ignores `origin`: it treats
-such a bundle as a partial export starting after the checkpoint at `S` and can
-report it valid without checking the retirement, its signature or its time (a
+such a bundle as a partial export starting after the checkpoint at `S` and
+reports it valid whenever the kept entries are intact, without checking the retirement, its signature or its time (a
 fully retired bundle has no entries and is never valid there). Verify bundles of
 retired chains with the 0.32 tool.
 
@@ -2256,8 +2256,8 @@ growing `seal_lag`.
 
 ## Upgrade from 0.31.0
 
-What does not change: no hashed content, so every chain written by 0.31.0
-verifies unchanged and stays sealable. Tasselli's tests keep a database that
+What does not change: no hashed content of the chains 0.31.0 wrote, so every
+chain written by 0.31.0 verifies unchanged and stays sealable. Tasselli's tests keep a database that
 0.31.0 wrote and sealed (five entries, five seals, one signed checkpoint) and
 check that its entries keep their hashes, that it verifies, and that it takes
 new entries with display hints and still verifies. No row is rewritten by the
@@ -2322,9 +2322,15 @@ steps in order:
      with the `database` parameter ("Databases per tenant").
 7. If you retire entries, add the retention host, its keys and its principal
    last, after the chains verify on 0.32.0 ("Retire old entries").
-8. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31
-   tool ignores `origin` and can report such a bundle valid without checking
-   the retirement.
+8. Use the 0.32 `tasselli-audit` tool for bundles of retired chains and for
+   access chain bundles that contain a legacy chain inspection. A 0.31 tool
+   ignores `origin` and reports a retired bundle valid whenever the kept
+   entries are intact, without checking the retirement. An inspection that
+   records a database (a legacy chain reach, "Databases per tenant") adds the
+   database to its hashed digest, so a 0.31 tool reports an access chain
+   bundle that holds one as BROKEN (`ContentMismatch`); inspections without a
+   database hash as before. After the first legacy chain reach, do not roll
+   back to 0.31 or run 0.31 and 0.32 access sealers side by side.
 
 The new members of the audit interfaces are default interface members
 (`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,

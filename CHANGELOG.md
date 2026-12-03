@@ -153,7 +153,7 @@
   never mails anyone twice as long as the outbox markers are mapped (without
   them the enqueue throws); after 6 attempts, or a cursor that never ends, it
   is Failed and the address snapshot and cursor are cleared. Digest
-  recipients wait for the digest mail of the same release.
+  recipients are mailed by the digest, not by the fan-out.
   `AddTasselliNotificationWorkHint<TOtherContext>()` and the public
   `NotificationWorkHintForwarder` hint a database whose context is of
   another type. Retention purges expired notifications, finished
@@ -165,7 +165,8 @@
   get one mail per period at their digest hour (and ISO weekday) in the time
   zone the directory returns, with daylight saving gaps moved to the next
   valid minute and repeated times taking the first. A fan-out page inserts
-  missing digest rows in a short transaction, each under a savepoint, then
+  missing digest rows in a short transaction, each batch of up to 50 under
+  one savepoint and one savepoint per row after a conflict, then
   attaches its digest recipients in ascending subject key order with a
   guarded `item_count` update that succeeds only while the digest is Pending;
   a claimed or finished period rolls over to the next one, and after three
@@ -309,7 +310,9 @@
   refuse a company partition of another index and a prefixed partition outside
   the company grammar. Upgrade note: the tenant sealer treats a pre-0.32
   chain named like `s<n>.x` (prefixed, outside the company grammar) as foreign
-  and never seals it; rename such partitions before adopting the tenant sealer.
+  and never seals it. A partition name cannot be changed (the chain id is
+  hashed into every entry): export such a chain on 0.32, stop writing to it and
+  write new entries to company partitions before adopting the tenant sealer.
   `IAuditCapturePolicy` decides per partition and entity type whether an entry
   is written (skips counted on `tasselli.audit.capture_skipped`);
   `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which
@@ -354,7 +357,8 @@
   admin-only `database` query parameter, which needs the new optional
   `AuditExportRouteOptions.LegacyChainPermission` in addition to the export or
   verify permission. `AuditExporter` gains an optional `IAuditChainSources`
-  constructor parameter. The access inspection recorder also accepts
+  constructor parameter, which changes its binary signature: recompile code
+  that constructs `AuditExporter`. The access inspection recorder also accepts
   `Audit.Revealed`, `Audit.Viewed` and `Audit.Retired` (new `AuditInspection`
   constants); no hashed content changes and nothing to migrate.
 - A legacy chain reach records the database it read: `AuditInspection.Database`
@@ -362,7 +366,11 @@
   and the event JSON only when set, stored as `{chainId}@{index}` in the
   existing chain column, no migration), and a `database` label in the export
   manifest. Inspections and bundles without a database are byte-identical to
-  before. The inspection recorder now refuses a chain id that does not parse
+  before. An inspection with a database adds it to the hashed digest, so the
+  0.31 tool reports an access chain bundle that holds one as BROKEN
+  (`ContentMismatch`): verify such bundles with the 0.32 tool, and do not roll
+  back to 0.31, or run 0.31 and 0.32 access sealers side by side, after the
+  first legacy chain reach. The inspection recorder now refuses a chain id that does not parse
   with `Audit.InvalidPartition`.
 - Add the audit read API. `AuditPayload.Read` parses stored payloads of
   formats 1 and 2 without Protected or Excluded values. `IAuditEntryReader`,
@@ -421,8 +429,8 @@
   receipt, read by a host `IAuditReceiptTime`, attests the retirement time.
   `tasselli-audit verify` takes `--retention-keys` and `--minimum-retention
   <class>=<days>d` and refuses a bundle with an origin without them. The 0.31
-  tool ignores `origin` and can report such a bundle valid as a partial export
-  without checking the retirement: verify retired bundles with the 0.32 tool.
+  tool ignores `origin` and reports such a bundle valid as a partial export
+  whenever the kept entries are intact, without checking the retirement: verify retired bundles with the 0.32 tool.
   The documented grants gain the retention principal, `SELECT` on
   `audit_retirements` for the application and the sealer, and the missing
   sealer `SELECT` on `authentication_audit_inspection`; the PostgreSQL script
@@ -462,14 +470,19 @@
   `AddTasselliAuditTenantSealer`. `AddTasselliAuditSealer` refuses to start
   next to a host router.
 - Single-database hosts that write audit records to a partition named
-  `s{digits}.x` outside the company grammar rename it (an unprefixed name, or
-  `s0.c-{companyKey}`) in the same deploy: such writes now fail.
+  `s{digits}.x` outside the company grammar write new records to an unprefixed
+  partition or to `s0.c-{companyKey}` in the same deploy: such writes now fail.
+  The old chain keeps its name and stays readable, exportable and verifiable.
 - Hosts that export protected values name `ProtectedExportRateLimitPolicy` and
   make the export step-up at least `MultiFactor` within 15 minutes; until then
   `protected=true` answers 403. Plain exports need nothing.
-- Verify bundles of retired chains with the 0.32 `tasselli-audit` tool: the
-  0.31 tool ignores `origin` and can report a partially retired bundle valid
-  without checking the retirement.
+- Verify bundles of retired chains, and access chain bundles that hold a
+  legacy chain inspection, with the 0.32 `tasselli-audit` tool: the 0.31 tool
+  ignores `origin` and reports a partially retired bundle valid whenever the
+  kept entries are intact, without checking the retirement, and reports an
+  access chain bundle with a legacy chain inspection as BROKEN. After the
+  first legacy chain reach, do not roll back to 0.31 or run 0.31 and 0.32
+  access sealers side by side.
 - Hosts that adopt notifications map the notification tables and generate the
   migration in every database that holds notifications
   (`docs/content/notifications.md`, "Go live"). A development database created

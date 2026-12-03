@@ -1689,8 +1689,8 @@ il manifest non è firmato, quindi un bundle senza `origin` si verifica come
 un'esportazione parziale dal suo `FromSequence`. Per un giudizio su una chain
 ritirata verifica dal database o richiedi la ricevuta con marca temporale. Uno
 strumento 0.31 ignora `origin`: tratta un tale bundle come un'esportazione
-parziale che parte dopo il checkpoint a `S` e può dichiararlo valido senza
-controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto
+parziale che parte dopo il checkpoint a `S` e lo dichiara valido ogni volta che
+le voci conservate sono integre, senza controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto
 non ha voci e lì non è mai valido). Verifica i bundle di chain ritirate con lo
 strumento 0.32.
 
@@ -2391,8 +2391,8 @@ zero, e su un `seal_lag` in crescita.
 
 ## Aggiornare dalla 0.31.0
 
-Cosa non cambia: nessun contenuto incluso nell'hash, quindi ogni chain scritta dalla 0.31.0
-verifica invariata e resta sigillabile. I test di Tasselli conservano un database
+Cosa non cambia: nessun contenuto incluso nell'hash delle chain scritte dalla
+0.31.0, quindi ogni chain scritta dalla 0.31.0 verifica invariata e resta sigillabile. I test di Tasselli conservano un database
 che la 0.31.0 ha scritto e sigillato (cinque voci, cinque sigilli, un checkpoint
 firmato) e controllano che le sue voci mantengano i loro hash, che verifichi e
 che accetti voci nuove con suggerimenti di visualizzazione e verifichi ancora.
@@ -2460,9 +2460,16 @@ modifica di schema per te. Procedi con questi passi in ordine:
 7. Se ritiri delle voci, aggiungi per ultimi l'host di retention, le sue chiavi e
    il suo principal, dopo che le chain verificano sulla 0.32.0 ("Ritirare le voci
    vecchie").
-8. Usa lo strumento `tasselli-audit` della 0.32 per i bundle di chain ritirate.
-   Uno strumento 0.31 ignora `origin` e può dichiarare valido un tale bundle senza
-   controllare il ritiro.
+8. Usa lo strumento `tasselli-audit` della 0.32 per i bundle di chain ritirate
+   e per i bundle della chain degli accessi che contengono un'ispezione di una
+   chain legacy. Uno strumento 0.31 ignora `origin` e dichiara valido un bundle
+   ritirato ogni volta che le voci conservate sono integre, senza controllare il
+   ritiro. Un'ispezione che registra un database (un accesso a una chain legacy,
+   "Un database per tenant") aggiunge il database al suo digest sottoposto a hash,
+   quindi uno strumento 0.31 dichiara BROKEN (`ContentMismatch`) un bundle della
+   chain degli accessi che ne contiene una; le ispezioni senza database hanno lo
+   stesso hash di prima. Dopo il primo accesso a una chain legacy non tornare
+   alla 0.31 né eseguire insieme sealer degli accessi 0.31 e 0.32.
 
 I nuovi membri delle interfacce di audit sono membri di interfaccia predefiniti
 (`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,

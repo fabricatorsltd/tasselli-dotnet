@@ -175,7 +175,7 @@
   dell'outbox siano mappati (senza, l'accodamento lancia un'eccezione); dopo
   6 tentativi, o con un cursore che non finisce mai, è Failed e lo snapshot
   dell'indirizzo e il cursore vengono cancellati. I destinatari del digest
-  attendono la mail di digest della stessa release.
+  ricevono la mail dal digest, non dall'espansione.
   `AddTasselliNotificationWorkHint<TOtherContext>()` e il
   `NotificationWorkHintForwarder` pubblico segnalano un database il cui
   contesto è di un altro tipo. La
@@ -189,7 +189,8 @@
   ISO della settimana) nel fuso orario restituito dalla directory; un'ora che
   cade nel salto dell'ora legale passa al primo minuto valido e un'ora
   ripetuta prende la prima. Una pagina dell'espansione inserisce le righe di
-  digest mancanti in una transazione breve, ognuna sotto un savepoint, poi
+  digest mancanti in una transazione breve, ogni blocco di al massimo 50 sotto
+  un savepoint e un savepoint per riga dopo un conflitto, poi
   aggancia i suoi destinatari del digest in ordine crescente di chiave del
   soggetto con un aggiornamento controllato di `item_count` che riesce solo
   finché il digest è Pending; un periodo preso in carico o concluso passa al
@@ -348,10 +349,13 @@
   quello incluso senza quella scelta) mantengono le loro partizioni senza
   prefisso e non eseguono la protezione del database, ma rifiutano una
   partizione di azienda di un altro indice e una partizione con prefisso fuori
-  dalla grammatica delle aziende. Nota di aggiornamento: il sealer dei tenant
-  tratta una chain precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
-  grammatica delle aziende) come estranea e non la sigilla mai; rinomina queste
-  partizioni prima di adottare il sealer dei tenant. `IAuditCapturePolicy`
+  dalla grammatica delle aziende. Nota di aggiornamento: il sealer dei tenant tratta una chain
+  precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
+  grammatica delle aziende) come estranea e non la sigilla mai. Il nome di una
+  partizione non si può cambiare (l'id della chain entra nell'hash di ogni
+  voce): esporta una tale chain sulla 0.32, smetti di scriverci e scrivi le
+  nuove voci nelle partizioni delle aziende prima di adottare il sealer dei
+  tenant. `IAuditCapturePolicy`
   decide per partizione e tipo di
   entità se una voce viene scritta (le voci saltate si contano su
   `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
@@ -401,7 +405,8 @@
   parametro di query `database`, solo per gli amministratori, che richiede il
   nuovo `AuditExportRouteOptions.LegacyChainPermission` facoltativo oltre al
   permesso di export o di verifica. `AuditExporter` ottiene un parametro
-  facoltativo `IAuditChainSources` nel costruttore. Il recorder delle ispezioni
+  facoltativo `IAuditChainSources` nel costruttore, che ne cambia la firma
+  binaria: ricompila il codice che costruisce `AuditExporter`. Il recorder delle ispezioni
   degli accessi accetta anche `Audit.Revealed`, `Audit.Viewed` e
   `Audit.Retired` (nuove costanti di `AuditInspection`); nessun contenuto
   sottoposto a hash cambia e non c'è nulla da migrare.
@@ -410,7 +415,12 @@
   digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
   come `{chainId}@{indice}` nella colonna della chain esistente, senza
   migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
-  bundle senza database restano identici byte per byte a prima. Il recorder
+  bundle senza database restano identici byte per byte a prima. Un'ispezione
+  con un database lo aggiunge al digest sottoposto a hash, quindi lo strumento
+  0.31 dichiara BROKEN (`ContentMismatch`) un bundle della chain degli accessi
+  che ne contiene una: verifica questi bundle con lo strumento 0.32, e dopo il
+  primo accesso a una chain legacy non tornare alla 0.31 né eseguire insieme
+  sealer degli accessi 0.31 e 0.32. Il recorder
   delle ispezioni ora rifiuta con `Audit.InvalidPartition` un id di chain che
   non si interpreta.
 - Aggiunta l'API di lettura dell'audit. `AuditPayload.Read` analizza i payload
@@ -473,8 +483,9 @@
   con marca temporale, letta da un `IAuditReceiptTime` dell'host, attesta l'ora
   del ritiro. `tasselli-audit verify` accetta `--retention-keys` e
   `--minimum-retention <classe>=<giorni>d` e rifiuta senza di essi un bundle con
-  un'origine. Lo strumento 0.31 ignora `origin` e può dichiarare valido un tale
-  bundle come esportazione parziale senza controllare il ritiro: verificare i
+  un'origine. Lo strumento 0.31 ignora `origin` e dichiara valido un tale
+  bundle come esportazione parziale ogni volta che le voci conservate sono
+  integre, senza controllare il ritiro: verificare i
   bundle ritirati con lo strumento 0.32. I permessi documentati aggiungono il
   principal di retention, `SELECT` su `audit_retirements` per l'applicazione e
   il sealer e il `SELECT` mancante del sealer su
@@ -519,16 +530,22 @@
   `AddTasselliAuditSealer` con `AddTasselliAuditTenantSealer`.
   `AddTasselliAuditSealer` rifiuta di avviarsi accanto a un router dell'host.
 - Gli host con un solo database che scrivono record di audit in una partizione
-  `s{cifre}.x` fuori dalla grammatica delle aziende la rinominano (un nome
-  senza prefisso, oppure `s0.c-{companyKey}`) nello stesso rilascio: queste
-  scritture ora falliscono.
+  `s{cifre}.x` fuori dalla grammatica delle aziende scrivono i nuovi record in
+  una partizione senza prefisso o in `s0.c-{companyKey}` nello stesso rilascio:
+  queste scritture ora falliscono. La vecchia chain mantiene il suo nome e resta
+  leggibile, esportabile e verificabile.
 - Gli host che esportano valori protetti impostano
   `ProtectedExportRateLimitPolicy` e portano la verifica rafforzata dell'export
   almeno a `MultiFactor` entro 15 minuti; fino ad allora `protected=true`
   risponde 403. Gli export semplici non richiedono nulla.
-- Verifica i bundle di chain ritirate con lo strumento `tasselli-audit` 0.32:
-  lo strumento 0.31 ignora `origin` e può dichiarare valido un bundle
-  parzialmente ritirato senza controllare il ritiro.
+- Verifica i bundle di chain ritirate, e i bundle della chain degli accessi
+  che contengono un'ispezione di una chain legacy, con lo strumento
+  `tasselli-audit` 0.32: lo strumento 0.31 ignora `origin` e dichiara valido un
+  bundle parzialmente ritirato ogni volta che le voci conservate sono integre,
+  senza controllare il ritiro, e dichiara BROKEN un bundle della chain degli
+  accessi con un'ispezione di una chain legacy. Dopo il primo accesso a una
+  chain legacy non tornare alla 0.31 né eseguire insieme sealer degli accessi
+  0.31 e 0.32.
 - Gli host che adottano le notifiche mappano le tabelle delle notifiche e
   generano la migrazione in ogni database che contiene notifiche
   (`docs/translations/it/notifications.md`, "Prima di andare in produzione").
