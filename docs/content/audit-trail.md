@@ -724,6 +724,42 @@ matches). What it does not: a forged entry inserted with valid hashes by someone
 who holds the application's database credentials, and a wrong server clock.
 Protect the credentials, and keep database and application hosts on NTP.
 
+### Choose the checkpoint interval
+
+`CheckpointInterval` is 1 hour and `CheckpointEvery` is 10,000 entries by
+default, on both `AuditSealerOptions` and `AuditTenantSealerOptions`. A chain
+is due a checkpoint when it has entries after its last one and either limit is
+reached, so a chain with no new entries writes none.
+
+For the change-log chains of a host with a database per tenant, set
+`CheckpointInterval` to 24 hours. Such a host has one Records chain per
+company, and a company that writes a few entries a day still earns a
+checkpoint per interval. At the 1-hour default each active chain can write up
+to 24 checkpoints a day, each a row of about 350 bytes and one ES256
+signature. An
+estimate, not a measurement: 1,000 companies active every day for 10 years
+write at most 3.65 million checkpoint rows at 24 hours, about 1.3 GB, and up to
+24 times that at the default. The example under "Seal a database per tenant"
+sets 24 hours.
+
+A longer interval has a price you accept knowingly:
+
+- The entries after the last checkpoint are reported as `Unauthenticated`:
+  consistent, but covered by no signature yet. With 24 hours, up to a day of
+  entries can sit in that tail. A verification in the middle of an interval
+  reports the tail, so export up to a checkpoint (`to`) when you hand over a
+  fully signed copy, and alert when `UnsignedTail` grows beyond the interval
+  you chose, not beyond an hour.
+- An external anchor receives a checkpoint when it is written, so the newest
+  anchored state is up to one interval behind the head.
+- `CheckpointEvery` still forces a checkpoint after 10,000 entries on a busy
+  chain.
+- The interval belongs to the sealer, not to a chain. `AuditSealer` and
+  `AuditTenantSealer` seal their registered targets with the same settings, so
+  the interval also governs the access chain they seal. A host that needs a
+  shorter signed tail for access events than for change logs cannot set them
+  apart.
+
 ## Chain the access events
 
 To chain the sign-in and security events, map the access chain tables and plug
