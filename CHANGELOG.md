@@ -33,6 +33,57 @@
   member `IInteractiveSessionStore.RaiseSessionAssuranceAsync`, which a
   third-party store leaves throwing `NotSupportedException` to keep the previous
   behavior; the EF store implements it without a schema change.
+- Behavior change: hub connections now close on revocation, on the hub of
+  `AddTasselliRealtime<THub>` and the notification hub (a hub only mapped with
+  `MapTasselliRealtime` keeps the expiry close). `AddTasselliRealtime` registers every TasselliSession connection in a
+  `RealtimeConnectionRegistry`, and the Tasselli services publish a
+  `SessionEnd` to every `ISessionEndChannel` after each committed write that
+  ends sessions (logout, revocations, invalidation, impersonation, refresh
+  replay, password and factor writes, factor reset, erasure, enrollment
+  raise), so matching connections are aborted at once. A periodic
+  re-authentication (every 60 seconds by default, `Full` or `StoreOnly`)
+  bounds a missed end. It is on by default in `Full` mode, so an existing host
+  calls its principal source again once a minute per connection; `StoreOnly`
+  reads only the session row, and a null interval turns it off.
+  `LocalSessionEndChannel` covers one process; several
+  hub processes need a distributed channel, and `RequireDistributedChannel`
+  fails the start without one. New constructor overloads take
+  `IEnumerable<ISessionEndChannel>`; the existing constructors stay and
+  publish nothing, and a call that passes a literal `null` in the new
+  parameter's position still binds them (the new overloads carry
+  `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
+  `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
+  account key), so their connections close with the staff account's ends.
+- Behavior change for single-database hosts: an audit record write (the
+  `Records` stream) to a partition that starts with `s{digits}.` but breaks
+  the company grammar (`s1.archive`, `s0.legacy`) now fails with
+  `Audit.InvalidPartition` and its business change rolls back. Retention
+  cannot place such a chain, so its entries would be kept past every retention
+  period. In the same deploy, write new records to an unprefixed partition or
+  to `s0.c-{companyKey}` (a chain keeps its name: the chain id is hashed into
+  every entry). Chains already written stay readable, exportable and
+  verifiable, and retention still logs a warning for them on every pass.
+- Behavior change for audit verification of a retired chain: a range that ends
+  before the chain's origin (`toSequence` below `RetiredThrough`) now reports
+  the new issue kind `AuditVerificationIssueKind.RangeRetired` and is not
+  valid, on the verify route, from `VerifySourceAsync` and `VerifyBundleAsync`,
+  and in `tasselli-audit verify` (status `retired`, exit code 1). Before, it
+  was valid with no entry checked. The issue alone does not count on
+  `tasselli.audit.verification_failures`. A range ending at or after the origin
+  is unchanged, so retention's resume still verifies.
+- Behavior change for audit export and verify: a request now passes only when
+  the Tasselli assurance wrapper enforced a requirement on it. The new request
+  feature `IAssuranceVerifiedFeature` (in
+  `Tasselli.Application.Security.StrongAuthentication`) carries the folded
+  requirement and is set only after `RequireTasselliAssurance` admitted the
+  request. A host whose `RequireStepUp` convention only declared an
+  `IAssuranceRequirementMetadata` of its own type used to pass and now fails
+  every request; use `RequireTasselliAssurance`. The audit reveal routes check
+  the same feature against their `MultiFactor` floor.
+- Behavior change: `AddTasselliAuditSealer` (the single-database sealer) now
+  refuses to start when the host registers its own `ITenantDatabaseRouter`:
+  its partitions name databases, so use `AddTasselliAuditTenantSealer`. The
+  built-in single database router still starts with it.
 - Add the `Tasselli.Tenancy.EntityFrameworkCore` package (namespace
   `Tasselli.Tenancy`), the per-tenant database contract notifications and the
   audit trail share: `TenantDatabase` with a stable non-negative index,
@@ -47,6 +98,11 @@
   parallelism, idle backoff, a failure skip and hints, and
   `TenantDatabaseWorkHintInterceptor<TRow>` hints a database after a commit
   of `TRow` rows.
+- Add the `Tasselli.Notifications.AspNetCore` package:
+  `MapTasselliNotifications(prefix, authorizationPolicy, rateLimitPolicy)`
+  maps the inbox routes (list, unread count, mark read, read-all, scopes,
+  preferences and digest settings). Both policy names are required; mapping
+  throws without them or without `AddTasselliNotifications`.
 - Add the notification contracts in `Tasselli.Application.Notifications`: the
   `IInboxAccess`, `IInboxCatalogScope` and `IInboxRecipientDirectory` ports,
   `InboxPublication` and `IInboxPublisher`, `NotificationOptions`, the
@@ -66,31 +122,6 @@
   registers other locales with `InboxPluralRules.With`. The formatter has no
   persistence and nothing to migrate. Syntax and the translator rule for
   `l''{name}` are in the presentation page.
-- Add stable audit field keys and display hints: `Field(property, key, hint)` on
-  `IsAuditedRecord` names a field with a key instead of its property path, and
-  `AuditFieldHint` (`Text`, `Number`, `Decimal`, `Boolean`, `Date`, `DateTime`,
-  `Enum<T>`, `Reference`) tells readers how to show it. `AuditFieldChange`
-  gains `Format`, `OldLabel`, `NewLabel` and `ReferenceType`. An entry with a
-  hinted field is written as payload format 2 (`format`, `ref`, `oldLabel`,
-  `newLabel`); all other entries stay format 1, byte for byte, and existing
-  chains verify unchanged. Adopting a key on a field that has entries changes
-  its name and splits its history. `AuditModelSnapshot.Describe(model)` returns
-  the audited keys, captures, hints and enum labels as text for a snapshot test.
-- Add `AddTasselliAuditTenantSealer<TContext>()` and `AuditTenantSealer`,
-  which seal the audit chains of every database of an `ITenantDatabaseRouter`
-  through its `Sealer` role, with per-database maintenance and a work hint on
-  `TContext`. A chain whose `s{Index}.` prefix names another database is not
-  sealed and is counted on `tasselli.audit.foreign_chains`. Unprefixed legacy
-  chains such as `Records:default` are sealed, then closed with an anchored
-  final checkpoint once quiet for `OrphanAge`; a closed chain gets no further
-  seal (`tasselli.audit.closed_chain_pending`) and the `tasselli:closed` lease
-  owner is reserved. The host must set `PrefixedPartitionsOnly` to state that
-  no node writes unprefixed partitions any more. The new default interface
-  method `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)`
-  receives the database index of a legacy chain's final checkpoint. `EfRecordsChainSource` gains a
-  constructor that opens contexts through a delegate, and checkpoint refusals
-  are kept per database and chain. No schema or hash change: existing chains
-  verify unchanged.
 - Add the notification store in `Tasselli.Infrastructure.Notifications`:
   `AddTasselliNotifications<TContext>()`, the eleven tables with
   `(schema, table, customize)` configurations and
@@ -110,26 +141,154 @@
   types and `tasselli:` scopes and `Grant` refuses the publisher app
   `tasselli`; Tasselli's own notices never spend the publish budget, which is
   per publisher app. Notification keys refuse unpaired surrogates.
-- Behavior change: hub connections now close on revocation, on the hub of
-  `AddTasselliRealtime<THub>` and the notification hub (a hub only mapped with
-  `MapTasselliRealtime` keeps the expiry close). `AddTasselliRealtime` registers
-  every TasselliSession connection in a `RealtimeConnectionRegistry`, and the
-  Tasselli services publish a `SessionEnd` to every `ISessionEndChannel` after
-  each committed write that ends sessions (logout, revocations, invalidation,
-  impersonation, refresh replay, password and factor writes, factor reset,
-  erasure, enrollment raise), so matching connections are aborted at once. A
-  periodic re-authentication (every 60 seconds by default, `Full` or
-  `StoreOnly`) bounds a missed end. It is on by default in `Full` mode, so an
-  existing host calls its principal source again once a minute per connection;
-  `StoreOnly` reads only the session row, and a null interval turns it off. `LocalSessionEndChannel` covers one
-  process; several hub processes need a distributed channel, and
-  `RequireDistributedChannel` fails the start without one. New constructor
-  overloads take `IEnumerable<ISessionEndChannel>`; the existing constructors
-  stay and publish nothing, and a call that passes a literal `null` in the new
-  parameter's position still binds them (the new overloads carry
-  `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
-  `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
-  account key), so their connections close with the staff account's ends.
+- Add the notification dispatcher in `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotificationDispatcher<TContext>()` with
+  `NotificationDispatcherOptions`, one pass per router database on
+  `TenantDatabasePasses` and a work hint on delivery rows. Realtime notices are
+  claimed with one guarded statement each and sent at most once through the
+  new `IInboxRealtimeChannel` port as an `InboxNotice` whose only client value
+  is a random `V`. Mail fan-out leases one delivery, expands pages of 200
+  outside any transaction, skips Off and digest-off subjects, renews the lease
+  per batch of 50 and enqueues with `tn:` deduplication keys, so a lost lease
+  never mails anyone twice as long as the outbox markers are mapped (without
+  them the enqueue throws); after 6 attempts, or a cursor that never ends, it
+  is Failed and the address snapshot and cursor are cleared. Digest
+  recipients wait for the digest mail of the same release.
+  `AddTasselliNotificationWorkHint<TOtherContext>()` and the public
+  `NotificationWorkHintForwarder` hint a database whose context is of
+  another type. Retention purges expired notifications, finished
+  realtime rows, digests, unsubscribe targets and read rows under a watermark.
+  `NotificationMailTemplates.Packaged` ships `tasselli.notification` in en
+  and it. Mail deliveries of a subject audience store the subject in their
+  cursor.
+- Add the notification digest to the dispatcher: Daily and Weekly recipients
+  get one mail per period at their digest hour (and ISO weekday) in the time
+  zone the directory returns, with daylight saving gaps moved to the next
+  valid minute and repeated times taking the first. A fan-out page inserts
+  missing digest rows in a short transaction, each under a savepoint, then
+  attaches its digest recipients in ascending subject key order with a
+  guarded `item_count` update that succeeds only while the digest is Pending;
+  a claimed or finished period rolls over to the next one, and after three
+  periods the item is mailed at once. A due digest is claimed before its
+  items are read, drops read and expired items, keeps those
+  `VisibleItemsAsync` allows and is sent once with the new
+  `NotificationMailTemplates.DigestKey` template
+  (`tasselli.notification-digest`, en and it, at most 50 items and the count
+  of the rest) and a `td:` deduplication key; the digest and its recipient
+  rows end in one transaction. `notification_digests` gains the nullable
+  `SubjectAuthority` and `SubjectUserId` columns, which the send passes to
+  the ports and the end of the digest clears; 0.31.0 has no notification
+  tables, but a development database created from a 0.32 pre-release needs
+  the two columns added.
+- Add one-click unsubscribe (RFC 8058) for notification mail: mail of a type
+  that is not mandatory, immediate or digest, carries `List-Unsubscribe` and
+  `List-Unsubscribe-Post` with an https URL of `PublicUnsubscribeOrigin` (or
+  `PublicOrigin`), the new `UnsubscribePath` (default
+  `/notifications/unsubscribe/`) and a token; mandatory mail carries neither.
+  `MapTasselliNotificationUnsubscribe(pattern, rateLimitPolicy)` in
+  `Tasselli.Notifications.AspNetCore` maps an anonymous, rate limited route
+  without antiforgery: a POST of `application/x-www-form-urlencoded` or
+  `multipart/form-data` of at most 8 KiB with `List-Unsubscribe=One-Click`
+  turns the target off and every POST answers the same empty 200; a GET
+  changes nothing and answers 303 to the new `NotificationOptions.PreferencesUrl`
+  or 404. The token is `u1.` + base64url of the key id, store index, target id
+  and issue time + `.` + base64url of its HMAC-SHA256, signed by the first of
+  the new `NotificationOptions.UnsubscribeKeys` and verified by all of them;
+  it works for `UnsubscribeTokenLifetime` (180 days, 7 to 365). A type token
+  sets that type's mail to Off in the scope and a digest token turns the
+  scope's digest switch off, each ignored when the subject changed that
+  choice after the token was issued. Target rows are written once per batch
+  and extended about every 30 days, so a link outlives the notification
+  retention. Start fails without a key, and the dispatcher without an
+  unsubscribe origin, when a type that is not mandatory allows mail. New
+  `INotificationUnsubscriber`, `NotificationUnsubscribeKey` and
+  `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`.
+  The path holds the token: redact it in proxy and hosting logs. A digest
+  whose switch is off at its send is now Skipped, so an unsubscribe also stops
+  the pending digest. Subject erasure deletes the unsubscribe targets before
+  the other notification rows.
+- Add the notification hub to `Tasselli.Notifications.AspNetCore`:
+  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)`
+  and `TasselliNotificationHub` with `Watch(scope)`, one call per 2 seconds,
+  joining the subject, account-scope and reader groups named by the new
+  `InboxRealtimeGroups`; refusals reach the client as
+  `HubException: Notifications.Denied` or `Notifications.Unavailable`.
+- `AddTasselliNotificationHub` registers the `IInboxRealtimeChannel` the
+  notification dispatcher sends through, unless the host registered its own
+  first, or replaces it with `AddSingleton`: `inbox` with `{ v }` to the hub
+  group `Watch` joins for the notification's scope and
+  audience, so dispatched notices reach the watchers of that scope only.
+- Add Tasselli's security notifications: `AddTasselliSecurityNotifications()`
+  in `Tasselli.Infrastructure.Notifications`, with `SecurityNotificationTypes`
+  and `SecurityNotificationOptions` in `Tasselli.Application.Notifications`.
+  An `IPostLoginHook` and `ISecurityEventObserver` publish eleven types to the
+  subject in `tasselli:account`: signed-in (in-app only unless
+  `SignedInMail`), password changed, reset and reset issued, factor added and
+  removed, recovery codes regenerated, factors reset and login provider
+  unlinked (mandatory, in-app and mail unless `Mail` is false), and, with
+  `ImpersonationNotices`, impersonation started and ended (opt-in, in-app,
+  mutable; their preference is stored once in the account store and the
+  preference list shows them in every scope). Texts come from a packaged
+  catalog of app `tasselli` in en and it, read with a null tenant and
+  overridable in the operator's base catalog. Each notice runs on its own
+  token within `PublishTimeout` (2 seconds) and failures are counted on
+  `tasselli.notifications.security.failed`; replayed hooks and events are
+  duplicates. The mail delivery keeps the directory address read at publish
+  as its snapshot, and a notice published without an address is not mailed.
+  At most 64 publications are pending at once; a notice beyond that is
+  dropped and counted. Security texts wait at most 250 ms (or a quarter of
+  `PublishTimeout`) for the catalog source; the start check waits up to
+  `CatalogTimeout` so it validates the operator's override.
+  A `DefaultLocale` other than en or it makes start fail unless the operator
+  supplies every security key in that locale's base catalog. No
+  authentication flow changes.
+- Behavior change for audit export with `protected=true`: it now meets the
+  reveal floor. The enforced step-up (`IAssuranceVerifiedFeature`) must be at
+  least `MultiFactor` within 15 minutes, or the export answers 403
+  `Audit.ProtectedExportStepUpTooWeak`; an impersonation session is refused
+  with 409 `Impersonation.ActorRefused` (action `tasselli.audit-export`) even
+  when the routes allow impersonation. Exports without `protected` keep the
+  host's step-up. Protected exports are off until the host names a rate
+  limiting policy in the new `ProtectedExportRateLimitPolicy`: without it,
+  `protected=true` answers 403 `Audit.ProtectedExportUnavailable` and plain
+  exports run as before, so a host that only exports plain chains changes
+  nothing. Once named, the policy runs on every export, so to limit
+  protected exports only, limit every export that carries the `protected`
+  parameter (`Request.Query.ContainsKey("protected")`): the route parses its
+  value ignoring case. A host whose `RequireStepUp` asks for less than
+  `MultiFactor` within 15 minutes can no longer export protected values until
+  it raises it, which also raises plain exports.
+- Add the notification stage of the subject erasure:
+  `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
+  (150), which runs after the first mail pass and again after the identity
+  stage in every database the router lists, the account database included. Notifications addressed to the
+  subject are deleted with everything that hangs from them; notifications it
+  wrote or that mention it are kept with the author cleared, `MailAddresses`
+  and `PreviewTexts` replaced in titles and texts, the link kept and the
+  parameters emptied (so are
+  `tasselli:account` notifications whose source key names the subject as
+  impersonating staff, by its account key or the SHA-256 of an `ActorKeys`
+  value, which is replaced with a random token); delivery address
+  snapshots equal to one of `MailAddresses` are cleared; its reads, read
+  marks, preferences, digest settings, digests, recipient rows and
+  unsubscribe targets are deleted. The report holds one
+  `notifications:<index>` entry per database, and a failing database leaves
+  the run `Incomplete` for a rerun with the same `ErasureId`.
+- Document notifications on a database per tenant: the host router, an
+  account database of another context type, the store guard (a context the
+  router cannot place and the account scope on a tenant database are refused),
+  and the merged cursor across databases.
+- Add stable audit field keys and display hints: `Field(property, key, hint)`
+  on `IsAuditedRecord` names a field with a key instead of its property path,
+  and `AuditFieldHint` (`Text`, `Number`, `Decimal`, `Boolean`, `Date`,
+  `DateTime`, `Enum<T>`, `Reference`) tells readers how to show it.
+  `AuditFieldChange` gains `Format`, `OldLabel`, `NewLabel` and
+  `ReferenceType`. An entry with a hinted field is written as payload format 2
+  (`PayloadVersion` 2; `format`, `ref`, `oldLabel`, `newLabel`); all other
+  entries stay format 1, byte for byte, and existing chains verify unchanged.
+  Adopting a key on a field that has entries changes its name and splits its
+  history. `AuditModelSnapshot.Describe(model)` returns the audited keys,
+  captures, hints and enum labels as text for a snapshot test.
 - Add partition scopes, the database guard and per-company capture to the
   audit trail. `IAuditScope.BeginPartition(partition, authority)` (a default
   member that throws `NotSupportedException`) sends every entry of a flow to
@@ -160,37 +319,21 @@
   and counted on `tasselli.audit.capture_switches_ignored`; only "on" answers
   are cached). `Tasselli.Auditing.EntityFrameworkCore`
   now references `Tasselli.Tenancy.EntityFrameworkCore`.
-- Add the `Tasselli.Notifications.AspNetCore` package:
-  `MapTasselliNotifications(prefix, authorizationPolicy, rateLimitPolicy)`
-  maps the inbox routes (list, unread count, mark read, read-all, scopes,
-  preferences and digest settings). Both policy names are required; mapping
-  throws without them or without `AddTasselliNotifications`.
-- Add the notification hub to `Tasselli.Notifications.AspNetCore`:
-  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)`
-  and `TasselliNotificationHub` with `Watch(scope)`, one call per 2 seconds,
-  joining the subject, account-scope and reader groups named by the new
-  `InboxRealtimeGroups`; refusals reach the client as
-  `HubException: Notifications.Denied` or `Notifications.Unavailable`.
-- Add the notification dispatcher in `Tasselli.Infrastructure.Notifications`:
-  `AddTasselliNotificationDispatcher<TContext>()` with
-  `NotificationDispatcherOptions`, one pass per router database on
-  `TenantDatabasePasses` and a work hint on delivery rows. Realtime notices are
-  claimed with one guarded statement each and sent at most once through the
-  new `IInboxRealtimeChannel` port as an `InboxNotice` whose only client value
-  is a random `V`. Mail fan-out leases one delivery, expands pages of 200
-  outside any transaction, skips Off and digest-off subjects, renews the lease
-  per batch of 50 and enqueues with `tn:` deduplication keys, so a lost lease
-  never mails anyone twice as long as the outbox markers are mapped (without
-  them the enqueue throws); after 6 attempts, or a cursor that never ends, it
-  is Failed and the address snapshot and cursor are cleared. Digest
-  recipients wait for the digest mail of the same release.
-  `AddTasselliNotificationWorkHint<TOtherContext>()` and the public
-  `NotificationWorkHintForwarder` hint a database whose context is of
-  another type. Retention purges expired notifications, finished
-  realtime rows, digests, unsubscribe targets and read rows under a watermark.
-  `NotificationMailTemplates.Packaged` ships `tasselli.notification` in en
-  and it. Mail deliveries of a subject audience store the subject in their
-  cursor.
+- Add `AddTasselliAuditTenantSealer<TContext>()` and `AuditTenantSealer`,
+  which seal the audit chains of every database of an `ITenantDatabaseRouter`
+  through its `Sealer` role, with per-database maintenance and a work hint on
+  `TContext`. A chain whose `s{Index}.` prefix names another database is not
+  sealed and is counted on `tasselli.audit.foreign_chains`. Unprefixed legacy
+  chains such as `Records:default` are sealed, then closed with an anchored
+  final checkpoint once quiet for `OrphanAge`; a closed chain gets no further
+  seal (`tasselli.audit.closed_chain_pending`) and the `tasselli:closed` lease
+  owner is reserved. The host must set `PrefixedPartitionsOnly` to state that
+  no node writes unprefixed partitions any more. The new default interface
+  method `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)`
+  receives the database index of a legacy chain's final checkpoint. `EfRecordsChainSource` gains a
+  constructor that opens contexts through a delegate, and checkpoint refusals
+  are kept per database and chain. No schema or hash change: existing chains
+  verify unchanged.
 - Audit export and verify reach tenant databases. `AddTasselliAuditExport`
   registers `IAuditChainSources` (in `Tasselli.Auditing`): wherever the writer
   requires prefixed partitions (a host `ITenantDatabaseRouter`, or any router
@@ -221,15 +364,28 @@
   manifest. Inspections and bundles without a database are byte-identical to
   before. The inspection recorder now refuses a chain id that does not parse
   with `Audit.InvalidPartition`.
-- `AddTasselliNotificationHub` registers the `IInboxRealtimeChannel` the
-  notification dispatcher sends through, unless the host registered its own
-  first, or replaces it with `AddSingleton`: `inbox` with `{ v }` to the hub
-  group `Watch` joins for the notification's scope and
-  audience, so dispatched notices reach the watchers of that scope only.
-- Document notifications on a database per tenant: the host router, an
-  account database of another context type, the store guard (a context the
-  router cannot place and the account scope on a tenant database are refused),
-  and the merged cursor across databases.
+- Add the audit read API. `AuditPayload.Read` parses stored payloads of
+  formats 1 and 2 without Protected or Excluded values. `IAuditEntryReader`,
+  `AuditEntryQuery`, `AuditEntryView`, `AuditEntryPage`, `AuditEntryOrder`,
+  `IAuditReadAccess` and `AuditReader` (in `Tasselli.Auditing`) page one
+  partition's Records chain newest first by recorded time or by seal sequence,
+  with an opaque cursor bound to its query, an entity type or `app.` prefix,
+  entity key, action and time range; `AddTasselliAuditEntryReader<TContext>()`
+  registers the EF reader, which follows the export rule for tenant databases.
+  `MapTasselliAuditEntries` (in `Tasselli.Auditing.AspNetCore`) maps
+  `GET {prefix}/records/entries`, `/{id}` and their `/reveal` forms behind
+  `ReadPermission`, `IAuditReadAccess` (null answers 404) and
+  `ReadRateLimitPolicy`; reveals add `RevealPermission`, `MayReveal`, a fresh
+  step-up of at least `MultiFactor` within `RevealMaximumAge` (5 minutes by
+  default, at most 15, checked at mapping and per request),
+  `RevealRateLimitPolicy`, refuse impersonation, serve at most 20 entries and
+  record `Audit.Revealed` before the body (503 when that fails).
+  `RecordViews` (off by default) records `Audit.Viewed`. Migration:
+  `audit_entries` gains the index `(ChainId, EntityType, EntityKey,
+  RecordedUtcTicks, Id)` and `(ChainId, RecordedUtcTicks)` becomes
+  `(ChainId, RecordedUtcTicks, Id)`; `Format` of
+  `authentication_audit_inspection` widens from 16 to 80 characters. No hashed
+  content changes.
 - Add audit retention by checkpoint. `AddTasselliAuditRetention` and
   `AuditRetention` retire the positions of a Records chain up to a signed
   checkpoint older than the retention period of the chain's class
@@ -277,160 +433,52 @@
   or by verifying from the database. A bundle's retirement checks catch a
   changed origin, not a removed one: the manifest is not signed, so a bundle
   without `origin` verifies as a partial export from its `FromSequence`.
-- Add Tasselli's security notifications: `AddTasselliSecurityNotifications()`
-  in `Tasselli.Infrastructure.Notifications`, with `SecurityNotificationTypes`
-  and `SecurityNotificationOptions` in `Tasselli.Application.Notifications`.
-  An `IPostLoginHook` and `ISecurityEventObserver` publish eleven types to the
-  subject in `tasselli:account`: signed-in (in-app only unless
-  `SignedInMail`), password changed, reset and reset issued, factor added and
-  removed, recovery codes regenerated, factors reset and login provider
-  unlinked (mandatory, in-app and mail unless `Mail` is false), and, with
-  `ImpersonationNotices`, impersonation started and ended (opt-in, in-app,
-  mutable; their preference is stored once in the account store and the
-  preference list shows them in every scope). Texts come from a packaged
-  catalog of app `tasselli` in en and it, read with a null tenant and
-  overridable in the operator's base catalog. Each notice runs on its own
-  token within `PublishTimeout` (2 seconds) and failures are counted on
-  `tasselli.notifications.security.failed`; replayed hooks and events are
-  duplicates. The mail delivery keeps the directory address read at publish
-  as its snapshot, and a notice published without an address is not mailed.
-  At most 64 publications are pending at once; a notice beyond that is
-  dropped and counted. Security texts wait at most 250 ms (or a quarter of
-  `PublishTimeout`) for the catalog source; the start check waits up to
-  `CatalogTimeout` so it validates the operator's override.
-  A `DefaultLocale` other than en or it makes start fail unless the operator
-  supplies every security key in that locale's base catalog. No
-  authentication flow changes.
-- `AddTasselliAuditSealer` (the single-database sealer) now refuses to start
-  when the host registers its own `ITenantDatabaseRouter`: its partitions name
-  databases, so use `AddTasselliAuditTenantSealer`. The built-in single
-  database router still starts with it.
-- Add the audit read API. `AuditPayload.Read` parses stored payloads of
-  formats 1 and 2 without Protected or Excluded values. `IAuditEntryReader`,
-  `AuditEntryQuery`, `AuditEntryView`, `AuditEntryPage`, `AuditEntryOrder`,
-  `IAuditReadAccess` and `AuditReader` (in `Tasselli.Auditing`) page one
-  partition's Records chain newest first by recorded time or by seal sequence,
-  with an opaque cursor bound to its query, an entity type or `app.` prefix,
-  entity key, action and time range; `AddTasselliAuditEntryReader<TContext>()`
-  registers the EF reader, which follows the export rule for tenant databases.
-  `MapTasselliAuditEntries` (in `Tasselli.Auditing.AspNetCore`) maps
-  `GET {prefix}/records/entries`, `/{id}` and their `/reveal` forms behind
-  `ReadPermission`, `IAuditReadAccess` (null answers 404) and
-  `ReadRateLimitPolicy`; reveals add `RevealPermission`, `MayReveal`, a fresh
-  step-up of at least `MultiFactor` within `RevealMaximumAge` (5 minutes by
-  default, at most 15, checked at mapping and per request),
-  `RevealRateLimitPolicy`, refuse impersonation, serve at most 20 entries and
-  record `Audit.Revealed` before the body (503 when that fails).
-  `RecordViews` (off by default) records `Audit.Viewed`. Migration:
-  `audit_entries` gains the index `(ChainId, EntityType, EntityKey,
-  RecordedUtcTicks, Id)` and `(ChainId, RecordedUtcTicks)` becomes
-  `(ChainId, RecordedUtcTicks, Id)`; `Format` of
-  `authentication_audit_inspection` widens from 16 to 80 characters. No hashed
-  content changes.
-- Behavior change for single-database hosts: an audit record write (the
-  `Records` stream) to a partition that starts with `s{digits}.` but breaks
-  the company grammar (`s1.archive`, `s0.legacy`) now fails with
-  `Audit.InvalidPartition` and its business change rolls back. Retention
-  cannot place such a chain, so its entries would be kept past every retention
-  period. In the same deploy, write new records to an unprefixed partition or
-  to `s0.c-{companyKey}` (a chain keeps its name: the chain id is hashed into
-  every entry). Chains already written stay readable, exportable and
-  verifiable, and retention still logs a warning for them on every pass.
-- Behavior change for audit verification of a retired chain: a range that ends
-  before the chain's origin (`toSequence` below `RetiredThrough`) now reports
-  the new issue kind `AuditVerificationIssueKind.RangeRetired` and is not
-  valid, on the verify route, from `VerifySourceAsync` and `VerifyBundleAsync`,
-  and in `tasselli-audit verify` (status `retired`, exit code 1). Before, it
-  was valid with no entry checked. The issue alone does not count on
-  `tasselli.audit.verification_failures`. A range ending at or after the origin
-  is unchanged, so retention's resume still verifies.
-- Behavior change for audit export and verify: a request now passes only when
-  the Tasselli assurance wrapper enforced a requirement on it. The new request
-  feature `IAssuranceVerifiedFeature` (in
-  `Tasselli.Application.Security.StrongAuthentication`) carries the folded
-  requirement and is set only after `RequireTasselliAssurance` admitted the
-  request. A host whose `RequireStepUp` convention only declared an
-  `IAssuranceRequirementMetadata` of its own type used to pass and now fails
-  every request; use `RequireTasselliAssurance`. The audit reveal routes check
-  the same feature against their `MultiFactor` floor.
-- Behavior change for audit export with `protected=true`: it now meets the
-  reveal floor. The enforced step-up (`IAssuranceVerifiedFeature`) must be at
-  least `MultiFactor` within 15 minutes, or the export answers 403
-  `Audit.ProtectedExportStepUpTooWeak`; an impersonation session is refused
-  with 409 `Impersonation.ActorRefused` (action `tasselli.audit-export`) even
-  when the routes allow impersonation. Exports without `protected` keep the
-  host's step-up. Protected exports are off until the host names a rate
-  limiting policy in the new `ProtectedExportRateLimitPolicy`: without it,
-  `protected=true` answers 403 `Audit.ProtectedExportUnavailable` and plain
-  exports run as before, so a host that only exports plain chains changes
-  nothing. Once named, the policy runs on every export, so to limit
-  protected exports only, limit every export that carries the `protected`
-  parameter (`Request.Query.ContainsKey("protected")`): the route parses its
-  value ignoring case. A host whose `RequireStepUp` asks for less than
-  `MultiFactor` within 15 minutes can no longer export protected values until
-  it raises it, which also raises plain exports.
-- Add the notification stage of the subject erasure:
-  `AddTasselliNotificationErasure()` and `SubjectErasureStage.Notifications`
-  (150), which runs after the first mail pass and again after the identity
-  stage in every database the router lists, the account database included. Notifications addressed to the
-  subject are deleted with everything that hangs from them; notifications it
-  wrote or that mention it are kept with the author cleared, `MailAddresses`
-  and `PreviewTexts` replaced in titles and texts, the link kept and the
-  parameters emptied (so are
-  `tasselli:account` notifications whose source key names the subject as
-  impersonating staff, by its account key or the SHA-256 of an `ActorKeys`
-  value, which is replaced with a random token); delivery address
-  snapshots equal to one of `MailAddresses` are cleared; its reads, read
-  marks, preferences, digest settings, digests, recipient rows and
-  unsubscribe targets are deleted. The report holds one
-  `notifications:<index>` entry per database, and a failing database leaves
-  the run `Incomplete` for a rerun with the same `ErasureId`.
-- Add the notification digest to the dispatcher: Daily and Weekly recipients
-  get one mail per period at their digest hour (and ISO weekday) in the time
-  zone the directory returns, with daylight saving gaps moved to the next
-  valid minute and repeated times taking the first. A fan-out page inserts
-  missing digest rows in a short transaction, each under a savepoint, then
-  attaches its digest recipients in ascending subject key order with a
-  guarded `item_count` update that succeeds only while the digest is Pending;
-  a claimed or finished period rolls over to the next one, and after three
-  periods the item is mailed at once. A due digest is claimed before its
-  items are read, drops read and expired items, keeps those
-  `VisibleItemsAsync` allows and is sent once with the new
-  `NotificationMailTemplates.DigestKey` template
-  (`tasselli.notification-digest`, en and it, at most 50 items and the count
-  of the rest) and a `td:` deduplication key; the digest and its recipient
-  rows end in one transaction. `notification_digests` gains the nullable
-  `SubjectAuthority` and `SubjectUserId` columns, which the send passes to
-  the ports and the end of the digest clears; 0.31.0 has no notification
-  tables, but a development database created from a 0.32 pre-release needs
-  the two columns added.
-- Add one-click unsubscribe (RFC 8058) for notification mail: mail of a type
-  that is not mandatory, immediate or digest, carries `List-Unsubscribe` and
-  `List-Unsubscribe-Post` with an https URL of `PublicUnsubscribeOrigin` (or
-  `PublicOrigin`), the new `UnsubscribePath` (default
-  `/notifications/unsubscribe/`) and a token; mandatory mail carries neither.
-  `MapTasselliNotificationUnsubscribe(pattern, rateLimitPolicy)` in
-  `Tasselli.Notifications.AspNetCore` maps an anonymous, rate limited route
-  without antiforgery: a POST of `application/x-www-form-urlencoded` or
-  `multipart/form-data` of at most 8 KiB with `List-Unsubscribe=One-Click`
-  turns the target off and every POST answers the same empty 200; a GET
-  changes nothing and answers 303 to the new `NotificationOptions.PreferencesUrl`
-  or 404. The token is `u1.` + base64url of the key id, store index, target id
-  and issue time + `.` + base64url of its HMAC-SHA256, signed by the first of
-  the new `NotificationOptions.UnsubscribeKeys` and verified by all of them;
-  it works for `UnsubscribeTokenLifetime` (180 days, 7 to 365). A type token
-  sets that type's mail to Off in the scope and a digest token turns the
-  scope's digest switch off, each ignored when the subject changed that
-  choice after the token was issued. Target rows are written once per batch
-  and extended about every 30 days, so a link outlives the notification
-  retention. Start fails without a key, and the dispatcher without an
-  unsubscribe origin, when a type that is not mandatory allows mail. New
-  `INotificationUnsubscriber`, `NotificationUnsubscribeKey` and
-  `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`.
-  The path holds the token: redact it in proxy and hosting logs. A digest
-  whose switch is off at its send is now Skipped, so an unsubscribe also stops
-  the pending digest. Subject erasure deletes the unsubscribe targets before
-  the other notification rows.
+
+### Upgrade to 0.32.0
+
+- Native clients that complete a factor enrollment with a primary step-up proof
+  must store the `accessToken` and `refreshToken` of that response; the tokens
+  they held stop working. Clients that send no proof see no change.
+- Hosts that run the hub in more than one process register a distributed
+  `ISessionEndChannel`: `LocalSessionEndChannel` closes connections only in its
+  own process. Set `RequireDistributedChannel` to fail the start without one.
+- Audit export and verify routes, and any host step-up convention in front of
+  them, use `RequireTasselliAssurance`: assurance metadata of the host's own
+  type now fails every request.
+- Generate and apply the audit migrations before deploying: the new
+  `audit_entries` indexes, the wider `Format` of
+  `authentication_audit_inspection` and, for hosts that map
+  `ApplyTasselliAuditRetirements`, the `audit_retirements` table. Apply the
+  identity migration before mapping the reveal routes or turning on
+  `RecordViews`.
+- Apply the new grants: `SELECT` on `audit_retirements` for the application and
+  sealer principals, the retention principal when retiring, and `SELECT` on
+  `authentication_audit_inspection` for the sealer principal.
+- Hosts with a database per tenant follow the ordered steps in
+  `docs/content/audit-trail.md` ("Upgrade from 0.31.0"): first export the
+  prefixed partitions outside the company grammar (such as `s1.legacy`), then,
+  in one deploy, register the router, move every partition to
+  `s{Index}.c-{company}` and replace `AddTasselliAuditSealer` with
+  `AddTasselliAuditTenantSealer`. `AddTasselliAuditSealer` refuses to start
+  next to a host router.
+- Single-database hosts that write audit records to a partition named
+  `s{digits}.x` outside the company grammar rename it (an unprefixed name, or
+  `s0.c-{companyKey}`) in the same deploy: such writes now fail.
+- Hosts that export protected values name `ProtectedExportRateLimitPolicy` and
+  make the export step-up at least `MultiFactor` within 15 minutes; until then
+  `protected=true` answers 403. Plain exports need nothing.
+- Verify bundles of retired chains with the 0.32 `tasselli-audit` tool: the
+  0.31 tool ignores `origin` and can report a partially retired bundle valid
+  without checking the retirement.
+- Hosts that adopt notifications map the notification tables and generate the
+  migration in every database that holds notifications
+  (`docs/content/notifications.md`, "Go live"). A development database created
+  from a 0.32 pre-release also needs the two new `notification_digests`
+  columns.
+- A custom `IAuditScope` throws `NotSupportedException` from `BeginPartition`
+  until it implements it, and a third-party `IInteractiveSessionStore` keeps
+  the previous enrollment behavior until it implements
+  `RaiseSessionAssuranceAsync`.
 
 ## 0.31.0 (2026-12-02)
 

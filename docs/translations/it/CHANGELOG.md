@@ -37,335 +37,31 @@
   store di terze parti lascia sollevare `NotSupportedException` per mantenere il
   comportamento precedente; lo store EF lo implementa senza modifiche allo
   schema.
-- Aggiunto il pacchetto `Tasselli.Tenancy.EntityFrameworkCore` (namespace
-  `Tasselli.Tenancy`), il contratto per i database dei tenant condiviso da
-  notifiche e audit trail: `TenantDatabase` con un indice stabile e non
-  negativo, `TenantDatabaseAccess` (`Application`, `Sealer`, `Retention`) e
-  `ITenantDatabaseRouter`. `AddTasselliSingleTenantDatabase<TContext>()`
-  registra il router integrato per un solo database (indice 0 per qualsiasi
-  contesto); il suo ruolo di conservazione non ricade mai sul principal
-  dell'applicazione. `RequireTenantDatabaseAccess` aggiunge un controllo che
-  ferma l'host prima dell'avvio di qualsiasi servizio ospitato quando il router
-  elenca un indice negativo o duplicato, omette il database dell'account o non
-  ha un principal di conservazione richiesto. `TenantDatabasePasses` esegue
-  passate in background per database con parallelismo, attesa crescente
-  quando non c'è lavoro, salto dopo un errore e suggerimenti, e
-  `TenantDatabaseWorkHintInterceptor<TRow>` suggerisce un database dopo il
-  commit di righe `TRow`.
-- Aggiunti i contratti delle notifiche in `Tasselli.Application.Notifications`:
-  le porte `IInboxAccess`, `IInboxCatalogScope` e `IInboxRecipientDirectory`,
-  `InboxPublication` e `IInboxPublisher`, `NotificationOptions`, i codici di
-  errore `Notifications.*` e le regole su chiavi di tipo, scope e parametri in
-  `NotificationKeys`. `AddTasselliNotificationTypes` registra tipi e
-  concessioni; l'host non si avvia se una chiave è registrata due volte o se un
-  tipo non è coperto da alcuna concessione, e i prefissi `tasselli.` per i tipi
-  e `tasselli:` per gli scope sono riservati. Store, dispatcher e route
-  arrivano in questa stessa release; i tipi esistenti di `IRealtimePublisher`
-  non cambiano.
-- Aggiunti `InboxMessagePattern`, `InboxPluralRules` e i tipi collegati in
-  `Tasselli.Application.Notifications`: un formatter di testo semplice per i
-  testi delle notifiche con segnaposto con nome e selezione `plural` (`=N` e le
-  categorie cardinali CLDR), apostrofi ICU `DOUBLE_OPTIONAL`, pulizia di valori
-  e output e tagli su un confine di elemento di testo. Le regole dei plurali
-  per ar, cs, de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk
-  provengono da una tabella generata da CLDR 49 con
-  `tools/Tasselli.Notifications.Cldr.Tool`; un prodotto registra altri locale
-  con `InboxPluralRules.With`. Il formatter non ha persistenza e nulla da
-  migrare. La sintassi e la regola per i traduttori su `l''{name}` sono nella
-  pagina sulla presentazione.
-- Aggiungi chiavi stabili dei campi di audit e suggerimenti di visualizzazione:
-  `Field(property, key, hint)` su `IsAuditedRecord` nomina un campo con una
-  chiave invece del percorso della proprietà, e `AuditFieldHint` (`Text`,
-  `Number`, `Decimal`, `Boolean`, `Date`, `DateTime`, `Enum<T>`, `Reference`)
-  dice ai lettori come mostrarlo. `AuditFieldChange` ottiene `Format`,
-  `OldLabel`, `NewLabel` e `ReferenceType`. Una voce con un campo con
-  suggerimento è scritta nel formato di payload 2 (`format`, `ref`, `oldLabel`,
-  `newLabel`); tutte le altre voci restano nel formato 1, byte per byte, e le
-  catene esistenti si verificano invariate. Adottare una chiave su un campo che
-  ha voci ne cambia il nome e divide la sua storia.
-  `AuditModelSnapshot.Describe(model)` restituisce come testo chiavi,
-  acquisizioni, suggerimenti ed etichette enum controllate, per un test di
-  snapshot.
-- Aggiunti `AddTasselliAuditTenantSealer<TContext>()` e `AuditTenantSealer`,
-  che sigillano le chain di audit di ogni database di un
-  `ITenantDatabaseRouter` tramite il suo ruolo `Sealer`, con manutenzione per
-  database e un suggerimento di lavoro su `TContext`. Una chain il cui
-  prefisso `s{Index}.` indica un altro database non viene sigillata e viene
-  contata su `tasselli.audit.foreign_chains`. Le chain legacy senza prefisso
-  come `Records:default` vengono sigillate, poi chiuse con un checkpoint
-  finale ancorato dopo `OrphanAge` senza attività; una chain chiusa non riceve
-  altri sigilli (`tasselli.audit.closed_chain_pending`) e il proprietario di
-  lease `tasselli:closed` è riservato. L'host deve impostare
-  `PrefixedPartitionsOnly` per dichiarare che nessun nodo scrive più
-  partizioni senza prefisso. Il nuovo metodo di interfaccia predefinito
-  `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)` riceve
-  l'indice del database del checkpoint finale di una chain legacy. `EfRecordsChainSource`
-  ottiene un costruttore che apre i contesti tramite un delegato, e i rifiuti
-  dei checkpoint sono tenuti per database e chain. Nessuna modifica allo
-  schema o agli hash: le chain esistenti si verificano come prima.
-- Aggiunto lo store delle notifiche in `Tasselli.Infrastructure.Notifications`:
-  `AddTasselliNotifications<TContext>()`, le undici tabelle con configurazioni
-  `(schema, table, customize)` e `ApplyTasselliNotifications`,
-  `INotificationWriter` (preparazione fuori dalla transazione, pubblicazione
-  al suo interno), `IInboxPublisher`, la cache degli snapshot dei cataloghi
-  con l'ultimo snapshot valido in caso di interruzione, i testi nei locale dei
-  destinatari con una catena di ripiego in cui solo il pattern di base del
-  locale predefinito può far fallire una pubblicazione, la guardia dello store
-  (`Notifications.WrongStore`) e `INotificationInbox` con la visibilità da
-  `JoinedAt`, un cursore keyset per database, l'unione con lo scope
-  dell'account, la lettura singola, i watermark di "segna tutto come letto",
-  le preferenze e le impostazioni del digest. Nuovi membri di
-  `NotificationOptions`: locale, autorità del catalogo, durata e timeout della
-  cache, `MaxGroupRecipients` (predefinito 10 000, da 1 a 1 000 000,
-  verificato all'avvio) e un `PublishBudget` facoltativo per app publisher,
-  disattivato per impostazione predefinita, che lancia `ActionLimit.Exceeded`
-  prima di aggiungere qualsiasi cosa. `NotificationException` associa i codici
-  a 404, 409, 400 e 429. Il writer rifiuta i tipi `tasselli.` e gli scope
-  `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
-  Tasselli non consumano mai il budget di pubblicazione, che è per app
-  publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
 - Cambio di comportamento: le connessioni degli hub ora si chiudono alla
   revoca, sull'hub di `AddTasselliRealtime<THub>` e sull'hub delle notifiche
   (un hub mappato solo con `MapTasselliRealtime` mantiene la chiusura alla
-  scadenza). `AddTasselliRealtime` registra ogni connessione TasselliSession in un
-  `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un `SessionEnd`
-  verso ogni `ISessionEndChannel` dopo ogni scrittura confermata che termina
-  sessioni (logout, revoche, invalidazione, impersonazione, replay del refresh,
-  scritture di password e fattori, reset dei fattori, cancellazione,
-  innalzamento alla registrazione), quindi le connessioni corrispondenti
-  vengono interrotte subito. Una riautenticazione periodica (ogni 60 secondi
-  per impostazione predefinita, `Full` o `StoreOnly`) limita una fine non
-  consegnata. È attiva per impostazione predefinita in modalità `Full`, quindi
-  un host esistente chiama di nuovo la sua sorgente del principal una volta al
-  minuto per connessione; `StoreOnly` legge solo la riga della sessione, e un
-  intervallo null la disattiva. `LocalSessionEndChannel` copre un solo processo; più processi
-  dell'hub richiedono un canale distribuito e `RequireDistributedChannel` fa
-  fallire l'avvio senza. Nuovi overload dei costruttori accettano
-  `IEnumerable<ISessionEndChannel>`; i costruttori esistenti restano e non
-  pubblicano nulla, e una chiamata che passa un `null` letterale nella
-  posizione del nuovo parametro continua a usarli (i nuovi overload hanno
-  `OverloadResolutionPriority(-1)`). Le sessioni di impersonazione portano il
-  nuovo `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, la
-  chiave dell'account dello staff), quindi le loro connessioni si chiudono con
-  le fini dell'account dello staff.
-- Aggiunti all'audit trail gli scope di partizione, la protezione del database
-  e la cattura per azienda. `IAuditScope.BeginPartition(partition, authority)`
-  (un membro predefinito che solleva `NotSupportedException`) manda ogni voce
-  di un flusso in una partizione; `AuditScopeState` ottiene `Partition` e
-  `PartitionAuthority`, `Begin` li mantiene, e l'autorità della partizione è
-  l'`Authority` della voce quando non ne viene data un'altra. Al suo interno il
-  resolver può rispondere solo `default` o quella partizione, un cambio della
-  colonna dell'azienda fallisce ancora con `Audit.PartitionChanged`, e un
-  attore `User` con un contesto di un'altra partizione viene rifiutato.
-  `AuditPartitions.Company` e `TryParse` costruiscono e leggono
-  `s{Index}.c-{companyKey}[.{retentionClass}]`. Con un `ITenantDatabaseRouter`
-  diverso da quello singolo incluso, o con qualsiasi router quando è impostato
-  `AuditPartitionOptions.PrefixedPartitionsOnly`, ogni scrittura deve usare
-  questa grammatica e nominare il database a cui il contesto è connesso,
-  altrimenti `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni
-  senza prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
-  impostazioni che le ammettano. Gli host con un solo database (nessun router, o
-  quello incluso senza quella scelta) mantengono le loro partizioni senza
-  prefisso e non eseguono la protezione del database, ma rifiutano una
-  partizione di azienda di un altro indice e una partizione con prefisso fuori
-  dalla grammatica delle aziende. Nota di aggiornamento: il sealer dei tenant
-  tratta una chain precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
-  grammatica delle aziende) come estranea e non la sigilla mai; rinomina queste
-  partizioni prima di adottare il sealer dei tenant. `IAuditCapturePolicy`
-  decide per partizione e tipo di
-  entità se una voce viene scritta (le voci saltate si contano su
-  `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
-  registra `ChainAuditCapturePolicy`, che segue le voci di interruttore
-  `tasselli.audit-capture` scritte da `IAuditCaptureSwitch` nella chain
-  dell'azienda (un interruttore richiede un'autorità; le righe illeggibili,
-  datate avanti, alterate o "off" senza registrazioni sono ignorate e contate
-  su `tasselli.audit.capture_switches_ignored`; in cache vanno solo le
-  risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
-  `Tasselli.Tenancy.EntityFrameworkCore`.
-- Aggiunto il pacchetto `Tasselli.Notifications.AspNetCore`:
-  `MapTasselliNotifications(prefix, authorizationPolicy, rateLimitPolicy)`
-  mappa le route della inbox (elenco, conteggio dei non letti, segna come
-  letta, segna tutte come lette, scope, preferenze e impostazioni del digest).
-  Entrambi i nomi delle policy sono obbligatori; il mapping lancia
-  un'eccezione senza di essi o senza `AddTasselliNotifications`.
-- Aggiunto l'hub delle notifiche a `Tasselli.Notifications.AspNetCore`:
-  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)` e
-  `TasselliNotificationHub` con `Watch(scope)`, una chiamata ogni 2 secondi,
-  che entra nei gruppi del soggetto, dello scope dell'account e del lettore
-  nominati dal nuovo `InboxRealtimeGroups`; i rifiuti arrivano al client come
-  `HubException: Notifications.Denied` o `Notifications.Unavailable`.
-- Aggiunge il dispatcher delle notifiche in
-  `Tasselli.Infrastructure.Notifications`:
-  `AddTasselliNotificationDispatcher<TContext>()` con
-  `NotificationDispatcherOptions`, un passaggio per database del router su
-  `TenantDatabasePasses` e un segnale di lavoro sulle righe di consegna. Gli
-  avvisi realtime vengono presi con un'istruzione controllata ciascuno e
-  inviati al massimo una volta tramite la nuova porta `IInboxRealtimeChannel`
-  come `InboxNotice`, il cui unico valore per il client è un `V` casuale.
-  L'espansione della posta prende in lease una consegna, espande pagine di 200
-  fuori da ogni transazione, salta i soggetti con Off o digest spento, rinnova
-  il lease a ogni gruppo di 50 e accoda con chiavi di deduplicazione `tn:`,
-  così un lease perso non invia mai due volte la stessa mail purché i marker
-  dell'outbox siano mappati (senza, l'accodamento lancia un'eccezione); dopo
-  6 tentativi, o con un cursore che non finisce mai, è Failed e lo snapshot
-  dell'indirizzo e il cursore vengono cancellati. I destinatari del digest
-  attendono la mail di digest della stessa release.
-  `AddTasselliNotificationWorkHint<TOtherContext>()` e il
-  `NotificationWorkHintForwarder` pubblico segnalano un database il cui
-  contesto è di un altro tipo. La
-  conservazione elimina le notifiche scadute, le righe realtime concluse, i
-  digest, i target di disiscrizione e le letture sotto un watermark.
-  `NotificationMailTemplates.Packaged` include `tasselli.notification` in en e
-  it. Le consegne di posta di un singolo soggetto memorizzano il soggetto nel
-  cursore.
-- Export e verifica dell'audit raggiungono i database dei tenant.
-  `AddTasselliAuditExport` registra `IAuditChainSources` (in
-  `Tasselli.Auditing`): dove lo scrittore richiede partizioni con prefisso (un
-  `ITenantDatabaseRouter` dell'host, o qualsiasi router con
-  `PrefixedPartitionsOnly` del nuovo tipo pubblico di opzioni
-  `AuditPartitionOptions` in `Tasselli.Auditing.EntityFrameworkCore`,
-  impostato anche da `AuditTenantSealerOptions.PrefixedPartitionsOnly`), una
-  chain Records viene letta tramite il router dal database indicato dal
-  prefisso `s{Index}.` della sua partizione, aperto come principal
-  applicativo, quindi non serve alcun `IDbContextFactory<TContext>`, e
-  l'`IAuditChainSource` Records di `AddTasselliAuditTrail` ora si risolve anche
-  senza. L'host rifiuta di avviarsi con questa scelta e senza router. Altrove
-  (nessun router, o quello incluso senza la scelta) rispondono le sorgenti
-  registrate, come prima, salvo che una partizione di azienda che indica un
-  indice diverso da 0 risponde 404 invece di essere letta dall'unico database.
-  Una
-  chain legacy senza prefisso si raggiunge solo indicando il database:
-  `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` o
-  l'estensione `ExportAsync(output, TenantDatabase, request)`, e sulle route il
-  parametro di query `database`, solo per gli amministratori, che richiede il
-  nuovo `AuditExportRouteOptions.LegacyChainPermission` facoltativo oltre al
-  permesso di export o di verifica. `AuditExporter` ottiene un parametro
-  facoltativo `IAuditChainSources` nel costruttore. Il recorder delle ispezioni
-  degli accessi accetta anche `Audit.Revealed`, `Audit.Viewed` e
-  `Audit.Retired` (nuove costanti di `AuditInspection`); nessun contenuto
-  sottoposto a hash cambia e non c'è nulla da migrare.
-- Un accesso a una chain legacy registra il database letto:
-  `AuditInspection.Database` e `AccessInspectionDetails.Database` (inclusi nel
-  digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
-  come `{chainId}@{indice}` nella colonna della chain esistente, senza
-  migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
-  bundle senza database restano identici byte per byte a prima. Il recorder
-  delle ispezioni ora rifiuta con `Audit.InvalidPartition` un id di chain che
-  non si interpreta.
-- `AddTasselliNotificationHub` registra l'`IInboxRealtimeChannel` con cui il
-  dispatcher delle notifiche invia, a meno che l'host non ne abbia registrato
-  uno proprio prima, o lo sostituisca con `AddSingleton`: `inbox` con `{ v }` al gruppo dell'hub che `Watch` apre per lo scope
-  e i destinatari della notifica, così gli avvisi inviati raggiungono solo chi
-  osserva quello scope.
-- Documentate le notifiche con un database per tenant: il router dell'host, un
-  database dell'account con un altro tipo di contesto, il controllo dello store
-  (un contesto che il router non sa collocare e lo scope dell'account su un
-  database di tenant vengono rifiutati) e il cursore unito tra i database.
-- Aggiunta la retention dell'audit per checkpoint. `AddTasselliAuditRetention`
-  e `AuditRetention` ritirano le posizioni di una chain Records fino a un
-  checkpoint firmato più vecchio del periodo di retention della classe della
-  chain (`AuditRetentionOptions.Classes`, `""` per le partizioni senza classe,
-  `r2` per `s12.c-acme.r2`). Un'esecuzione completa prima un ritiro interrotto,
-  verifica l'intervallo, registra `Audit.Retired` nella chain di accesso, attende
-  fino ad `AttestationTimeout` il sigillo di quell'evento da parte del sealer di
-  accesso e ne usa l'ora come `RetiredUtcTicks`, firma il ritiro con una chiave
-  di retention separata (`AuditRetentionOptions.Signing`, codifica `retirement`
-  propria, mai una chiave di checkpoint), lo salva nella nuova tabella
-  `audit_retirements` (`ApplyTasselliAuditRetirements`, unica per chain e
-  sequenza; i consumer generano una migration), lo ancora con il nuovo membro
-  predefinito `IAuditCheckpointAnchor.AnchorRetirementAsync` e cancella le
-  righe ritirate a blocchi idempotenti. Un'esecuzione con un'ora di sigillo
-  precedente al checkpoint più la retention minima della classe, o che va in
-  timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
-  Un'esecuzione si ferma sotto l'ultimo interruttore di cattura di ogni pattern
-  non datato più di due minuti avanti (e ogni interruttore nei due minuti
-  precedenti o datato più avanti), così un interruttore ritirato
-  non riattiva mai la cattura; registrare di nuovo lo stesso interruttore
-  permette alla retention di superarlo.
-  L'host di retention registra solo sorgente e recorder della chain di accesso
-  (nuovo `AddTasselliAccessChainRecorder`) e non si avvia senza di essi, senza un
-  principal di retention, con un firmatario di checkpoint o un sealer qualsiasi
-  nello stesso container, o con una chiave di retention che condivide id o
-  chiave pubblica con una chiave di checkpoint nota. Il verificatore fa partire una chain ritirata dall'origine firmata
-  (nuovi membri predefiniti `IAuditChainSource.ReadOriginAsync`, `FindSealAsync`
-  e `CountSealedAsync`), segnala `RetirementInvalid` e `RetirementUnattested` e
-  riporta `RetiredThrough`, `RetirementPending` e `AnchorsRetired`;
-  `AuditVerificationKeys` aggiunge `RetentionKeys` e `MinimumRetention`,
-  `AuditExportOptions` le stesse due impostazioni, e la route di verifica le usa
-  insieme alla chain di accesso. Le esportazioni di una chain ritirata scrivono
-  il ritiro come `origin` del manifest; in un bundle solo una ricevuta di ancora
-  con marca temporale, letta da un `IAuditReceiptTime` dell'host, attesta l'ora
-  del ritiro. `tasselli-audit verify` accetta `--retention-keys` e
-  `--minimum-retention <classe>=<giorni>d` e rifiuta senza di essi un bundle con
-  un'origine. Lo strumento 0.31 ignora `origin` e può dichiarare valido un tale
-  bundle come esportazione parziale senza controllare il ritiro: verificare i
-  bundle ritirati con lo strumento 0.32. I permessi documentati aggiungono il
-  principal di retention, `SELECT` su `audit_retirements` per l'applicazione e
-  il sealer e il `SELECT` mancante del sealer su
-  `authentication_audit_inspection`; lo script PostgreSQL ora gira nei test.
-  `AuditInspection.EventId`, solo per la retention, dà l'id all'evento
-  `Audit.Retired` registrato. Chain e hash esistenti non cambiano. Una verifica
-  VALID copre solo `[FromSequence, to]`: un giudizio su una chain ritirata
-  richiede `RetiredThrough` con l'ora attestata, da una ricevuta con marca
-  temporale o da una verifica dal database. I controlli sul ritiro di un bundle
-  rilevano un'origine modificata, non un'origine rimossa: il manifest non è
-  firmato, quindi un bundle senza `origin` si verifica come un'esportazione
-  parziale dal suo `FromSequence`.
-- Aggiunte le notifiche di sicurezza di Tasselli:
-  `AddTasselliSecurityNotifications()` in
-  `Tasselli.Infrastructure.Notifications`, con `SecurityNotificationTypes` e
-  `SecurityNotificationOptions` in `Tasselli.Application.Notifications`. Un
-  `IPostLoginHook` e un `ISecurityEventObserver` pubblicano undici tipi al
-  soggetto in `tasselli:account`: signed-in (solo in-app salvo
-  `SignedInMail`), password cambiata, reimpostata e reimpostazione emessa,
-  fattore aggiunto e rimosso, codici di recupero rigenerati, fattori
-  reimpostati e provider di accesso scollegato (obbligatori, in-app e posta
-  salvo `Mail` a false) e, con `ImpersonationNotices`, inizio e fine
-  dell'impersonificazione (opt-in, in-app, modificabili; la loro preferenza è
-  salvata una volta nello store dell'account e l'elenco delle preferenze li
-  mostra in ogni scope). I testi vengono da un catalogo incluso dell'app
-  `tasselli` in en e it, letto con tenant null e sovrascrivibile nel catalogo
-  base dell'operatore. Ogni avviso usa un token proprio entro
-  `PublishTimeout` (2 secondi) e i fallimenti sono contati su
-  `tasselli.notifications.security.failed`; hook ed eventi ripetuti sono
-  duplicati. La consegna di posta conserva come snapshot l'indirizzo della
-  directory letto alla pubblicazione, e un avviso pubblicato senza indirizzo
-  non viene inviato per posta. Al massimo 64 pubblicazioni sono in sospeso
-  insieme; un avviso oltre il limite viene scartato e contato. I testi di
-  sicurezza attendono la sorgente del catalogo al massimo 250 ms (o un quarto
-  di `PublishTimeout`); il controllo all'avvio attende fino a
-  `CatalogTimeout`, così verifica l'override dell'operatore. Un `DefaultLocale` diverso da en o it fa
-  fallire l'avvio, a meno che l'operatore non fornisca ogni chiave di
-  sicurezza nel catalogo base di quella lingua. Nessun flusso di
-  autenticazione cambia.
-- `AddTasselliAuditSealer` (il sealer a database singolo) ora rifiuta di
-  avviarsi quando l'host registra un proprio `ITenantDatabaseRouter`: le sue
-  partizioni indicano i database, quindi usa `AddTasselliAuditTenantSealer`. Il
-  router integrato a database singolo si avvia ancora con esso.
-- Aggiunta l'API di lettura dell'audit. `AuditPayload.Read` analizza i payload
-  memorizzati di formato 1 e 2 senza i valori Protected o Excluded.
-  `IAuditEntryReader`, `AuditEntryQuery`, `AuditEntryView`, `AuditEntryPage`,
-  `AuditEntryOrder`, `IAuditReadAccess` e `AuditReader` (in
-  `Tasselli.Auditing`) paginano la chain Records di una partizione dalla più
-  recente per tempo di registrazione o per sequenza di sigillatura, con un
-  cursore opaco legato alla sua query, un tipo di entità o un prefisso `app.`,
-  chiave di entità, azione e intervallo di tempo;
-  `AddTasselliAuditEntryReader<TContext>()` registra il lettore EF, che segue
-  la regola dell'export per i database dei tenant. `MapTasselliAuditEntries`
-  (in `Tasselli.Auditing.AspNetCore`) mappa `GET {prefix}/records/entries`,
-  `/{id}` e le loro forme `/reveal` dietro `ReadPermission`,
-  `IAuditReadAccess` (null risponde 404) e `ReadRateLimitPolicy`; le
-  rivelazioni aggiungono `RevealPermission`, `MayReveal`, uno step-up recente
-  di almeno `MultiFactor` entro `RevealMaximumAge` (5 minuti per impostazione
-  predefinita, al massimo 15, verificato alla mappatura e a ogni richiesta),
-  `RevealRateLimitPolicy`, rifiutano l'impersonificazione, servono al massimo
-  20 voci e registrano `Audit.Revealed` prima del corpo (503 quando fallisce).
-  `RecordViews` (disattivato per impostazione predefinita) registra
-  `Audit.Viewed`. Migrazione: `audit_entries` ottiene l'indice `(ChainId,
-  EntityType, EntityKey, RecordedUtcTicks, Id)` e `(ChainId,
-  RecordedUtcTicks)` diventa `(ChainId, RecordedUtcTicks, Id)`; `Format` di
-  `authentication_audit_inspection` passa da 16 a 80 caratteri. Nessun
-  contenuto sottoposto a hash cambia.
+  scadenza). `AddTasselliRealtime` registra ogni connessione TasselliSession in
+  un `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un
+  `SessionEnd` verso ogni `ISessionEndChannel` dopo ogni scrittura confermata
+  che termina sessioni (logout, revoche, invalidazione, impersonazione, replay
+  del refresh, scritture di password e fattori, reset dei fattori,
+  cancellazione, innalzamento alla registrazione), quindi le connessioni
+  corrispondenti vengono interrotte subito. Una riautenticazione periodica
+  (ogni 60 secondi per impostazione predefinita, `Full` o `StoreOnly`) limita
+  una fine non consegnata. È attiva per impostazione predefinita in modalità
+  `Full`, quindi un host esistente chiama di nuovo la sua sorgente del
+  principal una volta al minuto per connessione; `StoreOnly` legge solo la riga
+  della sessione, e un intervallo null la disattiva. `LocalSessionEndChannel`
+  copre un solo processo;
+  più processi dell'hub richiedono un canale distribuito e
+  `RequireDistributedChannel` fa fallire l'avvio senza. Nuovi overload dei
+  costruttori accettano `IEnumerable<ISessionEndChannel>`; i costruttori
+  esistenti restano e non pubblicano nulla, e una chiamata che passa un `null`
+  letterale nella posizione del nuovo parametro continua a usarli (i nuovi
+  overload hanno `OverloadResolutionPriority(-1)`). Le sessioni di
+  impersonazione portano il nuovo `InteractiveSessionDefaults.ActorKeyClaim`
+  (`tasselli:actor_key`, la chiave dell'account dello staff), quindi le loro
+  connessioni si chiudono con le fini dell'account dello staff.
 - Cambio di comportamento per gli host con un solo database: una scrittura di
   record di audit (lo stream `Records`) in una partizione che inizia con
   `s{cifre}.` ma non rispetta la grammatica delle aziende (`s1.archive`,
@@ -396,44 +92,98 @@
   e ora fa fallire ogni richiesta; usa `RequireTasselliAssurance`. Le route di
   rivelazione dell'audit verificano la stessa feature rispetto alla loro
   soglia `MultiFactor`.
-- Cambio di comportamento per l'export dell'audit con `protected=true`: ora
-  rispetta la soglia minima della rivelazione. Lo step-up imposto
-  (`IAssuranceVerifiedFeature`) deve essere almeno `MultiFactor` entro 15
-  minuti, altrimenti l'export risponde 403
-  `Audit.ProtectedExportStepUpTooWeak`; una sessione di impersonificazione
-  viene rifiutata con 409 `Impersonation.ActorRefused` (azione
-  `tasselli.audit-export`) anche quando le route consentono
-  l'impersonificazione. Gli export senza `protected` mantengono lo step-up
-  dell'host. Gli export protetti sono disattivati finché l'host non indica
-  una policy di rate limiting nella nuova `ProtectedExportRateLimitPolicy`:
-  senza di essa, `protected=true` risponde 403
-  `Audit.ProtectedExportUnavailable` e gli export semplici funzionano come
-  prima, quindi un host che esporta solo catene semplici non cambia nulla.
-  Una volta indicata, la policy si applica a ogni export, quindi per limitare
-  solo gli export protetti limita ogni export che porta il parametro
-  `protected` (`Request.Query.ContainsKey("protected")`): la route ne
-  interpreta il valore senza distinguere maiuscole e minuscole. Un host il
-  cui `RequireStepUp` chiede meno di `MultiFactor` entro 15 minuti non può
-  più esportare valori protetti finché non lo alza, e così alza anche gli
-  export semplici.
-- Aggiunta la fase delle notifiche della cancellazione del soggetto:
-  `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
-  (150), eseguita dopo il primo passaggio della posta e di nuovo dopo la fase di
-  identità in ogni database elencato dal router, compreso il database
-  dell'account. Le notifiche indirizzate al
-  soggetto vengono eliminate con tutto ciò che ne dipende; quelle che ha
-  scritto o che lo menzionano restano, con l'autore rimosso, `MailAddresses` e
-  `PreviewTexts` sostituiti in titoli e testi, il link conservato e i
-  parametri svuotati (così anche le notifiche
-  `tasselli:account` la cui chiave sorgente nomina il soggetto come staff che
-  impersona, con la sua chiave dell'account o lo SHA-256 di un valore di
-  `ActorKeys`, sostituita con un token casuale); gli snapshot dell'indirizzo delle
-  consegne uguali a uno dei `MailAddresses` vengono rimossi; le sue letture, i
-  watermark di lettura, le preferenze, le impostazioni del digest, i digest, le
-  righe dei destinatari e i target di disiscrizione vengono eliminati. Il
-  report contiene una voce `notifications:<index>` per database, e un database
-  che fallisce lascia l'esecuzione `Incomplete` per una nuova esecuzione con lo
-  stesso `ErasureId`.
+- Cambio di comportamento: `AddTasselliAuditSealer` (il sealer a database
+  singolo) ora rifiuta di avviarsi quando l'host registra un proprio
+  `ITenantDatabaseRouter`: le sue partizioni indicano i database, quindi usa
+  `AddTasselliAuditTenantSealer`. Il router integrato a database singolo si
+  avvia ancora con esso.
+- Aggiunto il pacchetto `Tasselli.Tenancy.EntityFrameworkCore` (namespace
+  `Tasselli.Tenancy`), il contratto per i database dei tenant condiviso da
+  notifiche e audit trail: `TenantDatabase` con un indice stabile e non
+  negativo, `TenantDatabaseAccess` (`Application`, `Sealer`, `Retention`) e
+  `ITenantDatabaseRouter`. `AddTasselliSingleTenantDatabase<TContext>()`
+  registra il router integrato per un solo database (indice 0 per qualsiasi
+  contesto); il suo ruolo di conservazione non ricade mai sul principal
+  dell'applicazione. `RequireTenantDatabaseAccess` aggiunge un controllo che
+  ferma l'host prima dell'avvio di qualsiasi servizio ospitato quando il router
+  elenca un indice negativo o duplicato, omette il database dell'account o non
+  ha un principal di conservazione richiesto. `TenantDatabasePasses` esegue
+  passate in background per database con parallelismo, attesa crescente
+  quando non c'è lavoro, salto dopo un errore e suggerimenti, e
+  `TenantDatabaseWorkHintInterceptor<TRow>` suggerisce un database dopo il
+  commit di righe `TRow`.
+- Aggiunto il pacchetto `Tasselli.Notifications.AspNetCore`:
+  `MapTasselliNotifications(prefix, authorizationPolicy, rateLimitPolicy)`
+  mappa le route della inbox (elenco, conteggio dei non letti, segna come
+  letta, segna tutte come lette, scope, preferenze e impostazioni del digest).
+  Entrambi i nomi delle policy sono obbligatori; il mapping lancia
+  un'eccezione senza di essi o senza `AddTasselliNotifications`.
+- Aggiunti i contratti delle notifiche in `Tasselli.Application.Notifications`:
+  le porte `IInboxAccess`, `IInboxCatalogScope` e `IInboxRecipientDirectory`,
+  `InboxPublication` e `IInboxPublisher`, `NotificationOptions`, i codici di
+  errore `Notifications.*` e le regole su chiavi di tipo, scope e parametri in
+  `NotificationKeys`. `AddTasselliNotificationTypes` registra tipi e
+  concessioni; l'host non si avvia se una chiave è registrata due volte o se un
+  tipo non è coperto da alcuna concessione, e i prefissi `tasselli.` per i tipi
+  e `tasselli:` per gli scope sono riservati. Store, dispatcher e route
+  arrivano in questa stessa release; i tipi esistenti di `IRealtimePublisher`
+  non cambiano.
+- Aggiunti `InboxMessagePattern`, `InboxPluralRules` e i tipi collegati in
+  `Tasselli.Application.Notifications`: un formatter di testo semplice per i
+  testi delle notifiche con segnaposto con nome e selezione `plural` (`=N` e le
+  categorie cardinali CLDR), apostrofi ICU `DOUBLE_OPTIONAL`, pulizia di valori
+  e output e tagli su un confine di elemento di testo. Le regole dei plurali
+  per ar, cs, de, en, es, fr, hr, it, nl, pl, pt, ro, ru, sk, sl e uk
+  provengono da una tabella generata da CLDR 49 con
+  `tools/Tasselli.Notifications.Cldr.Tool`; un prodotto registra altri locale
+  con `InboxPluralRules.With`. Il formatter non ha persistenza e nulla da
+  migrare. La sintassi e la regola per i traduttori su `l''{name}` sono nella
+  pagina sulla presentazione.
+- Aggiunto lo store delle notifiche in `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotifications<TContext>()`, le undici tabelle con configurazioni
+  `(schema, table, customize)` e `ApplyTasselliNotifications`,
+  `INotificationWriter` (preparazione fuori dalla transazione, pubblicazione
+  al suo interno), `IInboxPublisher`, la cache degli snapshot dei cataloghi
+  con l'ultimo snapshot valido in caso di interruzione, i testi nei locale dei
+  destinatari con una catena di ripiego in cui solo il pattern di base del
+  locale predefinito può far fallire una pubblicazione, la guardia dello store
+  (`Notifications.WrongStore`) e `INotificationInbox` con la visibilità da
+  `JoinedAt`, un cursore keyset per database, l'unione con lo scope
+  dell'account, la lettura singola, i watermark di "segna tutto come letto",
+  le preferenze e le impostazioni del digest. Nuovi membri di
+  `NotificationOptions`: locale, autorità del catalogo, durata e timeout della
+  cache, `MaxGroupRecipients` (predefinito 10 000, da 1 a 1 000 000,
+  verificato all'avvio) e un `PublishBudget` facoltativo per app publisher,
+  disattivato per impostazione predefinita, che lancia `ActionLimit.Exceeded`
+  prima di aggiungere qualsiasi cosa. `NotificationException` associa i codici
+  a 404, 409, 400 e 429. Il writer rifiuta i tipi `tasselli.` e gli scope
+  `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
+  Tasselli non consumano mai il budget di pubblicazione, che è per app
+  publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
+- Aggiunge il dispatcher delle notifiche in
+  `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotificationDispatcher<TContext>()` con
+  `NotificationDispatcherOptions`, un passaggio per database del router su
+  `TenantDatabasePasses` e un segnale di lavoro sulle righe di consegna. Gli
+  avvisi realtime vengono presi con un'istruzione controllata ciascuno e
+  inviati al massimo una volta tramite la nuova porta `IInboxRealtimeChannel`
+  come `InboxNotice`, il cui unico valore per il client è un `V` casuale.
+  L'espansione della posta prende in lease una consegna, espande pagine di 200
+  fuori da ogni transazione, salta i soggetti con Off o digest spento, rinnova
+  il lease a ogni gruppo di 50 e accoda con chiavi di deduplicazione `tn:`,
+  così un lease perso non invia mai due volte la stessa mail purché i marker
+  dell'outbox siano mappati (senza, l'accodamento lancia un'eccezione); dopo
+  6 tentativi, o con un cursore che non finisce mai, è Failed e lo snapshot
+  dell'indirizzo e il cursore vengono cancellati. I destinatari del digest
+  attendono la mail di digest della stessa release.
+  `AddTasselliNotificationWorkHint<TOtherContext>()` e il
+  `NotificationWorkHintForwarder` pubblico segnalano un database il cui
+  contesto è di un altro tipo. La
+  conservazione elimina le notifiche scadute, le righe realtime concluse, i
+  digest, i target di disiscrizione e le letture sotto un watermark.
+  `NotificationMailTemplates.Packaged` include `tasselli.notification` in en e
+  it. Le consegne di posta di un singolo soggetto memorizzano il soggetto nel
+  cursore.
 - Aggiunto il digest delle notifiche al dispatcher: i destinatari Daily e
   Weekly ricevono una mail per periodo all'ora del loro digest (e nel giorno
   ISO della settimana) nel fuso orario restituito dalla directory; un'ora che
@@ -485,6 +235,309 @@
   così una disiscrizione ferma anche il digest in attesa. La cancellazione del
   soggetto elimina i target di disiscrizione prima delle altre righe delle
   notifiche.
+- Aggiunto l'hub delle notifiche a `Tasselli.Notifications.AspNetCore`:
+  `AddTasselliNotificationHub`, `MapTasselliNotificationHub(route, policy)` e
+  `TasselliNotificationHub` con `Watch(scope)`, una chiamata ogni 2 secondi,
+  che entra nei gruppi del soggetto, dello scope dell'account e del lettore
+  nominati dal nuovo `InboxRealtimeGroups`; i rifiuti arrivano al client come
+  `HubException: Notifications.Denied` o `Notifications.Unavailable`.
+- `AddTasselliNotificationHub` registra l'`IInboxRealtimeChannel` con cui il
+  dispatcher delle notifiche invia, a meno che l'host non ne abbia registrato
+  uno proprio prima, o lo sostituisca con `AddSingleton`: `inbox` con `{ v }` al gruppo dell'hub che `Watch` apre per lo scope
+  e i destinatari della notifica, così gli avvisi inviati raggiungono solo chi
+  osserva quello scope.
+- Aggiunte le notifiche di sicurezza di Tasselli:
+  `AddTasselliSecurityNotifications()` in
+  `Tasselli.Infrastructure.Notifications`, con `SecurityNotificationTypes` e
+  `SecurityNotificationOptions` in `Tasselli.Application.Notifications`. Un
+  `IPostLoginHook` e un `ISecurityEventObserver` pubblicano undici tipi al
+  soggetto in `tasselli:account`: signed-in (solo in-app salvo
+  `SignedInMail`), password cambiata, reimpostata e reimpostazione emessa,
+  fattore aggiunto e rimosso, codici di recupero rigenerati, fattori
+  reimpostati e provider di accesso scollegato (obbligatori, in-app e posta
+  salvo `Mail` a false) e, con `ImpersonationNotices`, inizio e fine
+  dell'impersonificazione (opt-in, in-app, modificabili; la loro preferenza è
+  salvata una volta nello store dell'account e l'elenco delle preferenze li
+  mostra in ogni scope). I testi vengono da un catalogo incluso dell'app
+  `tasselli` in en e it, letto con tenant null e sovrascrivibile nel catalogo
+  base dell'operatore. Ogni avviso usa un token proprio entro
+  `PublishTimeout` (2 secondi) e i fallimenti sono contati su
+  `tasselli.notifications.security.failed`; hook ed eventi ripetuti sono
+  duplicati. La consegna di posta conserva come snapshot l'indirizzo della
+  directory letto alla pubblicazione, e un avviso pubblicato senza indirizzo
+  non viene inviato per posta. Al massimo 64 pubblicazioni sono in sospeso
+  insieme; un avviso oltre il limite viene scartato e contato. I testi di
+  sicurezza attendono la sorgente del catalogo al massimo 250 ms (o un quarto
+  di `PublishTimeout`); il controllo all'avvio attende fino a
+  `CatalogTimeout`, così verifica l'override dell'operatore. Un `DefaultLocale` diverso da en o it fa
+  fallire l'avvio, a meno che l'operatore non fornisca ogni chiave di
+  sicurezza nel catalogo base di quella lingua. Nessun flusso di
+  autenticazione cambia.
+- Cambio di comportamento per l'export dell'audit con `protected=true`: ora
+  rispetta la soglia minima della rivelazione. Lo step-up imposto
+  (`IAssuranceVerifiedFeature`) deve essere almeno `MultiFactor` entro 15
+  minuti, altrimenti l'export risponde 403
+  `Audit.ProtectedExportStepUpTooWeak`; una sessione di impersonificazione
+  viene rifiutata con 409 `Impersonation.ActorRefused` (azione
+  `tasselli.audit-export`) anche quando le route consentono
+  l'impersonificazione. Gli export senza `protected` mantengono lo step-up
+  dell'host. Gli export protetti sono disattivati finché l'host non indica
+  una policy di rate limiting nella nuova `ProtectedExportRateLimitPolicy`:
+  senza di essa, `protected=true` risponde 403
+  `Audit.ProtectedExportUnavailable` e gli export semplici funzionano come
+  prima, quindi un host che esporta solo catene semplici non cambia nulla.
+  Una volta indicata, la policy si applica a ogni export, quindi per limitare
+  solo gli export protetti limita ogni export che porta il parametro
+  `protected` (`Request.Query.ContainsKey("protected")`): la route ne
+  interpreta il valore senza distinguere maiuscole e minuscole. Un host il
+  cui `RequireStepUp` chiede meno di `MultiFactor` entro 15 minuti non può
+  più esportare valori protetti finché non lo alza, e così alza anche gli
+  export semplici.
+- Aggiunta la fase delle notifiche della cancellazione del soggetto:
+  `AddTasselliNotificationErasure()` e `SubjectErasureStage.Notifications`
+  (150), eseguita dopo il primo passaggio della posta e di nuovo dopo la fase di
+  identità in ogni database elencato dal router, compreso il database
+  dell'account. Le notifiche indirizzate al
+  soggetto vengono eliminate con tutto ciò che ne dipende; quelle che ha
+  scritto o che lo menzionano restano, con l'autore rimosso, `MailAddresses` e
+  `PreviewTexts` sostituiti in titoli e testi, il link conservato e i
+  parametri svuotati (così anche le notifiche
+  `tasselli:account` la cui chiave sorgente nomina il soggetto come staff che
+  impersona, con la sua chiave dell'account o lo SHA-256 di un valore di
+  `ActorKeys`, sostituita con un token casuale); gli snapshot dell'indirizzo delle
+  consegne uguali a uno dei `MailAddresses` vengono rimossi; le sue letture, i
+  watermark di lettura, le preferenze, le impostazioni del digest, i digest, le
+  righe dei destinatari e i target di disiscrizione vengono eliminati. Il
+  report contiene una voce `notifications:<index>` per database, e un database
+  che fallisce lascia l'esecuzione `Incomplete` per una nuova esecuzione con lo
+  stesso `ErasureId`.
+- Documentate le notifiche con un database per tenant: il router dell'host, un
+  database dell'account con un altro tipo di contesto, il controllo dello store
+  (un contesto che il router non sa collocare e lo scope dell'account su un
+  database di tenant vengono rifiutati) e il cursore unito tra i database.
+- Aggiungi chiavi stabili dei campi di audit e suggerimenti di
+  visualizzazione: `Field(property, key, hint)` su `IsAuditedRecord` nomina un
+  campo con una chiave invece del percorso della proprietà, e `AuditFieldHint`
+  (`Text`, `Number`, `Decimal`, `Boolean`, `Date`, `DateTime`, `Enum<T>`,
+  `Reference`) dice ai lettori come mostrarlo. `AuditFieldChange` ottiene
+  `Format`, `OldLabel`, `NewLabel` e `ReferenceType`. Una voce con un campo
+  con suggerimento è scritta nel formato di payload 2 (`PayloadVersion`
+  2; `format`, `ref`, `oldLabel`, `newLabel`); tutte le altre voci restano nel
+  formato 1, byte per byte, e le catene esistenti si verificano invariate.
+  Adottare una chiave su un campo che ha voci ne cambia il nome e divide la
+  sua storia. `AuditModelSnapshot.Describe(model)` restituisce come testo
+  chiavi, acquisizioni, suggerimenti ed etichette enum controllate, per un
+  test di snapshot.
+- Aggiunti all'audit trail gli scope di partizione, la protezione del database
+  e la cattura per azienda. `IAuditScope.BeginPartition(partition, authority)`
+  (un membro predefinito che solleva `NotSupportedException`) manda ogni voce
+  di un flusso in una partizione; `AuditScopeState` ottiene `Partition` e
+  `PartitionAuthority`, `Begin` li mantiene, e l'autorità della partizione è
+  l'`Authority` della voce quando non ne viene data un'altra. Al suo interno il
+  resolver può rispondere solo `default` o quella partizione, un cambio della
+  colonna dell'azienda fallisce ancora con `Audit.PartitionChanged`, e un
+  attore `User` con un contesto di un'altra partizione viene rifiutato.
+  `AuditPartitions.Company` e `TryParse` costruiscono e leggono
+  `s{Index}.c-{companyKey}[.{retentionClass}]`. Con un `ITenantDatabaseRouter`
+  diverso da quello singolo incluso, o con qualsiasi router quando è impostato
+  `AuditPartitionOptions.PrefixedPartitionsOnly`, ogni scrittura deve usare
+  questa grammatica e nominare il database a cui il contesto è connesso,
+  altrimenti `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni
+  senza prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
+  impostazioni che le ammettano. Gli host con un solo database (nessun router, o
+  quello incluso senza quella scelta) mantengono le loro partizioni senza
+  prefisso e non eseguono la protezione del database, ma rifiutano una
+  partizione di azienda di un altro indice e una partizione con prefisso fuori
+  dalla grammatica delle aziende. Nota di aggiornamento: il sealer dei tenant
+  tratta una chain precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
+  grammatica delle aziende) come estranea e non la sigilla mai; rinomina queste
+  partizioni prima di adottare il sealer dei tenant. `IAuditCapturePolicy`
+  decide per partizione e tipo di
+  entità se una voce viene scritta (le voci saltate si contano su
+  `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
+  registra `ChainAuditCapturePolicy`, che segue le voci di interruttore
+  `tasselli.audit-capture` scritte da `IAuditCaptureSwitch` nella chain
+  dell'azienda (un interruttore richiede un'autorità; le righe illeggibili,
+  datate avanti, alterate o "off" senza registrazioni sono ignorate e contate
+  su `tasselli.audit.capture_switches_ignored`; in cache vanno solo le
+  risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
+  `Tasselli.Tenancy.EntityFrameworkCore`.
+- Aggiunti `AddTasselliAuditTenantSealer<TContext>()` e `AuditTenantSealer`,
+  che sigillano le chain di audit di ogni database di un
+  `ITenantDatabaseRouter` tramite il suo ruolo `Sealer`, con manutenzione per
+  database e un suggerimento di lavoro su `TContext`. Una chain il cui
+  prefisso `s{Index}.` indica un altro database non viene sigillata e viene
+  contata su `tasselli.audit.foreign_chains`. Le chain legacy senza prefisso
+  come `Records:default` vengono sigillate, poi chiuse con un checkpoint
+  finale ancorato dopo `OrphanAge` senza attività; una chain chiusa non riceve
+  altri sigilli (`tasselli.audit.closed_chain_pending`) e il proprietario di
+  lease `tasselli:closed` è riservato. L'host deve impostare
+  `PrefixedPartitionsOnly` per dichiarare che nessun nodo scrive più
+  partizioni senza prefisso. Il nuovo metodo di interfaccia predefinito
+  `IAuditCheckpointAnchor.AnchorAsync(checkpoint, databaseIndex, ...)` riceve
+  l'indice del database del checkpoint finale di una chain legacy. `EfRecordsChainSource`
+  ottiene un costruttore che apre i contesti tramite un delegato, e i rifiuti
+  dei checkpoint sono tenuti per database e chain. Nessuna modifica allo
+  schema o agli hash: le chain esistenti si verificano come prima.
+- Export e verifica dell'audit raggiungono i database dei tenant.
+  `AddTasselliAuditExport` registra `IAuditChainSources` (in
+  `Tasselli.Auditing`): dove lo scrittore richiede partizioni con prefisso (un
+  `ITenantDatabaseRouter` dell'host, o qualsiasi router con
+  `PrefixedPartitionsOnly` del nuovo tipo pubblico di opzioni
+  `AuditPartitionOptions` in `Tasselli.Auditing.EntityFrameworkCore`,
+  impostato anche da `AuditTenantSealerOptions.PrefixedPartitionsOnly`), una
+  chain Records viene letta tramite il router dal database indicato dal
+  prefisso `s{Index}.` della sua partizione, aperto come principal
+  applicativo, quindi non serve alcun `IDbContextFactory<TContext>`, e
+  l'`IAuditChainSource` Records di `AddTasselliAuditTrail` ora si risolve anche
+  senza. L'host rifiuta di avviarsi con questa scelta e senza router. Altrove
+  (nessun router, o quello incluso senza la scelta) rispondono le sorgenti
+  registrate, come prima, salvo che una partizione di azienda che indica un
+  indice diverso da 0 risponde 404 invece di essere letta dall'unico database.
+  Una
+  chain legacy senza prefisso si raggiunge solo indicando il database:
+  `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` o
+  l'estensione `ExportAsync(output, TenantDatabase, request)`, e sulle route il
+  parametro di query `database`, solo per gli amministratori, che richiede il
+  nuovo `AuditExportRouteOptions.LegacyChainPermission` facoltativo oltre al
+  permesso di export o di verifica. `AuditExporter` ottiene un parametro
+  facoltativo `IAuditChainSources` nel costruttore. Il recorder delle ispezioni
+  degli accessi accetta anche `Audit.Revealed`, `Audit.Viewed` e
+  `Audit.Retired` (nuove costanti di `AuditInspection`); nessun contenuto
+  sottoposto a hash cambia e non c'è nulla da migrare.
+- Un accesso a una chain legacy registra il database letto:
+  `AuditInspection.Database` e `AccessInspectionDetails.Database` (inclusi nel
+  digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
+  come `{chainId}@{indice}` nella colonna della chain esistente, senza
+  migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
+  bundle senza database restano identici byte per byte a prima. Il recorder
+  delle ispezioni ora rifiuta con `Audit.InvalidPartition` un id di chain che
+  non si interpreta.
+- Aggiunta l'API di lettura dell'audit. `AuditPayload.Read` analizza i payload
+  memorizzati di formato 1 e 2 senza i valori Protected o Excluded.
+  `IAuditEntryReader`, `AuditEntryQuery`, `AuditEntryView`, `AuditEntryPage`,
+  `AuditEntryOrder`, `IAuditReadAccess` e `AuditReader` (in
+  `Tasselli.Auditing`) paginano la chain Records di una partizione dalla più
+  recente per tempo di registrazione o per sequenza di sigillatura, con un
+  cursore opaco legato alla sua query, un tipo di entità o un prefisso `app.`,
+  chiave di entità, azione e intervallo di tempo;
+  `AddTasselliAuditEntryReader<TContext>()` registra il lettore EF, che segue
+  la regola dell'export per i database dei tenant. `MapTasselliAuditEntries`
+  (in `Tasselli.Auditing.AspNetCore`) mappa `GET {prefix}/records/entries`,
+  `/{id}` e le loro forme `/reveal` dietro `ReadPermission`,
+  `IAuditReadAccess` (null risponde 404) e `ReadRateLimitPolicy`; le
+  rivelazioni aggiungono `RevealPermission`, `MayReveal`, uno step-up recente
+  di almeno `MultiFactor` entro `RevealMaximumAge` (5 minuti per impostazione
+  predefinita, al massimo 15, verificato alla mappatura e a ogni richiesta),
+  `RevealRateLimitPolicy`, rifiutano l'impersonificazione, servono al massimo
+  20 voci e registrano `Audit.Revealed` prima del corpo (503 quando fallisce).
+  `RecordViews` (disattivato per impostazione predefinita) registra
+  `Audit.Viewed`. Migrazione: `audit_entries` ottiene l'indice `(ChainId,
+  EntityType, EntityKey, RecordedUtcTicks, Id)` e `(ChainId,
+  RecordedUtcTicks)` diventa `(ChainId, RecordedUtcTicks, Id)`; `Format` di
+  `authentication_audit_inspection` passa da 16 a 80 caratteri. Nessun
+  contenuto sottoposto a hash cambia.
+- Aggiunta la retention dell'audit per checkpoint. `AddTasselliAuditRetention`
+  e `AuditRetention` ritirano le posizioni di una chain Records fino a un
+  checkpoint firmato più vecchio del periodo di retention della classe della
+  chain (`AuditRetentionOptions.Classes`, `""` per le partizioni senza classe,
+  `r2` per `s12.c-acme.r2`). Un'esecuzione completa prima un ritiro interrotto,
+  verifica l'intervallo, registra `Audit.Retired` nella chain di accesso, attende
+  fino ad `AttestationTimeout` il sigillo di quell'evento da parte del sealer di
+  accesso e ne usa l'ora come `RetiredUtcTicks`, firma il ritiro con una chiave
+  di retention separata (`AuditRetentionOptions.Signing`, codifica `retirement`
+  propria, mai una chiave di checkpoint), lo salva nella nuova tabella
+  `audit_retirements` (`ApplyTasselliAuditRetirements`, unica per chain e
+  sequenza; i consumer generano una migration), lo ancora con il nuovo membro
+  predefinito `IAuditCheckpointAnchor.AnchorRetirementAsync` e cancella le
+  righe ritirate a blocchi idempotenti. Un'esecuzione con un'ora di sigillo
+  precedente al checkpoint più la retention minima della classe, o che va in
+  timeout, viene rifiutata e contata su `tasselli.audit.retirements_refused`.
+  Un'esecuzione si ferma sotto l'ultimo interruttore di cattura di ogni pattern
+  non datato più di due minuti avanti (e ogni interruttore nei due minuti
+  precedenti o datato più avanti), così un interruttore ritirato
+  non riattiva mai la cattura; registrare di nuovo lo stesso interruttore
+  permette alla retention di superarlo.
+  L'host di retention registra solo sorgente e recorder della chain di accesso
+  (nuovo `AddTasselliAccessChainRecorder`) e non si avvia senza di essi, senza un
+  principal di retention, con un firmatario di checkpoint o un sealer qualsiasi
+  nello stesso container, o con una chiave di retention che condivide id o
+  chiave pubblica con una chiave di checkpoint nota. Il verificatore fa partire una chain ritirata dall'origine firmata
+  (nuovi membri predefiniti `IAuditChainSource.ReadOriginAsync`, `FindSealAsync`
+  e `CountSealedAsync`), segnala `RetirementInvalid` e `RetirementUnattested` e
+  riporta `RetiredThrough`, `RetirementPending` e `AnchorsRetired`;
+  `AuditVerificationKeys` aggiunge `RetentionKeys` e `MinimumRetention`,
+  `AuditExportOptions` le stesse due impostazioni, e la route di verifica le usa
+  insieme alla chain di accesso. Le esportazioni di una chain ritirata scrivono
+  il ritiro come `origin` del manifest; in un bundle solo una ricevuta di ancora
+  con marca temporale, letta da un `IAuditReceiptTime` dell'host, attesta l'ora
+  del ritiro. `tasselli-audit verify` accetta `--retention-keys` e
+  `--minimum-retention <classe>=<giorni>d` e rifiuta senza di essi un bundle con
+  un'origine. Lo strumento 0.31 ignora `origin` e può dichiarare valido un tale
+  bundle come esportazione parziale senza controllare il ritiro: verificare i
+  bundle ritirati con lo strumento 0.32. I permessi documentati aggiungono il
+  principal di retention, `SELECT` su `audit_retirements` per l'applicazione e
+  il sealer e il `SELECT` mancante del sealer su
+  `authentication_audit_inspection`; lo script PostgreSQL ora gira nei test.
+  `AuditInspection.EventId`, solo per la retention, dà l'id all'evento
+  `Audit.Retired` registrato. Chain e hash esistenti non cambiano. Una verifica
+  VALID copre solo `[FromSequence, to]`: un giudizio su una chain ritirata
+  richiede `RetiredThrough` con l'ora attestata, da una ricevuta con marca
+  temporale o da una verifica dal database. I controlli sul ritiro di un bundle
+  rilevano un'origine modificata, non un'origine rimossa: il manifest non è
+  firmato, quindi un bundle senza `origin` si verifica come un'esportazione
+  parziale dal suo `FromSequence`.
+
+### Aggiornamento alla 0.32.0
+
+- I client nativi che completano la registrazione di un fattore con una prova
+  primaria di verifica rafforzata devono salvare `accessToken` e `refreshToken`
+  di quella risposta; i token che avevano smettono di funzionare. I client che
+  non inviano la prova non vedono cambiamenti.
+- Gli host che eseguono l'hub in più di un processo registrano un
+  `ISessionEndChannel` distribuito: `LocalSessionEndChannel` chiude le
+  connessioni solo nel proprio processo. Imposta `RequireDistributedChannel`
+  per far fallire l'avvio senza.
+- Le route di export e verifica dell'audit, e ogni convenzione di verifica
+  rafforzata dell'host davanti a esse, usano `RequireTasselliAssurance`: i
+  metadati di assurance di un tipo proprio dell'host ora fanno fallire ogni
+  richiesta.
+- Genera e applica le migrazioni dell'audit prima della distribuzione: i nuovi
+  indici di `audit_entries`, il `Format` più ampio di
+  `authentication_audit_inspection` e, per gli host che mappano
+  `ApplyTasselliAuditRetirements`, la tabella `audit_retirements`. Applica la
+  migrazione dell'identità prima di mappare le route di reveal o di attivare
+  `RecordViews`.
+- Applica i nuovi grant: `SELECT` su `audit_retirements` per i principal
+  dell'applicazione e del sealer, il principal di retention se ritiri voci, e
+  `SELECT` su `authentication_audit_inspection` per il principal del sealer.
+- Gli host con un database per tenant seguono i passi in ordine di
+  `docs/translations/it/audit-trail.md` ("Aggiornare dalla 0.31.0"): prima
+  esportano le partizioni con prefisso fuori dalla grammatica delle aziende
+  (come `s1.legacy`), poi, in un'unica distribuzione, registrano il router,
+  portano ogni partizione a `s{Index}.c-{company}` e sostituiscono
+  `AddTasselliAuditSealer` con `AddTasselliAuditTenantSealer`.
+  `AddTasselliAuditSealer` rifiuta di avviarsi accanto a un router dell'host.
+- Gli host con un solo database che scrivono record di audit in una partizione
+  `s{cifre}.x` fuori dalla grammatica delle aziende la rinominano (un nome
+  senza prefisso, oppure `s0.c-{companyKey}`) nello stesso rilascio: queste
+  scritture ora falliscono.
+- Gli host che esportano valori protetti impostano
+  `ProtectedExportRateLimitPolicy` e portano la verifica rafforzata dell'export
+  almeno a `MultiFactor` entro 15 minuti; fino ad allora `protected=true`
+  risponde 403. Gli export semplici non richiedono nulla.
+- Verifica i bundle di chain ritirate con lo strumento `tasselli-audit` 0.32:
+  lo strumento 0.31 ignora `origin` e può dichiarare valido un bundle
+  parzialmente ritirato senza controllare il ritiro.
+- Gli host che adottano le notifiche mappano le tabelle delle notifiche e
+  generano la migrazione in ogni database che contiene notifiche
+  (`docs/translations/it/notifications.md`, "Prima di andare in produzione").
+  Un database di sviluppo creato da una pre-release della 0.32 ha bisogno anche
+  delle due nuove colonne di `notification_digests`.
+- Un `IAuditScope` personalizzato lancia `NotSupportedException` da
+  `BeginPartition` finché non lo implementa, e un `IInteractiveSessionStore` di
+  terze parti mantiene il comportamento precedente alla registrazione finché
+  non implementa `RaiseSessionAssuranceAsync`.
 
 ## 0.31.0 (2026-12-02)
 
