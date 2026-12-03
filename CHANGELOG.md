@@ -18,12 +18,6 @@
   `InvalidOperationException` when `AddTasselliSecurityAlerts` is not
   registered first or uses another context; a detection stage over a context
   without signals used to report `Done`.
-- A subject erasure preview text of 1 or 2 characters is skipped instead of
-  refusing the whole request, and counted in the new
-  `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
-  unchanged. The length counts UTF-16 code units, so a two-ideograph name or a
-  single emoji is skipped too, and a run with skipped texts still answers
-  `Completed`: check the count and mask those names yourself.
 - Breaking: the identity stage of a subject erasure no longer deletes the
   login-keyed attempt limits of a login that `IAuthenticationAccountResolver`
   maps to another account now (a recycled address resets that person's limiter
@@ -34,11 +28,16 @@
   login the resolver maps to the replacement account, so a re-enrolled
   subject's current login keeps its limits. Hosts without a resolver are
   unchanged.
+- A subject erasure preview text of 1 or 2 characters is skipped instead of
+  refusing the whole request, and counted in the new
+  `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
+  unchanged. The length counts UTF-16 code units, so a two-ideograph name or a
+  single emoji is skipped too, and a run with skipped texts still answers
+  `Completed`: check the count and mask those names yourself.
 - The subject erasure guide moved from the access context page to its own
   page, "Erase a data subject", with the request limits, erasing in slices
   under one `ErasureId`, the status table, the rerun rule, the stage and
   participant order and the mail spelling warning.
-
 - Provider-only users can reauthenticate at their OIDC provider and get a
   Primary step-up proof, so a TOTP or passkey enrollment raises their session
   to MultiFactor instead of answering `signInAgainForMfa`.
@@ -55,14 +54,13 @@
   records a single-use handoff (a one-time intent and the sealed
   `__Host-tasselli-reauthentication` cookie) and the proof carries the
   provider's `auth_time`. Native sessions use the overload with
-  `beginNative` and `completeNative`: begin answers the SDK challenge
-  `{challengeId, nonce, expiresAt}`, bound to the native session's client, and
+  `beginNative` and `completeNative`: begin reads `{clientId}` and answers the
+  SDK challenge `{challengeId, nonce, expiresAt}`, bound to the native session's client, and
   `POST /reauthentication/external/{providerId}/native/complete` validates the
   SDK token and answers the proof in the same token-authenticated request.
   `returnPath` must be a local path. Start fails when the `ILoginProviderLinks`
-  keeps the default `FindLinkAsync`. Begin takes the new
-  `external.reauth` and `external.network` limits, as does each native
-  completion. Needs an
+  keeps the default `FindLinkAsync`. Begin takes the new `external.reauth` and
+  `external.network` limits, as does each native completion. Needs an
   `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` returns the stored
   `LoginProviderLink(Issuer, ExternalSubject)` of a subject, or null with no

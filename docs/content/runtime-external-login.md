@@ -228,7 +228,7 @@ schedule to delete expired rows: Tasselli does not schedule it, and any browser
 session client can start a login, so also limit the begin route per client and
 network with the [action limiter](doc:action-limits).
 A Reauthenticate intent records the subject key,
-and [subject erasure](doc:access-context#erase-a-data-subject) deletes those rows.
+and [subject erasure](doc:subject-erasure) deletes those rows.
 
 ### Read the client secrets from configuration
 

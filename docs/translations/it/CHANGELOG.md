@@ -20,13 +20,6 @@
   `InvalidOperationException` quando `AddTasselliSecurityAlerts` non è
   registrato prima o usa un altro contesto; una fase di detection su un
   contesto senza segnali riportava `Done`.
-- Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
-  viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
-  `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
-  non cambiano. La lunghezza conta le unità di codice UTF-16, quindi viene
-  saltato anche un nome di due ideogrammi o una singola emoji, e un'esecuzione
-  con testi saltati risponde comunque `Completed`: controlla il conteggio e
-  maschera tu quei nomi.
 - Breaking: la fase di identità della cancellazione del soggetto non elimina
   più i limiti di tentativi con chiave sul login di un login che
   `IAuthenticationAccountResolver` ora associa a un altro account (un
@@ -39,12 +32,18 @@
   associa all'account sostitutivo, così il login attuale di un soggetto
   registrato di nuovo conserva i suoi limiti. Gli host senza resolver non
   cambiano.
+- Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
+  viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
+  `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
+  non cambiano. La lunghezza conta le unità di codice UTF-16, quindi viene
+  saltato anche un nome di due ideogrammi o una singola emoji, e un'esecuzione
+  con testi saltati risponde comunque `Completed`: controlla il conteggio e
+  maschera tu quei nomi.
 - La guida alla cancellazione del soggetto passa dalla pagina dell'access
   context a una pagina propria, "Cancellare un interessato", con i limiti della
   richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella
   degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
   l'avviso sulla grafia degli indirizzi di posta.
-
 - Gli utenti che accedono solo tramite provider possono riautenticarsi presso il
   loro provider OIDC e ottenere una prova di verifica rafforzata Primary, così
   la registrazione di un TOTP o di una passkey porta la loro sessione a
@@ -63,14 +62,15 @@
   callback registra un passaggio monouso (un intent monouso e il cookie
   sigillato `__Host-tasselli-reauthentication`) e la prova porta l'`auth_time`
   del provider. Le sessioni native usano l'overload con `beginNative` e
-  `completeNative`: l'avvio risponde la challenge dell'SDK
+  `completeNative`: l'avvio legge `{clientId}` e risponde la challenge dell'SDK
   `{challengeId, nonce, expiresAt}`, legata al client della sessione nativa, e
   `POST /reauthentication/external/{providerId}/native/complete` valida il token
   dell'SDK e risponde la prova nella stessa richiesta autenticata dal token.
   `returnPath` deve essere un percorso locale. L'avvio dell'applicazione
   fallisce quando l'`ILoginProviderLinks` mantiene il `FindLinkAsync`
-  predefinito. L'avvio usa i nuovi limiti
-  `external.reauth` ed `external.network`, come ogni completamento nativo. Richiede un `IOneTimeIntentStore`.
+  predefinito. L'avvio usa i nuovi limiti `external.reauth` ed
+  `external.network`, come ogni completamento nativo. Richiede un
+  `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` restituisce il
   `LoginProviderLink(Issuer, ExternalSubject)` salvato di un soggetto, oppure
   null senza collegamento o con più di uno. L'implementazione predefinita lancia

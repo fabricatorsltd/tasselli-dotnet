@@ -199,7 +199,7 @@ scadute: Tasselli non lo pianifica, e qualsiasi client di sessione del browser
 può avviare un login, quindi limita anche la route di inizio per client e rete
 con l'[action limiter](doc:action-limits).
 Un intento Reauthenticate registra la chiave del soggetto, e la
-[cancellazione del soggetto](doc:access-context#erase-a-data-subject) elimina
+[cancellazione del soggetto](doc:subject-erasure) elimina
 quelle righe.
 
 ### Leggere i segreti del client dalla configurazione
