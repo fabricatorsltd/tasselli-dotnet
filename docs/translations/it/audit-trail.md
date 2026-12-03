@@ -1059,27 +1059,31 @@ builder.Services.Configure<AuditPartitionOptions>(options =>
 
 `AuditTenantSealerOptions.PrefixedPartitionsOnly` imposta la stessa scelta su
 un nodo che sigilla, quindi export e sigillatore dei tenant concordano sempre;
-un nodo che si limita a esportare la imposta come sopra. Con essa,
-`AddTasselliAuditExport` trova ogni chain Records tramite `IAuditChainSources`:
+un nodo che si limita a esportare o a scrivere la imposta come sopra. Lo
+scrittore, la policy di cattura e l'export seguono un'unica regola: le
+partizioni indicano i database con un tuo router, con o senza la scelta (il suo
+scrittore rifiuta già le partizioni senza prefisso), e con il router integrato
+a database singolo quando la scelta è impostata, il che rende anche quell'host
+solo con prefisso. Lì, `AddTasselliAuditExport` trova ogni chain Records
+tramite `IAuditChainSources`:
 il prefisso `s{Index}.` della partizione indica il database, che viene aperto
 come principal applicativo con `OpenAsync`, e l'host rifiuta di avviarsi senza
 un router. Per export e verifica non serve registrare alcun
 `IDbContextFactory<TContext>`; l'`IAuditChainSource` che registra
 `AddTasselliAuditTrail` si risolve anche senza e lancia un'eccezione solo
 quando viene usato. Le chain degli accessi restano nel database delle identità
-e usano la sorgente degli accessi registrata. Senza questa scelta, un router da
-solo non cambia nulla: rispondono le sorgenti registrate e ogni partizione
-appartiene all'unico database, come prima. L'unica eccezione protegge un host
-che ha dimenticato la scelta: una partizione di azienda che indica un altro
-indice (`s5.c-acme`) risponde null e le route rispondono 404, quindi nessuna
-chain viene letta o verificata dal database sbagliato.
+e usano la sorgente degli accessi registrata. Senza router, o con quello
+integrato senza la scelta, rispondono le sorgenti registrate e ogni partizione
+appartiene all'unico database, come prima; una partizione di azienda che
+indica un altro indice (`s5.c-acme`) risponde null e le route rispondono 404,
+quindi nessuna chain viene letta o verificata dal database sbagliato.
 
-Con `PrefixedPartitionsOnly` attivo, una partizione con prefisso che non segue
-la grammatica delle aziende ed è stata scritta prima della 0.32 (per esempio
-`s1.legacy`) indica un prefisso di database ma nessuna azienda:
-`ForChainAsync` risponde null e il parametro `database` la rifiuta perché ha
-un prefisso. Una chain così non è raggiungibile per export o verifica:
-esportala prima di attivare la scelta.
+Dove le partizioni indicano i database, una partizione con prefisso che non
+segue la grammatica delle aziende ed è stata scritta prima della 0.32 (per
+esempio `s1.legacy`) indica un prefisso di database ma nessuna azienda:
+`ForChainAsync` risponde null e il parametro `database` la rifiuta perché ha un
+prefisso. Una chain così non è raggiungibile per export o verifica: esportala
+prima di passare a un tuo router o di attivare la scelta.
 
 Una partizione con prefisso di un database che il router non conosce risponde
 404, mentre una di un database noto risponde normalmente, anche quando la chain

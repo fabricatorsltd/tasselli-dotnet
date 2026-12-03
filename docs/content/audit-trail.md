@@ -993,25 +993,29 @@ builder.Services.Configure<AuditPartitionOptions>(options =>
 
 `AuditTenantSealerOptions.PrefixedPartitionsOnly` sets the same opt-in on a
 node that seals, so export and the tenant sealer always agree; a node that only
-exports sets it as above. With it, `AddTasselliAuditExport` finds each Records
+exports or writes sets it as above. The writer, the capture policy and export
+follow one rule: partitions name databases under a router of your own, with or
+without the opt-in (its writer already refuses unprefixed partitions), and
+under the built-in single database router once the opt-in is set, which makes
+that host prefixed-only too. There, `AddTasselliAuditExport` finds each Records
 chain through `IAuditChainSources`: the `s{Index}.` prefix of the partition
 names the database, which is opened as the application principal with
 `OpenAsync`, and the host refuses to start without a router. No
 `IDbContextFactory<TContext>` has to be registered for export and verify; the
 `IAuditChainSource` that `AddTasselliAuditTrail` registers still resolves
 without one and throws only when used. Access chains stay in the identity
-database and use the registered access source. Without the opt-in, a router
-alone changes nothing: the registered sources answer and every partition
-belongs to the one database, as before. The one exception keeps a host that
-forgot the opt-in safe: a company partition naming another index
-(`s5.c-acme`) answers null and the routes answer 404, so no chain is read or
-verified from the wrong database.
+database and use the registered access source. With no router, or the built-in
+one without the opt-in, the registered sources answer and every partition
+belongs to the one database, as before; a company partition naming another
+index (`s5.c-acme`) answers null and the routes answer 404, so no chain is read
+or verified from the wrong database.
 
-With `PrefixedPartitionsOnly` on, a prefixed partition that does not follow the
+Where partitions name databases, a prefixed partition that does not follow the
 company grammar and was written before 0.32 (for example `s1.legacy`) names a
 database prefix but no company: `ForChainAsync` answers null, and the
 `database` parameter refuses it because it is prefixed. Such a chain is not
-reachable for export or verify; export it before setting the opt-in.
+reachable for export or verify; export it before moving to a router of your
+own or setting the opt-in.
 
 A prefixed partition of a database the router does not know answers 404, while
 one it knows answers normally, even when that chain is empty. Anyone with the

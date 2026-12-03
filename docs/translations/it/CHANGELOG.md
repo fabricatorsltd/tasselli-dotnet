@@ -154,17 +154,19 @@
   attore `User` con un contesto di un'altra partizione viene rifiutato.
   `AuditPartitions.Company` e `TryParse` costruiscono e leggono
   `s{Index}.c-{companyKey}[.{retentionClass}]`. Con un `ITenantDatabaseRouter`
-  diverso da quello singolo incluso, ogni scrittura deve usare questa
-  grammatica e nominare il database a cui il contesto è connesso, altrimenti
-  `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni senza
-  prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
-  impostazioni che le ammettano. Gli host con un solo database (nessun router,
-  o quello incluso) mantengono le loro partizioni e non eseguono la
-  protezione, ma rifiutano una partizione di azienda di un altro indice. Nota
-  di aggiornamento: il sealer dei tenant tratta una chain precedente alla 0.32
-  con un nome come `s<n>.x` (con prefisso, fuori dalla grammatica delle
-  aziende) come estranea e non la sigilla mai; rinomina queste partizioni
-  prima di adottare il sealer dei tenant. `IAuditCapturePolicy` decide per partizione e tipo di
+  diverso da quello singolo incluso, o con qualsiasi router quando è impostato
+  `AuditPartitionOptions.PrefixedPartitionsOnly`, ogni scrittura deve usare
+  questa grammatica e nominare il database a cui il contesto è connesso,
+  altrimenti `Audit.InvalidPartition` e non viene aggiunto nulla; le partizioni
+  senza prefisso, `default` compresa, sono rifiutate dal primo rilascio, senza
+  impostazioni che le ammettano. Gli host con un solo database (nessun router, o
+  quello incluso senza quella scelta) mantengono le loro partizioni e non
+  eseguono la protezione, ma rifiutano una partizione di azienda di un altro
+  indice. Nota di aggiornamento: il sealer dei tenant tratta una chain
+  precedente alla 0.32 con un nome come `s<n>.x` (con prefisso, fuori dalla
+  grammatica delle aziende) come estranea e non la sigilla mai; rinomina queste
+  partizioni prima di adottare il sealer dei tenant. `IAuditCapturePolicy`
+  decide per partizione e tipo di
   entità se una voce viene scritta (le voci saltate si contano su
   `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
   registra `ChainAuditCapturePolicy`, che segue le voci di interruttore
@@ -212,18 +214,20 @@
   cursore.
 - Export e verifica dell'audit raggiungono i database dei tenant.
   `AddTasselliAuditExport` registra `IAuditChainSources` (in
-  `Tasselli.Auditing`): dopo che l'host lo sceglie con `PrefixedPartitionsOnly`
-  del nuovo tipo pubblico di opzioni `AuditPartitionOptions` (in
-  `Tasselli.Auditing.EntityFrameworkCore`, impostato anche da
-  `AuditTenantSealerOptions.PrefixedPartitionsOnly`), una chain Records viene
-  letta tramite l'`ITenantDatabaseRouter` dal database indicato dal prefisso
-  `s{Index}.` della sua partizione, aperto come principal applicativo, quindi
-  non serve alcun `IDbContextFactory<TContext>`, e l'`IAuditChainSource`
-  Records di `AddTasselliAuditTrail` ora si risolve anche senza. L'host rifiuta
-  di avviarsi con questa scelta e senza router; senza la scelta rispondono le
-  sorgenti registrate, come prima, salvo che una partizione di azienda che
-  indica un indice diverso da 0 risponde 404 invece di essere letta dall'unico
-  database. Una
+  `Tasselli.Auditing`): dove lo scrittore richiede partizioni con prefisso (un
+  `ITenantDatabaseRouter` dell'host, o qualsiasi router con
+  `PrefixedPartitionsOnly` del nuovo tipo pubblico di opzioni
+  `AuditPartitionOptions` in `Tasselli.Auditing.EntityFrameworkCore`,
+  impostato anche da `AuditTenantSealerOptions.PrefixedPartitionsOnly`), una
+  chain Records viene letta tramite il router dal database indicato dal
+  prefisso `s{Index}.` della sua partizione, aperto come principal
+  applicativo, quindi non serve alcun `IDbContextFactory<TContext>`, e
+  l'`IAuditChainSource` Records di `AddTasselliAuditTrail` ora si risolve anche
+  senza. L'host rifiuta di avviarsi con questa scelta e senza router. Altrove
+  (nessun router, o quello incluso senza la scelta) rispondono le sorgenti
+  registrate, come prima, salvo che una partizione di azienda che indica un
+  indice diverso da 0 risponde 404 invece di essere letta dall'unico database.
+  Una
   chain legacy senza prefisso si raggiunge solo indicando il database:
   `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` o
   l'estensione `ExportAsync(output, TenantDatabase, request)`, e sulle route il

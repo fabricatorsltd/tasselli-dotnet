@@ -136,15 +136,16 @@
   `Audit.PartitionChanged`, and a `User` actor with a context of another
   partition is refused. `AuditPartitions.Company` and `TryParse` build and read
   `s{Index}.c-{companyKey}[.{retentionClass}]`. With an `ITenantDatabaseRouter`
-  other than the built-in single one, every write must use that grammar and
-  name the database the context is connected to, else
+  other than the built-in single one, or any router once
+  `AuditPartitionOptions.PrefixedPartitionsOnly` is set, every write must use
+  that grammar and name the database the context is connected to, else
   `Audit.InvalidPartition` and nothing is added; unprefixed partitions,
   `default` included, are refused from the first deploy, with no setting that
-  admits them. Single-database hosts (no router, or the built-in one) keep their
-  partitions and run no guard, but refuse a company partition of another
-  index. Upgrade note: the tenant sealer treats a pre-0.32 chain named like
-  `s<n>.x` (prefixed, outside the company grammar) as foreign and never seals
-  it; rename such partitions before adopting the tenant sealer.
+  admits them. Single-database hosts (no router, or the built-in one without
+  that opt-in) keep their partitions and run no guard, but refuse a company
+  partition of another index. Upgrade note: the tenant sealer treats a pre-0.32
+  chain named like `s<n>.x` (prefixed, outside the company grammar) as foreign
+  and never seals it; rename such partitions before adopting the tenant sealer.
   `IAuditCapturePolicy` decides per partition and entity type whether an entry
   is written (skips counted on `tasselli.audit.capture_skipped`);
   `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which
@@ -186,17 +187,19 @@
   and it. Mail deliveries of a subject audience store the subject in their
   cursor.
 - Audit export and verify reach tenant databases. `AddTasselliAuditExport`
-  registers `IAuditChainSources` (in `Tasselli.Auditing`): once the host opts
-  in with `PrefixedPartitionsOnly` on the new public options type
-  `AuditPartitionOptions` (in `Tasselli.Auditing.EntityFrameworkCore`, also set
+  registers `IAuditChainSources` (in `Tasselli.Auditing`): wherever the writer
+  requires prefixed partitions (a host `ITenantDatabaseRouter`, or any router
+  with `PrefixedPartitionsOnly` on the new public options type
+  `AuditPartitionOptions` in `Tasselli.Auditing.EntityFrameworkCore`, also set
   by `AuditTenantSealerOptions.PrefixedPartitionsOnly`), a Records chain is read
-  through the `ITenantDatabaseRouter` from the database its `s{Index}.`
-  partition prefix names, opened as the application principal, so no
-  `IDbContextFactory<TContext>` is needed, and the Records `IAuditChainSource`
-  of `AddTasselliAuditTrail` now resolves without one. The host refuses to
-  start with the opt-in and no router; without the opt-in the registered
-  sources answer, as before, except that a company partition naming an index
-  other than 0 answers 404 rather than being read from the one database.
+  through the router from the database its `s{Index}.` partition prefix names,
+  opened as the application principal, so no `IDbContextFactory<TContext>` is
+  needed, and the Records `IAuditChainSource` of `AddTasselliAuditTrail` now
+  resolves without one. The host refuses to start with the opt-in and no
+  router. Elsewhere (no router, or the built-in one without the opt-in) the
+  registered sources answer, as before, except that a company partition naming
+  an index other than 0 answers 404 rather than being read from the one
+  database.
   An unprefixed legacy chain is reached only by naming the database:
   `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` or the
   `ExportAsync(output, TenantDatabase, request)` extension, and on the routes the
