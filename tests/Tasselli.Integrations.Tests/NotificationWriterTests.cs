@@ -345,6 +345,52 @@ public sealed class NotificationWriterTests
     }
 
     [Fact]
+    public async Task PluralPatternsAreFormattedPerStoredLocale()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Directory.Locales[Subject(1)] = "it";
+        fixture.Catalog.Set(
+            null,
+            "en",
+            new()
+            {
+                ["assigned.title"] =
+                    "{name} uploaded {n, plural, one {# file} other {# files}}",
+                ["assigned.text"] = "Files: {n}.",
+            }
+        );
+        fixture.Catalog.Set(
+            null,
+            "it",
+            new()
+            {
+                ["assigned.title"] =
+                    "L'utente {name} ha caricato {n, plural, one {# file} other {# file}}",
+                ["assigned.text"] =
+                    "Nell'ordine '{'bozza'}' ci sono {n, plural, =0 {nessun articolo} one {un articolo} other {# articoli}}",
+            }
+        );
+
+        await fixture.PublishAsync(
+            Publication("a/1", "s-1") with
+            {
+                Params = Json("""{"name":"Ada","n":3}"""),
+            }
+        );
+
+        await using DbContext context = fixture.Open(0);
+        Dictionary<string, NotificationTextRecord> texts = await context
+            .Set<NotificationTextRecord>()
+            .ToDictionaryAsync(text => text.Locale);
+        Assert.Equal("Ada uploaded 3 files", texts["en"].Title);
+        Assert.Equal("L'utente Ada ha caricato 3 file", texts["it"].Title);
+        Assert.Equal(
+            "Nell'ordine {bozza} ci sono 3 articoli",
+            texts["it"].Text
+        );
+    }
+
+    [Fact]
     public async Task OnlyTheDefaultBasePatternFailsThePublication()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();

@@ -27,6 +27,12 @@ public sealed class NotificationOptions
     /// </summary>
     public IList<string> Locales { get; set; } = ["en"];
 
+    /// <summary>
+    /// The plural rules of the formatter; every locale in Locales needs one.
+    /// Default: the generated CLDR table.
+    /// </summary>
+    public InboxPluralRules PluralRules { get; set; } = InboxPluralRules.Cldr;
+
     /// <summary>The locale every publication stores; one of Locales.</summary>
     public string DefaultLocale { get; set; } = "en";
 
@@ -62,6 +68,8 @@ public sealed class NotificationOptions
         && AllowedLinkOrigins is not null
         && AllowedLinkOrigins.All(IsOrigin)
         && TryLocales() is not null
+        && PluralRules is not null
+        && Locales.All(PluralRules.Supports)
         && CatalogAuthority is { Length: > 0 and <= 128 }
         && !string.IsNullOrWhiteSpace(CatalogAuthority)
         && !CatalogAuthority.Any(char.IsControl)

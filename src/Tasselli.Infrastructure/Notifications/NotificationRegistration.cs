@@ -43,10 +43,6 @@ public static class NotificationRegistration
         services.AddTasselliSingleTenantDatabase<TContext>();
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<
-            INotificationPatternFormatter,
-            PlaceholderPatternFormatter
-        >();
         services.TryAddSingleton<NotificationCatalogCache>();
         services.TryAddSingleton<NotificationTextResolver>();
         services.TryAddScoped<EfNotificationWriter>();

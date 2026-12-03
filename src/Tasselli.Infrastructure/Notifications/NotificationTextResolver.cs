@@ -19,13 +19,14 @@ internal sealed record NotificationText(
 // may fail the publication; every other failure moves on and is counted.
 internal sealed class NotificationTextResolver(
     NotificationCatalogCache catalogs,
-    INotificationPatternFormatter formatter,
     IOptions<NotificationOptions> options
 )
 {
     public MailTemplateLocales Locales { get; } =
         options.Value.TryLocales()
         ?? throw new InvalidOperationException("Invalid notification locales.");
+
+    public InboxPluralRules Rules { get; } = options.Value.PluralRules;
 
     public async Task<IReadOnlyList<NotificationText>> ResolveAsync(
         NotificationType type,
@@ -129,14 +130,26 @@ internal sealed class NotificationTextResolver(
             {
                 return "missing key";
             }
-            INotificationPattern? pattern = formatter.Parse(source);
-            if (pattern is null)
+            if (
+                !InboxMessagePattern.TryParse(
+                    source,
+                    out InboxMessagePattern? pattern
+                )
+            )
             {
                 return "malformed pattern";
             }
             if (
-                pattern.Format(locale, type.Sample, key == type.TitleKey)
-                is null
+                !pattern
+                    .Format(
+                        locale,
+                        NotificationMessages.Values(type.Sample),
+                        key == type.TitleKey
+                            ? InboxFormatLimits.Title
+                            : InboxFormatLimits.Text,
+                        Rules
+                    )
+                    .Succeeded
             )
             {
                 return "sample parameters do not fit";
@@ -213,6 +226,12 @@ internal sealed class NotificationTextResolver(
         bool title
     ) =>
         snapshot.Messages.TryGetValue(key, out string? source)
-            ? formatter.Parse(source)?.Format(locale, parameters, title)
+            ? NotificationMessages.Format(
+                source,
+                locale,
+                NotificationMessages.Values(parameters),
+                title,
+                Rules
+            )
             : null;
 }
