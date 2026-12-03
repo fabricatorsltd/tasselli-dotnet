@@ -378,6 +378,13 @@ public sealed class NotificationHttpTests
                 new { enabled = true, hour = 8 },
                 new
                 {
+                    enabled = true,
+                    hour = 8,
+                    weekday = 1,
+                    padding = new string('x', 8192),
+                },
+                new
+                {
                     enabled = "yes",
                     hour = 8,
                     weekday = 1,
