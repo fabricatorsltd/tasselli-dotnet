@@ -132,20 +132,33 @@ public sealed record AccessInspectionDetails(
 )
 {
     /// <summary>
+    /// The tenant database index of a legacy chain read by naming it; null
+    /// for every other inspection, whose digest and JSON then stay as before.
+    /// </summary>
+    public short? Database { get; init; }
+
+    /// <summary>
     /// SHA-256(prefix "access-inspection" || string ChainId || int64 From ||
     /// int64 To || string Format || int32 IncludesProtectedValues (0 or 1)
-    /// || string PerformedByKey || string OnBehalfOfKey), lowercase hex.
+    /// || string PerformedByKey || string OnBehalfOfKey, then int32 Database
+    /// only when set), lowercase hex.
     /// </summary>
-    public string Digest() =>
-        new AuditCanonicalWriter("access-inspection")
+    public string Digest()
+    {
+        AuditCanonicalWriter writer = new AuditCanonicalWriter(
+            "access-inspection"
+        )
             .Text(ChainId)
             .Number64(FromSequence)
             .Number64(ToSequence)
             .Text(Format)
             .Number32(IncludesProtectedValues ? 1 : 0)
             .Text(PerformedByKey)
-            .Text(OnBehalfOfKey)
-            .Sha256();
+            .Text(OnBehalfOfKey);
+        return (
+            Database is { } database ? writer.Number32(database) : writer
+        ).Sha256();
+    }
 
     public void Write(Utf8JsonWriter writer)
     {
@@ -158,6 +171,10 @@ public sealed record AccessInspectionDetails(
         writer.WriteBoolean("includesProtectedValues", IncludesProtectedValues);
         writer.WriteString("performedByKey", PerformedByKey);
         writer.WriteString("onBehalfOfKey", OnBehalfOfKey);
+        if (Database is { } database)
+        {
+            writer.WriteNumber("database", database);
+        }
         writer.WriteEndObject();
     }
 
@@ -170,7 +187,15 @@ public sealed record AccessInspectionDetails(
             value.GetProperty("includesProtectedValues").GetBoolean(),
             value.GetProperty("performedByKey").GetString(),
             value.GetProperty("onBehalfOfKey").GetString()
-        );
+        )
+        {
+            Database = value.TryGetProperty(
+                "database",
+                out JsonElement database
+            )
+                ? database.GetInt16()
+                : null,
+        };
 
     public override string ToString() => "[access inspection details]";
 }

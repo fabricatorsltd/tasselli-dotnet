@@ -199,6 +199,9 @@ public sealed record AuditInspection(
     /// <summary>Impersonation: the subject whose session was used; never the actor.</summary>
     public string? OnBehalfOfKey { get; init; }
 
+    /// <summary>The tenant database index of a legacy chain read by naming it; null otherwise.</summary>
+    public short? Database { get; init; }
+
     public override string ToString() => "[audit inspection]";
 }
 

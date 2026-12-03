@@ -167,6 +167,7 @@ public sealed class AuditExporter(
             IncludesProtectedValues = request.IncludeProtectedValues,
             SubjectKey = request.ExporterSubject,
             OnBehalfOfKey = request.ExporterOnBehalfOf,
+            Database = request.Database,
         };
         foreach (IAuditInspectionRecorder recorder in _recorders)
         {
@@ -288,6 +289,11 @@ public sealed class AuditExporter(
         writer.WriteNumber("formatVersion", AuditBundleFormat.FormatVersion);
         writer.WriteString("tasselliVersion", TasselliVersion);
         writer.WriteString("chainId", request.ChainId);
+        if (request.Database is { } database)
+        {
+            // A label: a legacy chain id names no database. Not signed.
+            writer.WriteNumber("database", database);
+        }
         writer.WriteString("stream", AuditChains.Name(stream));
         writer.WriteNumber("fromSequence", from);
         writer.WriteNumber("toSequence", to);

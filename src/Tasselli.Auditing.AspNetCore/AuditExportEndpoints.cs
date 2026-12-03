@@ -273,6 +273,7 @@ public static class AuditExportEndpoints
                     {
                         SubjectKey = subject,
                         OnBehalfOfKey = onBehalfOf,
+                        Database = database,
                     };
                     foreach (
                         IAuditInspectionRecorder recorder in services.GetServices<IAuditInspectionRecorder>()

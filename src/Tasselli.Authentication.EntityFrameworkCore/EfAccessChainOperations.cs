@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -131,6 +132,9 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
                         performer,
                         onBehalfOf
                     )
+                    {
+                        Database = inspection.Database,
+                    }
                     : null;
                 await AddAuditAsync(
                     context,
@@ -156,6 +160,10 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         );
     }
 
+    // The database of a legacy reach is kept in the inspection row's chain
+    // column as "{chainId}@{index}" (no new column; '@' never occurs in a
+    // chain id, and the column holds 160 characters, a legacy chain id at
+    // most 136), so rows without one read and hash exactly as before.
     internal static AuthenticationAuditInspectionRecord InspectionRow(
         Guid auditId,
         AccessInspectionDetails details
@@ -163,7 +171,11 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
         new()
         {
             AuditId = auditId,
-            ChainId = details.ChainId,
+            ChainId = details.Database is { } database
+                ? details.ChainId
+                    + "@"
+                    + database.ToString(CultureInfo.InvariantCulture)
+                : details.ChainId,
             FromSequence = details.FromSequence,
             ToSequence = details.ToSequence,
             Format = details.Format,
@@ -174,16 +186,22 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
 
     internal static AccessInspectionDetails InspectionDetails(
         AuthenticationAuditInspectionRecord row
-    ) =>
-        new(
-            row.ChainId,
+    )
+    {
+        (string chainId, short? database) = InspectedChain(row.ChainId);
+        return new(
+            chainId,
             row.FromSequence,
             row.ToSequence,
             row.Format,
             row.IncludesProtectedValues,
             row.PerformedByKey,
             row.OnBehalfOfKey
-        );
+        )
+        {
+            Database = database,
+        };
+    }
 
     /// <summary>
     /// Chains authentication_audit rows that have no chain row and are older
@@ -366,6 +384,31 @@ public sealed partial class EfStrongAuthenticationStore<TContext>
             first is { } from ? new DateTimeOffset(from, TimeSpan.Zero) : null,
             last is { } to ? new DateTimeOffset(to, TimeSpan.Zero) : null
         );
+    }
+
+    // Only a valid chain id followed by a canonical non-negative index is
+    // split; any other stored text stays the chain id, as before.
+    private static (string ChainId, short? Database) InspectedChain(
+        string stored
+    )
+    {
+        int at = stored.LastIndexOf('@');
+        if (
+            at > 0
+            && AuditChains.TryParse(stored[..at], out _, out _)
+            && stored[(at + 1)..] is { Length: > 0 } digits
+            && !(digits.Length > 1 && digits[0] == '0')
+            && short.TryParse(
+                digits,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out short database
+            )
+        )
+        {
+            return (stored[..at], database);
+        }
+        return (stored, null);
     }
 
     private static string? SubjectKeyOrNull(string? key) =>
