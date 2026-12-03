@@ -128,13 +128,12 @@ internal sealed partial class EfMailErasure<TContext>(
                 )
             ),
         ];
-        // A decoy owns nothing: rows keyed to it count as another subject's,
-        // as they would for a subject with nothing to erase.
         var match = new Match(
             addresses,
             keyed,
             linked && log,
-            keyed && !scope.Probe ? scope.AccountKey : null
+            scope.AccountKey,
+            scope.Probe
         );
         if (outbox && match.Own is { } own)
         {
@@ -161,7 +160,7 @@ internal sealed partial class EfMailErasure<TContext>(
         {
             await CopiesAsync(
                 scope,
-                match.Own!,
+                match.Copies!,
                 settings,
                 counts,
                 cancellationToken
@@ -382,7 +381,12 @@ internal sealed partial class EfMailErasure<TContext>(
                         );
                     }
                     await transaction.CommitAsync(cancellationToken);
-                    counts.Add(batch);
+                    // A decoy run reads as a real one and reports what a
+                    // subject with no rows reports: nothing of its own rows.
+                    if (!scope.Probe)
+                    {
+                        counts.Add(batch);
+                    }
                     return rows.Length < settings.PurgeBatchSize
                         ? (Guid?)null
                         : rows[^1].Id;
@@ -779,17 +783,12 @@ internal sealed partial class EfMailErasure<TContext>(
     // purge changes, so a payload the purge nulled is never written back.
     private async Task CopiesAsync(
         SubjectErasureScope scope,
-        Expression<Func<MailOutboxRecord, bool>> mine,
+        Expression<Func<MailOutboxRecord, bool>> others,
         MailOutboxOptions settings,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        ParameterExpression parameter = mine.Parameters[0];
-        var others = Expression.Lambda<Func<MailOutboxRecord, bool>>(
-            Expression.Not(mine.Body),
-            parameter
-        );
         await using TContext context = await factory.CreateDbContextAsync(
             cancellationToken
         );
@@ -999,16 +998,12 @@ internal sealed partial class EfMailErasure<TContext>(
             );
         if (match.Linked)
         {
-            string? key = match.Key;
-            IQueryable<MailOutboxRecord> others = key is null
-                ? context
-                    .Set<MailOutboxRecord>()
-                    .Where(item => item.SubjectKey != null)
-                : context
-                    .Set<MailOutboxRecord>()
-                    .Where(item =>
-                        item.SubjectKey != null && item.SubjectKey != key
-                    );
+            string key = match.AccountKey;
+            IQueryable<MailOutboxRecord> others = context
+                .Set<MailOutboxRecord>()
+                .Where(item =>
+                    item.SubjectKey != null && item.SubjectKey != key
+                );
             counts.LogProtected = await found.CountAsync(
                 row => others.Any(item => item.Id == row.OutboxItemId),
                 cancellationToken
@@ -1148,11 +1143,14 @@ internal sealed partial class EfMailErasure<TContext>(
     // their spelling, and a spelling never reaches a row keyed to another
     // subject (Protected). Rows without a key, written before the column or
     // without a subject, keep the spelling match. Key is null when the host
-    // does not map the column, and on a decoy run. Own is null when nothing
-    // can match.
+    // does not map the column, and on a decoy run, which finds nothing by
+    // key and leaves the decoy's keyed rows out of every count, as for a
+    // subject that has no rows. Own is null when nothing can match.
     private sealed class Match
     {
         public string? Key { get; }
+
+        public string AccountKey { get; }
 
         // The delivery log maps OutboxItemId and the outbox SubjectKey.
         public bool Linked { get; }
@@ -1161,9 +1159,20 @@ internal sealed partial class EfMailErasure<TContext>(
 
         public Expression<Func<MailOutboxRecord, bool>>? Protected { get; }
 
-        public Match(string[] addresses, bool keyed, bool linked, string? key)
+        // Other people's mail whose copy lists may name the subject.
+        public Expression<Func<MailOutboxRecord, bool>>? Copies { get; }
+
+        public Match(
+            string[] addresses,
+            bool keyed,
+            bool linked,
+            string accountKey,
+            bool probe
+        )
         {
+            string? key = keyed && !probe ? accountKey : null;
             Key = key;
+            AccountKey = accountKey;
             Linked = linked;
             Expression<Func<MailOutboxRecord, bool>>? spelling =
                 addresses.Length == 0
@@ -1180,18 +1189,20 @@ internal sealed partial class EfMailErasure<TContext>(
                     !keyed ? spelling
                     : key is null ? null
                     : byKey;
+                Copies = spelling is null ? null : Not(spelling);
                 return;
             }
             Expression<Func<MailOutboxRecord, bool>> unkeyed = And(
                 row => row.SubjectKey == null,
                 spelling
             );
+            Expression<Func<MailOutboxRecord, bool>> foreign = row =>
+                row.SubjectKey != null && row.SubjectKey != accountKey;
             Own = key is null ? unkeyed : Or(byKey, unkeyed);
-            Protected = And(
-                key is null
-                    ? row => row.SubjectKey != null
-                    : row => row.SubjectKey != null && row.SubjectKey != key,
-                spelling
+            Protected = And(foreign, spelling);
+            Copies = And(
+                Or(row => row.SubjectKey == null, foreign),
+                Not(unkeyed)
             );
         }
 
@@ -1213,6 +1224,14 @@ internal sealed partial class EfMailErasure<TContext>(
             Expression.Lambda<Func<MailOutboxRecord, bool>>(
                 Expression.OrElse(left.Body, Body(right, left)),
                 left.Parameters
+            );
+
+        private static Expression<Func<MailOutboxRecord, bool>> Not(
+            Expression<Func<MailOutboxRecord, bool>> value
+        ) =>
+            Expression.Lambda<Func<MailOutboxRecord, bool>>(
+                Expression.Not(value.Body),
+                value.Parameters
             );
 
         private static Expression Body(
