@@ -292,9 +292,10 @@
   `Audit.Retired` registrato. Chain e hash esistenti non cambiano. Una verifica
   VALID copre solo `[FromSequence, to]`: un giudizio su una chain ritirata
   richiede `RetiredThrough` con l'ora attestata, da una ricevuta con marca
-  temporale o da una verifica dal database. Il manifest del bundle non è
-  firmato, quindi i controlli sul ritiro di un bundle sono indicativi nei
-  confronti di chi lo ha preparato.
+  temporale o da una verifica dal database. I controlli sul ritiro di un bundle
+  rilevano un'origine modificata, non un'origine rimossa: il manifest non è
+  firmato, quindi un bundle senza `origin` si verifica come un'esportazione
+  parziale dal suo `FromSequence`.
 
 ## 0.31.0 (2026-12-02)
 

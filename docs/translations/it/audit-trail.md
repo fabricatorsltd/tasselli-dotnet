@@ -1340,11 +1340,11 @@ ritirate vengono ispezionate da bundle.
 `""`, per esempio `--minimum-retention default=3653d --minimum-retention
 r2=731d`), e rifiuta con codice di uscita 2 un bundle con un'origine quando
 manca uno dei due. Lo strumento non sa leggere il formato di ricevuta di un
-host, quindi lì un bundle ritirato segnala `RetirementUnattested`. Il manifest
-non è firmato, quindi i controlli sul ritiro di un bundle valgono solo contro
-le manomissioni successive all'esportazione, non contro chi ha preparato il
-bundle; per un giudizio su una chain ritirata verifica dal database o richiedi
-la ricevuta con marca temporale. Uno
+host, quindi lì un bundle ritirato segnala `RetirementUnattested`. I controlli
+sul ritiro di un bundle rilevano un'origine modificata, non un'origine rimossa:
+il manifest non è firmato, quindi un bundle senza `origin` si verifica come
+un'esportazione parziale dal suo `FromSequence`. Per un giudizio su una chain
+ritirata verifica dal database o richiedi la ricevuta con marca temporale. Uno
 strumento 0.31 ignora `origin`: tratta un tale bundle come un'esportazione
 parziale che parte dopo il checkpoint a `S` e può dichiararlo valido senza
 controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto

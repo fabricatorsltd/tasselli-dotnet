@@ -262,8 +262,9 @@
   the recorded `Audit.Retired` event. Existing chains and hashes are unchanged.
   A VALID verification covers only `[FromSequence, to]`: a verdict on a retired
   chain needs `RetiredThrough` with its time attested, by a time-stamped receipt
-  or by verifying from the database. The bundle manifest is not signed, so the
-  retirement checks of a bundle are advisory against whoever prepared it.
+  or by verifying from the database. A bundle's retirement checks catch a
+  changed origin, not a removed one: the manifest is not signed, so a bundle
+  without `origin` verifies as a partial export from its `FromSequence`.
 
 ## 0.31.0 (2026-12-02)
 

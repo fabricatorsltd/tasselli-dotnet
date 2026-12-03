@@ -1257,10 +1257,11 @@ time-stamping anchor when retired chains are inspected from bundles.
 `""`, for example `--minimum-retention default=3653d --minimum-retention
 r2=731d`), and refuses with exit code 2 a bundle with an origin when either is
 missing. The tool cannot read a host's receipt format, so a retired bundle
-reports `RetirementUnattested` there. The manifest is not signed, so a bundle's
-retirement checks hold only against tampering after export, not against
-whoever prepared the bundle; for a verdict on a retired chain, verify from the
-database or require the time-stamped receipt. A 0.31 tool ignores `origin`: it treats
+reports `RetirementUnattested` there. A bundle's retirement checks catch a
+changed origin, not a removed one: the manifest is not signed, so a bundle
+without `origin` verifies as a partial export from its `FromSequence`. For a
+verdict on a retired chain, verify from the database or require the
+time-stamped receipt. A 0.31 tool ignores `origin`: it treats
 such a bundle as a partial export starting after the checkpoint at `S` and can
 report it valid without checking the retirement, its signature or its time (a
 fully retired bundle has no entries and is never valid there). Verify bundles of

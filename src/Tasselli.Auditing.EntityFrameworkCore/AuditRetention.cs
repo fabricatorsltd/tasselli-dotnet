@@ -137,7 +137,10 @@ public interface IAuditRetirementArchive
 /// Audit.Retired in the access chain, waits for the access sealer to seal
 /// that event, signs the retirement with the retention key at the seal
 /// time, stores and anchors it, and deletes the retired rows in batches.
-/// Contexts are opened with the Retention role.
+/// Contexts are opened with the Retention role. The guard that refuses a
+/// co-located checkpoint signer or sealer runs only under the generic host;
+/// code that builds AuditRetention directly must keep signers and sealers
+/// off that process.
 /// </summary>
 public sealed class AuditRetention : IDisposable
 {
