@@ -95,6 +95,14 @@ public sealed class AuditTenantExportTests
         Assert.Equal(hash, new AccessAuditContentHasher().Compute(json));
     }
 
+    [Fact]
+    public Task InspectionRecorderRefusesChainIdsThatParseAsNoChain() =>
+        RefuseInvalidInspectionChainsAsync(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresInspectionRecorderRefusesChainIdsThatParseAsNoChain() =>
+        RefuseInvalidInspectionChainsAsync(true);
+
     /// <summary>Writes count batches into partition as a service actor.</summary>
     internal static async Task AddEntriesAsync(
         AuditFixture tenant,
@@ -419,6 +427,93 @@ public sealed class AuditTenantExportTests
                 inspection.TryGetProperty("database", out _)
             );
         }
+    }
+
+    private static async Task RefuseInvalidInspectionChainsAsync(bool postgres)
+    {
+        await using var f = AccessChainFixture.WithContext(postgres);
+        await f.InitializeAsync();
+        var recorder = new EfAuditInspectionRecorder<AccessChainContext>(
+            f,
+            f.StateProtector,
+            f.Clock
+        );
+        // "Records:default@3" would otherwise read back as a reach of
+        // database 3 that never happened.
+        foreach (
+            AuditInspection refused in new[]
+            {
+                new AuditInspection(
+                    AuditInspection.Exported,
+                    "Records:default@3",
+                    1,
+                    9
+                ),
+                new AuditInspection(
+                    AuditInspection.Exported,
+                    "Records:Default",
+                    1,
+                    9
+                ),
+                new AuditInspection(AuditInspection.Verified, "default", 1, 9),
+                new AuditInspection(
+                    AuditInspection.Exported,
+                    "Records:default",
+                    1,
+                    9
+                )
+                {
+                    Database = -1,
+                },
+            }
+        )
+        {
+            Assert.Equal(
+                AuditErrorCodes.InvalidPartition,
+                (
+                    await Assert.ThrowsAsync<AuditException>(async () =>
+                        await recorder.RecordAsync(refused, default)
+                    )
+                ).Code
+            );
+        }
+        Assert.Equal(0, await f.CountAsync(AuditInspection.Exported));
+        Assert.Equal(0, await f.CountAsync(AuditInspection.Verified));
+
+        // The rows of one chain: plain and with a database, never a chain
+        // whose id only starts with the same text.
+        foreach (
+            (string chainId, short? database) in new (string, short?)[]
+            {
+                ("Records:t1", null),
+                ("Records:t1", 2),
+                ("Records:t10", null),
+                ("Records:t10", 4),
+                ("Records:t1-x", null),
+            }
+        )
+        {
+            await recorder.RecordAsync(
+                new AuditInspection(AuditInspection.Exported, chainId, 1, 9)
+                {
+                    Database = database,
+                },
+                default
+            );
+        }
+        await using AccessChainContext db = f.CreateDbContext();
+        Assert.Equal(
+            ["Records:t1", "Records:t1@2"],
+            (
+                await EfStrongAuthenticationStore<AccessChainContext>
+                    .InspectionsOf(
+                        db.Set<AuthenticationAuditInspectionRecord>(),
+                        "Records:t1"
+                    )
+                    .Select(row => row.ChainId)
+                    .ToListAsync()
+            ).Order(StringComparer.Ordinal)
+        );
     }
 
     private static AccessAuditContent InspectionContent(short? database) =>
