@@ -2285,8 +2285,9 @@ steps in order:
 4. A host with one database changes nothing else. `AddTasselliAuditSealer`
    keeps working, with no router or with the built-in one. A company partition
    that names an index other than 0 is refused, and so is a prefixed partition
-   outside the company grammar (`s1.legacy`): rename it in the same deploy, to
-   an unprefixed name or to `s0.c-{companyKey}`.
+   outside the company grammar (`s1.legacy`): in the same deploy, write new
+   records to an unprefixed partition or to `s0.c-{companyKey}` instead. The
+   old chain keeps its name and stays readable.
 5. A host with a database per tenant: first export every prefixed partition
    that does not follow the company grammar (`s1.legacy`, for example). Do it
    on 0.32.0 before you register a router of your own or set the opt-in: until

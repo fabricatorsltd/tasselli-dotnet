@@ -2419,8 +2419,9 @@ modifica di schema per te. Procedi con questi passi in ordine:
    continua a funzionare, senza router o con quello integrato. Una partizione di
    azienda che nomina un indice diverso da 0 viene rifiutata, e così una
    partizione con prefisso fuori dalla grammatica delle aziende (`s1.legacy`):
-   rinominala nello stesso rilascio, con un nome senza prefisso o con
-   `s0.c-{companyKey}`.
+   nello stesso rilascio, scrivi invece i nuovi record in una partizione senza
+   prefisso o in `s0.c-{companyKey}`. La vecchia chain mantiene il suo nome e
+   resta leggibile.
 5. Un host con un database per tenant: prima esporta ogni partizione con prefisso
    che non segue la grammatica delle aziende (`s1.legacy`, per esempio). Fallo
    sulla 0.32.0 prima di registrare un tuo router o di impostare l'opt-in: fino

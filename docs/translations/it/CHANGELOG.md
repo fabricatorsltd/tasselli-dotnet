@@ -371,8 +371,9 @@
   `s0.legacy`) ora fallisce con `Audit.InvalidPartition` e la sua modifica di
   business viene annullata. La retention non sa collocare una chain del
   genere, quindi le sue voci verrebbero conservate oltre ogni periodo di
-  retention. Rinomina la partizione (un nome senza prefisso, oppure
-  `s0.c-{companyKey}`) nello stesso rilascio. Le chain già scritte restano
+  retention. Nello stesso rilascio, scrivi i nuovi record in una partizione
+  senza prefisso o in `s0.c-{companyKey}` (una chain mantiene il suo nome: l'id
+  della chain entra nell'hash di ogni voce). Le chain già scritte restano
   leggibili, esportabili e verificabili, e la retention continua a registrare
   un avviso per esse a ogni passaggio.
 - Cambio di comportamento per la verifica dell'audit di una chain ritirata: un

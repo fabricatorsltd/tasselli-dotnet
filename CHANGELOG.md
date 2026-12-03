@@ -331,8 +331,9 @@
   the company grammar (`s1.archive`, `s0.legacy`) now fails with
   `Audit.InvalidPartition` and its business change rolls back. Retention
   cannot place such a chain, so its entries would be kept past every retention
-  period. Rename the partition (an unprefixed name, or `s0.c-{companyKey}`) in
-  the same deploy. Chains already written stay readable, exportable and
+  period. In the same deploy, write new records to an unprefixed partition or
+  to `s0.c-{companyKey}` (a chain keeps its name: the chain id is hashed into
+  every entry). Chains already written stay readable, exportable and
   verifiable, and retention still logs a warning for them on every pass.
 - Behavior change for audit verification of a retired chain: a range that ends
   before the chain's origin (`toSequence` below `RetiredThrough`) now reports
