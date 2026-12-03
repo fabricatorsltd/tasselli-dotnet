@@ -17,12 +17,6 @@ public sealed class NotificationException : Exception, IRetryAfterException
     /// <summary>Set with ActionLimit.Exceeded.</summary>
     public int? RetryAfterSeconds { get; }
 
-    public NotificationException(string code)
-        : base("Notification error " + code + ".") => Code = code;
-
-    public NotificationException(string code, int retryAfterSeconds)
-        : this(code) => RetryAfterSeconds = retryAfterSeconds;
-
     public Error? ClientError =>
         Code switch
         {
@@ -45,4 +39,10 @@ public sealed class NotificationException : Exception, IRetryAfterException
             ),
             _ => null,
         };
+
+    public NotificationException(string code)
+        : base("Notification error " + code + ".") => Code = code;
+
+    public NotificationException(string code, int retryAfterSeconds)
+        : this(code) => RetryAfterSeconds = retryAfterSeconds;
 }
