@@ -61,7 +61,8 @@
   SDK token and answers the proof in the same token-authenticated request.
   `returnPath` must be a local path. Start fails when the `ILoginProviderLinks`
   keeps the default `FindLinkAsync`. Begin takes the new
-  `external.reauth` and `external.network` limits. Needs an
+  `external.reauth` and `external.network` limits, as does each native
+  completion. Needs an
   `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` returns the stored
   `LoginProviderLink(Issuer, ExternalSubject)` of a subject, or null with no

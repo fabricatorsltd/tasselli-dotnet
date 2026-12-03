@@ -289,8 +289,9 @@ for TOTP completion, `{challengeId, credential, name}` and
 response object, `{password}` for password reauthentication, `{returnPath}`
 (browser) or `{clientId}` (native) for the provider reauthentication begin,
 `{clientId, challengeId, nonce, idToken}` for its native completion and `{}`
-for the other begin routes and the browser completion. Bodies are limited to 8 KB, and to 72 KB on the passkey completion
-routes.
+for the other begin routes and the browser completion. Bodies are limited to
+8 KB, to 72 KB on the passkey completion routes and to 32 KB on the native
+provider reauthentication completion.
 
 The TOTP `provisioningUri` labels the account with the subject's `UserId`, or
 with the name an `IAccountDisplayNameSource` supplies since 0.27.0: see
@@ -769,13 +770,13 @@ The flow has three steps:
 | `Authentication.InvalidInput` | 400 | A `returnPath` that is not a local path, or a missing `clientId`, `challengeId`, `nonce` or `idToken` |
 | `Authentication.ReauthenticationUnavailable` | 403 | The provider is not offered: unknown id or `SupportsReauthentication` false, no link, a links port that refuses the lookup, `ExternalProvider` disabled, a step-up that needs more than Primary, a Recovery session, or a native session without the native delegates |
 | `Authentication.ReauthenticationRejected` | 403 | The bridge or the authority refused the begin, the callback or the native token |
-| `Authentication.AttemptsExceeded` | 429 | A begin limit is full |
+| `Authentication.AttemptsExceeded` | 429 | A limit of the begin or of the native completion is full |
 | `Authentication.InvalidSession` | 401 | At begin, the account's security or session version is no longer the session's |
 | `Authentication.InvalidProof` | 400 | Completion without a handoff of this session: missing, expired, already used, made for another session, or the session or security version changed since begin |
 | `Authentication.StepUpRequired` | 401 | At completion, the credential or session version changed between the callback and the completion (for example a password set) |
 | `Impersonation.ActorRefused` | 409 | An impersonation session |
 
-Each begin takes `external.reauth` per subject (`ReauthSubjectLimits`, 10 per
+Each begin, and each native completion, takes `external.reauth` per subject (`ReauthSubjectLimits`, 10 per
 minute and 200 per day by default) and `external.network` per client network
 (`NetworkLimit`), the limits of password reauthentication in their own buckets.
 Provider `amr` and `acr` never count as a second factor: the proof is Primary
@@ -798,13 +799,15 @@ exchange:
 ```csharp
 static OidcLoginBridge Bridge(HttpContext http) =>
     http.RequestServices.GetRequiredService<OidcLoginBridge>();
+OidcProvider Provider(string id) =>
+    id == google.Id ? google : throw new InvalidOperationException();
 
 services.AddTasselliIdentityOidcReauthentication(
-    (http, id, context) => Bridge(http).BeginAsync(http, google, context),
+    (http, id, context) => Bridge(http).BeginAsync(http, Provider(id), context),
     (http, id, clientId, context, binding) =>
-        Bridge(http).BeginNativeAsync(http, google, clientId, context, binding),
+        Bridge(http).BeginNativeAsync(http, Provider(id), clientId, context, binding),
     (http, id, clientId, exchange, binding) =>
-        Bridge(http).CompleteNativeAsync(http, google, clientId, exchange, binding));
+        Bridge(http).CompleteNativeAsync(http, Provider(id), clientId, exchange, binding));
 ```
 
 1. The app posts `{clientId}`, the id of an `OidcNativeClient` of the provider,
@@ -818,7 +821,13 @@ services.AddTasselliIdentityOidcReauthentication(
    session. The bridge validates the token, the expected issuer and subject
    and a fresh `auth_time`, and consumes the challenge once; another session's
    challenge or a replayed one answers 403
-   `Authentication.ReauthenticationRejected`. The handoff is redeemed in that
+   `Authentication.ReauthenticationRejected`. A token that fails validation
+   leaves the challenge usable, so every completion takes the begin's
+   `external.reauth` and `external.network` limits (429
+   `Authentication.AttemptsExceeded`). A links port that refuses the lookup at
+   this point answers 403 `Authentication.ReauthenticationUnavailable`, and a
+   store or port failure reaches the host exception handler instead of being
+   reported as a rejected token. The handoff is redeemed in that
    same token-authenticated request and the answer is the proof: nothing goes
    through a redirect, a query string or a deep link.
 3. The app sends the proof with the factor enrollment. A raised native session
@@ -826,7 +835,11 @@ services.AddTasselliIdentityOidcReauthentication(
    described above, and must store them.
 
 Without the native delegates a native session answers 403
-`Authentication.ReauthenticationUnavailable` at begin.
+`Authentication.ReauthenticationUnavailable` at begin, and `/state` lists no
+reauthentication provider to it. Check `SupportsReauthentication` live with the
+native SDK too: many SDKs reuse the signed-in account without a fresh
+authentication, and their tokens then carry an old `auth_time` that is always
+refused.
 
 `SupportsReauthentication` stays false by default. Turn it on per provider only
 after checking live that the provider returns a fresh signed `auth_time` for

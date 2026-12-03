@@ -70,7 +70,7 @@
   `returnPath` deve essere un percorso locale. L'avvio dell'applicazione
   fallisce quando l'`ILoginProviderLinks` mantiene il `FindLinkAsync`
   predefinito. L'avvio usa i nuovi limiti
-  `external.reauth` ed `external.network`. Richiede un `IOneTimeIntentStore`.
+  `external.reauth` ed `external.network`, come ogni completamento nativo. Richiede un `IOneTimeIntentStore`.
 - `ILoginProviderLinks.FindLinkAsync(subject, providerId)` restituisce il
   `LoginProviderLink(Issuer, ExternalSubject)` salvato di un soggetto, oppure
   null senza collegamento o con più di uno. L'implementazione predefinita lancia

@@ -312,8 +312,9 @@ risposta WebAuthn, `{password}` per la riautenticazione con password,
 `{returnPath}` (browser) o `{clientId}` (nativa) per l'avvio della
 riautenticazione tramite provider, `{clientId, challengeId, nonce, idToken}` per
 il suo completamento nativo e `{}` per le altre route di avvio e per il
-completamento browser. I corpi sono limitati a 8 KB, e a 72 KB sulle route di completamento
-delle passkey.
+completamento browser. I corpi sono limitati a 8 KB, a 72 KB sulle route di
+completamento delle passkey e a 32 KB sul completamento nativo della
+riautenticazione tramite provider.
 
 Il `provisioningUri` TOTP etichetta l'account con lo `UserId` del soggetto
 oppure, dalla 0.27.0, con il nome fornito da un `IAccountDisplayNameSource`:
@@ -827,13 +828,13 @@ Il flusso ha tre passi:
 | `Authentication.InvalidInput` | 400 | Un `returnPath` che non è un percorso locale, oppure `clientId`, `challengeId`, `nonce` o `idToken` mancanti |
 | `Authentication.ReauthenticationUnavailable` | 403 | Il provider non è offerto: id sconosciuto o `SupportsReauthentication` false, nessun collegamento, una porta dei collegamenti che rifiuta la ricerca, `ExternalProvider` disattivato, una verifica rafforzata che richiede più di Primary, una sessione Recovery, oppure una sessione nativa senza i delegati nativi |
 | `Authentication.ReauthenticationRejected` | 403 | Il bridge o l'authority hanno rifiutato l'avvio, il callback o il token nativo |
-| `Authentication.AttemptsExceeded` | 429 | Un limite dell'avvio è pieno |
+| `Authentication.AttemptsExceeded` | 429 | Un limite dell'avvio o del completamento nativo è pieno |
 | `Authentication.InvalidSession` | 401 | All'avvio, la versione di sicurezza o di sessione dell'account non è più quella della sessione |
 | `Authentication.InvalidProof` | 400 | Completamento senza un passaggio di questa sessione: mancante, scaduto, già usato, creato per un'altra sessione, oppure la versione di sessione o di sicurezza è cambiata dall'avvio |
 | `Authentication.StepUpRequired` | 401 | Al completamento, la versione delle credenziali o di sessione è cambiata tra il callback e il completamento (per esempio una password impostata) |
 | `Impersonation.ActorRefused` | 409 | Una sessione di impersonificazione |
 
-Ogni avvio usa `external.reauth` per soggetto (`ReauthSubjectLimits`, 10 al
+Ogni avvio, e ogni completamento nativo, usa `external.reauth` per soggetto (`ReauthSubjectLimits`, 10 al
 minuto e 200 al giorno per impostazione predefinita) ed `external.network` per
 rete del client (`NetworkLimit`), i limiti della riautenticazione con password
 in contatori propri. `amr` e `acr` del provider non contano mai come secondo
@@ -856,13 +857,15 @@ tramite l'SDK nativo del provider e lo scambio OIDC nativo esistente:
 ```csharp
 static OidcLoginBridge Bridge(HttpContext http) =>
     http.RequestServices.GetRequiredService<OidcLoginBridge>();
+OidcProvider Provider(string id) =>
+    id == google.Id ? google : throw new InvalidOperationException();
 
 services.AddTasselliIdentityOidcReauthentication(
-    (http, id, context) => Bridge(http).BeginAsync(http, google, context),
+    (http, id, context) => Bridge(http).BeginAsync(http, Provider(id), context),
     (http, id, clientId, context, binding) =>
-        Bridge(http).BeginNativeAsync(http, google, clientId, context, binding),
+        Bridge(http).BeginNativeAsync(http, Provider(id), clientId, context, binding),
     (http, id, clientId, exchange, binding) =>
-        Bridge(http).CompleteNativeAsync(http, google, clientId, exchange, binding));
+        Bridge(http).CompleteNativeAsync(http, Provider(id), clientId, exchange, binding));
 ```
 
 1. L'app invia `{clientId}`, l'id di un `OidcNativeClient` del provider, a
@@ -877,7 +880,14 @@ services.AddTasselliIdentityOidcReauthentication(
    sessione. Il bridge valida il token, l'issuer e il subject attesi e un
    `auth_time` recente, e consuma la challenge una sola volta; la challenge di
    un'altra sessione, o una già usata, risponde 403
-   `Authentication.ReauthenticationRejected`. Il passaggio viene riscattato
+   `Authentication.ReauthenticationRejected`. Un token che non supera la
+   validazione lascia la challenge utilizzabile, quindi ogni completamento usa
+   i limiti `external.reauth` ed `external.network` dell'avvio (429
+   `Authentication.AttemptsExceeded`). Una porta dei collegamenti che rifiuta la
+   ricerca in questo punto risponde 403
+   `Authentication.ReauthenticationUnavailable`, e un guasto dello store o della
+   porta arriva al gestore delle eccezioni dell'host invece di essere riportato
+   come token rifiutato. Il passaggio viene riscattato
    nella stessa richiesta autenticata dal token e la risposta è la prova: nulla
    passa da un redirect, da una query string o da un deep link.
 3. L'app invia la prova con la registrazione del fattore. Una sessione nativa
@@ -885,7 +895,11 @@ services.AddTasselliIdentityOidcReauthentication(
    registrazione, come descritto sopra, e deve salvarli.
 
 Senza i delegati nativi una sessione nativa risponde 403
-`Authentication.ReauthenticationUnavailable` all'avvio.
+`Authentication.ReauthenticationUnavailable` all'avvio, e `/state` non le
+elenca alcun provider di riautenticazione. Verifica `SupportsReauthentication`
+dal vivo anche con l'SDK nativo: molti SDK riusano l'account già connesso senza
+una nuova autenticazione, e i loro token portano allora un `auth_time` vecchio
+che viene sempre rifiutato.
 
 `SupportsReauthentication` resta false per impostazione predefinita. Attivalo
 per un provider solo dopo aver verificato dal vivo che il provider restituisce
