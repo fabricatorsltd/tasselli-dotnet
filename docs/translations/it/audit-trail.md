@@ -329,7 +329,7 @@ confronto delle chiavi; qualsiasi altra cosa fallisce con
 | --- | --- |
 | Tenant singolo | Niente: tutto va nella partizione `default` |
 | Schema condiviso con colonna del tenant | Registra un `IAuditPartitionResolver` che restituisce la chiave del tenant dai valori del record |
-| Database per tenant | Ogni database del tenant contiene le proprie tabelle di audit; sigilla ciascuno con la sua factory di contesto |
+| Database per tenant | Ogni database del tenant contiene le proprie tabelle di audit; `AddTasselliAuditTenantSealer` li sigilla tutti tramite il tuo router dei database dei tenant |
 | Schema per tenant | Passa lo schema a `ApplyTasselliAuditTables`; come per il database per tenant |
 
 ```csharp
@@ -360,15 +360,97 @@ public sealed class TenantPartitions : IAuditPartitionResolver
 - Un record modificato i cui valori vecchi e nuovi risolvono in partizioni
   diverse fallisce con `Audit.PartitionChanged`. Sposta un record come
   un'eliminazione più una creazione.
-- Per il database per tenant, sigilla ogni tenant con la sua factory:
+
+### Sigillare un database per tenant
+
+Un host con un database per tenant implementa `ITenantDatabaseRouter` (vedi
+[database dei tenant](doc:tenant-databases)) e registra il sealer dei tenant
+al posto di `AddTasselliAuditSealer`. Disponibile da **0.32.0**.
 
 ```csharp
-await sealer.SealAsync(tenantContextFactory, "Records:default", cancellationToken);
+services.AddSingleton<ITenantDatabaseRouter, AppTenantRouter>();
+services.AddTasselliAuditTrail<TenantDbContext>();
+services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
+{
+    options.Signing.Keys = [new("audit-2026", signingKeyPem)];
+    options.CheckpointInterval = TimeSpan.FromHours(24);
+});
 ```
 
-`AuditSealer.SealAsync<TContext>(factory, chainId, ...)` sigilla una chain
-Records tramite una factory. Chiamalo dal tuo scheduler per ogni tenant. Il
-database delle identità tiene la access chain.
+Ogni partizione di un database del tenant inizia con l'indice del database,
+`s{Index}.`, per esempio `s12.c-acme` nel database 12. Il prefisso indica il
+database in cui una chain è nata; una chain non si sposta mai.
+
+`AuditTenantSealer` elabora ogni database elencato dal router, al massimo
+`Parallelism` alla volta, e apre ciascuno con `OpenAsync(database,
+TenantDatabaseAccess.Sealer)`. In ogni passata:
+
+1. sigilla le chain con voci in attesa, partendo dall'arretrato più vecchio;
+2. lascia non sigillata una chain il cui prefisso indica un altro database e
+   la conta su `tasselli.audit.foreign_chains`: una copia delle righe di un
+   altro tenant non entra nella storia di questo database;
+3. ogni `CheckpointScanInterval`, scrive il checkpoint a intervallo delle
+   chain inattive e chiude le chain legacy (sotto);
+4. ogni `MaintenanceInterval`, esegue il controllo degli orfani (come
+   `Application`) e la pulizia delle righe in attesa (come `Sealer`),
+   scaglionati per indice del database.
+
+| Opzione | Predefinito | Effetto |
+| --- | --- | --- |
+| `Parallelism` | 4 | database sigillati contemporaneamente (da 1 a 256) |
+| `PollInterval` | 2 s | intervallo di un database dopo che ha sigillato voci o dopo un suggerimento di lavoro |
+| `IdleInterval` | 60 s | tetto dell'intervallo, che raddoppia finché un database non ha nulla da sigillare |
+| `CheckpointScanInterval` | 5 min | ricerca delle chain inattive che devono ricevere un checkpoint e delle chain legacy |
+
+Le opzioni di batch, lease, checkpoint, manutenzione e firma sono quelle di
+`AddTasselliAuditSealer`. Un database la cui passata sigilla voci viene
+rielaborato subito; i checkpoint e le chain saltate non contano come lavoro.
+Un database il cui modello non mappa le tabelle di audit viene saltato con un
+avviso.
+
+La registrazione aggiunge anche un suggerimento di lavoro alle opzioni di
+`TContext`: quando le voci vengono confermate, il nodo che scrive sigilla
+subito quel database invece di attendere `IdleInterval`. Chiamala dopo
+`AddTasselliAuditTrail`. Gli altri nodi trovano le voci con il polling. I
+contesti di altri tipi, o costruiti a mano, aggiungono da soli
+`TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` preso dal service
+provider.
+
+Più nodi possono eseguire il sealer dei tenant: ogni chain viene sigillata
+sotto il lease della sua testa, quindi due driver non sigillano mai due volte
+una chain. Il sealer sigilla anche i target di sigillatura registrati, come la
+access chain di `AddTasselliAccessChain`. L'host rifiuta di avviarsi quando è
+registrato anche `AddTasselliAuditSealer`, o quando il router è il router
+integrato per un solo database: un solo database usa `AddTasselliAuditSealer`.
+
+Per guidarlo dal tuo scheduler, risolvi `AuditTenantSealer` e chiama
+`SealDatabaseAsync(database)`, `MaintainDatabaseAsync(database)` e
+`SealTargetsAsync()`; `RequeueOrphansAsync(database)` reinserisce le righe in
+attesa delle voci orfane. Senza un router, `AuditSealer.SealAsync<TContext>(factory,
+chainId, ...)` sigilla ancora una chain Records tramite una factory.
+
+#### Chain legacy
+
+Una chain senza prefisso, come `Records:default` scritta prima
+dell'aggiornamento, non indica alcun database ed esiste in più database. Il
+sealer dei tenant:
+
+1. sigilla le voci ancora in attesa in ogni database;
+2. quando la chain non ha avuto nuovi sigilli per `OrphanAge`, firma un
+   checkpoint finale sulla testa (o mantiene l'ultimo se copre già la testa),
+   lo ancora quando è registrato un `IAuditCheckpointAnchor` e chiude la
+   chain. Una firma o un ancoraggio falliti lasciano la chain aperta per la
+   ricerca successiva.
+
+Una chain chiusa non riceve altri sigilli né checkpoint: il lease della sua
+testa resta per sempre al proprietario `tasselli:closed:s{Index}`, che
+registra il database in cui è stata chiusa. Le voci in attesa che arrivano a
+una chain chiusa restano non sigillate e vengono contate su
+`tasselli.audit.closed_chain_pending`. La chain si esporta e si verifica
+ancora; il suo checkpoint finale ancorato e l'indice registrato distinguono le
+copie in database diversi. Completa il passaggio di ogni scrittore a
+partizioni con prefisso prima dell'aggiornamento, altrimenti le voci scritte
+in una chain legacy dopo la chiusura non vengono mai sigillate.
 
 ## Cosa non viene catturato
 
@@ -1014,8 +1096,11 @@ Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (secondi, istogramma),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`
-e `tasselli.audit.observer_failures`. Imposta avvisi su
-`content_mismatches`, `orphan_entries` o `verification_failures` diversi da
+e `tasselli.audit.observer_failures`. Il sealer dei tenant aggiunge
+`tasselli.audit.foreign_chains`, `tasselli.audit.closed_chain_pending` e
+`tasselli.audit.chains_closed`, con il tag `tasselli.database` che porta
+l'indice. Imposta avvisi su `content_mismatches`, `orphan_entries`,
+`verification_failures`, `foreign_chains` o `closed_chain_pending` diversi da
 zero, e su un `seal_lag` in crescita.
 
 Avanti: l'[access context](doc:access-context) e l'[autenticazione

@@ -86,6 +86,18 @@
   `AuditModelSnapshot.Describe(model)` restituisce come testo chiavi,
   acquisizioni, suggerimenti ed etichette enum controllate, per un test di
   snapshot.
+- Aggiunti `AddTasselliAuditTenantSealer<TContext>()` e `AuditTenantSealer`,
+  che sigillano le chain di audit di ogni database di un
+  `ITenantDatabaseRouter` tramite il suo ruolo `Sealer`, con manutenzione per
+  database e un suggerimento di lavoro su `TContext`. Una chain il cui
+  prefisso `s{Index}.` indica un altro database non viene sigillata e viene
+  contata su `tasselli.audit.foreign_chains`. Le chain legacy senza prefisso
+  come `Records:default` vengono sigillate, poi chiuse con un checkpoint
+  finale ancorato dopo `OrphanAge` senza attività; una chain chiusa non riceve
+  altri sigilli (`tasselli.audit.closed_chain_pending`). `EfRecordsChainSource`
+  ottiene un costruttore che apre i contesti tramite un delegato, e i rifiuti
+  dei checkpoint sono tenuti per database e chain. Nessuna modifica allo
+  schema o agli hash: le chain esistenti si verificano come prima.
 
 ## 0.31.0 (2026-12-02)
 

@@ -76,6 +76,17 @@
   chains verify unchanged. Adopting a key on a field that has entries changes
   its name and splits its history. `AuditModelSnapshot.Describe(model)` returns
   the audited keys, captures, hints and enum labels as text for a snapshot test.
+- Add `AddTasselliAuditTenantSealer<TContext>()` and `AuditTenantSealer`,
+  which seal the audit chains of every database of an `ITenantDatabaseRouter`
+  through its `Sealer` role, with per-database maintenance and a work hint on
+  `TContext`. A chain whose `s{Index}.` prefix names another database is not
+  sealed and is counted on `tasselli.audit.foreign_chains`. Unprefixed legacy
+  chains such as `Records:default` are sealed, then closed with an anchored
+  final checkpoint once quiet for `OrphanAge`; a closed chain gets no further
+  seal (`tasselli.audit.closed_chain_pending`). `EfRecordsChainSource` gains a
+  constructor that opens contexts through a delegate, and checkpoint refusals
+  are kept per database and chain. No schema or hash change: existing chains
+  verify unchanged.
 
 ## 0.31.0 (2026-12-02)
 

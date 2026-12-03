@@ -1614,5 +1614,18 @@
   "True for an integer, false for text or an unset value.",
   "Why a message could not be formatted. Never carries a value.",
   "Why a pattern is malformed.",
-  "Zero-based UTF-16 index in the pattern."
+  "Zero-based UTF-16 index in the pattern.",
+  "Payload format 1: a JSON array of fields sorted by ordinal name. Plain: {\"name\",\"old\",\"new\"}; Protected: {\"name\",\"capture\":\"protected\",\"old\",\"new\"} with ciphertext strings; Excluded: {\"name\",\"capture\":\"excluded\"} only; store-generated: {\"name\",\"storeGenerated\":true}. The default encoder escapes every non-ASCII character, so the stored text is ASCII and round-trips on every provider.",
+  "Options of AuditTenantSealer.",
+  "Databases sealed at the same time; 1 to 256, default 4.",
+  "Interval of a database whose last pass sealed entries, or after a work hint; default 2 seconds.",
+  "Ceiling of the doubling interval of a database without entries to seal; default 60 seconds.",
+  "How often a database is scanned for idle chains due a checkpoint and legacy chains to close; default 5 minutes.",
+  "Seals the Records chains of every database of the tenant database router, each through the Sealer role: pending chains oldest first, then idle chains due a checkpoint and the maintenance, staggered by index. A chain whose s{Index}. prefix names another database is never sealed there; an unprefixed legacy chain is sealed, then closed with an anchored final checkpoint. It also seals the registered sealing targets, such as the access chain.",
+  "One pass over a database, for hosts with their own scheduler: seals its pending chains and, every CheckpointScanInterval, checkpoints its idle chains and closes its legacy chains. Returns the entries sealed.",
+  "Reports the orphaned entries of a database and removes its pending rows that match no entry: the count runs as Application, the cleanup as Sealer.",
+  "Re-inserts pending rows for the orphaned entries of a database as Application; returns how many.",
+  "Seals every chain with pending entries of the registered sealing targets, such as the access chain; returns entries sealed.",
+  "Registers AuditTenantSealer for a host with a database per tenant: the hosted driver over every database of the registered ITenantDatabaseRouter, the default PEM checkpoint signer unless the host registered its own, and a work hint on TContext that seals a database once its audit entries commit. Call it after AddTasselliAuditTrail. A host with one database uses AddTasselliAuditSealer; the host refuses to start with both, or with the built-in single database router.",
+  "Opens every context through open, for example a tenant database router's OpenAsync with the Sealer role. The context only needs the audit tables mapped, whatever its type."
 ]
