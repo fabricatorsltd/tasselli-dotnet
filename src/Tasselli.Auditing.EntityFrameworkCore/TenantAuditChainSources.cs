@@ -84,8 +84,11 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
             );
         }
         // An unprefixed partition names no database here: legacy reach only.
-        return AuditChainSources.TryDatabaseIndex(partition, out short index)
-            ? await OpenAsync(router, index, cancellationToken)
+        return AuditPartitions.TryParse(
+            partition,
+            out AuditCompanyPartition company
+        )
+            ? await OpenAsync(router, company.Index, cancellationToken)
             : null;
     }
 

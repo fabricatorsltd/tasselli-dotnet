@@ -329,7 +329,7 @@ public static class AuditExportEndpoints
                     out string partition
                 )
                 || stream != AuditStream.Records
-                || AuditChainSources.NamesDatabase(partition)
+                || AuditPartitions.IsPrefixed(partition)
             )
             {
                 return (null, Results.BadRequest());

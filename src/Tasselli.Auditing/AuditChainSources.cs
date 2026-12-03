@@ -1,4 +1,3 @@
-using System.Globalization;
 using Tasselli.Application.Auditing;
 
 namespace Tasselli.Auditing;
@@ -74,53 +73,11 @@ public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
                 out string partition
             )
             || stream != AuditStream.Records
-            || NamesDatabase(partition)
+            || AuditPartitions.IsPrefixed(partition)
         )
         {
             throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-    }
-
-    /// <summary>True when partition starts with s, digits and a dot.</summary>
-    internal static bool NamesDatabase(string partition)
-    {
-        if (partition is not { Length: > 2 } || partition[0] != 's')
-        {
-            return false;
-        }
-        int digits = 1;
-        while (
-            digits < partition.Length && char.IsAsciiDigit(partition[digits])
-        )
-        {
-            digits++;
-        }
-        return digits > 1
-            && digits < partition.Length
-            && partition[digits] == '.';
-    }
-
-    /// <summary>
-    /// The database index a prefixed partition names: no sign, no leading
-    /// zero, within a short. False for an unprefixed or malformed prefix.
-    /// </summary>
-    internal static bool TryDatabaseIndex(string partition, out short index)
-    {
-        index = 0;
-        if (!NamesDatabase(partition))
-        {
-            return false;
-        }
-        string digits = partition[
-            1..partition.IndexOf('.', StringComparison.Ordinal)
-        ];
-        return !(digits.Length > 1 && digits[0] == '0')
-            && short.TryParse(
-                digits,
-                NumberStyles.None,
-                CultureInfo.InvariantCulture,
-                out index
-            );
     }
 
     private IAuditChainSource? Stream(AuditStream stream) =>
