@@ -5,19 +5,22 @@ namespace Tasselli.Tenancy;
 /// <summary>Timing of TenantDatabasePasses.</summary>
 public sealed class TenantDatabasePassesOptions
 {
+    // One day bounds the date arithmetic and the waits of the loop.
+    private static readonly TimeSpan Longest = TimeSpan.FromDays(1);
+
     /// <summary>Databases passed at the same time; 1 to 256, default 4.</summary>
     public int Parallelism { get; set; } = 4;
 
-    /// <summary>Interval of a database whose last pass found work, or after a hint; default 1 second.</summary>
+    /// <summary>Base of the doubling idle interval (the first idle wait is twice this), and the shortest gap between router reads that a hint for an unknown index can cause; default 1 second.</summary>
     public TimeSpan MinimumInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>Ceiling of the doubling interval of an idle database; default 30 seconds.</summary>
+    /// <summary>Ceiling of the doubling interval of an idle database; default 30 seconds, at most one day.</summary>
     public TimeSpan IdleInterval { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>A database whose pass failed is skipped this long; default 30 seconds.</summary>
+    /// <summary>A database whose pass failed is skipped this long, hints included; default 30 seconds, at most one day.</summary>
     public TimeSpan FailureDelay { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>How often the router's database list is read again; default 1 minute.</summary>
+    /// <summary>How often the router's database list is read again; default 1 minute, at most one day.</summary>
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMinutes(1);
 
     internal void Validate()
@@ -26,8 +29,11 @@ public sealed class TenantDatabasePassesOptions
             Parallelism is < 1 or > 256
             || MinimumInterval <= TimeSpan.Zero
             || IdleInterval < MinimumInterval
+            || IdleInterval > Longest
             || FailureDelay <= TimeSpan.Zero
+            || FailureDelay > Longest
             || RefreshInterval <= TimeSpan.Zero
+            || RefreshInterval > Longest
         )
         {
             throw new ArgumentException(
@@ -41,9 +47,11 @@ public sealed class TenantDatabasePassesOptions
 /// <summary>
 /// Runs one pass per database of the router, at most Parallelism at a time.
 /// A pass returns whether it found work: a database without work doubles its
-/// interval up to IdleInterval, one with work is passed again at once, one
-/// whose pass throws is skipped for FailureDelay. Hint resets a database to
-/// MinimumInterval and passes it at once. The owner calls RunAsync.
+/// interval up to IdleInterval, one with work is passed again at once (a pass
+/// that always reports work runs without pause), one whose pass throws is
+/// skipped for FailureDelay. Hint passes a database at once, or when its
+/// failure skip ends, and restarts its doubling. A database never runs two
+/// passes at once. The owner calls RunAsync.
 /// </summary>
 public sealed class TenantDatabasePasses
 {
@@ -86,8 +94,9 @@ public sealed class TenantDatabasePasses
     }
 
     /// <summary>
-    /// Work was committed on the database with this index: pass it at once.
-    /// An index not seen yet makes the next round read the router again.
+    /// Work was committed on the database with this index: pass it at once,
+    /// or when its failure skip ends. An index not seen yet makes the next
+    /// round read the router again.
     /// </summary>
     public void Hint(short index)
     {
@@ -102,7 +111,8 @@ public sealed class TenantDatabasePasses
                 }
                 else
                 {
-                    slot.Due = _time.GetUtcNow();
+                    // A hint never shortens the skip after a failed pass.
+                    slot.Due = Max(_time.GetUtcNow(), slot.FailedUntil);
                 }
             }
             else
@@ -181,7 +191,9 @@ public sealed class TenantDatabasePasses
             _running.RemoveWhere(task => task.IsCompleted);
             foreach (
                 Slot slot in _slots
-                    .Values.Where(slot => !slot.Running && slot.Due <= now)
+                    .Values.Where(slot =>
+                        !slot.Running && !slot.Removed && slot.Due <= now
+                    )
                     .OrderBy(slot => slot.Due)
                     .ThenBy(slot => slot.Database.Index)
                     .Take(Math.Max(0, _options.Parallelism - _active))
@@ -235,10 +247,16 @@ public sealed class TenantDatabasePasses
             DateTimeOffset now = _time.GetUtcNow();
             slot.Running = false;
             _active--;
-            if (failed)
+            if (slot.Removed)
+            {
+                // The router stopped listing it while this pass ran.
+                _slots.Remove(slot.Database.Index);
+            }
+            else if (failed)
             {
                 slot.Interval = _options.MinimumInterval;
-                slot.Due = now + _options.FailureDelay;
+                slot.FailedUntil = now + _options.FailureDelay;
+                slot.Due = slot.FailedUntil;
             }
             else if (found || slot.Hinted)
             {
@@ -313,11 +331,24 @@ public sealed class TenantDatabasePasses
                     .ToList()
             )
             {
-                _slots.Remove(gone);
+                // A running pass keeps its slot until it ends, so an index
+                // listed again meanwhile never gets a second, concurrent pass.
+                if (_slots[gone].Running)
+                {
+                    _slots[gone].Removed = true;
+                }
+                else
+                {
+                    _slots.Remove(gone);
+                }
             }
             foreach (TenantDatabase database in listed)
             {
-                if (!_slots.ContainsKey(database.Index))
+                if (_slots.TryGetValue(database.Index, out Slot? kept))
+                {
+                    kept.Removed = false;
+                }
+                else
                 {
                     _slots[database.Index] = new Slot(database)
                     {
@@ -338,7 +369,9 @@ public sealed class TenantDatabasePasses
             if (_active < _options.Parallelism)
             {
                 foreach (
-                    Slot slot in _slots.Values.Where(slot => !slot.Running)
+                    Slot slot in _slots.Values.Where(slot =>
+                        !slot.Running && !slot.Removed
+                    )
                 )
                 {
                     next = Min(next, slot.Due);
@@ -357,6 +390,9 @@ public sealed class TenantDatabasePasses
     private static T Min<T>(T left, T right)
         where T : IComparable<T> => left.CompareTo(right) <= 0 ? left : right;
 
+    private static T Max<T>(T left, T right)
+        where T : IComparable<T> => left.CompareTo(right) >= 0 ? left : right;
+
     private sealed class Slot(TenantDatabase database)
     {
         public TenantDatabase Database { get; } = database;
@@ -368,5 +404,10 @@ public sealed class TenantDatabasePasses
         public bool Running { get; set; }
 
         public bool Hinted { get; set; }
+
+        public bool Removed { get; set; }
+
+        public DateTimeOffset FailedUntil { get; set; } =
+            DateTimeOffset.MinValue;
     }
 }

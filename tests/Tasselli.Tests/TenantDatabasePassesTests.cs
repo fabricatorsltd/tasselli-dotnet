@@ -123,7 +123,11 @@ public sealed class TenantDatabasePassesTests
         );
 
         await RunDue(passes, 2);
+        // A hint inside the skip does not pass the failing database early.
+        passes.Hint(1);
+        await RunDue(passes, 0);
         clock.Advance(TimeSpan.FromSeconds(29));
+        passes.Hint(1);
         await RunDue(passes, 1);
         clock.Advance(TimeSpan.FromSeconds(1));
         await RunDue(passes, 2);
@@ -233,6 +237,54 @@ public sealed class TenantDatabasePassesTests
     }
 
     [Fact]
+    public async Task A_database_listed_again_while_its_pass_runs_never_runs_twice()
+    {
+        var clock = new ManualClock();
+        var router = new ListRouter(5);
+        var gate = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        int active = 0;
+        int peak = 0;
+        int runs = 0;
+        var passes = Passes(
+            router,
+            new()
+            {
+                RefreshInterval = TimeSpan.FromSeconds(1),
+                IdleInterval = TimeSpan.FromMinutes(5),
+            },
+            clock,
+            async (database, _) =>
+            {
+                InterlockedMax(ref peak, Interlocked.Increment(ref active));
+                Interlocked.Increment(ref runs);
+                await gate.Task;
+                Interlocked.Decrement(ref active);
+                return false;
+            }
+        );
+        IReadOnlyList<Task> first = await passes.StartDueAsync(default);
+        _ = Assert.Single(first);
+
+        // Removed while it runs, then listed again and hinted: still one pass.
+        router.Remove(5);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(await passes.StartDueAsync(default));
+        router.Add(5);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        passes.Hint(5);
+        Assert.Empty(await passes.StartDueAsync(default));
+
+        gate.SetResult();
+        await Task.WhenAll(first).WaitAsync(Wait);
+        // The hint during the pass runs it again once it ended.
+        await RunDue(passes, 1);
+        Assert.Equal(1, peak);
+        Assert.Equal(2, runs);
+    }
+
+    [Fact]
     public async Task Run_wakes_on_a_hint_and_ends_on_cancellation()
     {
         var seen = new TaskCompletionSource(
@@ -284,6 +336,11 @@ public sealed class TenantDatabasePassesTests
                     IdleInterval = TimeSpan.FromSeconds(5),
                 },
                 new() { FailureDelay = TimeSpan.Zero },
+                new() { FailureDelay = TimeSpan.FromDays(2) },
+                new() { IdleInterval = TimeSpan.FromDays(2) },
+                new() { RefreshInterval = TimeSpan.Zero },
+                new() { RefreshInterval = TimeSpan.FromDays(2) },
+                new() { Parallelism = 257 },
             }
         )
         {
@@ -372,6 +429,14 @@ public sealed class TenantDatabasePassesTests
         private readonly List<short> _indexes = [.. indexes];
 
         public TenantDatabase AccountDatabase => new(_indexes[0]);
+
+        public void Remove(short index)
+        {
+            lock (_indexes)
+            {
+                _indexes.Remove(index);
+            }
+        }
 
         public void Add(short index)
         {

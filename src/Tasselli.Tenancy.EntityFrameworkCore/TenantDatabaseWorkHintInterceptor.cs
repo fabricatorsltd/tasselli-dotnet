@@ -11,7 +11,9 @@ namespace Tasselli.Tenancy;
 /// context's index and calls Hint on the passes. Without an explicit
 /// transaction it hints after SaveChanges; inside one, after the commit and
 /// never after a rollback. A transaction committed outside EF Core (an
-/// enlisted DbTransaction) sends no hint; the passes still poll.
+/// enlisted DbTransaction) sends no hint; the passes still poll. On a
+/// synchronous save the hint is sent only when IndexOfAsync completes
+/// synchronously, so the save never blocks on the router.
 /// </summary>
 /// <typeparam name="TRow">The row type whose commits mean work.</typeparam>
 public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
@@ -51,7 +53,7 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
     {
         if (Committed(eventData.Context, saved: true) is { } context)
         {
-            HintAsync(context, CancellationToken.None).GetAwaiter().GetResult();
+            Hint(context);
         }
         return result;
     }
@@ -92,7 +94,7 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
     {
         if (Committed(eventData.Context, saved: false) is { } context)
         {
-            HintAsync(context, CancellationToken.None).GetAwaiter().GetResult();
+            Hint(context);
         }
     }
 
@@ -195,18 +197,57 @@ public sealed class TenantDatabaseWorkHintInterceptor<TRow>(
     {
         try
         {
-            if (
-                await router.IndexOfAsync(context, cancellationToken)
-                is { } index
-                    and >= 0
-            )
+            Send(await router.IndexOfAsync(context, cancellationToken));
+        }
+        catch (Exception error)
+        {
+            passes.LogHintFailure(error);
+        }
+    }
+
+    // The synchronous path never blocks: an answer still pending is
+    // observed for its failure but sends no hint, since the context belongs
+    // to the caller again once the save returns.
+    private void Hint(DbContext context)
+    {
+        try
+        {
+            ValueTask<short?> index = router.IndexOfAsync(
+                context,
+                CancellationToken.None
+            );
+            if (index.IsCompleted)
             {
-                passes.Hint(index);
+                Send(index.GetAwaiter().GetResult());
+            }
+            else
+            {
+                _ = ObserveAsync(index);
             }
         }
         catch (Exception error)
         {
             passes.LogHintFailure(error);
+        }
+    }
+
+    private async Task ObserveAsync(ValueTask<short?> index)
+    {
+        try
+        {
+            await index;
+        }
+        catch (Exception error)
+        {
+            passes.LogHintFailure(error);
+        }
+    }
+
+    private void Send(short? index)
+    {
+        if (index is { } value and >= 0)
+        {
+            passes.Hint(value);
         }
     }
 
