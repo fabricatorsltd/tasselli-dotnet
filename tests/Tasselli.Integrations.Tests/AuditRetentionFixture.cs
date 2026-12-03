@@ -314,12 +314,14 @@ internal sealed class AuditRetentionFixture
 
     /// <summary>
     /// As WriteAndSealAsync; entry n (1-based in this call) is a capture
-    /// switch when switches names it.
+    /// switch when switches names it; adjust can change entry n before it is
+    /// hashed.
     /// </summary>
     public async Task WriteAndSealAsync(
         int count,
         long checkpointEvery,
-        IReadOnlyDictionary<int, (string Pattern, bool Enabled)>? switches
+        IReadOnlyDictionary<int, (string Pattern, bool Enabled)>? switches,
+        Action<int, AuditEntryRecord>? adjust = null
     )
     {
         var sealer = new AuditChainSealer(
@@ -370,6 +372,7 @@ internal sealed class AuditRetentionFixture
                         + (item.Enabled ? "true" : "false")
                         + "}]";
                 }
+                adjust?.Invoke(index + 1, entry);
                 entry.ContentHash = entry.ToContent().ComputeHash();
                 context.Add(entry);
                 context.Add(

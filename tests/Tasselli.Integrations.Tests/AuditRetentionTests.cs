@@ -345,6 +345,22 @@ public sealed class AuditRetentionTests
         AFutureDatedSwitchNeverRetiresTheLatestTrustedOneCore(true);
 
     [Fact]
+    public Task ANewerSwitchThePolicyIgnoresNeverRetiresTheLatestTrustedOne() =>
+        ANewerSwitchThePolicyIgnoresNeverRetiresTheLatestTrustedOneCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresANewerSwitchThePolicyIgnoresNeverRetiresTheLatestTrustedOne() =>
+        ANewerSwitchThePolicyIgnoresNeverRetiresTheLatestTrustedOneCore(true);
+
+    [Fact]
+    public Task RetentionGroupsTwoKeysOfTheSamePattern() =>
+        RetentionGroupsTwoKeysOfTheSamePatternCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresRetentionGroupsTwoKeysOfTheSamePattern() =>
+        RetentionGroupsTwoKeysOfTheSamePatternCore(true);
+
+    [Fact]
     public async Task RetentionKeepsALatestCaptureSwitchThatIsOn()
     {
         await using var f = new AuditRetentionFixture();
@@ -822,6 +838,81 @@ public sealed class AuditRetentionTests
                     )
             );
         }
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+    }
+
+    private static async Task ANewerSwitchThePolicyIgnoresNeverRetiresTheLatestTrustedOneCore(
+        bool server
+    )
+    {
+        await using var f = new AuditRetentionFixture(server);
+        await f.InitializeAsync();
+        // Checkpoints at 1, 4 and 7; capture of "batch" turned off at 5, and
+        // an "on" at 8 of another payload version, which the policy ignores.
+        await f.WriteAndSealAsync(
+            8,
+            3,
+            new Dictionary<int, (string, bool)>
+            {
+                [5] = ("batch", false),
+                [8] = ("batch", true),
+            },
+            (n, entry) =>
+            {
+                if (n == 8)
+                {
+                    entry.PayloadVersion =
+                        AuditRecordContent.HintedPayloadVersion;
+                }
+            }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(4, retired!.ThroughSequence);
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+    }
+
+    private static async Task RetentionGroupsTwoKeysOfTheSamePatternCore(
+        bool server
+    )
+    {
+        await using var f = new AuditRetentionFixture(server);
+        await f.InitializeAsync();
+        // Checkpoints at 1, 4 and 7; capture of "batch" turned off at 2
+        // under another spelling of its key and again at 5: the policy reads
+        // one pattern, so retention passes the first.
+        await f.WriteAndSealAsync(
+            8,
+            3,
+            new Dictionary<int, (string, bool)>
+            {
+                [2] = ("batch", false),
+                [5] = ("batch", false),
+            },
+            (n, entry) =>
+            {
+                if (n == 2)
+                {
+                    entry.EntityKey = "[ \"batch\" ]";
+                }
+            }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(4, retired!.ThroughSequence);
         Assert.False(
             await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
         );
