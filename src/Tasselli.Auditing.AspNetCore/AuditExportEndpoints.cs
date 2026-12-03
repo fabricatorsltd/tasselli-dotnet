@@ -29,8 +29,9 @@ public sealed class AuditExportRouteOptions
     /// <summary>
     /// Optional: the rate limiting policy of GET {prefix}/{stream}/export. It
     /// runs on every export, so a policy that limits protected exports only
-    /// partitions on the protected query value. Empty: protected=true is
-    /// refused with 403 and plain exports run no policy.
+    /// partitions on the presence of the protected query parameter (its value
+    /// is parsed ignoring case). Empty: protected=true is refused with 403 and
+    /// plain exports run no policy.
     /// </summary>
     public string ProtectedExportRateLimitPolicy { get; set; } = "";
 
