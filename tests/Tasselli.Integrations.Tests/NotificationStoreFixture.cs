@@ -83,7 +83,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         Action<NotificationOptions>? configure = null,
         bool limiter = false,
         Action<NotificationDispatcherOptions>? dispatch = null,
-        bool realOutbox = false
+        bool realOutbox = false,
+        Action<IServiceCollection>? extra = null
     )
     {
         var fixture = new NotificationStoreFixture(server)
@@ -118,7 +119,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             ? new TestRouter(fixture)
             : new TestRouter(fixture, single: true);
         fixture.RealOutbox = realOutbox;
-        fixture._host = fixture.Build(configure, limiter, dispatch);
+        fixture._host = fixture.Build(configure, limiter, dispatch, extra);
         fixture._scope = fixture._host.Services.CreateScope();
         fixture.Services = fixture._scope.ServiceProvider;
         return fixture;
@@ -484,8 +485,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public void Set(
             string? tenant,
             string locale,
-            Dictionary<string, string> messages
-        ) => _catalogs[(App, tenant, locale)] = messages;
+            Dictionary<string, string> messages,
+            string app = App
+        ) => _catalogs[(app, tenant, locale)] = messages;
 
         public void Remove(string? tenant, string locale) =>
             _catalogs.Remove((App, tenant, locale));
