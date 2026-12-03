@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +14,10 @@ namespace Tasselli.Integrations.Tests;
 
 public sealed class AuditRetentionTests
 {
+    // Tests run in parallel: count only the verifications of the test that
+    // sets it.
+    private static readonly AsyncLocal<bool> CountsFailures = new();
+
     [Theory]
     [InlineData("Records:s12.c-acme.r2", "r2")]
     [InlineData("Records:s12.c-acme", "")]
@@ -316,6 +321,30 @@ public sealed class AuditRetentionTests
         RetentionRetiresAnEarlierCaptureSwitchOfThePatternCore(true);
 
     [Fact]
+    public Task RetentionKeepsASwitchWithinTheClockSkewOfTheLatest() =>
+        RetentionKeepsASwitchWithinTheClockSkewOfTheLatestCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresRetentionKeepsASwitchWithinTheClockSkewOfTheLatest() =>
+        RetentionKeepsASwitchWithinTheClockSkewOfTheLatestCore(true);
+
+    [Fact]
+    public Task TheLowerLatestSwitchOfTwoPatternsStopsRetention() =>
+        TheLowerLatestSwitchOfTwoPatternsStopsRetentionCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresTheLowerLatestSwitchOfTwoPatternsStopsRetention() =>
+        TheLowerLatestSwitchOfTwoPatternsStopsRetentionCore(true);
+
+    [Fact]
+    public Task AFutureDatedSwitchNeverRetiresTheLatestTrustedOne() =>
+        AFutureDatedSwitchNeverRetiresTheLatestTrustedOneCore(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresAFutureDatedSwitchNeverRetiresTheLatestTrustedOne() =>
+        AFutureDatedSwitchNeverRetiresTheLatestTrustedOneCore(true);
+
+    [Fact]
     public async Task RetentionKeepsALatestCaptureSwitchThatIsOn()
     {
         await using var f = new AuditRetentionFixture();
@@ -386,6 +415,77 @@ public sealed class AuditRetentionTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresARangeBeforeTheOriginReportsRangeRetired() =>
         ARangeBeforeTheOriginReportsRangeRetiredCore(true);
+
+    [Fact]
+    public async Task OnlyAnIntegrityIssueAfterRangeRetiredCountsAFailure()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        f.Anchors.Add(new TicksAnchor(f.AccessClock));
+        await f.WriteAndSealAsync(8);
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        (AuditRetirement? retired, _) = await f.RetireAsync();
+        Assert.NotNull(retired!.ExternalReceipt);
+        Assert.NotNull(await f.SignHeadAsync());
+        string bundle = await f.ExportAsync(toSequence: 3);
+        string early = bundle.Replace(
+            retired.ExternalReceipt!,
+            "ts:"
+                + (retired.RetiredUtcTicks - 1).ToString(
+                    System.Globalization.CultureInfo.InvariantCulture
+                ),
+            StringComparison.Ordinal
+        );
+        long failures = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (
+                instrument.Meter.Name == "Tasselli.Auditing"
+                && instrument.Name == "tasselli.audit.verification_failures"
+            )
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) =>
+            {
+                if (CountsFailures.Value)
+                {
+                    Interlocked.Add(ref failures, value);
+                }
+            }
+        );
+        listener.Start();
+        CountsFailures.Value = true;
+
+        AuditVerificationReport plain = await VerifyBundleAsync(
+            f,
+            bundle,
+            new TicksReceiptTime()
+        );
+        Assert.Equal(
+            [
+                AuditVerificationIssueKind.RangeRetired,
+                AuditVerificationIssueKind.Unauthenticated,
+            ],
+            plain.Issues.Select(issue => issue.Kind)
+        );
+        Assert.Equal(0, Interlocked.Read(ref failures));
+
+        // A receipt earlier than the retirement time is a failure.
+        AuditVerificationReport contradicted = await VerifyBundleAsync(
+            f,
+            early,
+            new TicksReceiptTime()
+        );
+        Assert.Contains(
+            contradicted.Issues,
+            issue => issue.Kind == AuditVerificationIssueKind.RetirementInvalid
+        );
+        Assert.Equal(1, Interlocked.Read(ref failures));
+    }
 
     [Fact]
     public Task ABundleWithATimeStampedReceiptVerifies() =>
@@ -553,6 +653,22 @@ public sealed class AuditRetentionTests
         (retired, refused) = await f.RetireAsync();
         Assert.False(refused);
         Assert.Null(retired);
+
+        // Recording the same value again lets a later pass retire the old
+        // switch.
+        await f.WriteAndSealAsync(
+            2,
+            3,
+            new Dictionary<int, (string, bool)> { [1] = ("batch", false) }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        (retired, refused) = await f.RetireAsync();
+        Assert.False(refused);
+        Assert.Equal(7, retired!.ThroughSequence);
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+        AuditFixture.Consistent(await f.VerifyAsync());
     }
 
     private static async Task RetentionRetiresAnEarlierCaptureSwitchOfThePatternCore(
@@ -592,6 +708,124 @@ public sealed class AuditRetentionTests
             await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
         );
         AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    private static async Task RetentionKeepsASwitchWithinTheClockSkewOfTheLatestCore(
+        bool server
+    )
+    {
+        await using var f = new AuditRetentionFixture(server);
+        await f.InitializeAsync();
+        // Checkpoints at 1, 4 and 7; capture of "batch" turned on at 4 and
+        // off at 5 a minute later: the "on" within the skew still wins.
+        await f.WriteAndSealAsync(
+            4,
+            3,
+            new Dictionary<int, (string, bool)> { [4] = ("batch", true) }
+        );
+        f.Advance(TimeSpan.FromMinutes(-59));
+        await f.WriteAndSealAsync(
+            4,
+            3,
+            new Dictionary<int, (string, bool)> { [1] = ("batch", false) }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        Assert.True(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(1, retired!.ThroughSequence);
+        Assert.True(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+        AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    private static async Task TheLowerLatestSwitchOfTwoPatternsStopsRetentionCore(
+        bool server
+    )
+    {
+        await using var f = new AuditRetentionFixture(server);
+        await f.InitializeAsync();
+        // Checkpoints at 1, 4 and 7; "other" turned off at 2 and 8, "batch"
+        // at 5: the lower of the latest switches decides.
+        await f.WriteAndSealAsync(
+            8,
+            3,
+            new Dictionary<int, (string, bool)>
+            {
+                [2] = ("other", false),
+                [5] = ("batch", false),
+                [8] = ("other", false),
+            }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(4, retired!.ThroughSequence);
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            Assert.Equal(
+                2,
+                await db.Set<AuditEntryRecord>()
+                    .CountAsync(row =>
+                        row.EntityType == AuditCaptureSwitches.EntityType
+                    )
+            );
+        }
+        ChainAuditCapturePolicy policy = f.CapturePolicy();
+        Assert.False(await policy.IsEnabledAsync("default", "batch", default));
+        Assert.False(await policy.IsEnabledAsync("default", "other", default));
+        AuditFixture.Consistent(await f.VerifyAsync());
+    }
+
+    private static async Task AFutureDatedSwitchNeverRetiresTheLatestTrustedOneCore(
+        bool server
+    )
+    {
+        await using var f = new AuditRetentionFixture(server);
+        await f.InitializeAsync();
+        // Checkpoints at 1, 4 and 7; capture of "batch" turned off at 5, and
+        // an "on" at 9 dated a day ahead of the retention host's clock, which
+        // the policy ignores.
+        await f.WriteAndSealAsync(
+            8,
+            3,
+            new Dictionary<int, (string, bool)> { [5] = ("batch", false) }
+        );
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(2));
+        await f.WriteAndSealAsync(
+            1,
+            3,
+            new Dictionary<int, (string, bool)> { [1] = ("batch", true) }
+        );
+        f.Advance(-TimeSpan.FromDays(1) - TimeSpan.FromHours(1));
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
+
+        (AuditRetirement? retired, bool refused) = await f.RetireAsync();
+
+        Assert.False(refused);
+        Assert.Equal(4, retired!.ThroughSequence);
+        await using (RetentionContext db = f.CreateDbContext())
+        {
+            Assert.Equal(
+                2,
+                await db.Set<AuditEntryRecord>()
+                    .CountAsync(row =>
+                        row.EntityType == AuditCaptureSwitches.EntityType
+                    )
+            );
+        }
+        Assert.False(
+            await f.CapturePolicy().IsEnabledAsync("default", "batch", default)
+        );
     }
 
     private static async Task AnUnsignedRetirementRowNeverDeletesAnythingCore(
