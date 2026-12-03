@@ -6,7 +6,7 @@ namespace Tasselli.Infrastructure.Notifications;
 /// </summary>
 public sealed class NotificationDispatcherOptions
 {
-    /// <summary>Realtime deliveries claimed per pass and mails enqueued per lease renewal; 1 to 500, default 50.</summary>
+    /// <summary>Realtime deliveries claimed per pass; 1 to 500, default 50.</summary>
     public int BatchSize { get; set; } = 50;
 
     /// <summary>How long a claimed mail fan-out stays leased between renewals; 30 seconds to 1 hour, default 2 minutes.</summary>
