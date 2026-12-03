@@ -80,6 +80,21 @@ public sealed class AuditTenantExportTests
         Assert.Equal(GoldenInspectionJson, content.ToJson(hash).GetRawText());
     }
 
+    [Fact]
+    public void AnInspectionWithADatabaseCommitsIt()
+    {
+        AccessAuditContent content = InspectionContent(2);
+        string hash = content.ComputeHash();
+        Assert.NotEqual(GoldenInspectionHash, hash);
+        Assert.NotEqual(InspectionContent(3).ComputeHash(), hash);
+        JsonElement json = content.ToJson(hash);
+        Assert.Equal(
+            2,
+            json.GetProperty("inspection").GetProperty("database").GetInt16()
+        );
+        Assert.Equal(hash, new AccessAuditContentHasher().Compute(json));
+    }
+
     /// <summary>Writes count batches into partition as a service actor.</summary>
     internal static async Task AddEntriesAsync(
         AuditFixture tenant,
@@ -310,8 +325,13 @@ public sealed class AuditTenantExportTests
         Assert.Collection(
             recorder.Inspections,
             item => Assert.Equal("Records:s1.c-acme", item.ChainId),
-            item => Assert.Equal("Records:default", item.ChainId)
+            item =>
+            {
+                Assert.Equal("Records:default", item.ChainId);
+                Assert.Equal((short)2, item.Database);
+            }
         );
+        Assert.Null(recorder.Inspections[0].Database);
     }
 
     private static async Task RecordNewInspectionCodesAsync(bool postgres)
@@ -329,6 +349,7 @@ public sealed class AuditTenantExportTests
                 AuditInspection.Revealed,
                 AuditInspection.Viewed,
                 AuditInspection.Retired,
+                AuditInspection.Exported,
             }
         )
         {
@@ -338,6 +359,7 @@ public sealed class AuditTenantExportTests
                     Format = "JsonLines",
                     IncludesProtectedValues = code == AuditInspection.Revealed,
                     SubjectKey = "auditor-1",
+                    Database = code == AuditInspection.Exported ? 2 : null,
                 },
                 default
             );
@@ -361,13 +383,42 @@ public sealed class AuditTenantExportTests
         Assert.Equal(1, await f.CountAsync(AuditInspection.Revealed));
         Assert.Equal(1, await f.CountAsync(AuditInspection.Viewed));
         Assert.Equal(1, await f.CountAsync(AuditInspection.Retired));
-        Assert.Equal(3, await f.SealAsync("Access:t1"));
+        Assert.Equal(4, await f.SealAsync("Access:t1"));
         AuditFixture.Consistent(await f.VerifyAsync("Access:t1"));
-        await using AccessChainContext db = f.CreateDbContext();
-        Assert.Equal(
-            3,
-            await db.Set<AuthenticationAuditInspectionRecord>().CountAsync()
-        );
+        await using (AccessChainContext db = f.CreateDbContext())
+        {
+            Assert.Equal(
+                ["Records:t1", "Records:t1", "Records:t1", "Records:t1@2"],
+                (
+                    await db.Set<AuthenticationAuditInspectionRecord>()
+                        .Select(row => row.ChainId)
+                        .ToListAsync()
+                ).Order(StringComparer.Ordinal)
+            );
+        }
+        // The sealed content reads the database back into the hashed details.
+        await foreach (
+            AuditChainItem item in f.Source.ReadSealedAsync(
+                "Access:t1",
+                1,
+                long.MaxValue,
+                default
+            )
+        )
+        {
+            JsonElement inspection = item.Content!.Value.GetProperty(
+                "inspection"
+            );
+            Assert.Equal(
+                "Records:t1",
+                inspection.GetProperty("chainId").GetString()
+            );
+            Assert.Equal(
+                item.Content.Value.GetProperty("eventCode").GetString()
+                    == AuditInspection.Exported,
+                inspection.TryGetProperty("database", out _)
+            );
+        }
     }
 
     private static AccessAuditContent InspectionContent(short? database) =>
@@ -391,7 +442,10 @@ public sealed class AuditTenantExportTests
                 true,
                 "auditor-1",
                 null
-            ),
+            )
+            {
+                Database = database,
+            },
         };
 
     private sealed class CollectingRecorder : IAuditInspectionRecorder

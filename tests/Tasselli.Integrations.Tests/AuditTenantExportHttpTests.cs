@@ -70,6 +70,7 @@ public sealed partial class SessionHttpTests
                 "Records:s1.c-acme",
                 manifest.GetProperty("chainId").GetString()
             );
+            Assert.False(manifest.TryGetProperty("database", out _));
             using var bundle = new MemoryStream(body);
             Assert.True(
                 (
@@ -156,7 +157,11 @@ public sealed partial class SessionHttpTests
         {
             exported.EnsureSuccessStatusCode();
             byte[] body = await exported.Content.ReadAsByteArrayAsync();
-            Assert.Equal(3, AuditTenantExportTests.Bundle(body).Entries);
+            (int entries, JsonElement manifest) = AuditTenantExportTests.Bundle(
+                body
+            );
+            Assert.Equal(3, entries);
+            Assert.Equal(2, manifest.GetProperty("database").GetInt16());
             using var bundle = new MemoryStream(body);
             Assert.True(
                 (
@@ -235,6 +240,17 @@ public sealed partial class SessionHttpTests
         }
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Exported));
         Assert.Equal(1, await chain.CountAsync(AuditInspection.Verified));
+        // Both events name the database that was read.
+        await using AccessChainContext db = chain.CreateDbContext();
+        Assert.Equal(
+            ["Records:default@2", "Records:default@2"],
+            await db.Set<AuthenticationAuditInspectionRecord>()
+                .Where(row => row.ChainId.StartsWith("Records:"))
+                .Select(row => row.ChainId)
+                .ToListAsync()
+        );
+        Assert.True(await chain.SealAsync("Access:default") >= 2);
+        AuditFixture.Consistent(await chain.VerifyAsync("Access:default"));
     }
 
     // Records chains through the router only: no IDbContextFactory of
