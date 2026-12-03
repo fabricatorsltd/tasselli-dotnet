@@ -681,10 +681,16 @@ budget. Uno store che ignora il suo token viene abbandonato allo scadere del
 budget. Una pubblicazione abbandonata mantiene il suo scope di servizi e una
 connessione al database finché lo store non risponde, quindi dimensiona il pool
 di connessioni per le pubblicazioni che un database lento può lasciare in
-sospeso. I testi di sicurezza non attendono mai la sorgente del catalogo per
-più di 250 ms: una lettura per lingua viene eseguita in background, nel
-frattempo rispondono i testi inclusi (sotto l'ultimo catalogo valido
-dell'operatore) e una lettura fallita non viene ritentata per 30 secondi. Un fallimento o un timeout è contato su
+sospeso. Al massimo 64 pubblicazioni sono in corso insieme, contando quelle
+abbandonate allo scadere del budget il cui store non ha ancora risposto; un
+avviso oltre il limite viene scartato e contato con l'errore `Saturated`. I
+testi di sicurezza non attendono mai la sorgente del catalogo per più di
+250 ms o di un quarto di `PublishTimeout`, se minore: una lettura per lingua
+viene eseguita in background, nel frattempo rispondono i testi inclusi (sotto
+l'ultimo catalogo valido dell'operatore) e una lettura fallita non viene
+ritentata per 30 secondi. Il controllo all'avvio attende la sorgente fino a
+`CatalogTimeout`, quindi un override malformato dell'operatore nella lingua
+predefinita blocca l'avvio. Un fallimento o un timeout è contato su
 `tasselli.notifications.security.failed` (tag: tipo e tipo di errore) e
 registrato nei log senza identificativi, e la richiesta prosegue; la riga di
 `authentication_audit` resta la traccia durevole.

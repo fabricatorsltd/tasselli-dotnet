@@ -285,6 +285,10 @@
   `tasselli.notifications.security.failed`; replayed hooks and events are
   duplicates. The mail delivery keeps the directory address read at publish
   as its snapshot, and a notice published without an address is not mailed.
+  At most 64 publications are pending at once; a notice beyond that is
+  dropped and counted. Security texts wait at most 250 ms (or a quarter of
+  `PublishTimeout`) for the catalog source; the start check waits up to
+  `CatalogTimeout` so it validates the operator's override.
   A `DefaultLocale` other than en or it makes start fail unless the operator
   supplies every security key in that locale's base catalog. No
   authentication flow changes.

@@ -319,7 +319,11 @@
   `tasselli.notifications.security.failed`; hook ed eventi ripetuti sono
   duplicati. La consegna di posta conserva come snapshot l'indirizzo della
   directory letto alla pubblicazione, e un avviso pubblicato senza indirizzo
-  non viene inviato per posta. Un `DefaultLocale` diverso da en o it fa
+  non viene inviato per posta. Al massimo 64 pubblicazioni sono in sospeso
+  insieme; un avviso oltre il limite viene scartato e contato. I testi di
+  sicurezza attendono la sorgente del catalogo al massimo 250 ms (o un quarto
+  di `PublishTimeout`); il controllo all'avvio attende fino a
+  `CatalogTimeout`, così verifica l'override dell'operatore. Un `DefaultLocale` diverso da en o it fa
   fallire l'avvio, a meno che l'operatore non fornisca ogni chiave di
   sicurezza nel catalogo base di quella lingua. Nessun flusso di
   autenticazione cambia.

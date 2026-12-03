@@ -646,10 +646,14 @@ and a slow store cannot hold the login longer than the budget. A store that
 ignores its token is abandoned at the budget. An abandoned publication keeps
 its service scope and a database connection until the store returns, so size
 the connection pool for the publications a slow database can leave behind.
-The security texts never wait on the catalog source for more than 250 ms: one
+At most 64 publications run at once, counting those abandoned at the budget
+whose store has not returned; a notice beyond that is dropped and counted with
+the error `Saturated`. The security texts never wait on the catalog source for
+more than 250 ms or a quarter of `PublishTimeout`, whichever is shorter: one
 read per locale runs in the background, the packaged texts (under the last good
 operator catalog) answer meanwhile, and a failed read is not retried for 30
-seconds. A failure or timeout is counted
+seconds. The start check waits up to `CatalogTimeout` for the source, so a
+malformed operator override in the default locale stops the start. A failure or timeout is counted
 on `tasselli.notifications.security.failed` (tags: type and error type) and
 logged without identifiers, and the request goes on; the
 `authentication_audit` row stays the durable record.
