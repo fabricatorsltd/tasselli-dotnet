@@ -306,6 +306,25 @@ internal sealed class EfNotificationInbox(
                 .Where(row => row.SubjectKey == key && row.Scope == product)
                 .ToArrayAsync(cancellationToken)
         ).ToDictionary(row => (row.Type, row.Channel), row => row.Setting);
+        if (types.Any(type => NotificationKeys.IsReservedType(type.Key)))
+        {
+            (DbContext account, string accountScope) = PreferenceStore(
+                reading,
+                NotificationKeys.ReservedTypePrefix
+            );
+            foreach (
+                NotificationPreferenceRecord row in await account
+                    .Set<NotificationPreferenceRecord>()
+                    .AsNoTracking()
+                    .Where(row =>
+                        row.SubjectKey == key && row.Scope == accountScope
+                    )
+                    .ToArrayAsync(cancellationToken)
+            )
+            {
+                stored[(row.Type, row.Channel)] = row.Setting;
+            }
+        }
         NotificationDigestSettingRecord? digest = await context
             .Set<NotificationDigestSettingRecord>()
             .AsNoTracking()
@@ -359,9 +378,8 @@ internal sealed class EfNotificationInbox(
         {
             throw new NotificationException(NotificationErrors.Mandatory);
         }
-        DbContext context = reading.Stores[0].Context;
+        (DbContext context, string product) = PreferenceStore(reading, type);
         string key = reading.Key;
-        string product = reading.Scope;
         NotificationPreferenceRecord? row = await context
             .Set<NotificationPreferenceRecord>()
             .FirstOrDefaultAsync(
@@ -905,8 +923,37 @@ internal sealed class EfNotificationInbox(
             [.. product.Select(type => type.Key)],
             cancellationToken
         );
-        return [.. product.Where(type => visible.Contains(type.Key))];
+        // Tasselli's types the reader may mute (the opt-in impersonation
+        // notices) are listed in every scope, as their notices are shown.
+        return
+        [
+            .. product.Where(type => visible.Contains(type.Key)),
+            .. registry
+                .Types.Where(type =>
+                    NotificationKeys.IsReservedType(type.Key)
+                    && !type.Mandatory
+                    && type.Allows(InboxChannel.InApp)
+                )
+                .OrderBy(type => type.Key, StringComparer.Ordinal),
+        ];
     }
+
+    // Preferences of Tasselli's types live in the account store under the
+    // account scope, where the inbox filter of their notices reads them.
+    private static (DbContext Context, string Scope) PreferenceStore(
+        Reading reading,
+        string type
+    ) =>
+        NotificationKeys.IsReservedType(type)
+            ? (
+                reading
+                    .Stores.First(store =>
+                        store.Scopes.Contains(NotificationKeys.AccountScope)
+                    )
+                    .Context,
+                NotificationKeys.AccountScope
+            )
+            : (reading.Stores[0].Context, reading.Scope);
 
     private async Task<InboxUnread> CountAsync(
         Reading reading,
