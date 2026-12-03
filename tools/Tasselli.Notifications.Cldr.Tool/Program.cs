@@ -13,6 +13,8 @@ namespace Tasselli.Notifications.Cldr.Tool;
 // To move to another CLDR release, change Release and Sha256 together and
 // regenerate; a download or a --source file that does not match Sha256 is
 // refused. The output is byte-identical on every run for the same source.
+// --check is manual: run it after editing the tool or a generated file; no
+// test or CI step does.
 internal static class Program
 {
     private const string Release = "49.0.0";
@@ -154,14 +156,23 @@ internal static class Program
         );
         foreach (string language in Languages)
         {
-            if (!cardinal.TryGetProperty(language, out JsonElement entry))
+            if (!cardinal.TryGetProperty(language, out _))
             {
                 throw new InvalidDataException(
                     $"CLDR has no cardinal rules for {language}."
                 );
             }
+        }
+        // A shipped language plus every regional rule CLDR defines for it
+        // (pt-PT), so a region never silently takes its parent's rule.
+        foreach (JsonProperty entry in cardinal.EnumerateObject())
+        {
+            if (!Languages.Contains(entry.Name.Split('-')[0]))
+            {
+                continue;
+            }
             var list = new List<PluralRule>();
-            foreach (JsonProperty property in entry.EnumerateObject())
+            foreach (JsonProperty property in entry.Value.EnumerateObject())
             {
                 const string Prefix = "pluralRule-count-";
                 list.Add(
@@ -171,7 +182,7 @@ internal static class Program
                     )
                 );
             }
-            result[language] = list;
+            result[entry.Name] = list;
         }
         return result;
     }

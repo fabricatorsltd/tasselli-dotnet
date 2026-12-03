@@ -14,22 +14,12 @@ internal static class InboxText
     // Parameter text: Cc and Cf removed (bidi controls, zero-width and other
     // format characters), then cut at a text element boundary.
     public static string CleanValue(string value) =>
-        Cut(
-            Filter(
-                value,
-                rune =>
-                    Rune.GetUnicodeCategory(rune)
-                        is UnicodeCategory.Control
-                            or UnicodeCategory.Format
-                        ? null
-                        : rune,
-                MaximumValueLength
-            ),
-            MaximumValueLength
-        );
+        Cut(Filter(value, MapValue, MaximumValueLength), MaximumValueLength);
 
     // Formatted text: bidi embedding, override and isolate controls and Cc
-    // (except newline where allowed) removed; ZWJ, ZWNJ, LRM and RLM stay. A
+    // (except newline where allowed), tag characters, interlinear annotation
+    // controls and deprecated format characters removed; ZWJ, ZWNJ, LRM and RLM
+    // stay. A
     // title has no line break, so newline, U+2028 and U+2029 become a space.
     public static string CleanOutput(string text, InboxFormatLimits limits) =>
         Cut(
@@ -67,9 +57,42 @@ internal static class InboxText
         return result.ToString();
     }
 
+    // Cc and Cf go, as do tag characters, interlinear annotation controls and
+    // the deprecated format characters; line and paragraph separators become a
+    // space so a value cannot break a body line.
+    private static Rune? MapValue(Rune rune)
+    {
+        UnicodeCategory category = Rune.GetUnicodeCategory(rune);
+        if (
+            category
+            is UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator
+        )
+        {
+            return new Rune(' ');
+        }
+        return
+            category is UnicodeCategory.Control or UnicodeCategory.Format
+            || IsStripped(rune)
+            ? null
+            : rune;
+    }
+
+    private static bool IsStripped(Rune rune) =>
+        rune.Value
+            is >= 0xE0000
+                and <= 0xE007F
+                or >= 0xFFF9
+                and <= 0xFFFB
+                or >= 0x206A
+                and <= 0x206F;
+
     private static Rune? MapOutput(Rune rune, bool allowNewlines)
     {
-        if (rune.Value is >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069)
+        if (
+            rune.Value is >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069
+            || IsStripped(rune)
+        )
         {
             return null;
         }

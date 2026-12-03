@@ -459,9 +459,43 @@ public sealed class InboxMessagePatternTests
     }
 
     [Fact]
-    public void An_exact_match_needs_no_locale_rule()
+    public void A_plural_needs_a_locale_rule_even_when_an_exact_branch_matches()
     {
-        Assert.Equal("one", Text("{n, plural, =1 {one} other {x}}", "xx", ("n", 1)));
+        foreach (long n in new long[] { 0, 1, 5 })
+        {
+            InboxFormatResult result = Run(
+                "{n, plural, =0 {zero} other {x}}",
+                "xx",
+                null,
+                ("n", n)
+            );
+
+            Assert.Equal(InboxFormatError.MissingPluralRule, result.Error);
+            Assert.Equal("n", result.Parameter);
+        }
+    }
+
+    [Fact]
+    public void Line_and_paragraph_separators_in_a_value_become_a_space()
+    {
+        Assert.Equal(
+            "a b c",
+            Text("{v}", "en", ("v", "a\u2028b\u2029c"))
+        );
+    }
+
+    [Fact]
+    public void Tags_annotations_and_deprecated_format_characters_are_removed()
+    {
+        const string Noise =
+            "\uDB40\uDC00\uDB40\uDC01\uDB40\uDC41\uDB40\uDC7F\uFFF9\uFFFA\uFFFB\u206A\u206B\u206C\u206D\u206E\u206F";
+
+        Assert.Equal("ab", Text("{v}", "en", ("v", "a" + Noise + "b")));
+        Assert.Equal("ab", Text("a" + Noise + "b"));
+        Assert.Equal(
+            "a\u200D\u200Cb",
+            Text("a" + Noise + "\u200D\u200C" + Noise + "b")
+        );
     }
 
     [Fact]

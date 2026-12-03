@@ -4,11 +4,10 @@ using System.Diagnostics.CodeAnalysis;
 namespace Tasselli.Application.Notifications;
 
 /// <summary>
-/// Cardinal plural rules per locale. <see cref="Cldr"/> holds the generated
-/// CLDR table for the 16 shipped languages; a product adds or replaces a locale
-/// with <see cref="With"/>. A locale resolves to its own rule, then to the rule
-/// of each parent (it-CH, then it), case-insensitively; a region does not pick
-/// a different CLDR rule, so a product that needs one (pt-PT) registers it.
+/// Cardinal plural rules per locale. Cldr holds the generated CLDR table for
+/// the 16 shipped languages and pt-PT, the one regional rule CLDR defines for
+/// them; a product adds or replaces a locale with With. A locale resolves to its
+/// own rule, then to the rule of each parent (it-CH, then it), case-insensitively.
 /// </summary>
 public sealed class InboxPluralRules
 {

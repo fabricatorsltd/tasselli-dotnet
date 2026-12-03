@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 
@@ -45,7 +46,7 @@ public sealed class InboxMessagePattern
         {
             throw new InboxPatternException(
                 InboxPatternError.TooLong,
-                MaximumLength
+                pattern.Length
             );
         }
         IReadOnlyList<Part> parts = new Parser(pattern).Message();
@@ -62,7 +63,13 @@ public sealed class InboxMessagePattern
         );
     }
 
-    public static bool TryParse(string pattern, out InboxMessagePattern? result)
+    /// <summary>
+    /// Parses without throwing; false for a null or malformed pattern.
+    /// </summary>
+    public static bool TryParse(
+        string? pattern,
+        [NotNullWhen(true)] out InboxMessagePattern? result
+    )
     {
         if (pattern is null)
         {
@@ -96,9 +103,10 @@ public sealed class InboxMessagePattern
     /// <summary>
     /// Formats the pattern for <paramref name="locale"/>. Every parameter the
     /// pattern uses must be present, even one in a branch that is not chosen;
-    /// extra values are ignored. Text values lose Cc and Cf characters and are
-    /// cut at 120 characters; plural arguments and all integers must be safe
-    /// integers. Content problems come back as a failed result, never as an
+    /// extra values are ignored. Text values lose Cc, Cf, tag, annotation and
+    /// deprecated format characters and are cut at 120 characters; plural
+    /// arguments and all integers must be safe integers. A pattern with a plural
+    /// needs a rule for the locale. Content problems come back as a failed result, never as an
     /// exception.
     /// </summary>
     public InboxFormatResult Format(
@@ -121,6 +129,16 @@ public sealed class InboxMessagePattern
         {
             return invalid;
         }
+        rules ??= InboxPluralRules.Cldr;
+        // The same answer as the start check: a plural needs a locale rule,
+        // even when an exact branch would match.
+        if (PluralParameters.Count > 0 && !rules.Supports(locale))
+        {
+            return InboxFormatResult.Failure(
+                InboxFormatError.MissingPluralRule,
+                Parameters.First(PluralParameters.Contains)
+            );
+        }
         var output = new StringBuilder();
         foreach (Part part in parts)
         {
@@ -130,7 +148,7 @@ public sealed class InboxMessagePattern
                 locale,
                 values,
                 text,
-                rules ?? InboxPluralRules.Cldr,
+                rules,
                 0
             );
             if (failure is not null)

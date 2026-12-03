@@ -35,6 +35,7 @@ internal static class InboxCldrPlurals
             ["nl"] = Nl,
             ["pl"] = Pl,
             ["pt"] = Pt,
+            ["pt-PT"] = PtPT,
             ["ro"] = Ro,
             ["ru"] = Ru,
             ["sk"] = Sk,
@@ -211,6 +212,22 @@ internal static class InboxCldrPlurals
     private static InboxPluralCategory Pt(long n)
     {
         if (n is >= 0 and <= 1)
+        {
+            return InboxPluralCategory.One;
+        }
+
+        if (n != 0 && n % 1000000 == 0)
+        {
+            return InboxPluralCategory.Many;
+        }
+
+        return InboxPluralCategory.Other;
+    }
+
+    // pt-PT: one, many, other
+    private static InboxPluralCategory PtPT(long n)
+    {
+        if (n == 1)
         {
             return InboxPluralCategory.One;
         }

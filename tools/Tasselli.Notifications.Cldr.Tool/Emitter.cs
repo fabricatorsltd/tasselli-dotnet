@@ -156,7 +156,11 @@ internal static class Emitter
     }
 
     private static string Method(string language) =>
-        char.ToUpperInvariant(language[0]) + language[1..];
+        string.Concat(
+            language
+                .Split('-')
+                .Select(part => char.ToUpperInvariant(part[0]) + part[1..])
+        );
 
     private static IEnumerable<string> Categories(List<PluralRule> rules) =>
         Order.Where(category =>

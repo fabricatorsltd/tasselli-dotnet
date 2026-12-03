@@ -28,7 +28,9 @@ public sealed class InboxPluralRulesTests
     [Fact]
     public void The_table_has_the_sixteen_shipped_locales_and_its_cldr_version()
     {
-        Assert.Equal(Shipped, InboxPluralRules.Cldr.Locales);
+        string[] expected = [.. Shipped, "pt-PT"];
+        Array.Sort(expected, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(expected, InboxPluralRules.Cldr.Locales);
         Assert.Equal("49", InboxPluralRules.CldrVersion);
         Assert.Equal("49.0.0", InboxCldrPlurals.SourceRelease);
         Assert.Equal(64, InboxCldrPlurals.SourceSha256.Length);
@@ -61,6 +63,10 @@ public sealed class InboxPluralRulesTests
     }
 
     [Theory]
+    [InlineData("pt-PT", 0, InboxPluralCategory.Other)]
+    [InlineData("pt-PT", 1, InboxPluralCategory.One)]
+    [InlineData("pt-PT", 2_000_000, InboxPluralCategory.Many)]
+    [InlineData("pt-BR", 0, InboxPluralCategory.One)]
     [InlineData("it", 1_000_000, InboxPluralCategory.Many)]
     [InlineData("it", 2_000_000, InboxPluralCategory.Many)]
     [InlineData("it", 1_000, InboxPluralCategory.Other)]
@@ -132,7 +138,7 @@ public sealed class InboxPluralRulesTests
         Assert.Equal(InboxPluralCategory.Other, rules.Select("pt-PT-x-a", 0));
         Assert.Equal(18, rules.Locales.Count);
         Assert.False(InboxPluralRules.Cldr.Supports("xx"));
-        Assert.Equal(16, InboxPluralRules.Cldr.Locales.Count);
+        Assert.Equal(17, InboxPluralRules.Cldr.Locales.Count);
     }
 
     [Theory]
@@ -156,7 +162,7 @@ public sealed class InboxPluralRulesTests
             .Cldr.With("EN", _ => InboxPluralCategory.Zero);
 
         Assert.Equal(InboxPluralCategory.Zero, rules.Select("en", 1));
-        Assert.Equal(16, rules.Locales.Count);
+        Assert.Equal(17, rules.Locales.Count);
     }
 
     [Fact]
