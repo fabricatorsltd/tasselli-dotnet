@@ -40,31 +40,17 @@ public static class AuditRetirements
         {
             return null;
         }
-        if (!AuditChainSources.NamesDatabase(partition))
+        // The grammar is AuditPartitions'; an unprefixed partition is class "".
+        if (!AuditPartitions.IsPrefixed(partition))
         {
             return "";
         }
-        if (!AuditChainSources.TryDatabaseIndex(partition, out _))
-        {
-            return null;
-        }
-        string rest = partition[
-            (partition.IndexOf('.', StringComparison.Ordinal) + 1)..
-        ];
-        if (!rest.StartsWith("c-", StringComparison.Ordinal))
-        {
-            return null;
-        }
-        string[] segments = rest[2..].Split('.');
-        if (segments.Length > 2 || !IsCompanyKey(segments[0]))
-        {
-            return null;
-        }
-        if (segments.Length == 1)
-        {
-            return "";
-        }
-        return IsClass(segments[1]) ? segments[1] : null;
+        return AuditPartitions.TryParse(
+            partition,
+            out AuditCompanyPartition company
+        )
+            ? company.RetentionClass ?? ""
+            : null;
     }
 
     /// <summary>
@@ -139,12 +125,6 @@ public static class AuditRetirements
         );
 
     internal static bool IsRetentionClass(string value) => IsClass(value);
-
-    private static bool IsCompanyKey(string value) =>
-        value is { Length: >= 1 and <= 64 }
-        && value.All(item =>
-            item is >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-'
-        );
 
     private static bool IsClass(string value) =>
         value is { Length: >= 1 and <= 16 }

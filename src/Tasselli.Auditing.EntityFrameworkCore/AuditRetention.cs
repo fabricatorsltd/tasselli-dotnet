@@ -665,9 +665,12 @@ public sealed class AuditRetention : IDisposable
         )
         && stream == AuditStream.Records
         && (
-            !AuditChainSources.NamesDatabase(partition)
-            || AuditChainSources.TryDatabaseIndex(partition, out short index)
-                && index == database.Index
+            !AuditPartitions.IsPrefixed(partition)
+            || AuditPartitions.TryParse(
+                partition,
+                out AuditCompanyPartition company
+            )
+                && company.Index == database.Index
         );
 }
 
