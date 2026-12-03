@@ -109,8 +109,11 @@ public sealed class NotificationDispatcherOptions
         )
         && !value.Split('/').Any(segment => segment is "." or "..");
 
+    // ASCII only (an IDN host in its xn-- form), so the origin goes into a
+    // List-Unsubscribe header as it is.
     private static bool IsOrigin(string value) =>
-        Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
+        value.All(character => character is > ' ' and < '\x7F')
+        && Uri.TryCreate(value, UriKind.Absolute, out Uri? uri)
         && uri.Scheme == Uri.UriSchemeHttps
         && uri.UserInfo.Length == 0
         && string.Equals(
