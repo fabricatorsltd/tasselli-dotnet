@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
 using Tasselli.Tenancy;
 
@@ -48,10 +49,10 @@ public static class AuditTenantDatabaseExtensions
     }
 }
 
-// Records chains of a host with its own ITenantDatabaseRouter come from the
-// database the partition prefix names, opened as the application principal.
-// Without one (no router, or the built-in single database router, where
-// every partition is index 0) the registered sources answer, as before.
+// With AuditPartitionOptions.PrefixedPartitionsOnly, Records chains come from
+// the database the partition prefix names, opened as the application
+// principal. Without the opt-in (one database, where every partition is index
+// 0 and unprefixed chains are live) the registered sources answer, as before.
 // Access chains always live in the identity database: registered source.
 internal sealed class TenantAuditChainSources(IServiceProvider services)
     : IAuditChainSources
@@ -75,7 +76,7 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
         {
             return null;
         }
-        if (stream != AuditStream.Records || HostRouter() is not { } router)
+        if (stream != AuditStream.Records || Router() is not { } router)
         {
             return await _registered.Value.ForChainAsync(
                 chainId,
@@ -95,7 +96,7 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
     )
     {
         AuditChainSources.RequireLegacy(chainId);
-        if (HostRouter() is not { } router)
+        if (Router() is not { } router)
         {
             return await _registered.Value.ForDatabaseAsync(
                 chainId,
@@ -123,12 +124,12 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
             )
             : null;
 
-    // Same rule as AddTasselliAuditTenantSealer: the built-in router serves a
-    // single database, where unprefixed partitions are live chains.
-    private ITenantDatabaseRouter? HostRouter() =>
-        services.GetService<ITenantDatabaseRouter>() is { } router
-        && router.GetType().Assembly != typeof(ITenantDatabaseRouter).Assembly
-            ? router
+    // The start check guarantees the router when the opt-in is set.
+    private ITenantDatabaseRouter? Router() =>
+        services
+            .GetRequiredService<IOptions<AuditPartitionOptions>>()
+            .Value.PrefixedPartitionsOnly
+            ? services.GetRequiredService<ITenantDatabaseRouter>()
             : null;
 }
 

@@ -279,6 +279,7 @@ public static class AuditTrailRegistration
                 AuditTenantSealer.RequiresPrefixedPartitions
             )
             .ValidateOnStart();
+        AddPartitionOptions(services);
         services.TryAddSingleton(TimeProvider.System);
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Application);
         services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Sealer);
@@ -313,10 +314,11 @@ public static class AuditTrailRegistration
 
     /// <summary>
     /// Registers IAuditExporter, AuditChainVerifier and IAuditChainSources
-    /// over every registered IAuditChainSource. With a host
-    /// ITenantDatabaseRouter, Records chains are read from the database
-    /// their s{Index}. prefix names, opened as the application principal, so
-    /// no IDbContextFactory is needed. Export records Audit.Exported through
+    /// over every registered IAuditChainSource. With
+    /// AuditPartitionOptions.PrefixedPartitionsOnly, Records chains are read
+    /// from the database their s{Index}. prefix names through the registered
+    /// ITenantDatabaseRouter, opened as the application principal, so no
+    /// IDbContextFactory is needed. Export records Audit.Exported through
     /// every IAuditInspectionRecorder before it streams.
     /// </summary>
     public static IServiceCollection AddTasselliAuditExport(
@@ -341,6 +343,7 @@ public static class AuditTrailRegistration
                 nameof(configure)
             );
         }
+        AddPartitionOptions(services);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(provider => new AuditVerificationKeys(
             options.PublicKeys,
@@ -362,6 +365,54 @@ public static class AuditTrailRegistration
         services.TryAddSingleton<AuditChainVerifier>();
         return services;
     }
+
+    // The one opt-in export and the tenant sealer both read; the sealer's
+    // own PrefixedPartitionsOnly sets it too. Registered once.
+    private static void AddPartitionOptions(IServiceCollection services)
+    {
+        if (
+            services.Any(descriptor =>
+                descriptor.ServiceType == typeof(AuditPartitionOptionsMarker)
+            )
+        )
+        {
+            return;
+        }
+        services.AddSingleton<AuditPartitionOptionsMarker>();
+        services
+            .AddOptions<AuditPartitionOptions>()
+            .Configure<IOptions<AuditTenantSealerOptions>>(
+                (options, sealer) =>
+                    options.PrefixedPartitionsOnly |= sealer
+                        .Value
+                        .PrefixedPartitionsOnly
+            )
+            .Validate<IServiceProviderIsService>(
+                (options, registered) =>
+                    !options.PrefixedPartitionsOnly
+                    || registered.IsService(typeof(ITenantDatabaseRouter)),
+                "AuditPartitionOptions.PrefixedPartitionsOnly needs an ITenantDatabaseRouter."
+            )
+            .ValidateOnStart();
+    }
+
+    private sealed class AuditPartitionOptionsMarker;
+}
+
+/// <summary>How audit partitions map to databases.</summary>
+public sealed class AuditPartitionOptions
+{
+    /// <summary>
+    /// The host states that every partition carries the s{Index}. prefix of
+    /// its tenant database and no node writes unprefixed partitions any
+    /// more. Export and verify then read a Records chain from the database
+    /// its prefix names through the ITenantDatabaseRouter, which must be
+    /// registered or the host refuses to start, and reach an unprefixed
+    /// legacy chain only by naming the database. False by default: the
+    /// registered chain sources, as in a host with one database.
+    /// AuditTenantSealerOptions.PrefixedPartitionsOnly sets it as well.
+    /// </summary>
+    public bool PrefixedPartitionsOnly { get; set; }
 }
 
 public sealed class AuditExportOptions
