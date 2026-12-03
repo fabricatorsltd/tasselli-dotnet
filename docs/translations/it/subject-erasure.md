@@ -507,7 +507,12 @@ cancellazione e accoda un segnale `decoy.erasure.attempt` il cui dettaglio è
 l'`ErasureId`. La fase di detection fa per un decoy la stessa ricerca
 aggiornata nel catalogo che fa per un soggetto reale, e chiede lo stesso
 `RerunAfter`. Quando il catalogo non può controllare un login o un indirizzo
-richiesto, l'esecuzione termina allo stesso modo, senza toccare nulla.
+richiesto, l'esecuzione termina allo stesso modo, senza toccare nulla. Resta
+una differenza: un indirizzo richiesto che il catalogo non conosce come del
+decoy viene comunque riportato a 0 in un'esecuzione su un decoy, dove
+un'esecuzione reale cancellerebbe o oscurerebbe la sua posta; la vede solo chi
+indica l'indirizzo di un terzo con della posta, e il tentativo genera comunque
+`decoy.erasure.attempt`.
 
 ## Cosa resta
 

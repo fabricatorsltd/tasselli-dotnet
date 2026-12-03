@@ -60,10 +60,11 @@
   non viene mai eliminata né oscurata per grafia; le sue righe del log delle
   consegne vengono conservate solo finché la riga di outbox esiste e il log
   mappa `OutboxItemId`, altrimenti vengono oscurate per grafia come prima. Le
-  righe senza chiave mantengono il confronto per grafia. La posta delle notifiche e dei digest porta il
-  soggetto; impostalo sulla posta che accodi tu. `SubjectErasureStoreReport`
-  aggiunge `MatchedBySubjectKey`, `MatchedByText` e `Protected`, che conta le
-  righe a una grafia indicata che appartengono a un altro soggetto.
+  righe senza chiave mantengono il confronto per grafia. La posta delle
+  notifiche e dei digest porta il soggetto; impostalo sulla posta che accodi
+  tu. `SubjectErasureStoreReport` aggiunge `MatchedBySubjectKey`,
+  `MatchedByText` e `Protected`, che conta le righe a una grafia indicata che
+  appartengono a un altro soggetto.
 - `SubjectErasureOptions.StopProductsAfterFailure`, disattivata per
   impostazione predefinita, ferma i partecipanti `Product` non ancora eseguiti
   dopo il primo partecipante con uno store `Failed`. I loro store sono

@@ -475,7 +475,11 @@ erasure event and queues one `decoy.erasure.attempt` signal whose detail is the
 `ErasureId`. The detection stage makes the same fresh catalog lookup for a
 decoy as for a real subject, and asks for the same `RerunAfter`. When the
 catalog cannot check a requested login or address, the run ends the same way,
-with nothing touched.
+with nothing touched. One difference stays: a requested address the catalog
+does not know as the decoy's is still reported 0 on a decoy run, where a real
+run would erase or redact its mail; only a requester who names a third
+party's address with mail can see it, and the attempt still raises
+`decoy.erasure.attempt`.
 
 ## What remains
 
