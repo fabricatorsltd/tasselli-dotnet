@@ -14,12 +14,15 @@ public sealed class AuditRetentionTests
     [Theory]
     [InlineData("Records:s12.c-acme.r2", "r2")]
     [InlineData("Records:s12.c-acme", "")]
-    [InlineData("Records:c-acme.r2", "r2")]
+    [InlineData("Records:c-acme.r2", "")]
     [InlineData("Records:default", "")]
     [InlineData("Records:t1", "")]
     [InlineData("Records:s3.c-acme.r2.x", null)]
     [InlineData("Records:s3.c-acme.2r", null)]
     [InlineData("Records:s3.c-", null)]
+    [InlineData("Records:s3.t1", null)]
+    [InlineData("Records:s03.c-acme.r2", null)]
+    [InlineData("Records:s0.c-x.r2", "r2")]
     [InlineData("nope", null)]
     public void TheRetentionClassComesFromTheChainId(
         string chainId,

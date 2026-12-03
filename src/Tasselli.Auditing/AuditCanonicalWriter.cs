@@ -229,8 +229,9 @@ public static class AuditHashes
     /// Signed retirement bytes: prefix "retirement" || string ChainId ||
     /// int64 ThroughSequence || raw ThroughChainHash || uuid CheckpointId ||
     /// int64 CheckpointCreatedUtcTicks || int64 RetiredUtcTicks || uuid
-    /// AccessEventId || string KeyId || string Algorithm. The own prefix
-    /// keeps a checkpoint signature from ever verifying as a retirement.
+    /// AccessEventId || int64 EntriesRetired || string KeyId || string
+    /// Algorithm. The own prefix keeps a checkpoint signature from ever
+    /// verifying as a retirement.
     /// </summary>
     public static byte[] RetirementPayload(
         string chainId,
@@ -240,6 +241,7 @@ public static class AuditHashes
         long checkpointCreatedUtcTicks,
         long retiredUtcTicks,
         Guid accessEventId,
+        long entriesRetired,
         string keyId,
         string algorithm
     ) =>
@@ -251,6 +253,7 @@ public static class AuditHashes
             .Number64(checkpointCreatedUtcTicks)
             .Number64(retiredUtcTicks)
             .Uuid(accessEventId)
+            .Number64(entriesRetired)
             .Text(keyId)
             .Text(algorithm)
             .ToArray();

@@ -915,6 +915,8 @@ public sealed class AuditChainVerifier
                 && retired.Inspection is { } details
                 && details.ChainId == origin.ChainId
                 && details.ToSequence == origin.ThroughSequence
+                && details.FromSequence
+                    == origin.ThroughSequence - origin.EntriesRetired + 1
                 && details.Format == AuditRetirements.Format;
         }
         catch (Exception error)

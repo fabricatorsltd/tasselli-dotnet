@@ -241,7 +241,7 @@ internal sealed record AuditArguments(
         retentionClass = name == DefaultClass ? "" : name;
         if (
             retentionClass.Length > 0
-            && AuditRetirements.RetentionClass("Records:c-x." + retentionClass)
+            && AuditRetirements.RetentionClass("Records:s0.c-x." + retentionClass)
                 != retentionClass
         )
         {

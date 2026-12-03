@@ -27,9 +27,11 @@ public static class AuditRetirements
 
     /// <summary>
     /// The retention class a chain id names: the segment after the company
-    /// key in s{Index}.c-{company}.{class}, "" for a partition without one,
-    /// or null for a company partition that breaks the grammar (company key
-    /// [a-z0-9_-]{1,64}, class [a-z][a-z0-9_-]{0,15}). The class is part of
+    /// key in s{Index}.c-{company}.{class}; "" for a prefixed company
+    /// partition without one and for every unprefixed partition; null for a
+    /// prefixed partition that breaks the company grammar (index without
+    /// sign or leading zero, company key [a-z0-9_-]{1,64}, class
+    /// [a-z][a-z0-9_-]{0,15}), which no writer accepts. The class is part of
     /// the chain id, which every checkpoint and retirement signs.
     /// </summary>
     public static string? RetentionClass(string? chainId)
@@ -38,14 +40,20 @@ public static class AuditRetirements
         {
             return null;
         }
-        string rest = AuditChainSources.NamesDatabase(partition)
-            ? partition[
-                (partition.IndexOf('.', StringComparison.Ordinal) + 1)..
-            ]
-            : partition;
-        if (!rest.StartsWith("c-", StringComparison.Ordinal))
+        if (!AuditChainSources.NamesDatabase(partition))
         {
             return "";
+        }
+        if (!AuditChainSources.TryDatabaseIndex(partition, out _))
+        {
+            return null;
+        }
+        string rest = partition[
+            (partition.IndexOf('.', StringComparison.Ordinal) + 1)..
+        ];
+        if (!rest.StartsWith("c-", StringComparison.Ordinal))
+        {
+            return null;
         }
         string[] segments = rest[2..].Split('.');
         if (segments.Length > 2 || !IsCompanyKey(segments[0]))
@@ -76,6 +84,8 @@ public static class AuditRetirements
             || retirement.Algorithm != PemAuditCheckpointSigner.Es256
             || !AuditHashes.IsHash(retirement.ThroughChainHash)
             || retirement.ThroughSequence < 1
+            || retirement.EntriesRetired < 1
+            || retirement.EntriesRetired > retirement.ThroughSequence
         )
         {
             return false;
@@ -123,6 +133,7 @@ public static class AuditRetirements
             retirement.CheckpointCreatedUtcTicks,
             retirement.RetiredUtcTicks,
             retirement.AccessEventId,
+            retirement.EntriesRetired,
             keyId,
             algorithm
         );

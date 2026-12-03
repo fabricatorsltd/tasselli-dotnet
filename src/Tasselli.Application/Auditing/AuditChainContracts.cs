@@ -60,7 +60,9 @@ public sealed record AuditCheckpoint(
 /// RetiredUtcTicks is the access sealer's seal time of the Audit.Retired
 /// event AccessEventId. Signature is base64url (no padding) over the
 /// canonical retirement encoding, made with a retention key, never a
-/// checkpoint key. EntriesRetired is informative and not signed.
+/// checkpoint key. EntriesRetired is signed: ThroughSequence minus the
+/// previous origin's, so the retired range starts at ThroughSequence minus
+/// EntriesRetired plus one.
 /// </summary>
 public sealed record AuditRetirement(
     Guid Id,
@@ -237,8 +239,9 @@ public sealed record AuditInspection(
     public const string Retired = "Audit.Retired";
 
     /// <summary>
-    /// The id the recorded event gets; null lets the recorder choose one.
-    /// Retention sets it to find the event's seal afterwards.
+    /// For AuditRetention only: the id the recorded Audit.Retired event
+    /// gets, so retention finds its seal afterwards. Leave it null for every
+    /// other inspection; the recorder then chooses the id.
     /// </summary>
     public Guid? EventId { get; init; }
 
