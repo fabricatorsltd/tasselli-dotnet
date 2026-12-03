@@ -88,9 +88,11 @@ indirizzi usati dal soggetto. La posta delle notifiche e dei digest porta la
 chiave; imposta `Subject` sulla posta che accodi tu, come i link di reset
 della password e di login via email (vedi
 [accodare dentro la tua transazione](doc:background-work#enqueue-inside-your-transaction)).
-Una riga con la chiave di un altro soggetto non viene mai eliminata né
-oscurata per grafia, anche quando il suo destinatario è uguale a uno dei
-`MailAddresses`; il report la conta in `Protected`.
+Una riga di outbox con la chiave di un altro soggetto non viene mai eliminata
+né oscurata per grafia, anche quando il suo destinatario è uguale a uno dei
+`MailAddresses`; il report la conta in `Protected`. Le sue righe del log delle
+consegne sono protette solo finché Tasselli può dimostrare il collegamento,
+vedi la tabella più sotto.
 
 **La posta senza chiave viene confrontata per grafia del destinatario, non
 per proprietario.** Le righe accodate prima della 0.33.0, senza `Subject` o in
@@ -241,7 +243,8 @@ ogni blocco: la cancellazione è completa quando lo è ogni sua parte.
 | Posta non inviata (`Pending`, `Failed`, `Superseded`, `Cancelled`) con la chiave del soggetto, oppure senza chiave a una grafia indicata | Eliminata |
 | Posta inviata o forse inviata (`Accepted`, `UnknownOutcome`, `Pending` ritentata) trovata allo stesso modo | Conservata fino alla sua retention; destinatario sostituito con `erased@erased.invalid`, payload e chiave di account rimossi |
 | Testi di errore di quelle righe e del log delle consegne | Sostituiti con `erased:<ErasureId>`; il log delle consegne di una riga trovata per chiave si trova tramite `OutboxItemId`, qualunque sia la grafia |
-| Righe di posta e del log delle consegne a una grafia indicata la cui riga di outbox ha la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected` |
+| Righe di outbox a una grafia indicata con la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected` |
+| Righe del log delle consegne a una grafia indicata la cui riga di outbox è ancora salvata e ha la chiave di un altro soggetto (dalla 0.33.0) | Non toccate; contate in `Protected`. Quando l'appartenenza non si può dimostrare (il log non mappa `OutboxItemId`, la riga non lo ha, oppure la sua riga di outbox è già stata eliminata) la riga viene oscurata per grafia, come per la posta senza chiave |
 | Anteprime di quelle righe | Anonimizzate: indirizzi e `PreviewTexts` sostituiti, scadenza invariata |
 | Il soggetto in Cc, Ccn o Rispondi-a della posta in coda di altre persone | Tolto, nome visualizzato compreso; la posta viene comunque inviata. Le voci sono confrontate come testo (ignorando maiuscole, spazi interni, virgolette, commenti, parentesi angolari e punti finali), quindi sparisce anche una grafia che i parser di posta leggono in modo diverso; una voce che nessun parser legge ma che contiene ancora la parte locale del soggetto resta ed è contata `Unreadable`. Viene tolta anche una voce il cui nome visualizzato contiene l'indirizzo del soggetto (`"ada@example.com" <bob@example.com>`), quindi quel destinatario perde la copia |
 | Notifiche indirizzate al soggetto, con tutto ciò che ne dipende, in ogni database elencato dal router (dalla 0.32.0) | Eliminate |
@@ -357,7 +360,7 @@ un'esecuzione così poteva rispondere `Completed`.
 | `Unreadable` sopra zero | Delle righe non si decifrano | Vedi sotto; richiedono un tuo intervento |
 | `LoginsSkipped` sopra zero | Login i cui limiti di tentativi sono stati conservati: il tuo resolver ora li associa a un altro account, oppure ha lanciato un'eccezione | Nulla quando appartengono a un altro account; quando ha lanciato, l'esecuzione è `Incomplete` e una ripetizione li controlla di nuovo |
 | `PreviewTextsSkipped` sopra zero | Testi di anteprima di 1 o 2 caratteri non sono stati sostituiti | Mascherali tu oppure accettali |
-| `Protected` sopra zero su `mail_outbox` o `mail_delivery_log` | Righe a una grafia che hai indicato che appartengono alla posta di un altro soggetto; non toccate | Nulla: non sono del soggetto |
+| `Protected` sopra zero su `mail_outbox` o `mail_delivery_log` | Righe a una grafia che hai indicato con la chiave della posta di un altro soggetto; non toccate | Controlla che non siano del soggetto: un `Subject` sbagliato all'accodamento, o una casella condivisa con la chiave di qualcun altro, le tiene fuori da questa cancellazione. Eliminale o oscurale tu |
 | `MatchedBySubjectKey` e `MatchedByText` | Come sono state trovate le righe eliminate e oscurate di `mail_outbox` e `mail_delivery_log`: con la chiave del soggetto, oppure per grafia su una riga senza chiave | Nulla; `MatchedByText` scende a zero quando tutta la posta che accodi porta `Subject` |
 
 Un nuovo `ErasureId` è una nuova cancellazione con il suo evento; riusa l'id

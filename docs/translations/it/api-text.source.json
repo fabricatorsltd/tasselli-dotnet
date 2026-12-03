@@ -1860,7 +1860,6 @@
   "Required by the read routes: decides per partition who reads, now. Null answers 404, so a partition the principal may not read looks unknown.",
   "Required for every route; the permission binder sees the partition in the query.",
   "Required in addition to ReadPermission for the reveal routes.",
-  "Required: applies the fresh step-up of the reveal routes, for example routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5), allowElevation: true). Every assurance requirement it leaves on a reveal endpoint must be at least MultiFactor within RevealMaximumAge, checked at mapping and on every request.",
   "Required: the rate limiting policy of list and get.",
   "Required: the rate limiting policy of the reveal routes, apart from reads.",
   "Sealed entries only, highest sequence first: complete and stable, behind by the seal delay.",

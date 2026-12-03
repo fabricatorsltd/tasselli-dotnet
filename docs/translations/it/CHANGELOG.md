@@ -56,9 +56,11 @@
   cancellazione del soggetto trova ogni riga con la chiave del soggetto
   qualunque sia la grafia del destinatario, con le sue righe del log delle
   consegne (tramite `OutboxItemId`) e la sua anteprima, e rimuove la chiave
-  quando oscura la riga. Una riga con la chiave di un altro soggetto non viene
-  mai eliminata né oscurata per grafia. Le righe senza chiave mantengono il
-  confronto per grafia. La posta delle notifiche e dei digest porta il
+  quando oscura la riga. Una riga di outbox con la chiave di un altro soggetto
+  non viene mai eliminata né oscurata per grafia; le sue righe del log delle
+  consegne vengono conservate solo finché la riga di outbox esiste e il log
+  mappa `OutboxItemId`, altrimenti vengono oscurate per grafia come prima. Le
+  righe senza chiave mantengono il confronto per grafia. La posta delle notifiche e dei digest porta il
   soggetto; impostalo sulla posta che accodi tu. `SubjectErasureStoreReport`
   aggiunge `MatchedBySubjectKey`, `MatchedByText` e `Protected`, che conta le
   righe a una grafia indicata che appartengono a un altro soggetto.
@@ -72,6 +74,10 @@
 - `SubjectErasureContext.EarlierStores` contiene i report degli store
   dell'esecuzione prima della chiamata di un partecipante, nell'ordine del
   report.
+- Un'esecuzione su un decoy della fase di posta non conta più la posta del
+  decoy stesso: le righe in volo o con un'anteprima non decifrabile
+  riportavano `Pending` o `Unreadable`, e così distinguevano il decoy da un
+  soggetto senza nulla da cancellare.
 - Gli utenti che accedono solo tramite provider possono riautenticarsi presso il
   loro provider OIDC e ottenere una prova di verifica rafforzata Primary, così
   la registrazione di un TOTP o di una passkey porta la loro sessione a
