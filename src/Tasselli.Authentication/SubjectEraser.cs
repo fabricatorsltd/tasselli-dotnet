@@ -127,7 +127,10 @@ internal sealed class SubjectEraser : ISubjectEraser
                 scope.ErasureId,
                 started,
                 _clock
-            );
+            ) with
+            {
+                PreviewTextsSkipped = scope.PreviewTextsSkipped,
+            };
         }
         bool decoy = lookup.Result == DecoyLookupResult.Decoy;
         if (decoy)
@@ -150,7 +153,10 @@ internal sealed class SubjectEraser : ISubjectEraser
                 scope.ErasureId,
                 started,
                 _clock
-            );
+            ) with
+            {
+                PreviewTextsSkipped = scope.PreviewTextsSkipped,
+            };
         }
         scope = checkedScope;
         scope = scope with

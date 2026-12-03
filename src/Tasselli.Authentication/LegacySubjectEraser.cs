@@ -99,6 +99,7 @@ internal sealed class LegacySubjectEraser(
             ) with
             {
                 TenantVerified = binding.TenantVerified,
+                PreviewTextsSkipped = scope.PreviewTextsSkipped,
             };
         }
         bool decoy = lookup.Result == DecoyLookupResult.Decoy;
@@ -123,6 +124,7 @@ internal sealed class LegacySubjectEraser(
             ) with
             {
                 TenantVerified = binding.TenantVerified,
+                PreviewTextsSkipped = scope.PreviewTextsSkipped,
             };
         }
         scope = checkedScope with { Probe = decoy };

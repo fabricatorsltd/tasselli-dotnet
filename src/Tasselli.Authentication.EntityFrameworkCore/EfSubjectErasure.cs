@@ -986,12 +986,24 @@ internal sealed class EfIdentityErasure<TContext>(
         List<string> kept = [];
         int skipped = 0;
         bool unknown = false;
-        foreach (string login in scope.Logins)
+        // Spellings the digests treat as one login are resolved and counted
+        // once.
+        foreach (
+            IGrouping<string?, string> spellings in scope.Logins.GroupBy(
+                login =>
+                    PasswordCredentialService.Login(login)?.ToUpperInvariant(),
+                StringComparer.Ordinal
+            )
+        )
         {
             // The digests skip a login the resolver would never see.
-            if (PasswordCredentialService.Login(login) is not { } normalized)
+            if (
+                spellings.Key is null
+                || PasswordCredentialService.Login(spellings.First())
+                    is not { } normalized
+            )
             {
-                kept.Add(login);
+                kept.AddRange(spellings);
                 continue;
             }
             AccountResolution? owner;
@@ -1010,7 +1022,7 @@ internal sealed class EfIdentityErasure<TContext>(
             }
             if (owner is null || Owns(owner.Subject, scope.AccountKey))
             {
-                kept.Add(login);
+                kept.AddRange(spellings);
             }
             else
             {
