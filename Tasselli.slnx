@@ -16,6 +16,7 @@
     <Project Path="src/Tasselli.Auditing/Tasselli.Auditing.csproj" />
     <Project Path="src/Tasselli.Auditing.Analyzers/Tasselli.Auditing.Analyzers.csproj" />
     <Project Path="src/Tasselli.Auditing.AspNetCore/Tasselli.Auditing.AspNetCore.csproj" />
+    <Project Path="src/Tasselli.Notifications.AspNetCore/Tasselli.Notifications.AspNetCore.csproj" />
     <Project Path="src/Tasselli.Auditing.EntityFrameworkCore/Tasselli.Auditing.EntityFrameworkCore.csproj" />
     <Project Path="src/Tasselli.Detection/Tasselli.Detection.csproj" />
     <Project Path="src/Tasselli.Detection.AspNetCore/Tasselli.Detection.AspNetCore.csproj" />
