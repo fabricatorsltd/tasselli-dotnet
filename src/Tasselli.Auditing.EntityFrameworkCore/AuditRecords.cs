@@ -139,6 +139,49 @@ public sealed class AuditCheckpointRecord
     public override string ToString() => "[audit checkpoint record]";
 }
 
+/// <summary>
+/// One signed retirement: the chain's positions up to ThroughSequence were
+/// deleted through the checkpoint at that sequence. Insert-only except the
+/// single receipt write.
+/// </summary>
+public sealed class AuditRetirementRecord
+{
+    public Guid Id { get; set; }
+    public string ChainId { get; set; } = "";
+    public long ThroughSequence { get; set; }
+    public string ThroughChainHash { get; set; } = "";
+    public Guid CheckpointId { get; set; }
+    public long CheckpointCreatedUtcTicks { get; set; }
+    public long RetiredUtcTicks { get; set; }
+    public Guid AccessEventId { get; set; }
+    public long EntriesRetired { get; set; }
+    public string KeyId { get; set; } = "";
+    public string Algorithm { get; set; } = "";
+    public string Signature { get; set; } = "";
+    public string? ExternalReceipt { get; set; }
+
+    public AuditRetirement ToRetirement() =>
+        new(
+            Id,
+            ChainId,
+            ThroughSequence,
+            ThroughChainHash,
+            CheckpointId,
+            CheckpointCreatedUtcTicks,
+            RetiredUtcTicks,
+            AccessEventId,
+            EntriesRetired,
+            KeyId,
+            Algorithm,
+            Signature
+        )
+        {
+            ExternalReceipt = ExternalReceipt,
+        };
+
+    public override string ToString() => "[audit retirement record]";
+}
+
 /// <summary>Maps audit_entries. No filter, check constraint or SQL default.</summary>
 public sealed class AuditEntryConfiguration(
     string? schema = null,
@@ -287,6 +330,39 @@ public sealed class AuditCheckpointConfiguration(
     }
 }
 
+/// <summary>
+/// Maps audit_retirements; a rerun finds the row of its chain and sequence
+/// through the unique index instead of inserting a second one.
+/// </summary>
+public sealed class AuditRetirementConfiguration(
+    string? schema = null,
+    string table = "audit_retirements"
+) : IEntityTypeConfiguration<AuditRetirementRecord>
+{
+    public void Configure(EntityTypeBuilder<AuditRetirementRecord> builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        AuditTables.Table(builder, schema, table);
+        builder.HasKey(row => row.Id);
+        builder.Property(row => row.Id).ValueGeneratedNever();
+        builder
+            .Property(row => row.ChainId)
+            .IsRequired()
+            .HasMaxLength(AuditChains.MaximumChainIdLength);
+        builder
+            .Property(row => row.ThroughChainHash)
+            .IsRequired()
+            .HasMaxLength(64);
+        builder.Property(row => row.KeyId).IsRequired().HasMaxLength(64);
+        builder.Property(row => row.Algorithm).IsRequired().HasMaxLength(16);
+        builder.Property(row => row.Signature).IsRequired().HasMaxLength(256);
+        builder.Property(row => row.ExternalReceipt).HasMaxLength(16384);
+        builder
+            .HasIndex(row => new { row.ChainId, row.ThroughSequence })
+            .IsUnique();
+    }
+}
+
 public static class AuditModelExtensions
 {
     /// <summary>Applies the five operation audit table configurations under one schema.</summary>
@@ -302,6 +378,22 @@ public static class AuditModelExtensions
             .ApplyConfiguration(new AuditSealConfiguration(schema))
             .ApplyConfiguration(new AuditChainHeadConfiguration(schema))
             .ApplyConfiguration(new AuditCheckpointConfiguration(schema));
+    }
+
+    /// <summary>
+    /// Applies audit_retirements. Every context that retires, verifies or
+    /// exports a retired chain maps it; without it a retired chain reads
+    /// from sequence 1 and reports the retired positions as missing.
+    /// </summary>
+    public static ModelBuilder ApplyTasselliAuditRetirements(
+        this ModelBuilder modelBuilder,
+        string? schema = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
+        return modelBuilder.ApplyConfiguration(
+            new AuditRetirementConfiguration(schema)
+        );
     }
 }
 

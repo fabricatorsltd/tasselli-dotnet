@@ -514,6 +514,41 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
         return (first[0], last);
     }
 
+    /// <summary>The latest retirement of the chain; null when none or when the context does not map audit_retirements.</summary>
+    public async Task<AuditRetirement?> ReadOriginAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        if (!MapsRetirements(context))
+        {
+            return null;
+        }
+        AuditRetirementRecord? row = await context
+            .Set<AuditRetirementRecord>()
+            .AsNoTracking()
+            .Where(retirement => retirement.ChainId == chainId)
+            .OrderByDescending(retirement => retirement.ThroughSequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        return row?.ToRetirement();
+    }
+
+    public async Task<long> CountSealedAsync(
+        string chainId,
+        long toSequence,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditSealRecord>()
+            .LongCountAsync(
+                seal => seal.ChainId == chainId && seal.Sequence <= toSequence,
+                cancellationToken
+            );
+    }
+
     // Pending chains oldest first, without the excluded ones: foreign and
     // closed chains never drain, so they must not take the pass's slots.
     internal async Task<IReadOnlyList<string>> ListPendingChainsAsync(
@@ -649,6 +684,202 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
                 ) == 1;
     }
 
+    internal async Task<bool> MapsRetirementsAsync(
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return MapsRetirements(context);
+    }
+
+    // Chains with at least one seal, by chain id after the given one.
+    internal async Task<IReadOnlyList<string>> ListSealedChainsAsync(
+        string after,
+        int limit,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditChainHeadRecord>()
+            .Where(head =>
+                head.Sequence > 0 && head.ChainId.CompareTo(after) > 0
+            )
+            .OrderBy(head => head.ChainId)
+            .Select(head => head.ChainId)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
+    // Inserts the retirement; when a run already wrote the row of this chain
+    // and sequence (unique index), that row is returned instead.
+    internal async Task<AuditRetirement> AddRetirementAsync(
+        AuditRetirement retirement,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        context.Add(
+            new AuditRetirementRecord
+            {
+                Id = retirement.Id,
+                ChainId = retirement.ChainId,
+                ThroughSequence = retirement.ThroughSequence,
+                ThroughChainHash = retirement.ThroughChainHash,
+                CheckpointId = retirement.CheckpointId,
+                CheckpointCreatedUtcTicks =
+                    retirement.CheckpointCreatedUtcTicks,
+                RetiredUtcTicks = retirement.RetiredUtcTicks,
+                AccessEventId = retirement.AccessEventId,
+                EntriesRetired = retirement.EntriesRetired,
+                KeyId = retirement.KeyId,
+                Algorithm = retirement.Algorithm,
+                Signature = retirement.Signature,
+            }
+        );
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            return retirement;
+        }
+        catch (DbUpdateException)
+        {
+            context.ChangeTracker.Clear();
+            AuditRetirementRecord? existing = await context
+                .Set<AuditRetirementRecord>()
+                .AsNoTracking()
+                .FirstOrDefaultAsync(
+                    row =>
+                        row.ChainId == retirement.ChainId
+                        && row.ThroughSequence == retirement.ThroughSequence,
+                    cancellationToken
+                );
+            return existing?.ToRetirement()
+                ?? throw new InvalidOperationException(
+                    "The audit retirement could not be written."
+                );
+        }
+    }
+
+    internal async Task SetRetirementReceiptAsync(
+        Guid retirementId,
+        string receipt,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentException.ThrowIfNullOrEmpty(receipt);
+        if (receipt.Length > 16384 || !AuditCanonicalWriter.IsValid(receipt))
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        await using DbContext context = await _open(cancellationToken);
+        await context
+            .Set<AuditRetirementRecord>()
+            .Where(row => row.Id == retirementId && row.ExternalReceipt == null)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(row => row.ExternalReceipt, receipt),
+                cancellationToken
+            );
+    }
+
+    // Whether seals at or below the retirement or checkpoints below it remain.
+    internal async Task<bool> HasRetiredRowsAsync(
+        string chainId,
+        long throughSequence,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+                .Set<AuditSealRecord>()
+                .AnyAsync(
+                    seal =>
+                        seal.ChainId == chainId
+                        && seal.Sequence <= throughSequence,
+                    cancellationToken
+                )
+            || await context
+                .Set<AuditCheckpointRecord>()
+                .AnyAsync(
+                    checkpoint =>
+                        checkpoint.ChainId == chainId
+                        && checkpoint.Sequence < throughSequence,
+                    cancellationToken
+                );
+    }
+
+    // One idempotent batch in one transaction: the lowest seals at or below
+    // the retirement with their pending rows and entries, by entry id, so a
+    // crash never leaves an entry whose seal is gone. Returns the seals
+    // deleted; 0 when none is left.
+    internal async Task<int> DeleteRetiredBatchAsync(
+        string chainId,
+        long throughSequence,
+        int batchSize,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        IExecutionStrategy strategy =
+            context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            context.ChangeTracker.Clear();
+            await using IDbContextTransaction transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+            Guid[] ids = await context
+                .Set<AuditSealRecord>()
+                .Where(seal =>
+                    seal.ChainId == chainId && seal.Sequence <= throughSequence
+                )
+                .OrderBy(seal => seal.Sequence)
+                .Select(seal => seal.EntryId)
+                .Take(batchSize)
+                .ToArrayAsync(cancellationToken);
+            if (ids.Length == 0)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return 0;
+            }
+            await context
+                .Set<AuditPendingRecord>()
+                .Where(row => ids.Contains(row.EntryId))
+                .ExecuteDeleteAsync(cancellationToken);
+            int deleted = await context
+                .Set<AuditSealRecord>()
+                .Where(seal =>
+                    seal.ChainId == chainId && ids.Contains(seal.EntryId)
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+            await context
+                .Set<AuditEntryRecord>()
+                .Where(entry =>
+                    entry.ChainId == chainId && ids.Contains(entry.Id)
+                )
+                .ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return deleted;
+        });
+    }
+
+    // The checkpoint at the retirement stays as the origin.
+    internal async Task<int> DeleteRetiredCheckpointsAsync(
+        string chainId,
+        long throughSequence,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        return await context
+            .Set<AuditCheckpointRecord>()
+            .Where(checkpoint =>
+                checkpoint.ChainId == chainId
+                && checkpoint.Sequence < throughSequence
+            )
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     // A row whose strings no longer encode (a NUL written by hand) cannot
     // match any sealed hash.
     internal static string Recompute(AuditEntryRecord entry)
@@ -662,6 +893,9 @@ public sealed class EfRecordsChainSource<TContext> : IAuditChainSource
             return new string('0', 64);
         }
     }
+
+    private static bool MapsRetirements(DbContext context) =>
+        context.Model.FindEntityType(typeof(AuditRetirementRecord)) is not null;
 
     private static async Task<AuditChainHead?> ReadHeadAsync(
         DbContext context,

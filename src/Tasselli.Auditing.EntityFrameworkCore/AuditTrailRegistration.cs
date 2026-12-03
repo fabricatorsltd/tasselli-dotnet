@@ -331,10 +331,20 @@ public static class AuditTrailRegistration
         configure?.Invoke(options);
         if (
             options.PublicKeys.IsDefault
-            || options.PublicKeys.Any(key =>
-                key is null
-                || !PemAuditCheckpointSigner.IsKeyId(key.KeyId)
-                || key.Algorithm != PemAuditCheckpointSigner.Es256
+            || options.RetentionKeys.IsDefault
+            || options.MinimumRetention is null
+            || options
+                .PublicKeys.Concat(options.RetentionKeys)
+                .Any(key =>
+                    key is null
+                    || !PemAuditCheckpointSigner.IsKeyId(key.KeyId)
+                    || key.Algorithm != PemAuditCheckpointSigner.Es256
+                )
+            || options.MinimumRetention.Any(item =>
+                item.Key is null
+                || item.Key.Length > 0
+                    && !AuditRetirements.IsRetentionClass(item.Key)
+                || item.Value <= TimeSpan.Zero
             )
         )
         {
@@ -345,10 +355,28 @@ public static class AuditTrailRegistration
         }
         AddPartitionOptions(services);
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton(provider => new AuditVerificationKeys(
-            options.PublicKeys,
-            provider.GetService<IAuditCheckpointSigner>()
-        ));
+        services.TryAddSingleton(provider =>
+        {
+            // A host that also retires publishes its own retention keys and
+            // minimum retention; the configured ones are added.
+            AuditRetentionSigner? retention =
+                provider.GetService<AuditRetentionSigner>();
+            return new AuditVerificationKeys(
+                options.PublicKeys,
+                provider.GetService<IAuditCheckpointSigner>()
+            )
+            {
+                RetentionKeys =
+                [
+                    .. options
+                        .RetentionKeys.Concat(retention?.PublicKeys ?? [])
+                        .DistinctBy(key => key.KeyId, StringComparer.Ordinal),
+                ],
+                MinimumRetention = (retention?.MinimumRetention ?? []).SetItems(
+                    options.MinimumRetention
+                ),
+            };
+        });
         services.TryAddSingleton<IAuditChainSources>(
             provider => new TenantAuditChainSources(provider)
         );
@@ -423,4 +451,77 @@ public sealed class AuditExportOptions
     /// one is registered.
     /// </summary>
     public ImmutableArray<AuditPublicKey> PublicKeys { get; set; } = [];
+
+    /// <summary>
+    /// Retention public keys trusted to verify retirements, for nodes that
+    /// verify retired chains without running retention; a retention host
+    /// adds its own.
+    /// </summary>
+    public ImmutableArray<AuditPublicKey> RetentionKeys { get; set; } = [];
+
+    /// <summary>
+    /// Minimum retention per retention class ("" for partitions without
+    /// one) that verification enforces on retirements; it overrides the
+    /// value a retention host registers.
+    /// </summary>
+    public ImmutableDictionary<
+        string,
+        TimeSpan
+    > MinimumRetention { get; set; } = [];
+}
+
+public static class AuditRetentionRegistration
+{
+    /// <summary>
+    /// Registers AuditRetention, retiring Records chains through signed
+    /// checkpoints with the Retention role of the tenant database router,
+    /// and the optional hosted pass (PassInterval). The host refuses to
+    /// start without a retention database principal, without a valid
+    /// retention key, or without the access chain (AddTasselliAccessChain),
+    /// whose Audit.Retired seal attests the retirement time. The retention
+    /// keys verify retirements only and are never a checkpoint signer.
+    /// </summary>
+    public static IServiceCollection AddTasselliAuditRetention(
+        this IServiceCollection services,
+        Action<AuditRetentionOptions> configure
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        services
+            .AddOptions<AuditRetentionOptions>()
+            .Configure(configure)
+            .Validate(
+                options => options.IsValid(),
+                "Invalid audit retention configuration."
+            )
+            .Validate<TimeProvider>(
+                (options, clock) =>
+                    options.Signing.Keys.IsDefaultOrEmpty
+                    || options.Signing.Keys.Any(key =>
+                        PemAuditCheckpointSigner.IsValidAt(
+                            key,
+                            clock.GetUtcNow()
+                        )
+                    ),
+                "No audit retention signing key is valid now."
+            )
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.RequireTenantDatabaseAccess(TenantDatabaseAccess.Retention);
+        services.TryAddSingleton(provider => new AuditRetentionSigner(
+            provider.GetRequiredService<IOptions<AuditRetentionOptions>>().Value
+        ));
+        services.TryAddSingleton<AuditRetention>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<
+                IHostedService,
+                AuditRetentionStartCheck
+            >()
+        );
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IHostedService, AuditRetentionService>()
+        );
+        return services;
+    }
 }
