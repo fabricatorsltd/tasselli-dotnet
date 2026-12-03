@@ -314,8 +314,9 @@ app.MapTasselliNotificationHub("/hubs/notifications", "notifications");
 `AddTasselliRealtime`: detailed errors off, 64 KiB messages, the
 immediate-close registry and the periodic re-authentication. The hub closes a
 connection when its authentication expires. A blank route or policy throws
-`ArgumentException`; a host without `AddTasselliNotificationHub` or an
-`IInboxAccess` throws `InvalidOperationException` at mapping.
+`ArgumentException`; a host without `AddTasselliNotificationHub`,
+`AddTasselliNotifications` (its options name the groups) or an `IInboxAccess`
+throws `InvalidOperationException` at mapping.
 
 A connection joins nothing until it invokes `Watch(scope)`. `Watch` resolves
 the reader, leaves the groups of the previous `Watch` and joins the subject's

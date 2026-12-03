@@ -331,7 +331,8 @@ app.MapTasselliNotificationHub("/hubs/notifications", "notifications");
 `AddTasselliRealtime`: errori dettagliati disattivati, messaggi da 64 KiB, il
 registro di chiusura immediata e la riautenticazione periodica. L'hub chiude una
 connessione quando la sua autenticazione scade. Una route o una policy vuota
-lancia `ArgumentException`; un host senza `AddTasselliNotificationHub` o un
+lancia `ArgumentException`; un host senza `AddTasselliNotificationHub`,
+`AddTasselliNotifications` (le sue opzioni danno il nome ai gruppi) o un
 `IInboxAccess` lancia `InvalidOperationException` durante il mapping.
 
 Una connessione non entra in nessun gruppo finché non invoca `Watch(scope)`.

@@ -25,7 +25,8 @@ public static class NotificationHubRegistration
     /// Maps TasselliNotificationHub at route behind the named authorization
     /// policy, closing connections when their authentication expires. A blank
     /// route or policy throws ArgumentException; a host without
-    /// AddTasselliNotificationHub or an IInboxAccess throws
+    /// AddTasselliNotificationHub, AddTasselliNotifications (whose options name
+    /// the groups) or an IInboxAccess throws
     /// InvalidOperationException.
     /// </summary>
     public static HubEndpointConventionBuilder MapTasselliNotificationHub(
@@ -41,11 +42,12 @@ public static class NotificationHubRegistration
             endpoints.ServiceProvider.GetRequiredService<IServiceProviderIsService>();
         if (
             !services.IsService(typeof(IInboxAccess))
+            || !services.IsService(typeof(INotificationInbox))
             || !services.IsService(typeof(IHubContext<TasselliNotificationHub>))
         )
         {
             throw new InvalidOperationException(
-                "MapTasselliNotificationHub requires AddTasselliNotificationHub and an IInboxAccess."
+                "MapTasselliNotificationHub requires AddTasselliNotificationHub, AddTasselliNotifications and an IInboxAccess."
             );
         }
         return RealtimeHubs.Map<TasselliNotificationHub>(

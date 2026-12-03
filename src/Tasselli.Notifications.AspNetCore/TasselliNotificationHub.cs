@@ -84,6 +84,8 @@ public sealed class TasselliNotificationHub(
         }
         if (
             reader.Subject is null
+            || string.IsNullOrWhiteSpace(reader.Subject.Authority)
+            || reader.Subject.UserId == Guid.Empty
             || reader.Groups.IsDefault
             || reader.Groups.Length > NotificationKeys.MaximumGroupsPerReader
             || reader.Groups.Any(group =>

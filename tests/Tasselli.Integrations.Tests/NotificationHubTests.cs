@@ -57,6 +57,24 @@ public sealed class NotificationHubTests
     }
 
     [Fact]
+    public async Task HubMappingThrowsWithoutAPolicyOrTheNotificationServices()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        await using WebApplication app = await StartAsync(fixture);
+        Assert.ThrowsAny<ArgumentException>(() =>
+            app.MapTasselliNotificationHub("/other", " ")
+        );
+        WebApplicationBuilder bare = WebApplication.CreateBuilder();
+        bare.WebHost.UseTestServer();
+        bare.Services.AddTasselliNotificationHub();
+        bare.Services.AddSingleton<IInboxAccess>(new FakeAccess());
+        await using WebApplication partial = bare.Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            partial.MapTasselliNotificationHub(Route, "notifications")
+        );
+    }
+
+    [Fact]
     public async Task TheSubjectKeyIsTheAudienceKeyTheStoreKeeps()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
