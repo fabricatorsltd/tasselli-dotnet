@@ -1048,17 +1048,28 @@ app.MapTasselliAuditExport(options =>
 ### Un database per tenant
 
 Con un database per tenant, registra il tuo `ITenantDatabaseRouter` (vedi
-[Instradare il lavoro verso i database dei tenant](doc:tenant-databases)).
-`AddTasselliAuditExport` trova allora ogni chain Records tramite
-`IAuditChainSources`: il prefisso `s{Index}.` della partizione indica il
-database, che viene aperto come principal applicativo con `OpenAsync`. Per
-export e verifica non serve registrare alcun `IDbContextFactory<TContext>`;
-l'`IAuditChainSource` che registra `AddTasselliAuditTrail` si risolve anche
-senza e lancia un'eccezione solo quando viene usato. Le chain degli accessi
-restano nel database delle identità e usano la sorgente degli accessi
-registrata. Un host con un solo database, o con il router integrato a database
-singolo, mantiene le sorgenti registrate e ogni partizione appartiene a quel
-database.
+[Instradare il lavoro verso i database dei tenant](doc:tenant-databases)) e
+dichiara che ogni partizione ha il prefisso:
+
+```csharp
+builder.Services.Configure<AuditPartitionOptions>(options =>
+    options.PrefixedPartitionsOnly = true
+);
+```
+
+`AuditTenantSealerOptions.PrefixedPartitionsOnly` imposta la stessa scelta su
+un nodo che sigilla, quindi export e sigillatore dei tenant concordano sempre;
+un nodo che si limita a esportare la imposta come sopra. Con essa,
+`AddTasselliAuditExport` trova ogni chain Records tramite `IAuditChainSources`:
+il prefisso `s{Index}.` della partizione indica il database, che viene aperto
+come principal applicativo con `OpenAsync`, e l'host rifiuta di avviarsi senza
+un router. Per export e verifica non serve registrare alcun
+`IDbContextFactory<TContext>`; l'`IAuditChainSource` che registra
+`AddTasselliAuditTrail` si risolve anche senza e lancia un'eccezione solo
+quando viene usato. Le chain degli accessi restano nel database delle identità
+e usano la sorgente degli accessi registrata. Senza questa scelta, un router da
+solo non cambia nulla: rispondono le sorgenti registrate e ogni partizione
+appartiene all'unico database, come prima.
 
 Una partizione con prefisso di un database che il router non conosce risponde
 404, mentre una di un database noto risponde normalmente, anche quando la chain

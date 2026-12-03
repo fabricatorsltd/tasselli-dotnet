@@ -982,15 +982,27 @@ app.MapTasselliAuditExport(options =>
 ### Databases per tenant
 
 With a database per tenant, register your `ITenantDatabaseRouter` (see
-[Route work to tenant databases](doc:tenant-databases)). `AddTasselliAuditExport` then finds
-each Records chain through `IAuditChainSources`: the `s{Index}.` prefix of the
-partition names the database, which is opened as the application principal
-with `OpenAsync`. No `IDbContextFactory<TContext>` has to be registered for
-export and verify; the `IAuditChainSource` that `AddTasselliAuditTrail`
-registers still resolves without one and throws only when used. Access chains
-stay in the identity database and use the registered access source. A host
-with one database, or with the built-in single database router, keeps the
-registered sources and every partition belongs to it.
+[Route work to tenant databases](doc:tenant-databases)) and state that every
+partition is prefixed:
+
+```csharp
+builder.Services.Configure<AuditPartitionOptions>(options =>
+    options.PrefixedPartitionsOnly = true
+);
+```
+
+`AuditTenantSealerOptions.PrefixedPartitionsOnly` sets the same opt-in on a
+node that seals, so export and the tenant sealer always agree; a node that only
+exports sets it as above. With it, `AddTasselliAuditExport` finds each Records
+chain through `IAuditChainSources`: the `s{Index}.` prefix of the partition
+names the database, which is opened as the application principal with
+`OpenAsync`, and the host refuses to start without a router. No
+`IDbContextFactory<TContext>` has to be registered for export and verify; the
+`IAuditChainSource` that `AddTasselliAuditTrail` registers still resolves
+without one and throws only when used. Access chains stay in the identity
+database and use the registered access source. Without the opt-in, a router
+alone changes nothing: the registered sources answer and every partition
+belongs to the one database, as before.
 
 A prefixed partition of a database the router does not know answers 404, while
 one it knows answers normally, even when that chain is empty. Anyone with the

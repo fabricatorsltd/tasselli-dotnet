@@ -1752,5 +1752,7 @@
   "Writes audit inspection events (Audit.Exported, Audit.Verified, Audit.Revealed, Audit.Viewed, Audit.Retired) into authentication_audit.",
   "SHA-256(prefix \"access-inspection\" || string ChainId || int64 From || int64 To || string Format || int32 IncludesProtectedValues (0 or 1) || string PerformedByKey || string OnBehalfOfKey, then int32 Database only when set), lowercase hex.",
   "The tenant database index of a legacy chain read by naming it; null for every other inspection, whose digest and JSON then stay as before.",
-  "The tenant database index of a legacy chain read by naming it; null otherwise."
+  "The tenant database index of a legacy chain read by naming it; null otherwise.",
+  "How audit partitions map to databases.",
+  "The host states that every partition carries the s{Index}. prefix of its tenant database and no node writes unprefixed partitions any more. Export and verify then read a Records chain from the database its prefix names through the ITenantDatabaseRouter, which must be registered or the host refuses to start, and reach an unprefixed legacy chain only by naming the database. False by default: the registered chain sources, as in a host with one database. AuditTenantSealerOptions.PrefixedPartitionsOnly sets it as well."
 ]

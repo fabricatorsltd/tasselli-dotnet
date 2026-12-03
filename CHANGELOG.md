@@ -186,12 +186,15 @@
   and it. Mail deliveries of a subject audience store the subject in their
   cursor.
 - Audit export and verify reach tenant databases. `AddTasselliAuditExport`
-  registers `IAuditChainSources` (in `Tasselli.Auditing`): with a host
-  `ITenantDatabaseRouter`, a Records chain is read from the database its
-  `s{Index}.` partition prefix names, opened as the application principal, so
-  no `IDbContextFactory<TContext>` is needed, and the Records
-  `IAuditChainSource` of `AddTasselliAuditTrail` now resolves without one.
-  Hosts with one database or the built-in router keep the registered sources.
+  registers `IAuditChainSources` (in `Tasselli.Auditing`): once the host opts
+  in with the new `AuditPartitionOptions.PrefixedPartitionsOnly` (also set by
+  `AuditTenantSealerOptions.PrefixedPartitionsOnly`), a Records chain is read
+  through the `ITenantDatabaseRouter` from the database its `s{Index}.`
+  partition prefix names, opened as the application principal, so no
+  `IDbContextFactory<TContext>` is needed, and the Records `IAuditChainSource`
+  of `AddTasselliAuditTrail` now resolves without one. The host refuses to
+  start with the opt-in and no router; without the opt-in the registered
+  sources answer, as before.
   An unprefixed legacy chain is reached only by naming the database:
   `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` or the
   `ExportAsync(output, TenantDatabase, request)` extension, and on the routes the
