@@ -375,6 +375,15 @@
   `s0.c-{companyKey}`) nello stesso rilascio. Le chain già scritte restano
   leggibili, esportabili e verificabili, e la retention continua a registrare
   un avviso per esse a ogni passaggio.
+- Cambio di comportamento per la verifica dell'audit di una chain ritirata: un
+  intervallo che finisce prima dell'origine della chain (`toSequence` sotto
+  `RetiredThrough`) ora riporta il nuovo tipo di problema
+  `AuditVerificationIssueKind.RangeRetired` e non è valido, sulla route di
+  verifica, da `VerifySourceAsync` e `VerifyBundleAsync`, e in
+  `tasselli-audit verify` (stato `retired`, codice di uscita 1). Prima era
+  valido senza alcuna voce controllata. Il problema da solo non conta su
+  `tasselli.audit.verification_failures`. Un intervallo che finisce all'origine
+  o dopo è invariato, quindi la ripresa della retention verifica ancora.
 - Cambio di comportamento per export e verifica dell'audit: una richiesta ora
   passa solo quando il wrapper di assurance di Tasselli vi ha imposto un
   requisito. La nuova feature di richiesta `IAssuranceVerifiedFeature` (in

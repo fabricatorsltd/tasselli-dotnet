@@ -334,6 +334,14 @@
   period. Rename the partition (an unprefixed name, or `s0.c-{companyKey}`) in
   the same deploy. Chains already written stay readable, exportable and
   verifiable, and retention still logs a warning for them on every pass.
+- Behavior change for audit verification of a retired chain: a range that ends
+  before the chain's origin (`toSequence` below `RetiredThrough`) now reports
+  the new issue kind `AuditVerificationIssueKind.RangeRetired` and is not
+  valid, on the verify route, from `VerifySourceAsync` and `VerifyBundleAsync`,
+  and in `tasselli-audit verify` (status `retired`, exit code 1). Before, it
+  was valid with no entry checked. The issue alone does not count on
+  `tasselli.audit.verification_failures`. A range ending at or after the origin
+  is unchanged, so retention's resume still verifies.
 - Behavior change for audit export and verify: a request now passes only when
   the Tasselli assurance wrapper enforced a requirement on it. The new request
   feature `IAssuranceVerifiedFeature` (in

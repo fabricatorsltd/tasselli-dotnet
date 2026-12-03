@@ -1348,7 +1348,7 @@ range the manifest declares, because the manifest is not signed: when the
 export covers only part of the chain, give only the checkpoints up to its end.
 Entries that end before the manifest's `toSequence` also report `Truncated`,
 and an export without entries is never valid. `--json` prints the result as one JSON
-document with `status` (`valid`, `unauthenticated` or `broken`), the chain, the
+document with `status` (`valid`, `unauthenticated`, `retired` or `broken`), the chain, the
 range, the counts, the first break and every issue with its `kind`, `sequence`
 and `entryId`.
 
@@ -1363,7 +1363,9 @@ is consistent, but no trusted key signed a checkpoint over its last entry, so
 its origin is unproven. This happens when you give no `--keys` (the keys inside
 the file prove nothing, and the output says so) or when entries follow the last
 checkpoint. `broken` means an issue other than `Unauthenticated`: an altered
-entry, a gap, a broken link, a bad signature or a removed tail.
+entry, a gap, a broken link, a bad signature or a removed tail. `retired` is
+not tampering either: the export's range ends before the retirement it starts
+after (`RangeRetired`), so no entry was checked.
 
 The tool verifies the `Records` and `Access` streams. An export of an audit
 stream your product defined needs its own hasher, so the tool refuses it with
@@ -1544,6 +1546,18 @@ therefore needs `RetiredThrough` in the report and a retirement time that is
 attested: a report with `RetirementUnattested` is not valid, whatever else it
 found. Quote `RetiredThrough` with the verdict, so a reader sees how much of the
 chain it covers.
+
+A range that ends before the origin asks only for retired positions, and the
+report says so with `RangeRetired`: verifying `fromSequence` 1 to `toSequence`
+10 of a chain retired through 50 is not valid, checks no entry and states
+`RetiredThrough` 50, on the verify route, from `VerifySourceAsync` and in the
+tool. It is not an integrity issue and never raises
+`tasselli.audit.verification_failures` on its own; the content of those
+positions is only in your write-once copy. A range that ends at the origin
+(`toSequence` 50) checks the retirement and the checkpoint at `S` and is valid
+when they hold, which is how retention resumes an interrupted run. A range that
+ends after the origin starts after it, as before: `FromSequence` 51 and the
+entries from there.
 
 ### Exports and bundles of a retired chain
 

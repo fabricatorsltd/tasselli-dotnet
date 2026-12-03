@@ -1807,6 +1807,7 @@
   "The minimum retention of each class, its retention period unless overridden.",
   "The minimum retention per class that the attested retirement time and every verifier enforce; a class without a value uses its retention period. At most the retention period.",
   "The receipt of a retirement, stored once on its row (max 16384), or null. A time-stamping receipt is the only proof of RetiredUtcTicks inside an export bundle.",
+  "The requested range ends before the chain's origin: every position in it is retired, so nothing was checked. Not an integrity issue; RetiredThrough says how far the chain is retired.",
   "The retention keys that sign retirements (ES256 PEM, key ids and validity like checkpoint keys). Never a checkpoint key: the retention host must not hold the checkpoint signing key.",
   "The retention period per retention class (\"\" for partitions without one). Only chains of a listed class are retired, through the newest checkpoint signed at least that long ago.",
   "The retirement is consistent but its time is unproven: no access chain to read the Audit.Retired seal from, or (bundles) no parsable time-stamped receipt. Not an integrity issue, like Unauthenticated.",

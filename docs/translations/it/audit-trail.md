@@ -1438,8 +1438,8 @@ manifest non è firmato: quando l'export copre solo una parte della chain, passa
 solo i checkpoint fino alla sua fine. Anche voci che finiscono prima del
 `toSequence` del manifest riportano `Truncated`, e un export senza voci non è
 mai valido. `--json` stampa il
-risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`
-o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
+risultato come un unico documento JSON con `status` (`valid`, `unauthenticated`,
+`retired` o `broken`), la catena, l'intervallo, i conteggi, la prima rottura e ogni
 problema con `kind`, `sequence` ed `entryId`.
 
 | Codice di uscita | Significato |
@@ -1454,7 +1454,9 @@ checkpoint sulla sua ultima voce, quindi la sua origine non è dimostrata. Succe
 quando non passi `--keys` (le chiavi dentro il file non provano nulla, e
 l'output lo dice) oppure quando ci sono voci dopo l'ultimo checkpoint. `broken`
 indica un problema diverso da `Unauthenticated`: una voce alterata, un buco,
-un legame rotto, una firma errata o una coda rimossa.
+un legame rotto, una firma errata o una coda rimossa. Nemmeno `retired` è una
+manomissione: l'intervallo dell'export finisce prima del ritiro dopo il quale
+parte (`RangeRetired`), quindi non è stata controllata alcuna voce.
 
 Lo strumento verifica gli stream `Records` e `Access`. L'export di uno stream di
 audit definito dal tuo prodotto richiede un hasher proprio, quindi lo strumento
@@ -1650,6 +1652,17 @@ ritirata richiede quindi `RetiredThrough` nel report e un'ora di ritiro
 attestata: un report con `RetirementUnattested` non è valido, qualunque altra
 cosa abbia trovato. Cita `RetiredThrough` insieme al giudizio, così chi legge
 vede quanta parte della chain copre.
+
+Un intervallo che finisce prima dell'origine chiede solo posizioni ritirate, e
+il report lo dice con `RangeRetired`: verificare da `fromSequence` 1 a
+`toSequence` 10 una chain ritirata fino a 50 non è valido, non controlla alcuna
+voce e indica `RetiredThrough` 50, sulla route di verifica, da
+`VerifySourceAsync` e nello strumento. Non è un problema di integrità e da solo
+non incrementa mai `tasselli.audit.verification_failures`; il contenuto di
+quelle posizioni è solo nella tua copia write-once. Un intervallo che finisce all'origine (`toSequence` 50) controlla il
+ritiro e il checkpoint a `S` ed è valido quando reggono, ed è così che la
+retention riprende un'esecuzione interrotta. Un intervallo che finisce dopo
+l'origine parte dopo di essa, come prima: `FromSequence` 51 e le voci da lì.
 
 ### Esportazioni e bundle di una chain ritirata
 
