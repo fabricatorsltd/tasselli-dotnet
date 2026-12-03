@@ -359,6 +359,141 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
+    public async Task ForgedFutureAndMalformedSwitchesDoNotStopCapture()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        long ignored = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name == "tasselli.audit.capture_switches_ignored")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(
+            (_, value, _, _) => Interlocked.Add(ref ignored, value)
+        );
+        listener.Start();
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        string acme = AuditPartitions.Company(1, "acme");
+        const string Off = "[{\"name\":\"enabled\",\"new\":false}]";
+        await ForgeAsync(
+            host,
+            acme,
+            "batch",
+            Off,
+            TimeSpan.FromMinutes(10),
+            true
+        );
+        await ForgeAsync(host, acme, "*", Off, TimeSpan.Zero, false);
+        await ForgeAsync(host, acme, "sales.", "not json", TimeSpan.Zero, true);
+        await ForgeAsync(host, acme, ".bad", Off, TimeSpan.Zero, true);
+        Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+        Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
+        Assert.Equal(4, Interlocked.Read(ref ignored));
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Null(await host.SaveBatchAsync(1, acme));
+        }
+        Assert.Equal(
+            "batch",
+            Assert
+                .Single(await host.EntriesAsync(1), entry =>
+                    entry.EntityType != "tasselli.audit-capture"
+                )
+                .EntityType
+        );
+    }
+
+    [Fact]
+    public async Task AnOnWrittenAfterASkewedOffWins()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        IAuditCapturePolicy policy =
+            host.Services.GetRequiredService<IAuditCapturePolicy>();
+        string acme = AuditPartitions.Company(1, "acme");
+        // A node whose clock runs a minute ahead turns it off; a node on time
+        // turns it on afterwards, with an earlier timestamp.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await SwitchAsync(host, acme, "batch", false);
+        host.Clock.Advance(TimeSpan.FromMinutes(-1.5));
+        await SwitchAsync(host, acme, "batch", true);
+        Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+        host.Clock.Advance(TimeSpan.FromMinutes(5));
+        await SwitchAsync(host, acme, "batch", false);
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
+    }
+
+    [Fact]
+    public async Task ARecordThatNeedsAReasonNeedsItWhenCaptureIsOff()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        string acme = AuditPartitions.Company(1, "acme");
+        await SwitchAsync(host, acme, "release", false);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.BeginPartition(acme, "company-member"))
+        {
+            await using AuditTestContext db = host.Create(1);
+            db.Add(new AuditRelease { Title = "R-1" });
+            Assert.Equal(
+                AuditErrorCodes.ReasonRequired,
+                (
+                    await Assert.ThrowsAsync<AuditException>(() =>
+                        db.SaveChangesAsync()
+                    )
+                ).Code
+            );
+            using (host.Scope.Begin(new AuditReason("release.approved")))
+            {
+                // The synchronous save reads the policy synchronously.
+#pragma warning disable CA1849 // the synchronous save is the path under test
+                db.SaveChanges();
+#pragma warning restore CA1849
+            }
+        }
+        Assert.DoesNotContain(await host.EntriesAsync(1), entry =>
+            entry.EntityType == "release"
+        );
+    }
+
+    [Fact]
+    public async Task ACaptureSwitchNeedsAnAuthority()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            await using AuditTestContext db = host.Create(1);
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await host
+                    .Services.GetRequiredService<IAuditCaptureSwitch>()
+                    .RecordAsync(
+                        db,
+                        AuditPartitions.Company(1, "acme"),
+                        "*",
+                        false,
+                        Switched,
+                        default
+                    )
+            );
+            Assert.Empty(db.ChangeTracker.Entries());
+        }
+    }
+
+    [Fact]
     public async Task TheChainPolicyFollowsPatternPrecedenceAndCachesPerPartition()
     {
         await using PartitionHost host = await PartitionHost.CreateAsync(
@@ -388,18 +523,20 @@ public sealed class AuditPartitionScopeTests
             )
         );
 
-        // A switch written on another node is seen here after CacheDuration.
-        await using (ServiceProvider node = host.NewNode())
-        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
-        {
-            await using AuditTestContext db = host.CreateOn(node, 1);
-            await node.GetRequiredService<IAuditCaptureSwitch>()
-                .RecordAsync(db, acme, "batch", true, Switched, default);
-            await db.SaveChangesAsync();
-        }
+        // Another node's "on" is seen at once: an "off" is read again before
+        // an entry is skipped. Its later "off" is seen after CacheDuration.
         Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
-        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        await using (ServiceProvider node = host.NewNode())
+        {
+            await NodeSwitchAsync(host, node, acme, "batch", true);
+            Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+            host.Clock.Advance(TimeSpan.FromMinutes(3));
+            Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+            await NodeSwitchAsync(host, node, acme, "batch", false);
+        }
         Assert.True(await policy.IsEnabledAsync(acme, "batch", default));
+        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.False(await policy.IsEnabledAsync(acme, "batch", default));
 
         // A switch saved on this node clears the cache at its commit.
         Assert.True(await policy.IsEnabledAsync(acme, "sales.order", default));
@@ -410,6 +547,7 @@ public sealed class AuditPartitionScopeTests
             using (
                 host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null })
             )
+            using (host.Scope.Begin(authority: "company.settings"))
             {
                 await host
                     .Services.GetRequiredService<IAuditCaptureSwitch>()
@@ -635,6 +773,74 @@ public sealed class AuditPartitionScopeTests
         Assert.Equal(5, await check.Set<AuditBatch>().CountAsync());
     }
 
+    private static async Task NodeSwitchAsync(
+        PartitionHost host,
+        ServiceProvider node,
+        string partition,
+        string pattern,
+        bool enabled
+    )
+    {
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.Begin(authority: "company.settings"))
+        {
+            await using AuditTestContext db = host.CreateOn(node, 1);
+            await node.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(
+                    db,
+                    partition,
+                    pattern,
+                    enabled,
+                    Switched,
+                    default
+                );
+            await db.SaveChangesAsync();
+        }
+    }
+
+    // A switch row written straight into the table, as someone with write
+    // access to it could.
+    private static async Task ForgeAsync(
+        PartitionHost host,
+        string partition,
+        string pattern,
+        string payload,
+        TimeSpan offset,
+        bool bookkeeping
+    )
+    {
+        var row = new AuditEntryRecord
+        {
+            Id = Guid.CreateVersion7(),
+            ChainId = "Records:" + partition,
+            RecordedUtcTicks = host.Clock.GetUtcNow().Add(offset).UtcTicks,
+            Stream = AuditStream.Records,
+            Action = AuditAction.Modified,
+            EntityType = "tasselli.audit-capture",
+            EntityKey = JsonSerializer.Serialize(new[] { pattern }),
+            PerformedByKey = "forger",
+            ActorKind = AuditActorKind.User,
+            TransactionId = Guid.NewGuid(),
+            PayloadVersion = 1,
+            Payload = payload,
+        };
+        row.ContentHash = row.ToContent().ComputeHash();
+        await using AuditTestContext db = host.CreateUnwatched(1);
+        db.Add(row);
+        if (bookkeeping)
+        {
+            db.Add(
+                new AuditPendingRecord
+                {
+                    EntryId = row.Id,
+                    ChainId = row.ChainId,
+                    RecordedUtcTicks = row.RecordedUtcTicks,
+                }
+            );
+        }
+        await db.SaveChangesAsync();
+    }
+
     private static async Task SwitchAsync(
         PartitionHost host,
         string partition,
@@ -643,6 +849,7 @@ public sealed class AuditPartitionScopeTests
     )
     {
         using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.Begin(authority: "company.settings"))
         {
             await using AuditTestContext db = host.Create(1);
             await host

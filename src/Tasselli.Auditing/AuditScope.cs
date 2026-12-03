@@ -164,6 +164,12 @@ internal static class AuditMetrics
             description: "Entries not written because the capture policy disabled their partition and entity type."
         );
 
+    public static readonly Counter<long> CaptureSwitchesIgnored =
+        Telemetry.CreateCounter<long>(
+            "tasselli.audit.capture_switches_ignored",
+            description: "Capture switch entries the chain policy ignored: unreadable, dated ahead, altered, or off without bookkeeping."
+        );
+
     public static readonly Counter<long> ObserverFailures =
         Telemetry.CreateCounter<long>("tasselli.audit.observer_failures");
 

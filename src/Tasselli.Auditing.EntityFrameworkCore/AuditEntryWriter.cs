@@ -233,6 +233,7 @@ internal sealed class AuditEntryWriter(
         DbContext context,
         string partition,
         string entityType,
+        bool sync,
         CancellationToken cancellationToken
     )
     {
@@ -251,6 +252,7 @@ internal sealed class AuditEntryWriter(
                 context,
                 partition,
                 entityType,
+                sync,
                 cancellationToken
             )
             : await policy.IsEnabledAsync(
@@ -404,6 +406,7 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
                     context,
                     partition,
                     draft.EntityType,
+                    false,
                     cancellationToken
                 )
             )
@@ -432,6 +435,7 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
                     context,
                     partition,
                     draft.EntityType,
+                    false,
                     cancellationToken
                 )
             )

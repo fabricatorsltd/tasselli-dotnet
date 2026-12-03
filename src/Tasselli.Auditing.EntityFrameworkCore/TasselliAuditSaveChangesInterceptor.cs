@@ -233,6 +233,21 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
             {
                 await ReloadDisconnectedAsync(root, sync, cancellationToken);
             }
+            // A record that needs a reason needs it whether or not capture
+            // is on for its company.
+            AuditReason? reason = _writer.Scope.CurrentReason;
+            if (
+                reason is null
+                && (
+                    root.Settings.Reason == AuditReasonRequirement.Always
+                    || root.Settings.Reason
+                        == AuditReasonRequirement.OnModifyAndDelete
+                        && action != AuditAction.Created
+                )
+            )
+            {
+                throw new AuditException(AuditErrorCodes.ReasonRequired);
+            }
             bool original = action == AuditAction.Deleted;
             string partition;
             if (_writer.Scope.Current?.Partition is not null)
@@ -252,6 +267,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         context,
                         partition,
                         root.Settings.EntityType,
+                        sync,
                         cancellationToken
                     )
                 )
@@ -294,25 +310,13 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                         context,
                         partition,
                         root.Settings.EntityType,
+                        sync,
                         cancellationToken
                     )
                 )
                 {
                     continue;
                 }
-            }
-            AuditReason? reason = _writer.Scope.CurrentReason;
-            if (
-                reason is null
-                && (
-                    root.Settings.Reason == AuditReasonRequirement.Always
-                    || root.Settings.Reason
-                        == AuditReasonRequirement.OnModifyAndDelete
-                        && action != AuditAction.Created
-                )
-            )
-            {
-                throw new AuditException(AuditErrorCodes.ReasonRequired);
             }
             string? authority = _writer.Authority(null);
             if (

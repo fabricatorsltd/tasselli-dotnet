@@ -164,7 +164,10 @@
   `tasselli.audit.capture_skipped`); `AddTasselliChainCapturePolicy()`
   registra `ChainAuditCapturePolicy`, che segue le voci di interruttore
   `tasselli.audit-capture` scritte da `IAuditCaptureSwitch` nella chain
-  dell'azienda. `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
+  dell'azienda (un interruttore richiede un'autorità; le righe illeggibili,
+  datate avanti, alterate o "off" senza registrazioni sono ignorate e contate
+  su `tasselli.audit.capture_switches_ignored`; in cache vanno solo le
+  risposte "on"). `Tasselli.Auditing.EntityFrameworkCore` ora referenzia
   `Tasselli.Tenancy.EntityFrameworkCore`.
 
 ## 0.31.0 (2026-12-02)

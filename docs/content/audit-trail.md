@@ -493,7 +493,10 @@ using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
   normally.
 - A `User` actor with a selected context must belong to the partition
   (`ResolveActorPartitionAsync` answers null or the partition), unless the scope
-  is cross-partition or `RequireContextMatch` is `false`. A `User` actor without
+  is cross-partition or `RequireContextMatch` is `false`. A cross-partition
+  `Begin` inside `BeginPartition` lifts that check and lets a nested
+  `BeginPartition` change company: open it only for staff your code has
+  authorized across companies. A `User` actor without
   a context is admitted: the scope is the authorization. Service and system
   actors are not checked.
 
@@ -525,18 +528,28 @@ await context.SaveChangesAsync(cancellationToken);
   (key: the pattern; field `enabled` with its old and new value) to the
   company's chain in your transaction. It passes the database guard and the
   context match and is never skipped by the policy, so the chain shows when
-  capture stopped and started.
+  capture stopped and started. It needs an authority (an enclosing
+  `Begin(authority: ...)` or `BeginPartition`) and throws
+  `InvalidOperationException` without one. Turning capture off hides changes
+  from the change log: authorize the caller (a company-admin permission, for
+  example) before you call it.
 - A pattern is an entity type key, a prefix ending in `.` (`sales.`) or `*`. For
   an entity type the most specific pattern with a switch entry decides: the
   exact key, then the longest prefix, then `*`. No entry means enabled.
-- `ChainAuditCapturePolicy` reads the latest switch entries of the partition
-  through the router as the application principal, on a connection of its own,
-  and caches them per partition for `CacheDuration` (30 seconds by default, at
-  most 1 hour). A switch saved on the same node clears the cache after its
-  commit; another node applies the old state for up to `CacheDuration`. A
-  switch saved inside an ambient `TransactionScope` clears it at the save only,
-  so a read on this node between that save and the commit keeps the old state
-  for up to `CacheDuration`.
+- `ChainAuditCapturePolicy` reads the latest switch entries of the partition.
+  It ignores, and counts on `tasselli.audit.capture_switches_ignored`, a row it
+  cannot read, a row dated more than two minutes ahead of its clock, a row
+  whose content hash does not match, and an "off" row without a pending or
+  seal row: a row written straight into the table does not stop capture. An
+  "off" written up to two minutes before an "on" of the same pattern loses to
+  it, so a node whose clock runs ahead cannot hide later changes.
+- Only "on" answers are cached, per partition for `CacheDuration` (30 seconds
+  by default, at most 1 hour); before an entry is skipped the switches are
+  read again. A switch that turns capture on is therefore seen at once on
+  every node; one that turns it off is applied by another node after up to
+  `CacheDuration`, during which that node still captures. A switch saved on
+  the same node clears the cache after its commit; one saved inside an
+  ambient `TransactionScope` clears it at the save only.
 - The writer asks the chain policy through the saving context, on its
   connection and in its transaction, and does not cache what it reads inside a
   transaction. While a context holds an uncommitted switch for a partition,
@@ -544,6 +557,8 @@ await context.SaveChangesAsync(cancellationToken);
   transaction are never skipped.
 - `tasselli.audit-capture` is reserved: `EntityType` and `AppendAsync` refuse
   it.
+- A record whose `ReasonRequired` applies needs a reason even when capture is
+  off for it.
 - Explicit appends: skipping `AppendAsync` for a disabled company is also
   possible. The chain then proves that what you wrote was not changed
   afterwards, not that every change was written.
@@ -1164,7 +1179,8 @@ The meter `Tasselli.Auditing` publishes `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (seconds, histogram),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
-`tasselli.audit.observer_failures` and `tasselli.audit.capture_skipped`. The
+`tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` and
+`tasselli.audit.capture_switches_ignored`. The
 tenant sealer adds `tasselli.audit.foreign_chains`,
 `tasselli.audit.closed_chain_pending` and `tasselli.audit.chains_closed`,
 tagged `tasselli.database` with the index.

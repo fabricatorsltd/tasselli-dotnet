@@ -49,12 +49,17 @@ public sealed class AuditCapturePolicyOptions
 /// The built-in capture policy: the latest switch entry decides. For an
 /// entity type the most specific pattern with an entry wins (the exact key,
 /// then the longest prefix ending in '.', then "*"); no entry means enabled.
-/// It reads the partition's database through the tenant database router as
-/// the application principal and caches each partition for CacheDuration; a
-/// switch saved on this node clears the cache after its commit.
+/// A switch row whose content hash does not match, that is dated more than two
+/// minutes ahead, that cannot be read, or that turns capture off without a
+/// pending or seal row, is ignored and counted. An "off" written up to two
+/// minutes before an "on" of the same pattern loses to it. Only "on" answers
+/// are cached (CacheDuration); an "off" is read again before an entry is
+/// skipped, and a switch saved on this node clears the cache after its commit.
 /// </summary>
 public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
 {
+    internal static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(2);
+
     private readonly ITenantDatabaseRouter _router;
     private readonly AuditCaptureCache _cache;
     private readonly TimeProvider _clock;
@@ -82,132 +87,245 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         ArgumentNullException.ThrowIfNull(entityType);
         AuditChains.RequirePartition(partition);
         long now = _clock.GetUtcNow().UtcTicks;
-        IReadOnlyDictionary<string, bool>? switches = _cache.Find(
-            partition,
-            now
-        );
-        if (switches is null)
+        if (Cached(partition, entityType, now))
         {
-            long generation = _cache.Generation(partition);
-            TenantDatabase database = await DatabaseAsync(
-                partition,
+            return true;
+        }
+        long generation = _cache.Generation(partition);
+        TenantDatabase database = await DatabaseAsync(
+            partition,
+            cancellationToken
+        );
+        IReadOnlyDictionary<string, bool> switches;
+        // A connection of its own sees committed switches only, and must not
+        // enlist in the caller's ambient transaction.
+        using (
+            new TransactionScope(
+                TransactionScopeOption.Suppress,
+                TransactionScopeAsyncFlowOption.Enabled
+            )
+        )
+        {
+            await using DbContext context = await _router.OpenAsync(
+                database,
+                TenantDatabaseAccess.Application,
                 cancellationToken
             );
-            // A connection of its own sees committed switches only, and must
-            // not enlist in the caller's ambient transaction.
-            using (
-                new TransactionScope(
-                    TransactionScopeOption.Suppress,
-                    TransactionScopeAsyncFlowOption.Enabled
-                )
-            )
-            {
-                await using DbContext context = await _router.OpenAsync(
-                    database,
-                    TenantDatabaseAccess.Application,
-                    cancellationToken
-                );
-                switches = await ReadAsync(
-                    context,
-                    partition,
-                    cancellationToken
-                );
-            }
-            Store(partition, generation, switches, now);
+            switches = await ReadAsync(
+                context,
+                partition,
+                now,
+                false,
+                cancellationToken
+            );
         }
-        return AuditCaptureSwitches.Decide(switches, entityType);
+        return Answer(partition, entityType, switches, generation, now, true);
     }
 
     /// <summary>
     /// The writer's question, read through the saving context: its own
     /// connection and transaction, so a read never waits on locks of the
-    /// caller's uncommitted rows. A read inside a transaction is not cached.
+    /// caller's uncommitted rows. A read inside a transaction is not cached;
+    /// a synchronous save reads synchronously.
     /// </summary>
     internal async ValueTask<bool> IsEnabledAsync(
         DbContext context,
         string partition,
         string entityType,
+        bool sync,
         CancellationToken cancellationToken
     )
     {
         long now = _clock.GetUtcNow().UtcTicks;
-        IReadOnlyDictionary<string, bool>? switches = _cache.Find(
-            partition,
-            now
-        );
-        if (switches is null)
+        if (Cached(partition, entityType, now))
         {
-            long generation = _cache.Generation(partition);
-            switches = await ReadAsync(context, partition, cancellationToken);
-            if (
-                context.Database.CurrentTransaction is null
-                && Transaction.Current is null
-            )
-            {
-                Store(partition, generation, switches, now);
-            }
+            return true;
         }
-        return AuditCaptureSwitches.Decide(switches, entityType);
+        long generation = _cache.Generation(partition);
+        IReadOnlyDictionary<string, bool> switches = await ReadAsync(
+            context,
+            partition,
+            now,
+            sync,
+            cancellationToken
+        );
+        return Answer(
+            partition,
+            entityType,
+            switches,
+            generation,
+            now,
+            context.Database.CurrentTransaction is null
+                && Transaction.Current is null
+        );
     }
 
+    // Reads every switch row of the partition and keeps the latest usable
+    // one per pattern; rows that cannot be trusted count as absent.
     private static async Task<IReadOnlyDictionary<string, bool>> ReadAsync(
         DbContext context,
         string partition,
+        long now,
+        bool sync,
         CancellationToken cancellationToken
     )
     {
         string chainId = AuditChains.ChainId(AuditStream.Records, partition);
-        List<SwitchRow> rows = await context
+        IQueryable<AuditEntryRecord> query = context
             .Set<AuditEntryRecord>()
             .AsNoTracking()
             .Where(row =>
                 row.ChainId == chainId
                 && row.EntityType == AuditCaptureSwitches.EntityType
-            )
-            .Select(row => new SwitchRow(
-                row.EntityKey,
-                row.RecordedUtcTicks,
-                row.Id,
-                row.Payload
-            ))
-            .ToListAsync(cancellationToken);
-        var latest = new Dictionary<string, SwitchRow>(StringComparer.Ordinal);
-        foreach (SwitchRow row in rows)
+            );
+#pragma warning disable CA1849 // The synchronous save must stay synchronous.
+        List<AuditEntryRecord> rows = sync
+            ? query.ToList()
+            : await query.ToListAsync(cancellationToken);
+#pragma warning restore CA1849
+        long latest = now + ClockSkew.Ticks;
+        var usable =
+            new List<(string Pattern, bool Enabled, AuditEntryRecord Row)>();
+        int ignored = 0;
+        foreach (AuditEntryRecord row in rows)
         {
             if (
-                !latest.TryGetValue(row.EntityKey, out SwitchRow? seen)
-                || row.RecordedUtcTicks > seen.RecordedUtcTicks
-                || row.RecordedUtcTicks == seen.RecordedUtcTicks
-                    && row.Id.CompareTo(seen.Id) > 0
+                row.RecordedUtcTicks <= latest
+                && AuditCaptureSwitches.TryPatternOf(row.EntityKey)
+                    is { } pattern
+                && AuditCaptureSwitches.EnabledOf(row.Payload) is { } enabled
+                && Hashes(row)
             )
             {
-                latest[row.EntityKey] = row;
+                usable.Add((pattern, enabled, row));
+            }
+            else
+            {
+                ignored++;
             }
         }
-        var switches = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (SwitchRow row in latest.Values)
+        Guid[] offs =
+        [
+            .. usable.Where(item => !item.Enabled).Select(item => item.Row.Id),
+        ];
+        HashSet<Guid> kept =
+            offs.Length == 0
+                ? []
+                : await BookkeptAsync(
+                    context,
+                    chainId,
+                    offs,
+                    sync,
+                    cancellationToken
+                );
+        ignored += usable.RemoveAll(item =>
+            !item.Enabled && !kept.Contains(item.Row.Id)
+        );
+        if (ignored > 0)
         {
-            switches[AuditCaptureSwitches.PatternOf(row.EntityKey)] =
-                AuditCaptureSwitches.EnabledOf(row.Payload)
-                ?? throw new InvalidOperationException(
-                    "A capture switch entry has no enabled value."
+            AuditMetrics.CaptureSwitchesIgnored.Add(ignored);
+        }
+        var switches = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (
+            IGrouping<
+                string,
+                (string Pattern, bool Enabled, AuditEntryRecord Row)
+            > group in usable.GroupBy(
+                item => item.Pattern,
+                StringComparer.Ordinal
+            )
+        )
+        {
+            (string _, bool enabled, AuditEntryRecord last) = group
+                .OrderBy(item => item.Row.RecordedUtcTicks)
+                .ThenBy(item => item.Row.Id)
+                .Last();
+            // Clocks of two nodes can disagree: an "on" close to the latest
+            // "off" wins, so a skewed clock never hides changes.
+            switches[group.Key] =
+                enabled
+                || group.Any(item =>
+                    item.Enabled
+                    && item.Row.RecordedUtcTicks
+                        >= last.RecordedUtcTicks - ClockSkew.Ticks
                 );
         }
         return switches;
     }
 
-    private void Store(
+    // An "off" is honoured only for a row the writer wrote: one with a pending
+    // or seal row in the same chain.
+    private static async Task<HashSet<Guid>> BookkeptAsync(
+        DbContext context,
+        string chainId,
+        Guid[] ids,
+        bool sync,
+        CancellationToken cancellationToken
+    )
+    {
+        IQueryable<Guid> pending = context
+            .Set<AuditPendingRecord>()
+            .AsNoTracking()
+            .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
+            .Select(row => row.EntryId);
+        IQueryable<Guid> seals = context
+            .Set<AuditSealRecord>()
+            .AsNoTracking()
+            .Where(row => row.ChainId == chainId && ids.Contains(row.EntryId))
+            .Select(row => row.EntryId);
+#pragma warning disable CA1849 // The synchronous save must stay synchronous.
+        List<Guid> found = sync
+            ? [.. pending.ToList(), .. seals.ToList()]
+            :
+            [
+                .. await pending.ToListAsync(cancellationToken),
+                .. await seals.ToListAsync(cancellationToken),
+            ];
+#pragma warning restore CA1849
+        return [.. found];
+    }
+
+    private static bool Hashes(AuditEntryRecord row)
+    {
+        try
+        {
+            return string.Equals(
+                row.ToContent().ComputeHash(),
+                row.ContentHash,
+                StringComparison.Ordinal
+            );
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    // Only an "on" comes from the cache; an "off" is always read again.
+    private bool Cached(string partition, string entityType, long now) =>
+        _cache.Find(partition, now) is { } switches
+        && AuditCaptureSwitches.Decide(switches, entityType);
+
+    private bool Answer(
         string partition,
-        long generation,
+        string entityType,
         IReadOnlyDictionary<string, bool> switches,
-        long now
-    ) =>
-        _cache.Store(
-            partition,
-            generation,
-            switches,
-            now + _options.CacheDuration.Ticks
-        );
+        long generation,
+        long now,
+        bool cacheable
+    )
+    {
+        if (cacheable)
+        {
+            _cache.Store(
+                partition,
+                generation,
+                switches,
+                now + _options.CacheDuration.Ticks
+            );
+        }
+        return AuditCaptureSwitches.Decide(switches, entityType);
+    }
 
     // The database the partition names; the guard has already refused a
     // partition that names no database in a multi-database host.
@@ -226,19 +344,10 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             return await _router.ForIndexAsync(company.Index, cancellationToken)
                 ?? throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
-        return
-            !AuditEntryWriter.IsMultiDatabase(_router)
-            && !AuditPartitions.IsPrefixed(partition)
+        return !AuditEntryWriter.IsMultiDatabase(_router)
             ? _router.AccountDatabase
             : throw new AuditException(AuditErrorCodes.InvalidPartition);
     }
-
-    private sealed record SwitchRow(
-        string EntityKey,
-        long RecordedUtcTicks,
-        Guid Id,
-        string Payload
-    );
 }
 
 internal static class AuditCaptureSwitches
@@ -257,32 +366,52 @@ internal static class AuditCaptureSwitches
     public static string KeyOf(string pattern) =>
         JsonSerializer.Serialize(new[] { pattern });
 
-    public static string PatternOf(string key)
+    public static string? TryPatternOf(string key)
     {
-        string[]? parts = JsonSerializer.Deserialize<string[]>(key);
-        return parts is [{ } pattern] && IsPattern(pattern)
-            ? pattern
-            : throw new InvalidOperationException(
-                "A capture switch entry has an invalid key."
-            );
+        try
+        {
+            return
+                JsonSerializer.Deserialize<string[]>(key) is [{ } pattern]
+                && IsPattern(pattern)
+                ? pattern
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public static bool? EnabledOf(string payload)
     {
-        using var document = JsonDocument.Parse(payload);
-        foreach (JsonElement field in document.RootElement.EnumerateArray())
+        try
         {
-            if (
-                field.TryGetProperty("name", out JsonElement name)
-                && name.ValueEquals(Field)
-                && field.TryGetProperty("new", out JsonElement value)
-                && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            )
+            using var document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
             {
-                return value.GetBoolean();
+                return null;
             }
+            foreach (JsonElement field in document.RootElement.EnumerateArray())
+            {
+                if (
+                    field.ValueKind == JsonValueKind.Object
+                    && field.TryGetProperty("name", out JsonElement name)
+                    && name.ValueEquals(Field)
+                    && field.TryGetProperty("new", out JsonElement value)
+                    && value.ValueKind
+                        is JsonValueKind.True
+                            or JsonValueKind.False
+                )
+                {
+                    return value.GetBoolean();
+                }
+            }
+            return null;
         }
-        return null;
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     // Exact key, then the longest prefix ending in '.', then "*"; no entry
@@ -344,6 +473,11 @@ internal sealed class EfAuditCaptureSwitch(
         {
             throw new AuditException(AuditErrorCodes.InvalidPartition);
         }
+        // Turning capture off is privileged: the entry names the decision.
+        string authority = writer.Authority(null)
+            ?? throw new InvalidOperationException(
+                "A capture switch needs an authority: open Begin(authority: ...) or BeginPartition first."
+            );
         await writer.GuardAsync(context, partition, cancellationToken);
         AuditActor actor = await writer.ActorAsync(cancellationToken);
         await writer.MatchContextAsync(actor, partition, cancellationToken);
@@ -373,7 +507,7 @@ internal sealed class EfAuditCaptureSwitch(
             AuditCaptureSwitches.EntityType,
             key,
             reason,
-            writer.Authority(null),
+            authority,
             null,
             [
                 new AuditPayloadField(

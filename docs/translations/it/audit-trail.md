@@ -531,7 +531,10 @@ using (auditScope.Begin(correlationId: operationRowId.ToString("N")))
   il resolver predefinito i record modificati si salvano normalmente.
 - Un attore `User` con un contesto selezionato deve appartenere alla partizione
   (`ResolveActorPartitionAsync` risponde null o la partizione), a meno che lo
-  scope sia cross-partition o `RequireContextMatch` sia `false`. Un attore
+  scope sia cross-partition o `RequireContextMatch` sia `false`. Un `Begin`
+  cross-partition dentro `BeginPartition` toglie quel controllo e permette a
+  un `BeginPartition` annidato di cambiare azienda: aprilo solo per il
+  personale che il tuo codice ha autorizzato su più aziende. Un attore
   `User` senza contesto è ammesso: lo scope è l'autorizzazione. Gli attori di
   servizio e di sistema non vengono controllati.
 
@@ -563,20 +566,31 @@ await context.SaveChangesAsync(cancellationToken);
   (chiave: il pattern; campo `enabled` con il valore vecchio e nuovo) alla chain
   dell'azienda nella tua transazione. Passa la protezione del database e la
   corrispondenza del contesto e la policy non la salta mai, così la chain
-  mostra quando la cattura si è fermata e quando è ripartita.
+  mostra quando la cattura si è fermata e quando è ripartita. Richiede
+  un'autorità (un `Begin(authority: ...)` o un `BeginPartition` che la
+  racchiude) e senza solleva `InvalidOperationException`. Disattivare la
+  cattura nasconde modifiche al registro: autorizza chi chiama (per esempio
+  con un permesso di amministratore dell'azienda) prima di chiamarlo.
 - Un pattern è una chiave di tipo di entità, un prefisso che termina con `.`
   (`sales.`) oppure `*`. Per un tipo di entità decide il pattern più specifico
   con una voce di interruttore: la chiave esatta, poi il prefisso più lungo,
   poi `*`. Nessuna voce significa attivo.
 - `ChainAuditCapturePolicy` legge le ultime voci di interruttore della
-  partizione tramite il router come principal dell'applicazione, su una
-  connessione propria, e le tiene in cache per partizione per `CacheDuration`
-  (30 secondi per impostazione predefinita, al massimo 1 ora). Un interruttore
-  salvato sullo stesso nodo svuota la cache dopo il suo commit; un altro nodo
-  applica lo stato precedente per al massimo `CacheDuration`. Un interruttore
-  salvato dentro un `TransactionScope` ambientale la svuota solo al
-  salvataggio, quindi una lettura su questo nodo tra quel salvataggio e il
-  commit mantiene lo stato precedente per al massimo `CacheDuration`.
+  partizione. Ignora, e conta su `tasselli.audit.capture_switches_ignored`,
+  una riga che non riesce a leggere, una riga datata più di due minuti avanti
+  rispetto al suo orologio, una riga il cui hash del contenuto non corrisponde,
+  e una riga "off" senza una riga pending o di sigillo: una riga scritta
+  direttamente nella tabella non ferma la cattura. Un "off" scritto fino a due
+  minuti prima di un "on" dello stesso pattern perde contro di esso, così un
+  nodo con l'orologio avanti non può nascondere modifiche successive.
+- Solo le risposte "on" vanno in cache, per partizione per `CacheDuration` (30
+  secondi per impostazione predefinita, al massimo 1 ora); prima di saltare una
+  voce gli interruttori vengono riletti. Un interruttore che attiva la cattura
+  si vede quindi subito su ogni nodo; uno che la disattiva viene applicato da
+  un altro nodo dopo al massimo `CacheDuration`, durante il quale quel nodo
+  continua a catturare. Un interruttore salvato sullo stesso nodo svuota la
+  cache dopo il suo commit; uno salvato dentro un `TransactionScope`
+  ambientale la svuota solo al salvataggio.
 - Chi scrive interroga la policy sulla chain tramite il contesto che salva,
   sulla sua connessione e nella sua transazione, e non mette in cache ciò che
   legge dentro una transazione. Finché un contesto ha un interruttore non
@@ -585,6 +599,8 @@ await context.SaveChangesAsync(cancellationToken);
   non vengono mai saltate.
 - `tasselli.audit-capture` è riservato: `EntityType` e `AppendAsync` lo
   rifiutano.
+- Un record a cui si applica `ReasonRequired` richiede un motivo anche quando
+  la cattura è disattivata per esso.
 - Voci esplicite: è possibile anche saltare `AppendAsync` per un'azienda
   disattivata. La chain prova allora che ciò che hai scritto non è stato
   cambiato dopo, non che ogni modifica sia stata scritta.
@@ -1236,7 +1252,8 @@ Il meter `Tasselli.Auditing` pubblica `tasselli.audit.entries`,
 `tasselli.audit.seal_lag` (secondi, istogramma),
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
-`tasselli.audit.observer_failures` e `tasselli.audit.capture_skipped`. Il
+`tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` e
+`tasselli.audit.capture_switches_ignored`. Il
 sealer dei tenant aggiunge `tasselli.audit.foreign_chains`,
 `tasselli.audit.closed_chain_pending` e `tasselli.audit.chains_closed`, con il
 tag `tasselli.database` che porta l'indice. Imposta avvisi su

@@ -146,7 +146,10 @@
   is written (skips counted on `tasselli.audit.capture_skipped`);
   `AddTasselliChainCapturePolicy()` registers `ChainAuditCapturePolicy`, which
   follows the `tasselli.audit-capture` switch entries `IAuditCaptureSwitch`
-  writes into the company's chain. `Tasselli.Auditing.EntityFrameworkCore`
+  writes into the company's chain (a switch needs an authority; rows that are
+  unreadable, dated ahead, altered, or "off" without bookkeeping are ignored
+  and counted on `tasselli.audit.capture_switches_ignored`; only "on" answers
+  are cached). `Tasselli.Auditing.EntityFrameworkCore`
   now references `Tasselli.Tenancy.EntityFrameworkCore`.
 
 ## 0.31.0 (2026-12-02)
