@@ -632,7 +632,8 @@ catalog, or start fails.
 **Address snapshot.** The publisher reads the subject's address from
 `IInboxRecipientDirectory` with the texts and keeps it on the mail delivery,
 so the mail goes to the address the account had when the change happened,
-even if it changes before sending. The dispatcher clears the snapshot when
+even if it changes before sending; a notice published without an address is
+not mailed, even if one appears later. The dispatcher clears the snapshot when
 the delivery is Done or Failed. Tasselli does not own address changes: when a
 person changes their email, the product must notify the old address itself.
 `IInboxAccess.VisibleToAsync` and the directory must answer for
@@ -642,7 +643,13 @@ person changes their email, the product must notify the old address itself.
 ignores it and runs each notice in its own service scope on its own token,
 bounded by `PublishTimeout`, so a client disconnect does not drop the notice
 and a slow store cannot hold the login longer than the budget. A store that
-ignores its token is abandoned at the budget. A failure or timeout is counted
+ignores its token is abandoned at the budget. An abandoned publication keeps
+its service scope and a database connection until the store returns, so size
+the connection pool for the publications a slow database can leave behind.
+The security texts never wait on the catalog source for more than 250 ms: one
+read per locale runs in the background, the packaged texts (under the last good
+operator catalog) answer meanwhile, and a failed read is not retried for 30
+seconds. A failure or timeout is counted
 on `tasselli.notifications.security.failed` (tags: type and error type) and
 logged without identifiers, and the request goes on; the
 `authentication_audit` row stays the durable record.

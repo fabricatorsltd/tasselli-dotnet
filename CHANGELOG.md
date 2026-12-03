@@ -281,7 +281,10 @@
   token within `PublishTimeout` (2 seconds) and failures are counted on
   `tasselli.notifications.security.failed`; replayed hooks and events are
   duplicates. The mail delivery keeps the directory address read at publish
-  as its snapshot. No authentication flow changes.
+  as its snapshot, and a notice published without an address is not mailed.
+  A `DefaultLocale` other than en or it makes start fail unless the operator
+  supplies every security key in that locale's base catalog. No
+  authentication flow changes.
 
 ## 0.31.0 (2026-12-02)
 

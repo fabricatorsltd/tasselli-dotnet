@@ -664,7 +664,9 @@ chiave nel catalogo base di quella lingua, altrimenti l'avvio fallisce.
 **Indirizzo fissato.** Il publisher legge l'indirizzo del soggetto da
 `IInboxRecipientDirectory` insieme ai testi e lo conserva sulla consegna di
 posta, quindi la mail va all'indirizzo che l'account aveva al momento della
-modifica, anche se cambia prima dell'invio. Il dispatcher cancella l'indirizzo
+modifica, anche se cambia prima dell'invio; un avviso pubblicato senza
+indirizzo non viene inviato per posta, anche se un indirizzo compare dopo. Il
+dispatcher cancella l'indirizzo
 quando la consegna è Done o Failed. Tasselli non gestisce i cambi di
 indirizzo: quando una persona cambia email, il prodotto deve avvisare lui
 stesso il vecchio indirizzo. `IInboxAccess.VisibleToAsync` e la directory
@@ -676,7 +678,13 @@ publisher lo ignora ed esegue ogni avviso in uno scope di servizi proprio con
 un token proprio, limitato da `PublishTimeout`, così una disconnessione del
 client non perde l'avviso e uno store lento non trattiene il login oltre il
 budget. Uno store che ignora il suo token viene abbandonato allo scadere del
-budget. Un fallimento o un timeout è contato su
+budget. Una pubblicazione abbandonata mantiene il suo scope di servizi e una
+connessione al database finché lo store non risponde, quindi dimensiona il pool
+di connessioni per le pubblicazioni che un database lento può lasciare in
+sospeso. I testi di sicurezza non attendono mai la sorgente del catalogo per
+più di 250 ms: una lettura per lingua viene eseguita in background, nel
+frattempo rispondono i testi inclusi (sotto l'ultimo catalogo valido
+dell'operatore) e una lettura fallita non viene ritentata per 30 secondi. Un fallimento o un timeout è contato su
 `tasselli.notifications.security.failed` (tag: tipo e tipo di errore) e
 registrato nei log senza identificativi, e la richiesta prosegue; la riga di
 `authentication_audit` resta la traccia durevole.

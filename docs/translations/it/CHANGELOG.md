@@ -314,7 +314,11 @@
   `PublishTimeout` (2 secondi) e i fallimenti sono contati su
   `tasselli.notifications.security.failed`; hook ed eventi ripetuti sono
   duplicati. La consegna di posta conserva come snapshot l'indirizzo della
-  directory letto alla pubblicazione. Nessun flusso di autenticazione cambia.
+  directory letto alla pubblicazione, e un avviso pubblicato senza indirizzo
+  non viene inviato per posta. Un `DefaultLocale` diverso da en o it fa
+  fallire l'avvio, a meno che l'operatore non fornisca ogni chiave di
+  sicurezza nel catalogo base di quella lingua. Nessun flusso di
+  autenticazione cambia.
 
 ## 0.31.0 (2026-12-02)
 
