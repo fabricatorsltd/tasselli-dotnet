@@ -1177,12 +1177,18 @@ public sealed class AuditPartitionScopeTests
             CancellationToken cancellationToken
         )
         {
-            string? connection = context.Database.GetConnectionString();
+            // The database itself, not the connection string: SQL Server
+            // drops the password from it once the connection has opened.
+            string? identity = Identity(context);
             short? index = UnknownContexts
                 ? null
-                : _connections
-                    .Where(item => item.Value == connection)
-                    .Select(item => (short?)item.Key)
+                : _watched
+                    .Keys.Where(item =>
+                    {
+                        using AuditTestContext known = CreateUnwatched(item);
+                        return Identity(known) == identity;
+                    })
+                    .Select(item => (short?)item)
                     .FirstOrDefault();
             return ValueTask.FromResult(index);
         }
@@ -1211,5 +1217,12 @@ public sealed class AuditPartitionScopeTests
                 File.Delete(file);
             }
         }
+
+        // SQLite reports the resolved file path once open, so it is placed by
+        // its connection string; the servers by their database name.
+        private static string? Identity(DbContext context) =>
+            context.Database.IsSqlite()
+                ? context.Database.GetConnectionString()
+                : context.Database.GetDbConnection().Database;
     }
 }
