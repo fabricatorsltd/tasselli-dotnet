@@ -437,7 +437,16 @@ public static class TasselliAssurance
                 new VerifiedAssurance(requirement)
             );
         }
-        await next(context);
+        try
+        {
+            await next(context);
+        }
+        finally
+        {
+            // Only for this endpoint: an error handler or status code page
+            // re-executes the pipeline on the same features.
+            context.Features.Set<IAssuranceVerifiedFeature>(null);
+        }
     }
 
     private static (AssuranceRequirement?, bool) Fold(

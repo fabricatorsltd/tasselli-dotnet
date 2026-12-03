@@ -542,6 +542,71 @@ public sealed partial class SessionHttpTests
         Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
     }
 
+    [Fact]
+    public async Task AReExecutedRequestKeepsNoStepUpOfTheEndpointBefore()
+    {
+        await using AccessChainFixture<AccessChainContext> chain =
+            await SealedChainAsync();
+        await using var host = new HttpFixture();
+        await host.StartAsync(
+            services: services =>
+            {
+                services.AddTasselliAssurance();
+                services.AddSingleton<IDbContextFactory<AccessChainContext>>(
+                    chain
+                );
+                services.AddSingleton<IAuditChainSource>(chain.Source);
+                services.AddSingleton<IAuditCheckpointSigner>(chain.Signer);
+                services.AddTasselliAuditExport();
+                services.AddTasselliAuditInspectionRecorder<AccessChainContext>();
+            },
+            map: app =>
+            {
+                // A status code page re-executes the request on the same
+                // features, here into routes whose step-up is only declared.
+                app.UseStatusCodePagesWithReExecute(
+                    "/audit-claimed/access/verify",
+                    "?partition=default"
+                );
+                app.UseRouting();
+                app.UseAuthorization();
+                app.MapPost("/assured-missing", () => Results.NotFound())
+                    .RequireTasselliAssurance(
+                        AuthenticationAssurance.Primary,
+                        TimeSpan.FromMinutes(5)
+                    );
+                app.MapTasselliAuditExport(options =>
+                {
+                    options.Prefix = "/audit-claimed";
+                    options.ExportPermission = "test.secret.read";
+                    options.VerifyPermission = "test.secret.read";
+                    options.ProtectedValuesPermission = "test.secret.read";
+                    options.RequireStepUp = routes =>
+                    {
+                        routes.RequireAuthorization();
+                        routes.Add(endpoint =>
+                            endpoint.Metadata.Add(
+                                new WeakRequirement(
+                                    new(
+                                        AuthenticationAssurance.MultiFactor,
+                                        TimeSpan.FromMinutes(5)
+                                    )
+                                )
+                            )
+                        );
+                    };
+                });
+            }
+        );
+        Caller caller = await Caller.LoginAsync(host, SessionProfile.Native);
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                caller.SendAsync("/assured-missing", new { })
+            );
+        Assert.Contains("step-up", error.Message);
+        Assert.Equal(0, await chain.CountAsync(AuditInspection.Verified));
+    }
+
     private static async Task<
         AccessChainFixture<AccessChainContext>
     > SealedChainAsync()
