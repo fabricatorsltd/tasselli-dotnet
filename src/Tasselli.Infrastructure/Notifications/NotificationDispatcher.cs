@@ -576,7 +576,11 @@ internal sealed class NotificationDispatcher : BackgroundService
         {
             string key = keys[index];
             found.TryGetValue(allowed[index], out InboxRecipient? recipient);
-            string? address = snapshotAddress ?? recipient?.Address;
+            // A Tasselli notice goes only to the address it was published
+            // with; without one it is skipped, never sent to a newer address.
+            string? address = NotificationKeys.IsReservedType(notification.Type)
+                ? snapshotAddress
+                : recipient?.Address;
             if (type.Mandatory)
             {
                 plans.Add(new(key, recipient, address, null));

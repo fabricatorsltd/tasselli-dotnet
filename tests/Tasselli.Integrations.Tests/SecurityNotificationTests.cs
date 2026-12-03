@@ -410,6 +410,34 @@ public sealed class SecurityNotificationTests
     }
 
     [Fact]
+    public async Task ASecurityNoticeWithoutASnapshotAddressIsNotMailed()
+    {
+        await using NotificationStoreFixture fixture = await SecureAsync();
+        await Observer(fixture)
+            .OnEventAsync(
+                new(SecurityEventKind.PasswordChanged, Subject(1), At),
+                default
+            );
+        Assert.Null((await MailDelivery(fixture)).SnapshotAddress);
+        // An address that appears after the publication is not used.
+        fixture.Directory.Addresses[Subject(1)] = "later@example.com";
+
+        await DrainAsync(Dispatcher(fixture));
+
+        Assert.Empty(fixture.Outbox.Items);
+        Assert.Equal(
+            NotificationRecipientState.Skipped,
+            Assert
+                .Single(await Rows<NotificationRecipientRecord>(fixture))
+                .State
+        );
+        Assert.Equal(
+            NotificationDeliveryState.Done,
+            (await MailDelivery(fixture)).State
+        );
+    }
+
+    [Fact]
     public async Task ProductTypesStoreNoSnapshotAddress()
     {
         await using NotificationStoreFixture fixture = await SecureAsync();
