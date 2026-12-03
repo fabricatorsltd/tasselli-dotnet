@@ -788,7 +788,8 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   and a pending row next to every `authentication_audit` row, in the same
   transaction, with or without `AddTasselliAccessChain`. That call plugs the
   stream into the sealer and into export, and it requires
-  `AddTasselliAuditSealer`. Pass `sealerContextFactory` here too: the access
+  a sealer that registers the checkpoint signer, `AddTasselliAuditSealer` or
+  `AddTasselliAuditTenantSealer`. Pass `sealerContextFactory` here too: the access
   stream seals through its own factory, `AddTasselliAuditSealer`'s factory
   serves only the records stream, and without this argument the access chain
   seals through the application factory with no warning, which the grants below
@@ -1434,18 +1435,21 @@ must not be able to write them.
 
 A retired chain keeps its origin, the signed checkpoint at `S`, and the
 retirement row beside it. Both must verify for as long as they stay in the
-database, so keys outlive the period they sign in:
+database, and that is often for good: a fully retired chain keeps its origin,
+and chains of a class you do not list in `Classes`, and the access chains, are
+never retired. So a public key stays published for as long as any checkpoint
+or retirement it signed exists, which in most hosts means indefinitely:
 
-- Keep the public key of every checkpoint key that signed a checkpoint still
-  in the database (`Signing.RetiredKeys` of the sealer, or
-  `AuditExportOptions.PublicKeys` on a node that only verifies). The checkpoint
-  at `S` is at least the retention period of its class old when it becomes an
-  origin, and it stays until a later retirement moves the origin past it, so
-  publish a retired checkpoint key for the retention period plus the interval
-  between your retention runs. Without it the checkpoint reports
-  `CheckpointSignatureInvalid` and the chain `RetirementInvalid`.
-- Keep the public key of every retention key that signed a retirement that is
-  still an origin, or that a bundle you keep carries (`RetiredKeys` of
+- Keep the public key of every checkpoint key that ever signed a checkpoint
+  still in the database: in `Signing.RetiredKeys` of the sealer, in
+  `AuditExportOptions.PublicKeys` on a node that only verifies, and in
+  `AuditRetentionOptions.CheckpointKeys` on the retention host. Retention
+  verifies the range up to `S` first, and the origin checkpoint of an earlier
+  run is in that range: with its key missing the checkpoint reports
+  `CheckpointSignatureInvalid`, the chain `RetirementInvalid`, and every later
+  run for that chain is refused.
+- Keep the public key of every retention key that signed a retirement still in
+  the database, or that a bundle you keep carries (`RetiredKeys` of
   `AuditRetentionOptions.Signing`, or `AuditExportOptions.RetentionKeys`).
   Without it the chain reports `RetirementInvalid`.
 - Back up the retention private key the way you back up the checkpoint keys
@@ -1602,7 +1606,8 @@ public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider serv
             ?? throw new InvalidOperationException($"No {access} principal for database {database.Index}.");
         DbContextOptionsBuilder<TenantDbContext> options = new DbContextOptionsBuilder<TenantDbContext>()
             .UseNpgsql(connectionString);
-        if (access == TenantDatabaseAccess.Application)
+        if (access == TenantDatabaseAccess.Application
+            && services.GetService<TasselliAuditSaveChangesInterceptor>() is not null)
         {
             // Contexts built by hand carry the audit interceptor only through this call.
             options.UseTasselliAuditTrail(services);
@@ -1615,11 +1620,18 @@ public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider serv
 `TenantCatalog` stands for your own tenant directory. A context that
 `AddDbContext` or a context factory builds gets the interceptor from
 `AddTasselliAuditTrail`; one the router builds with `new` does not, and its
-saves write no entries, so the router adds it with `UseTasselliAuditTrail`. A
-context that does not write needs none: the `Sealer` and `Retention` contexts
-above get none. Tasselli cannot see which principal a returned context uses
-and checks it only for the built-in router: the router refuses `Retention`
-without a principal, as above, and never falls back to the application one.
+saves write no entries, so the router adds it with `UseTasselliAuditTrail`,
+which needs `AddTasselliAuditTrail` in the container. The check above leaves
+the retention host, which does not register it, with a plain context: it
+still opens one `Application` context at start, only to read the model, so its
+router must be able to build one. A context that does not write needs no
+interceptor: the `Sealer` and `Retention` contexts get none. A hand-built
+context also gets no work hint, so on a node that seals add
+`TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` as "Seal a database per
+tenant" describes; other nodes find the entries by polling. Tasselli cannot see
+which principal a returned context uses and checks it only for the built-in
+router: the router refuses `Retention` without a principal, as above, and never
+falls back to the application one.
 
 ### Step 2: Map the tables and migrate every database
 
@@ -1676,14 +1688,15 @@ refresh. Use 24 hours for the checkpoint interval, as "Choose the checkpoint
 interval" explains. `AddTasselliAccessChain` needs a registered checkpoint
 signer, and the tenant sealer registers the default one.
 
-The registrations refuse to start in these cases, each naming the fix:
+The registrations refuse to start in these cases, for example, each naming the
+fix:
 
 | Registration | Refused when |
 | --- | --- |
 | `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` is false, or `AddTasselliAuditSealer` is also registered |
 | `AddTasselliAuditSealer` | The host registers its own `ITenantDatabaseRouter`; it seals one database, and partitions name databases there |
 | `AuditPartitionOptions.PrefixedPartitionsOnly` | No `ITenantDatabaseRouter` is registered |
-| `AddTasselliAuditRetention` | A sealer or a checkpoint signer is in the same container, a retention key shares a key id or public key with a checkpoint key, or the access chain source and recorder are missing |
+| `AddTasselliAuditRetention` | There is no retention key valid now, or no retention principal with the built-in router, a sealer or a checkpoint signer is in the same container, a retention key shares a key id or public key with a checkpoint key, or the access chain source and recorder are missing |
 
 ### Step 5: Export, read and verify
 
@@ -1785,8 +1798,9 @@ adopt `Field` on a field that already has entries.
   `actor.key` through your own user table: the key is
   `AuthenticationRules.SubjectKey(subject)`, so store it beside each user, or
   compute it when you render.
-- Do not log a person's data in values you do not need to keep: `Exclude` it,
-  or `Protect` it when readers must see it with a step-up.
+- Keep data you do not need to keep out of the trail: `Exclude` it. `Protect`
+  limits who can read a value, not how long it stays: a protected value is kept
+  until its chain is retired, like any other.
 
 ### Step 3: Scope and correlate each use case
 
@@ -2105,18 +2119,28 @@ row-level security and write-once backups are your choice and are not required.
 
 #### Grants with a database per tenant
 
-Run the `audit` rows of the table, and the scripts above for those tables, in
-every tenant database, for the same three principals: each database holds its
-own `audit_entries`, `audit_pending`, `audit_seals`, `audit_chain_heads`,
-`audit_checkpoints` and `audit_retirements`. Run the `security` rows once, in
-the database your identity context connects to: the access chain, the
-inspection events and `Audit.Retired` live there, whichever tenant a chain
-belongs to. PostgreSQL roles belong to the server, so the `CREATE ROLE`
-statements run once per server and the `GRANT` statements once per database.
-SQL Server users and roles belong to a database, so create them in each one.
-Add a new tenant database to the same procedure before the router lists it,
-because the tenant sealer opens every listed database as the sealer
-principal, and a database without the grants fails its pass.
+Each tenant database holds its own `audit_entries`, `audit_pending`,
+`audit_seals`, `audit_chain_heads`, `audit_checkpoints` and
+`audit_retirements`, so the `audit` rows of the table apply in every tenant
+database, for the same three principals. The `security` rows apply once, in the
+database your identity context connects to: the access chain, the inspection
+events and `Audit.Retired` live there, whichever tenant a chain belongs to.
+
+Do not run the scripts above unchanged in a tenant database. The PostgreSQL
+script names both schemas in single statements (`GRANT USAGE ON SCHEMA audit,
+security`, and every `GRANT` on `audit.` tables together with `security.`
+tables), so it fails where the `security` schema does not exist. Split it by
+schema: keep the `audit` objects and `USAGE ON SCHEMA audit` for the tenant
+databases, and the `security` objects and `USAGE ON SCHEMA security` for the
+identity database. The SQL Server script has one statement per object, so
+delete the lines of the other schema. PostgreSQL roles belong to the server, so
+run the `CREATE ROLE` statements once per server and the `GRANT` statements once
+per database. SQL Server users and roles belong to a database, so create them in
+each one.
+
+Add a new tenant database to this procedure before the router lists it. The
+tenant sealer opens every listed database as the sealer principal, and a
+database without the grants fails its pass.
 
 The router chooses which principal each access role connects as. Tasselli
 cannot see it for a router of your own: a router that opens `Sealer` or
@@ -2210,7 +2234,9 @@ steps in order:
      the `database` parameter ("Databases per tenant").
    - Export every prefixed partition that does not follow the company grammar
      (`s1.legacy`, for example) before you set the opt-in or move to a router of
-     your own: it is not reachable for export or verify afterwards.
+     your own: it is not reachable for export or verify afterwards. The tenant
+     sealer also never seals such a chain, so stop writing to it and write new
+     entries to company partitions.
 6. If you retire entries, add the retention host, its keys and its principal
    last, after the chains verify on 0.32.0 ("Retire old entries").
 7. Use the 0.32 `tasselli-audit` tool for bundles of retired chains. A 0.31 tool
@@ -2221,7 +2247,8 @@ The new members of the audit interfaces are default interface members
 (`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,
 `FindSealAsync` and `CountSealedAsync`, `IAuditCheckpointAnchor.AnchorAsync`
 with a database index and `AnchorRetirementAsync`), so an implementation of your
-own compiles unchanged. The inspection recorder now accepts `Audit.Revealed`,
+own compiles unchanged, but a custom `IAuditScope` throws `NotSupportedException`
+from `BeginPartition` until it implements it. The inspection recorder now accepts `Audit.Revealed`,
 `Audit.Viewed` and `Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` and
 `Tasselli.Infrastructure` now reference `Tasselli.Tenancy.EntityFrameworkCore`.
 
