@@ -135,7 +135,8 @@ internal sealed class NotificationDispatcher : BackgroundService
     // statement from Pending to Done (or Dropped when older than the
     // backlog), then sends the claimed ones. A send that fails is counted;
     // the row stays Done, so a notice is sent at most once. Returns the
-    // notices sent.
+    // rows moved out of Pending (Done or Dropped), sent or not, so a stale
+    // backlog drains without backing off.
     internal async Task<int> SendRealtimeAsync(
         TenantDatabase database,
         CancellationToken cancellationToken
@@ -144,6 +145,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         long now = Now();
         long oldest = now - _options.RealtimeBacklog.Ticks;
         var claimed = new List<InboxNotice>();
+        int moved = 0;
         await using (
             DbContext context = await _router.OpenAsync(
                 database,
@@ -189,7 +191,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                     ? NotificationDeliveryState.Dropped
                     : NotificationDeliveryState.Done;
                 // DueUtcTicks becomes the finish instant the retention reads.
-                int moved = await deliveries
+                int changed = await deliveries
                     .Where(item =>
                         item.Id == row.Id
                         && item.State == NotificationDeliveryState.Pending
@@ -201,10 +203,11 @@ internal sealed class NotificationDispatcher : BackgroundService
                                 .SetProperty(item => item.DueUtcTicks, now),
                         cancellationToken
                     );
-                if (moved == 0)
+                if (changed == 0)
                 {
                     continue;
                 }
+                moved++;
                 if (drop)
                 {
                     NotificationTelemetry.RealtimeDropped.Add(1);
@@ -222,7 +225,7 @@ internal sealed class NotificationDispatcher : BackgroundService
         }
         if (claimed.Count == 0)
         {
-            return 0;
+            return moved;
         }
         await using AsyncServiceScope scope = _scopes.CreateAsyncScope();
         IInboxRealtimeChannel? channel =
@@ -230,9 +233,8 @@ internal sealed class NotificationDispatcher : BackgroundService
         if (channel is null)
         {
             NotificationTelemetry.RealtimeUnsent.Add(claimed.Count);
-            return 0;
+            return moved;
         }
-        int sent = 0;
         int failed = 0;
         foreach (InboxNotice notice in claimed)
         {
@@ -253,8 +255,10 @@ internal sealed class NotificationDispatcher : BackgroundService
             timeout.CancelAfter(_options.PublishTimeout);
             try
             {
-                await channel.SendAsync(notice, timeout.Token);
-                sent++;
+                // WaitAsync bounds a channel that ignores its token.
+                await channel
+                    .SendAsync(notice, timeout.Token)
+                    .WaitAsync(_options.PublishTimeout, cancellationToken);
                 NotificationTelemetry.RealtimeSent.Add(1);
             }
             catch (Exception error)
@@ -269,7 +273,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                         error.GetType().Name
                     )
                 );
-                if (error is OperationCanceledException)
+                if (error is OperationCanceledException or TimeoutException)
                 {
                     failed++;
                 }
@@ -280,7 +284,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                 );
             }
         }
-        return sent;
+        return moved;
     }
 
     // Runs one page of the mail fan-out this database holds, or of one it
@@ -795,14 +799,16 @@ internal sealed class NotificationDispatcher : BackgroundService
         }
         if (delivery.Attempts > MaxAttempts)
         {
-            await FinishAsync(
-                context,
-                lease,
-                NotificationDeliveryState.Failed,
-                "Notifications.Attempts",
-                cancellationToken
+            return (
+                await FinishAsync(
+                    context,
+                    lease,
+                    NotificationDeliveryState.Failed,
+                    "Notifications.Attempts",
+                    cancellationToken
+                ),
+                false
             );
-            return (false, false);
         }
         NotificationRecord? notification = await context
             .Set<NotificationRecord>()
@@ -820,16 +826,18 @@ internal sealed class NotificationDispatcher : BackgroundService
             || type is null
         )
         {
-            await FinishAsync(
-                context,
-                lease,
-                NotificationDeliveryState.Dropped,
-                type is null && notification is not null
-                    ? "Notifications.UnknownType"
-                    : null,
-                cancellationToken
+            return (
+                await FinishAsync(
+                    context,
+                    lease,
+                    NotificationDeliveryState.Dropped,
+                    type is null && notification is not null
+                        ? "Notifications.UnknownType"
+                        : null,
+                    cancellationToken
+                ),
+                false
             );
-            return (false, false);
         }
         var cursor = FanOutCursor.Parse(delivery.Cursor);
         if (cursor.Exhausted)
@@ -857,20 +865,26 @@ internal sealed class NotificationDispatcher : BackgroundService
                     PageSize,
                     cancellationToken
                 );
+            // A page carries at least one member, so a group within
+            // MaxGroupRecipients ends within as many pages; more means a
+            // cursor that never ends.
             if (
-                page.Subjects.IsDefault
+                ++lease.Pages > _notifications.MaxGroupRecipients + 1
+                || page.Subjects.IsDefault
                 || page.Subjects.Length > PageSize
                 || FanOutCursor.ForGroup(page.NextCursor) is not { } advanced
             )
             {
-                await FinishAsync(
-                    context,
-                    lease,
-                    NotificationDeliveryState.Failed,
-                    "Notifications.Expansion",
-                    cancellationToken
+                return (
+                    await FinishAsync(
+                        context,
+                        lease,
+                        NotificationDeliveryState.Failed,
+                        "Notifications.Expansion",
+                        cancellationToken
+                    ),
+                    false
                 );
-                return (false, false);
             }
             subjects = [.. page.Subjects.Where(NotificationSubjects.IsSubject)];
             next = advanced;
@@ -879,14 +893,16 @@ internal sealed class NotificationDispatcher : BackgroundService
         {
             // A subject delivery without its subject (written before the
             // writer stored it) cannot be resolved.
-            await FinishAsync(
-                context,
-                lease,
-                NotificationDeliveryState.Failed,
-                "Notifications.Expansion",
-                cancellationToken
+            return (
+                await FinishAsync(
+                    context,
+                    lease,
+                    NotificationDeliveryState.Failed,
+                    "Notifications.Expansion",
+                    cancellationToken
+                ),
+                false
             );
-            return (false, false);
         }
         if (notification.ActorKey is { } actor)
         {
@@ -1312,7 +1328,8 @@ internal sealed class NotificationDispatcher : BackgroundService
     }
 
     // Ends the delivery under its lease; the address snapshot of a security
-    // notification is cleared in the same statement.
+    // notification and the cursor, which may name the subject, are cleared
+    // in the same statement.
     private async Task<bool> FinishAsync(
         DbContext context,
         Lease lease,
@@ -1339,6 +1356,7 @@ internal sealed class NotificationDispatcher : BackgroundService
                             (long?)null
                         )
                         .SetProperty(row => row.SnapshotAddress, (string?)null)
+                        .SetProperty(row => row.Cursor, (string?)null)
                         .SetProperty(row => row.LastError, error)
                         .SetProperty(row => row.DueUtcTicks, now),
                 cancellationToken
@@ -1357,7 +1375,11 @@ internal sealed class NotificationDispatcher : BackgroundService
         return finished == 1;
     }
 
-    internal sealed record Lease(Guid Id, Guid Token);
+    // Pages counts the expansion pages run under this lease.
+    internal sealed record Lease(Guid Id, Guid Token)
+    {
+        public int Pages { get; set; }
+    }
 
     /// <summary>One subject of a page: Digest is null for an Immediate mail.</summary>
     internal sealed record RecipientPlan(
