@@ -2232,7 +2232,7 @@ steps in order:
      listed index, or the host refuses to start. Registering it is what makes
      partitions name databases: `AddTasselliAuditSealer` refuses to start next
      to it, and every write to `default` or another unprefixed partition fails
-     with `Audit.InvalidPartition`. So it goes live together with the two
+     with `Audit.InvalidPartition`. So it goes live together with the
      items below, never before them.
    - Change the partition resolution, or the `BeginPartition` calls, so every
      partition is `s{Index}.c-{company}`. From this deploy a write to
