@@ -206,6 +206,53 @@ public sealed partial class MailStoreShapeTests
         Assert.Equal(200, added.MaxLength);
     }
 
+    // G-6: the account key column is the whole migration on every provider:
+    // one nullable column and one unfiltered index, no table rebuild.
+    [Theory]
+    [InlineData("sqlserver")]
+    [InlineData("postgres")]
+    [InlineData("sqlite")]
+    public void TheSubjectKeyAddsOneNullableColumnAndOneIndex(string provider)
+    {
+        using var before = new BeforeKeyContext(Provider(provider));
+        using var after = new KeyContext(Provider(provider));
+
+        IReadOnlyList<MigrationOperation> operations = Differences(
+            before,
+            after,
+            "mail_outbox"
+        );
+
+        Assert.Equal(2, operations.Count);
+        AddColumnOperation added = Assert.Single(
+            operations.OfType<AddColumnOperation>()
+        );
+        Assert.Equal(nameof(MailOutboxRecord.SubjectKey), added.Name);
+        Assert.True(added.IsNullable);
+        Assert.Equal(64, added.MaxLength);
+        CreateIndexOperation index = Assert.Single(
+            operations.OfType<CreateIndexOperation>()
+        );
+        Assert.Equal([nameof(MailOutboxRecord.SubjectKey)], index.Columns);
+        Assert.Null(index.Filter);
+        Assert.False(index.IsUnique);
+        string sql = string.Join(
+            "\n",
+            after
+                .GetService<IMigrationsSqlGenerator>()
+                .Generate(
+                    operations,
+                    after.GetService<IDesignTimeModel>().Model
+                )
+                .Select(command => command.CommandText)
+        );
+        Assert.Contains("ALTER TABLE", sql, StringComparison.Ordinal);
+        Assert.Contains("CREATE INDEX", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("ef_temp", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("DROP TABLE", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain(" WHERE ", sql, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void QaMailDeliveryKeysMapInPlaceWithoutChanges()
     {
@@ -314,6 +361,18 @@ public sealed partial class MailStoreShapeTests
         );
     }
 
+    private static DbContextOptions Provider(string name) =>
+        name switch
+        {
+            "sqlserver" => SqlServer(),
+            "postgres" => new DbContextOptionsBuilder()
+                .UseNpgsql("Host=postgres.invalid;Database=tasselli")
+                .Options,
+            _ => new DbContextOptionsBuilder()
+                .UseSqlite("Data Source=:memory:")
+                .Options,
+        };
+
     private static DbContextOptions SqlServer(
         params IInterceptor[] interceptors
     ) =>
@@ -358,6 +417,25 @@ public sealed partial class MailStoreShapeTests
                 new MailPreviewConfiguration("mail")
             );
         }
+    }
+
+    // The outbox before and after the account key column.
+    private sealed class BeforeKeyContext(DbContextOptions options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(
+                new MailOutboxConfiguration(customize: builder =>
+                    builder.Ignore(row => row.SubjectKey)
+                )
+            );
+    }
+
+    private sealed class KeyContext(DbContextOptions options)
+        : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+            modelBuilder.ApplyConfiguration(new MailOutboxConfiguration());
     }
 
     // Synthetic legacy schema for in-place mapping checks.

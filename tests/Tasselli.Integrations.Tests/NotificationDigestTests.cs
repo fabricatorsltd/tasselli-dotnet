@@ -79,6 +79,7 @@ public sealed class NotificationDigestTests
         Assert.Equal(NotificationMailTemplates.DigestKey, mail.TemplateKey);
         Assert.Equal("td:" + done.Id.ToString("N"), mail.DeduplicationKey);
         Assert.Equal("ada@example.com", mail.Recipient);
+        Assert.Equal(Subject(1), mail.Subject);
         Assert.Equal("it", mail.Locale);
         Assert.Equal(1, mail.Model.GetProperty("Count").GetInt32());
         Assert.Equal(0, mail.Model.GetProperty("More").GetInt32());

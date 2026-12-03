@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Auditing;
+using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Passwords;
@@ -55,6 +56,47 @@ public sealed class LegacySubjectErasureTests
         Assert.Equal(1, report.LoginsSkipped);
         Assert.NotEqual(0, await h.LoginLimitRowsAsync("ada@example.invalid"));
         Assert.Equal(0, await h.LoginLimitRowsAsync("old-ada@example.invalid"));
+    }
+
+    // G-6: a re-enrolled subject often keeps its address. Mail keyed to the
+    // replacement account at that spelling is not the legacy key's, so the
+    // legacy erasure leaves it; unkeyed mail at the spelling still goes.
+    [Fact]
+    public async Task MailKeyedToTheReplacementSubjectIsProtected()
+    {
+        await using ErasureHarness h = await ErasureHarness.CreateAsync(false);
+        await SeedAsync(h, Legacy);
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        Guid current = await mail.EnqueueAsync(
+            "ada@example.invalid",
+            subject: new("cloud", Replacement)
+        );
+        await mail.EnqueueAsync("ada@example.invalid");
+        LegacySubjectErasureRequest request = Request() with
+        {
+            MailAddresses = ["ada@example.invalid"],
+        };
+
+        SubjectErasureReport report = await Eraser(
+                h,
+                new Authorizer(request),
+                stores: [mail.Store]
+            )
+            .EraseLegacyAsync(request, default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, report.Status);
+        SubjectErasureStoreReport outbox = report.Stores.Single(store =>
+            store.Store == "mail_outbox"
+        );
+        Assert.Equal(1, outbox.Protected);
+        Assert.Equal(1, outbox.MatchedByText);
+        Assert.Equal(0, outbox.MatchedBySubjectKey);
+        Assert.Equal(1, await mail.CountAsync("ada@example.invalid"));
+        Assert.Equal(
+            MailOutboxState.Pending,
+            (await mail.RowAsync(current)).State
+        );
     }
 
     [Fact]
@@ -378,7 +420,8 @@ public sealed class LegacySubjectErasureTests
         ILegacySubjectErasureAuthorizer authorizer,
         SubjectErasureOptions? options = null,
         IDecoyCatalog? catalog = null,
-        IServiceProvider? services = null
+        IServiceProvider? services = null,
+        ISubjectErasureStore[]? stores = null
     ) =>
         new(
             new EfIdentityErasure<ErasureContext>(
@@ -388,7 +431,7 @@ public sealed class LegacySubjectErasureTests
                 Options.Create(new TasselliIdentityOptions()),
                 services ?? new ServiceCollection().BuildServiceProvider()
             ),
-            [],
+            stores ?? [],
             authorizer,
             Options.Create(
                 new StrongAuthenticationOptions { Authority = "cloud" }

@@ -4,11 +4,13 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Mailing;
 using Tasselli.Application.Security.Erasure;
 using Tasselli.Application.Security.Secrets;
+using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Infrastructure.Mailing;
 
@@ -23,6 +25,17 @@ public sealed class MailErasureTests
     private const string AddressB = "bea@example.invalid";
     private const string AddressC = "cy@example.invalid";
     private const string Plain = "ada@example.invalid";
+    private const string Old = "old-ada@example.invalid";
+
+    private static readonly AuthenticationSubject A = new(
+        "cloud",
+        TestUserIds.Of("user-1")
+    );
+
+    private static readonly AuthenticationSubject B = new(
+        "cloud",
+        TestUserIds.Of("user-2")
+    );
 
     [Fact]
     public Task EveryOutboxStateIsHandledAndOtherRowsStay() => States(false);
@@ -43,6 +56,116 @@ public sealed class MailErasureTests
 
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresALeaseOrAPurgeBetweenReadAndWriteWins() => Races(true);
+
+    // G-6: mail keyed to the subject is erased though the request names no
+    // spelling, with its log and preview, and a rerun finds nothing more.
+    [Fact]
+    public Task KeyedMailIsErasedThoughItsSpellingIsUnknown() =>
+        KeyedMail(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresKeyedMailIsErasedThoughItsSpellingIsUnknown() =>
+        KeyedMail(true);
+
+    // G-6: a spelling the subject used never reaches mail keyed to the
+    // person who owns the address now; unkeyed rows keep the spelling match.
+    [Fact]
+    public Task MailOfAnotherSubjectAtAHistoricalSpellingIsProtected() =>
+        Protected(false);
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public Task PostgresMailOfAnotherSubjectAtAHistoricalSpellingIsProtected() =>
+        Protected(true);
+
+    // A decoy run matches nothing by key: its own keyed rows count as
+    // another subject's, as for a subject with nothing to erase.
+    [Fact]
+    public async Task ADecoyRunReportsAsASubjectWithoutKeyedMail()
+    {
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+        Guid leased = await mail.EnqueueAsync(AddressA, subject: A);
+        await mail.SetStateAsync(leased, MailOutboxState.Leased);
+        await mail.EnqueueAsync(Old, subject: A);
+        string empty = AuthenticationRules.SubjectKey(
+            new("cloud", TestUserIds.Of("empty"))
+        );
+
+        foreach (
+            string[] addresses in new[] { Array.Empty<string>(), [AddressA] }
+        )
+        {
+            ImmutableArray<SubjectErasureStoreReport> decoy =
+                await mail.EraseAsync(
+                    mail.Scope(AddressA) with
+                    {
+                        Probe = true,
+                        MailAddresses = [.. addresses],
+                    }
+                );
+            ImmutableArray<SubjectErasureStoreReport> nothing =
+                await mail.EraseAsync(
+                    mail.Scope(AddressA) with
+                    {
+                        AccountKey = empty,
+                        MailAddresses = [.. addresses],
+                    }
+                );
+
+            Assert.Equal(
+                JsonSerializer.Serialize(nothing),
+                JsonSerializer.Serialize(decoy)
+            );
+        }
+        Assert.Equal(1, await mail.CountAsync(Old));
+        Assert.Equal(
+            MailOutboxState.Leased,
+            (await mail.RowAsync(leased)).State
+        );
+    }
+
+    [Fact]
+    public async Task TheOutboxStoresTheSubjectsAccountKeyOnly()
+    {
+        await using var mail = new MailHarness(false);
+        await mail.InitializeAsync();
+
+        Guid keyed = await mail.EnqueueAsync(AddressA, subject: A);
+        Guid plain = await mail.EnqueueAsync(AddressB);
+
+        Assert.Equal(
+            AuthenticationRules.SubjectKey(A),
+            (await mail.RowAsync(keyed)).SubjectKey
+        );
+        Assert.Null((await mail.RowAsync(plain)).SubjectKey);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mail.EnqueueAsync(AddressA, subject: new("cloud", Guid.Empty))
+        );
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            mail.EnqueueAsync(AddressA, subject: new(" ", A.UserId))
+        );
+    }
+
+    // A host that ignores the column keeps the spelling match.
+    [Fact]
+    public async Task WithoutTheKeyColumnMailIsMatchedBySpelling()
+    {
+        await using var mail = new MailHarness(false, builder =>
+            builder.Ignore(row => row.SubjectKey)
+        );
+        await mail.InitializeAsync();
+        await mail.EnqueueAsync(AddressA, subject: B);
+        await mail.EnqueueAsync(Old, subject: A);
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(AddressA));
+
+        SubjectErasureStoreReport outbox = Store(report, "mail_outbox");
+        Assert.Equal(1, outbox.Deleted);
+        Assert.Equal(1, outbox.MatchedByText);
+        Assert.Equal(0, outbox.MatchedBySubjectKey + outbox.Protected);
+        Assert.Equal(1, await mail.CountAsync(Old));
+    }
 
     // Test 14: existing previews are anonymized in place, keep their expiry
     // and only the subject's own items are read.
@@ -627,6 +750,145 @@ public sealed class MailErasureTests
         string store
     ) => report.Single(item => item.Store == store);
 
+    private static async Task KeyedMail(bool postgres)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        Guid sent = await mail.EnqueueAsync(Old, subject: A);
+        Guid queued = await mail.EnqueueAsync(
+            "OLD-ADA@example.invalid",
+            subject: A
+        );
+        Guid stranger = await mail.EnqueueAsync(Old);
+        await mail.SetStateAsync(sent, MailOutboxState.Accepted, "550 old-ada");
+        await mail.AddLogAsync(sent, Old, "550 old-ada", "old-ada");
+        await mail.AddPreviewAsync(
+            sent,
+            new(
+                "en",
+                null,
+                "For old-ada@example.invalid",
+                "Dear Old-Ada@Example.Invalid",
+                null
+            )
+        );
+        var id = Guid.NewGuid();
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(
+                mail.Scope(AddressA, id) with
+                {
+                    MailAddresses = [],
+                }
+            );
+
+        SubjectErasureStoreReport outbox = Store(report, "mail_outbox");
+        Assert.Equal(1, outbox.Deleted);
+        Assert.Equal(1, outbox.Redacted);
+        Assert.Equal(2, outbox.MatchedBySubjectKey);
+        Assert.Equal(
+            0,
+            outbox.MatchedByText + outbox.Protected + outbox.Pending
+        );
+        SubjectErasureStoreReport log = Store(report, "mail_delivery_log");
+        Assert.Equal(1, log.Redacted);
+        Assert.Equal(1, log.MatchedBySubjectKey);
+        Assert.Equal(1, Store(report, "mail_previews").Redacted);
+        MailOutboxRecord kept = await mail.RowAsync(sent);
+        Assert.Equal(
+            EfMailErasure<MailOutboxContext>.Placeholder,
+            kept.Recipient
+        );
+        Assert.Null(kept.SubjectKey);
+        Assert.Equal("erased:" + id.ToString("D"), kept.LastError);
+        LocalizedMail preview = (await mail.PreviewAsync(sent))!;
+        Assert.DoesNotContain(
+            "old-ada@",
+            preview.Subject + preview.TextBody,
+            StringComparison.OrdinalIgnoreCase
+        );
+        string logged = await mail.RowsAsync(
+            EfMailErasure<MailOutboxContext>.Placeholder
+        );
+        Assert.DoesNotContain(
+            "old-ada",
+            logged,
+            StringComparison.OrdinalIgnoreCase
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            mail.RowAsync(queued)
+        );
+        // Unkeyed mail at the same spelling the request did not name stays.
+        Assert.Equal(Old, (await mail.RowAsync(stranger)).Recipient);
+
+        ImmutableArray<SubjectErasureStoreReport> again = await mail.EraseAsync(
+            mail.Scope(AddressA, id) with
+            {
+                MailAddresses = [],
+            }
+        );
+        Assert.All(again, store =>
+            Assert.Equal(
+                0,
+                store.Deleted
+                    + store.Redacted
+                    + store.Pending
+                    + store.Unreadable
+            )
+        );
+    }
+
+    private static async Task Protected(bool postgres)
+    {
+        await using var mail = new MailHarness(postgres);
+        await mail.InitializeAsync();
+        string keyB = AuthenticationRules.SubjectKey(B);
+        Guid bSent = await mail.EnqueueAsync(AddressA, subject: B);
+        Guid bQueued = await mail.EnqueueAsync(AddressA, subject: B);
+        Guid legacy = await mail.EnqueueAsync(AddressA);
+        Guid mine = await mail.EnqueueAsync(AddressA, subject: A);
+        await mail.SetStateAsync(bSent, MailOutboxState.Accepted, "550 bea");
+        await mail.SetStateAsync(legacy, MailOutboxState.Accepted);
+        await mail.AddLogAsync(bSent, AddressA, "550 bea", null);
+        await mail.AddLogAsync(legacy, AddressA, "550 ada", null);
+        MailOutboxRecord sentBefore = await mail.RowAsync(bSent);
+        MailOutboxRecord queuedBefore = await mail.RowAsync(bQueued);
+
+        ImmutableArray<SubjectErasureStoreReport> report =
+            await mail.EraseAsync(mail.Scope(AddressA));
+
+        SubjectErasureStoreReport outbox = Store(report, "mail_outbox");
+        Assert.Equal(2, outbox.Protected);
+        Assert.Equal(1, outbox.MatchedBySubjectKey);
+        Assert.Equal(1, outbox.MatchedByText);
+        Assert.Equal(1, outbox.Deleted);
+        Assert.Equal(1, outbox.Redacted);
+        Assert.Equal(0, outbox.Pending);
+        SubjectErasureStoreReport log = Store(report, "mail_delivery_log");
+        Assert.Equal(1, log.Protected);
+        Assert.Equal(1, log.Redacted);
+        Assert.Equal(1, log.MatchedByText);
+        Assert.Equal(
+            JsonSerializer.Serialize(sentBefore),
+            JsonSerializer.Serialize(await mail.RowAsync(bSent))
+        );
+        Assert.Equal(
+            JsonSerializer.Serialize(queuedBefore),
+            JsonSerializer.Serialize(await mail.RowAsync(bQueued))
+        );
+        Assert.Equal(keyB, (await mail.RowAsync(bQueued)).SubjectKey);
+        Assert.Equal(
+            EfMailErasure<MailOutboxContext>.Placeholder,
+            (await mail.RowAsync(legacy)).Recipient
+        );
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            mail.RowAsync(mine)
+        );
+        string kept = await mail.RowsAsync(AddressA);
+        Assert.Contains("550 bea", kept, StringComparison.Ordinal);
+        Assert.DoesNotContain("550 ada", kept, StringComparison.Ordinal);
+    }
+
     // Runs the racing write once, just before the first payload rewrite.
     private sealed class RacingUpdate : DbCommandInterceptor
     {
@@ -700,8 +962,19 @@ internal sealed class MailHarness : IAsyncDisposable
     public IMailOutbox Outbox => _provider.GetRequiredService<IMailOutbox>();
 
     public MailHarness(bool postgres, params IInterceptor[] interceptors)
+        : this(postgres, null, interceptors) { }
+
+    public MailHarness(
+        bool postgres,
+        Action<EntityTypeBuilder<MailOutboxRecord>>? outbox,
+        params IInterceptor[] interceptors
+    )
     {
-        Fixture = new MailOutboxFixture(postgres, interceptors: interceptors);
+        Fixture = new MailOutboxFixture(
+            postgres,
+            outbox,
+            interceptors: interceptors
+        );
         _provider = Fixture.Services(Transport);
         Settings = _provider.GetRequiredService<IOptions<MailOutboxOptions>>();
         Protector = _provider.GetRequiredService<IBinarySecretProtector>();
@@ -741,7 +1014,8 @@ internal sealed class MailHarness : IAsyncDisposable
         string recipient,
         ImmutableArray<string> cc = default,
         ImmutableArray<string> bcc = default,
-        ImmutableArray<string> replyTo = default
+        ImmutableArray<string> replyTo = default,
+        AuthenticationSubject? subject = null
     ) =>
         (
             await Outbox.EnqueueAndSaveAsync(
@@ -750,6 +1024,7 @@ internal sealed class MailHarness : IAsyncDisposable
                     Cc = cc.IsDefault ? [] : cc,
                     Bcc = bcc.IsDefault ? [] : bcc,
                     ReplyTo = replyTo.IsDefault ? [] : replyTo,
+                    Subject = subject,
                 }
             )
         ).ItemId;

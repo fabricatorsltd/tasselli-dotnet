@@ -298,6 +298,7 @@ public sealed class NotificationDispatcherTests
 
         MailOutboxItem item = Assert.Single(fixture.Outbox.Items);
         Assert.Equal("ada@example.com", item.Recipient);
+        Assert.Equal(Subject(1), item.Subject);
         Assert.Equal(
             "https://app.example.com/tickets/1",
             item.Model.GetProperty("Link").GetString()
