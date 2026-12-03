@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Detection;
 using Tasselli.Application.Security.Erasure;
@@ -214,6 +215,44 @@ public sealed class DetectionErasureTests
         Assert.True(report.EventWritten);
         Assert.Equal(0, await h.AccountRowsAsync(h.KeyA));
         Assert.Single(await signals.SignalsAsync());
+    }
+
+    // G-3: the detection stage registers only over the alerts' context, so
+    // it can never report Done for a context that holds no signals.
+    [Fact]
+    public void RegistrationNeedsTheAlertsContext()
+    {
+        var missing = new ServiceCollection();
+        InvalidOperationException first =
+            Assert.Throws<InvalidOperationException>(() =>
+                missing.AddTasselliDetectionErasure<SignalTestContext>()
+            );
+        Assert.Contains("AddTasselliSecurityAlerts", first.Message);
+        Assert.DoesNotContain(missing, descriptor =>
+            descriptor.ServiceType == typeof(ISubjectErasureStore)
+        );
+
+        var other = new ServiceCollection();
+        other.AddTasselliSecurityAlerts<SignalTestContext>(options =>
+            options.Key = DetectionTestTime.Key(1)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            other.AddTasselliDetectionErasure<ErasureContext>()
+        );
+        Assert.DoesNotContain(other, descriptor =>
+            descriptor.ServiceType == typeof(ISubjectErasureStore)
+        );
+
+        var valid = new ServiceCollection();
+        valid.AddTasselliSecurityAlerts<SignalTestContext>(options =>
+            options.Key = DetectionTestTime.Key(1)
+        );
+        valid.AddTasselliDetectionErasure<SignalTestContext>();
+        Assert.Contains(valid, descriptor =>
+            descriptor.ServiceType == typeof(ISubjectErasureStore)
+            && descriptor.ImplementationType
+                == typeof(EfDetectionErasure<SignalTestContext>)
+        );
     }
 
     private static EfDetectionErasure<SignalTestContext> Store(
