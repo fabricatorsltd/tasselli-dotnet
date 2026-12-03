@@ -1004,7 +1004,15 @@ public sealed class AuditChainVerifier
         AuditVerificationIssue issue
     )
     {
-        if (report.IsValid)
+        // Counted once per report, on its first integrity issue.
+        if (
+            report.Issues.All(item =>
+                item.Kind
+                    is AuditVerificationIssueKind.Unauthenticated
+                        or AuditVerificationIssueKind.RetirementUnattested
+                        or AuditVerificationIssueKind.RangeRetired
+            )
+        )
         {
             AuditMetrics.VerificationFailures.Add(1);
         }
