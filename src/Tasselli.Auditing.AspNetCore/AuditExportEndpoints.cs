@@ -35,8 +35,9 @@ public sealed class AuditExportRouteOptions
     /// <summary>
     /// Required: applies the fresh step-up the routes demand, for example
     /// routes => routes.RequireTasselliAssurance(AuthenticationAssurance.MultiFactor, TimeSpan.FromMinutes(5)).
-    /// Each request also checks that its endpoint carries an assurance
-    /// requirement (IAssuranceRequirementMetadata) and fails otherwise.
+    /// Each request also checks that the assurance wrapper enforced a
+    /// requirement (IAssuranceVerifiedFeature) and fails otherwise; declared
+    /// metadata alone does not count.
     /// </summary>
     public Action<IEndpointConventionBuilder>? RequireStepUp { get; set; }
 }
@@ -64,8 +65,8 @@ public static class AuditExportEndpoints
     /// behind the host's permissions; the permission binder sees the request
     /// (partition in the query) and decides per partition. The
     /// fresh step-up is mandatory: options.RequireStepUp is applied to the
-    /// group and every request fails unless its endpoint carries an
-    /// assurance requirement. Requires AddTasselliAuditExport and an
+    /// group and every request fails unless the assurance wrapper enforced a
+    /// requirement on it. Requires AddTasselliAuditExport and an
     /// IAuditInspectionRecorder.
     /// </summary>
     public static RouteGroupBuilder MapTasselliAuditExport(
@@ -118,15 +119,16 @@ public static class AuditExportEndpoints
         }
         RouteGroupBuilder group = endpoints.MapGroup(options.Prefix);
         options.RequireStepUp(group);
+        // The design sets no minimum level for export: what the request met
+        // must be a requirement the assurance wrapper enforced, never only
+        // declared metadata.
         group.AddEndpointFilter(
             (context, next) =>
-                context
-                    .HttpContext.GetEndpoint()
-                    ?.Metadata.GetOrderedMetadata<IAssuranceRequirementMetadata>()
-                    .Any(item => item.Requirement is not null) == true
+                context.HttpContext.Features.Get<IAssuranceVerifiedFeature>()
+                    is not null
                     ? next(context)
                     : throw new InvalidOperationException(
-                        "The audit routes require a step-up assurance requirement."
+                        "The audit routes require an enforced step-up assurance requirement."
                     )
         );
         group
