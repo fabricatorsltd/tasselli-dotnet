@@ -88,7 +88,8 @@ origine già pubblicata dalla stessa app nello stesso scope.
 | --- | --- | --- |
 | `NotificationOptions.DefaultLifetime` | 90 giorni | Da 1 a 365 giorni |
 | `NotificationOptions.AllowedLinkOrigins` | vuota: solo link relativi | Origini `https` senza percorso né informazioni utente |
-| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | Al massimo 16 locale, tra cui il predefinito |
+| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | Al massimo 16 locale, tra cui il predefinito, ciascuno con una regola del plurale |
+| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | Regole per ogni locale configurato |
 | `NotificationOptions.CatalogAuthority` | `app` | Da 1 a 128 caratteri, l'autorità passata a `ITranslationCatalogSource` |
 | `NotificationOptions.CatalogCacheDuration` | 30 secondi | Da 0 (nessuna cache) a 1 ora |
 | `NotificationOptions.CatalogTimeout` | 2 secondi | Da 100 ms a 30 secondi |
@@ -227,6 +228,12 @@ ripiegano. Il controllo segnala anche un parametro dichiarato nel campione che
 nessun pattern usa, segno di un apostrofo che ha inghiottito un segnaposto. Una
 sorgente di cataloghi che carica in modo pigro può rispondere diversamente in
 seguito; il controllo non copre quel caso.
+
+I pattern usano il formattatore dei messaggi (segnaposto con nome e selezione
+del plurale, vedi [presentazione e localizzazione](doc:presentation-localization#formatter-dei-messaggi-di-notifica))
+con `NotificationOptions.PluralRules`, per impostazione predefinita la tabella
+CLDR generata; l'host si ferma all'avvio quando un locale configurato non ha
+una regola del plurale.
 
 ### Leggere
 

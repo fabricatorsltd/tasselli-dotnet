@@ -86,7 +86,8 @@ already published by the same app in the same scope.
 | --- | --- | --- |
 | `NotificationOptions.DefaultLifetime` | 90 days | 1 to 365 days |
 | `NotificationOptions.AllowedLinkOrigins` | empty: relative links only | `https` origins without path or user info |
-| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | at most 16 locales, the default among them |
+| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | at most 16 locales, the default among them, each with a plural rule |
+| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | rules for every configured locale |
 | `NotificationOptions.CatalogAuthority` | `app` | 1 to 128 characters, the authority passed to `ITranslationCatalogSource` |
 | `NotificationOptions.CatalogCacheDuration` | 30 seconds | 0 (no cache) to 1 hour |
 | `NotificationOptions.CatalogTimeout` | 2 seconds | 100 ms to 30 seconds |
@@ -217,8 +218,10 @@ The check also reports a declared sample parameter that no pattern uses, the
 sign of an apostrophe that swallowed a placeholder. A catalog source that loads
 lazily may answer differently later; the check does not cover that case.
 
-This build formats `{name}` placeholders only; plural selection arrives with
-the message formatter in this release.
+Patterns use the message formatter (named placeholders and plural selection,
+see [presentation and localization](doc:presentation-localization#notification-message-formatter)) with
+`NotificationOptions.PluralRules`, the generated CLDR table by default; the
+host stops at start when a configured locale has no plural rule.
 
 ### Read
 
