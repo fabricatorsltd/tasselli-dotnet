@@ -431,6 +431,11 @@ public static class TasselliAssurance
                 );
                 return;
             }
+            // Only now: what this request met, for packages that check the
+            // enforced requirement instead of the declared metadata.
+            context.Features.Set<IAssuranceVerifiedFeature>(
+                new VerifiedAssurance(requirement)
+            );
         }
         await next(context);
     }
@@ -492,6 +497,12 @@ public static class TasselliAssurance
         );
 
     private sealed class AssuranceRegistration;
+
+    private sealed class VerifiedAssurance(AssuranceRequirement requirement)
+        : IAssuranceVerifiedFeature
+    {
+        public AssuranceRequirement Requirement { get; } = requirement;
+    }
 
     private sealed class AllowImpersonationMetadata
     {

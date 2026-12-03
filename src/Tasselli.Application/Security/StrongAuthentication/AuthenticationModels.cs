@@ -287,6 +287,17 @@ public interface IAssuranceRequirementMetadata
 }
 
 /// <summary>
+/// Request feature set by the Tasselli assurance wrapper only after the
+/// request met Requirement, the folded requirement of its endpoint. Packages
+/// that cannot reference the authentication routes read it to check what was
+/// enforced rather than what an endpoint declares; request input never sets it.
+/// </summary>
+public interface IAssuranceVerifiedFeature
+{
+    AssuranceRequirement Requirement { get; }
+}
+
+/// <summary>
 /// An endpoint's assurance floor, applied on top of the host policy: both
 /// levels must be met and the shorter age wins, so it can only tighten the
 /// policy. Level is Primary, MultiFactor or PhishingResistant; MaximumAge is
