@@ -78,7 +78,10 @@ public sealed class AuditRetentionOptions
         return !keys.PublicKeys.Any(retention =>
             known.Any(checkpoint =>
                 checkpoint.KeyId == retention.KeyId
-                || checkpoint.PublicKey == retention.PublicKey
+                || PemAuditCheckpointSigner.SameKey(
+                    checkpoint.PublicKey,
+                    retention.PublicKey
+                )
             )
         );
     }

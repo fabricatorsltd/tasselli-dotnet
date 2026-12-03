@@ -295,6 +295,26 @@ public sealed class PemAuditCheckpointSigner
             );
     }
 
+    // The same P-256 point, whatever text encodes it: base64 decoding skips
+    // whitespace, so two different strings can carry one key.
+    internal static bool SameKey(string? first, string? second)
+    {
+        if (first == second)
+        {
+            return true;
+        }
+        using ECDsa? one = ImportPublic(first);
+        using ECDsa? other = ImportPublic(second);
+        if (one is null || other is null)
+        {
+            return false;
+        }
+        ECPoint a = one.ExportParameters(false).Q;
+        ECPoint b = other.ExportParameters(false).Q;
+        return a.X.AsSpan().SequenceEqual(b.X)
+            && a.Y.AsSpan().SequenceEqual(b.Y);
+    }
+
     private static ECDsa? ImportPublic(string? publicKey)
     {
         if (string.IsNullOrEmpty(publicKey) || publicKey.Length > 1024)

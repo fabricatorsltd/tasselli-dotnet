@@ -107,6 +107,18 @@ public sealed class AuditRetentionHostTests
             Keys = [new("r1", pem)],
         };
         Assert.False(options.IsValid());
+
+        // Same key under another id, its base64 wrapped as PEM bodies are.
+        string text = checkpoint.PublicKeys[0].PublicKey;
+        options.CheckpointKeys =
+        [
+            checkpoint.PublicKeys[0] with
+            {
+                KeyId = "k2",
+                PublicKey = text[..64] + "\n" + text[64..],
+            },
+        ];
+        Assert.False(options.IsValid());
     }
 
     [Theory]
