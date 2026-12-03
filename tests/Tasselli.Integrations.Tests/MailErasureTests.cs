@@ -678,7 +678,7 @@ public sealed class MailErasureTests
         )
         {
             await mail.EnqueueAsync(AddressA);
-            return [];
+            return [new(Name, "notifications", SubjectErasureOutcome.Done)];
         }
     }
 }

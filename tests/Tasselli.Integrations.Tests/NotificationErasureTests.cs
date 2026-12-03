@@ -1058,7 +1058,7 @@ public sealed class NotificationErasureTests
             await fixture.PublishAsync(
                 Publication(Scope, "late", InboxAudience.ForSubject(subject))
             );
-            return [];
+            return [new(Name, "late", SubjectErasureOutcome.Done)];
         }
     }
 

@@ -316,6 +316,9 @@ public sealed class SubjectErasureTests
         );
     }
 
+    // G-4: a declared store the participant left out is Failed with
+    // Erasure.StoreNotReported, never assumed Done; a participant that
+    // reports every declared store completes.
     [Fact]
     public async Task AProductParticipantReportsOnlyItsDeclaredStores()
     {
@@ -350,9 +353,27 @@ public sealed class SubjectErasureTests
                 .Stores.Single(store => store.Participant == "product.liar")
                 .Outcome
         );
+        SubjectErasureStoreReport silent = report.Stores.Single(store =>
+            store.Participant == "product.honest" && store.Store == "orders"
+        );
+        Assert.Equal(SubjectErasureOutcome.Failed, silent.Outcome);
+        Assert.Equal(SubjectErasureErrors.StoreNotReported, silent.ErrorCode);
         SubjectErasureRequest seen = Assert.Single(honest.Requests);
         Assert.Equal("staff-1", seen.ActorKey);
         Assert.Equal(h.A, seen.Subject);
+
+        SubjectErasureReport complete = await h.Eraser(
+                participants: [new ProductParticipant(["users"], "users")]
+            )
+            .EraseAsync(new(h.A, "staff-1"), default);
+
+        Assert.Equal(SubjectErasureStatus.Completed, complete.Status);
+        Assert.Equal(
+            SubjectErasureOutcome.Done,
+            complete
+                .Stores.Single(store => store.Participant == "product.honest")
+                .Outcome
+        );
     }
 
     // Test 9: a decoy answers exactly as a subject with nothing to erase,
@@ -409,7 +430,7 @@ public sealed class SubjectErasureTests
         SubjectErasureReport real = await h.Eraser(
                 catalog: catalog,
                 signals: signals,
-                participants: [new ProductParticipant(["users"], null)]
+                participants: [new ProductParticipant(["users"], "users", 0)]
             )
             .EraseAsync(new(empty, "staff-1"), default);
 
@@ -1162,13 +1183,14 @@ public sealed class SubjectErasureTests
                 await cancel.CancelAsync();
             }
             cancellationToken.ThrowIfCancellationRequested();
-            return [];
+            return [new(Name, "users", SubjectErasureOutcome.Done)];
         }
     }
 
     private sealed class ProductParticipant(
         ImmutableArray<string> stores,
-        string? reports
+        string? reports,
+        int deleted = 1
     ) : ISubjectErasureParticipant
     {
         public List<SubjectErasureRequest> Requests { get; } = [];
@@ -1193,7 +1215,7 @@ public sealed class SubjectErasureTests
                     [
                         new("any", reports, SubjectErasureOutcome.Done)
                         {
-                            Deleted = 1,
+                            Deleted = deleted,
                         },
                     ]
             );
@@ -1211,7 +1233,10 @@ public sealed class SubjectErasureTests
         public Task<ImmutableArray<SubjectErasureStoreReport>> EraseAsync(
             SubjectErasureContext context,
             CancellationToken cancellationToken
-        ) => Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([]);
+        ) =>
+            Task.FromResult<ImmutableArray<SubjectErasureStoreReport>>([
+                new(Name, "users", SubjectErasureOutcome.Done),
+            ]);
     }
 
     private sealed class ReservedParticipant : ISubjectErasureParticipant
