@@ -169,7 +169,9 @@ risolve i testi prima che la transazione si apra; una pubblicazione preparata
 vale un minuto, dopo il quale `PublishAsync` risolve di nuovo i testi.
 `IInboxPublisher.PublishAndSaveAsync` apre da sé un contesto sul database dello
 scope e risponde `Duplicate = true` quando ha vinto una pubblicazione
-concorrente con la stessa chiave di origine.
+concorrente con la stessa chiave di origine. Risolve i testi prima di aprire
+quel contesto, quindi una pubblicazione ripetuta legge comunque i cataloghi una
+volta prima che il duplicato venga trovato.
 
 `PublishAsync` verifica, in quest'ordine:
 
@@ -178,7 +180,8 @@ concorrente con la stessa chiave di origine.
    nessun gruppo nello scope dell'account. Un errore lancia
    `ArgumentException` e non aggiunge nulla. I tipi sotto `tasselli.` e gli
    scope sotto `tasselli:` sono rifiutati: solo il publisher di sicurezza di
-   Tasselli li raggiunge.
+   Tasselli li raggiunge. `Grant` rifiuta l'app publisher `tasselli` con
+   qualsiasi combinazione di maiuscole e minuscole.
 2. La guardia dello store: `ITenantDatabaseRouter.IndexOfAsync(context)` deve
    coincidere con il database dello scope (il database dell'account per
    `tasselli:account`); altrimenti `Notifications.WrongStore` e non si
@@ -186,12 +189,19 @@ concorrente con la stessa chiave di origine.
 3. La chiave di origine tra le righe aggiunte e quelle memorizzate: una
    corrispondenza restituisce `Duplicate = true` prima di qualsiasi lettura di
    catalogo o uso del budget.
-4. `PublishBudget`, se impostato: oltre il budget lancia
-   `ActionLimit.Exceeded` prima di aggiungere qualcosa. L'`IActionLimiter`
-   registrato memorizza l'acquisizione nel proprio storage, quindi non viene
-   annullata con la transazione del chiamante.
-5. I testi, se non preparati, poi le righe: la notifica, i suoi testi e le
-   menzioni, e una consegna in attesa per ogni canale che il tipo abilita.
+4. I testi, se non preparati. Un `IInboxCatalogScope` che risponde con un
+   tenant vuoto lancia `InvalidOperationException`; null significa solo
+   cataloghi di base.
+5. `PublishBudget`, se impostato: oltre il budget lancia
+   `ActionLimit.Exceeded` prima di aggiungere qualcosa. Una pubblicazione il
+   cui pattern predefinito fallisce non consuma budget, e gli avvisi di
+   sicurezza di Tasselli non lo consumano mai. Il budget è per app publisher,
+   non per scope: uno scope molto attivo può usare tutto il budget di un'app,
+   un compromesso accettato che mantiene il limitatore su una sola chiave.
+   L'`IActionLimiter` registrato memorizza l'acquisizione nel proprio storage,
+   quindi non viene annullata con la transazione del chiamante.
+6. Le righe: la notifica, i suoi testi e le menzioni, e una consegna in attesa
+   per ogni canale che il tipo abilita.
 
 Un link è un percorso che inizia con un solo `/` (senza `//`, `\`, caratteri di
 controllo o di formato), oppure un URL `https` senza informazioni utente la cui
@@ -247,8 +257,11 @@ venga aperto.
   con la notifica creata a partire dal `JoinedAt` del gruppo; non scritta dal
   lettore; attiva in-app per il lettore (un Off memorizzato silenzia un tipo,
   un tipo con predefinito Off compare una volta attivato, un tipo obbligatorio
-  ignora le preferenze e un tipo senza il canale in-app non compare mai). Al
-  massimo 256 gruppi, un solo predicato di al massimo 512 parametri di gruppo.
+  ignora le preferenze e un tipo senza il canale in-app non compare mai). Al massimo 256 gruppi, un solo predicato di al massimo 512 parametri di
+  gruppo più pochi parametri fissi; le esclusioni dei tipi registrati sono
+  costanti SQL, quindi il numero di parametri non cresce con il registro e
+  resta sotto i 2100 di SQL Server. Una riga di gruppo nello scope
+  dell'account non è mai visibile.
 - `ListAsync`: dalla più recente per istante di creazione, con l'id che
   scioglie i pareggi sul provider, da 1 a 50 per pagina. Il cursore contiene
   una posizione per indice di database, così lo store dello scope e lo store

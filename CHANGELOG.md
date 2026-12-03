@@ -120,6 +120,9 @@
   `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
   `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
   account key), so their connections close with the staff account's ends.
+  types and `tasselli:` scopes and `Grant` refuses the publisher app
+  `tasselli`; Tasselli's own notices never spend the publish budget, which is
+  per publisher app. Notification keys refuse unpaired surrogates.
 
 ## 0.31.0 (2026-12-02)
 

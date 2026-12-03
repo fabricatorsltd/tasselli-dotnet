@@ -165,7 +165,9 @@ back with the business change. `PrepareAsync` resolves the texts before the
 transaction opens; a prepared publication is valid for one minute, after which
 `PublishAsync` resolves the texts again. `IInboxPublisher.PublishAndSaveAsync`
 opens a context on the scope's database itself and answers `Duplicate = true`
-when a concurrent publication of the same source key won.
+when a concurrent publication of the same source key won. It resolves the
+texts before it opens that context, so a replayed publication still reads the
+catalogs once before the duplicate is found.
 
 `PublishAsync` checks, in this order:
 
@@ -173,17 +175,24 @@ when a concurrent publication of the same source key won.
    granted, parameters, link, actor, at most 8 mentions, lifetime, and no
    group in the account scope. A failure throws `ArgumentException` and adds
    nothing. Types under `tasselli.` and scopes under `tasselli:` are refused:
-   only Tasselli's own security publisher reaches them.
+   only Tasselli's own security publisher reaches them. `Grant` refuses the
+   publisher app `tasselli` in any case.
 2. The store guard: `ITenantDatabaseRouter.IndexOfAsync(context)` must equal
    the database of the scope (the account database for `tasselli:account`);
    otherwise `Notifications.WrongStore` and nothing is added.
 3. The source key among added and stored rows: a match returns
    `Duplicate = true` before any catalog read or budget use.
-4. `PublishBudget`, when set: over budget throws `ActionLimit.Exceeded` before
-   anything is added. The registered `IActionLimiter` records the acquisition
-   in its own storage, so it is not rolled back with the caller's transaction.
-5. The texts, unless prepared, then the rows: the notification, its texts and
-   mentions, and one pending delivery per channel the type allows.
+4. The texts, unless prepared. An `IInboxCatalogScope` that answers an empty
+   tenant throws `InvalidOperationException`; null means base catalogs only.
+5. `PublishBudget`, when set: over budget throws `ActionLimit.Exceeded` before
+   anything is added. A publication whose default pattern fails spends no
+   budget, and Tasselli's own security notices never spend it. The budget is
+   per publisher app, not per scope: one busy scope can use an app's whole
+   budget, an accepted trade-off that keeps the limiter to one key. The
+   registered `IActionLimiter` records the acquisition in its own storage, so
+   it is not rolled back with the caller's transaction.
+6. The rows: the notification, its texts and mentions, and one pending
+   delivery per channel the type allows.
 
 A link is a path starting with a single `/` (no `//`, `\`, control or format
 characters), or an `https` URL without user info whose origin is in
@@ -235,7 +244,10 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   the reader; on in-app for the reader (a stored Off mutes a type, a type whose
   default is Off shows once turned on, a mandatory type ignores preferences,
   and a type without the in-app channel never shows). At most 256 groups, one
-  predicate of at most 512 group parameters.
+  predicate of at most 512 group parameters plus a few fixed ones; registered
+  type exclusions are SQL constants, so the parameter count does not grow
+  with the registry and stays below SQL Server's 2100. A group row in the
+  account scope is never visible.
 - `ListAsync`: newest first by creation instant, the id breaking ties on the
   provider, 1 to 50 per page. The cursor holds one position per database
   index, so the scope's store and the account store page independently.

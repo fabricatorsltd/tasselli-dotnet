@@ -136,6 +136,9 @@
   nuovo `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, la
   chiave dell'account dello staff), quindi le loro connessioni si chiudono con
   le fini dell'account dello staff.
+  `tasselli:` e `Grant` rifiuta l'app publisher `tasselli`; gli avvisi di
+  Tasselli non consumano mai il budget di pubblicazione, che è per app
+  publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
 
 ## 0.31.0 (2026-12-02)
 
