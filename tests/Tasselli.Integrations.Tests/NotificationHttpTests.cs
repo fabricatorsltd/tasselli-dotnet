@@ -164,6 +164,7 @@ public sealed class NotificationHttpTests
                 "limit=-1",
                 "after=bogus",
                 "limit=1&limit=2",
+                "scope=a/2",
             }
         )
         {
@@ -173,6 +174,21 @@ public sealed class NotificationHttpTests
                 NotificationErrors.InvalidSetting
             );
         }
+
+        // A repeated scope is refused on every route, writes included.
+        await FailsAsync(
+            await ada.GetAsync("/notifications/unread?scope=a/1&scope=a/2"),
+            HttpStatusCode.BadRequest,
+            NotificationErrors.InvalidSetting
+        );
+        await FailsAsync(
+            await ada.PostAsJsonAsync(
+                "/notifications/read-all?scope=a/1&scope=a/2",
+                new { }
+            ),
+            HttpStatusCode.BadRequest,
+            NotificationErrors.InvalidSetting
+        );
 
         // A missing, reserved or foreign scope and an unknown reader are 404.
         foreach (
