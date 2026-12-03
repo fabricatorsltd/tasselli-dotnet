@@ -1110,6 +1110,138 @@ stream your product defined needs its own hasher, so the tool refuses it with
 exit code 2; verify it with `VerifyBundleAsync` and your hasher. The tool reads
 exports only and has no database mode.
 
+## Retire old entries
+
+A chain grows forever unless you retire its oldest positions. Retention deletes
+them only through a signed checkpoint `S`: every position up to `S` goes, the
+checkpoint at `S` stays and becomes the chain's origin, and a signed
+`audit_retirements` row records the retirement. Verification then starts after
+`S` from the retirement's signed `ThroughChainHash`, which must equal the
+checkpoint at `S`.
+
+```csharp
+services.AddTasselliSingleTenantDatabase<AppDbContext>(
+    sealerContextFactory: provider => new SealerFactory(provider),
+    retentionContextFactory: provider => new RetentionFactory(provider)
+);
+services.AddTasselliAccessChain<IdentityDbContext>();
+services.AddTasselliAuditRetention(options =>
+{
+    options.Signing = new AuditCheckpointSigningOptions
+    {
+        Keys = [new("retention-2026", retentionPem)],
+    };
+    options.Classes[""] = TimeSpan.FromDays(3653);
+    options.Classes["r2"] = TimeSpan.FromDays(731);
+    options.CheckpointKeys = checkpointPublicKeys;
+});
+```
+
+Map `audit_retirements` in every context that retires, exports or verifies a
+retired chain: `modelBuilder.ApplyTasselliAuditRetirements()` next to
+`ApplyTasselliAuditTables()`, then generate your migration. Without the table a
+retired chain is read from sequence 1 and its retired positions report
+`MissingEntry` and `SequenceGap`.
+
+The retention class is the last segment of a company partition:
+`s12.c-acme.r2` is class `r2`, `s12.c-acme` and every other partition are class
+`""`. Only chains of a class listed in `Classes` are retired. Because the class
+is part of the chain id, every checkpoint and retirement signs it.
+
+`AuditRetention.RetireAsync` runs over every database of the router;
+`RetireDatabaseAsync` and `RetireChainAsync` take one database or one chain.
+`PassInterval` (at least one minute) runs the same pass as a hosted service.
+Each chain goes through these steps:
+
+1. An interrupted retirement (rows at or below its sequence left) is finished
+   first.
+2. The newest checkpoint whose signed time is at least the class's retention
+   period old is `S`.
+3. The range up to `S` is verified with the trusted checkpoint keys; any issue
+   refuses the run.
+4. An `IAuditRetirementArchive`, when registered, copies the range to
+   write-once storage. That copy holds personal data and needs its own end date.
+5. `Audit.Retired` is recorded in `Access:<partition>` with format `retire`.
+6. The run waits, at most `AttestationTimeout` (10 minutes), for the access
+   sealer to seal that event. Its seal time `T` is the retirement time, not the
+   retention host's clock. A timeout, or a `T` earlier than the checkpoint's
+   time plus the class's minimum retention, refuses the run; the event stays
+   and documents the attempt.
+7. The retirement is signed with the retention key at `T`, stored once (a rerun
+   finds the row through the unique `(ChainId, ThroughSequence)` index) and
+   handed to every `IAuditCheckpointAnchor.AnchorRetirementAsync`.
+8. Seals, their entries and pending rows are deleted by entry id in batches of
+   `DeleteBatchSize`, one transaction each, then the checkpoints below `S`.
+
+A refused run counts on `tasselli.audit.retirements_refused`; retired positions
+count on `tasselli.audit.entries_retired`.
+
+### Keys and who holds them
+
+Retirements are signed with their own keys, never the checkpoint keys: the
+encoding has its own prefix, so a checkpoint signature never verifies a
+retirement and the reverse, and `AuditVerificationKeys.RetentionKeys` lists
+them apart from `Keys`. The retention host holds the retention key and the
+retention database principal and must not hold the checkpoint key. With both it
+can retire only through genuine checkpoints old enough; it cannot sign a newer
+checkpoint that would make a shortened chain look whole.
+
+`MinimumRetention` overrides, per class, the minimum that the retirement time
+and every verifier enforce: `CreatedUtcTicks(S) + MinimumRetention <=
+RetiredUtcTicks <= now`. It defaults to the class's retention period and may
+not exceed it. Hosts that verify without retiring set the retention public keys
+and the minimum retention in `AddTasselliAuditExport`
+(`RetentionKeys`, `MinimumRetention`); a host that registers retention adds its
+own.
+
+The host does not start without a retention principal, without a retention key
+valid now, or without the access chain: `AddTasselliAuditRetention` needs
+`AddTasselliAccessChain`, whose seal of `Audit.Retired` attests the time.
+`AddTasselliAccessChain` itself asks for a checkpoint signer today, so run the
+access sealer on the sealer host and keep the checkpoint private key off the
+retention host (a public-key-only signer registration is enough there).
+
+### What a verification of a retired chain proves
+
+| After retirement | Proven by |
+| --- | --- |
+| Every entry after `S` is unaltered, in order, with no gap | Recomputed hashes from the signed `ThroughChainHash`, equal to the signed checkpoint at `S` |
+| When and through what point entries were retired | The retirement signed by a retention key; its time is the access sealer's seal of `Audit.Retired` |
+| The content of retired entries | Nothing in the database; only your write-once copy |
+
+The report states `RetiredThrough`, counts leftovers of an interrupted run in
+`RetirementPending` (not an issue) and anchors below `S` in `AnchorsRetired`
+(their entries are gone, so they are not checked; an anchor at `S` must match).
+`RetirementInvalid` means the retirement does not hold: a bad signature, a
+missing or disagreeing checkpoint at `S`, times that break the rule above, no
+minimum retention for its class, or an `Audit.Retired` seal that names another
+time or range. `RetirementUnattested` means the time is unproven: verifying from
+the database without the access chain, or a bundle without a time-stamped
+receipt. Like `Unauthenticated` it is not an integrity issue.
+
+A fully retired chain (`S` is the head) is valid with no entries when its origin
+is. A retention host that deletes before step 6 leaves a chain with missing
+entries and no origin until the retirement exists; scheduled verification with
+an alert bounds that window.
+
+### Exports and bundles of a retired chain
+
+An export starts after the origin and writes the retirement into the manifest
+as `origin`, with the checkpoint at `S`. Inside a bundle only a time-stamped
+anchor receipt attests the retirement time: the seal of `Audit.Retired` is a
+plain field that whoever prepares the bundle could choose. Give
+`VerifyBundleAsync` an `IAuditReceiptTime` that parses your anchor's receipt
+format; without a parsable receipt the report adds `RetirementUnattested`. Use a
+time-stamping anchor when retired chains are inspected from bundles.
+
+`tasselli-audit verify` takes `--retention-keys keys.json` and one
+`--minimum-retention <class>=<days>d` per class (`default` names the class
+`""`, for example `--minimum-retention default=3653d --minimum-retention
+r2=731d`), and refuses with exit code 2 a bundle with an origin when either is
+missing. The tool cannot read a host's receipt format, so a retired bundle
+reports `RetirementUnattested` there. A 0.31 tool ignores `origin`: verify
+bundles of retired chains with the 0.32 tool.
+
 ## Deploy it safely
 
 The chain proves integrity after sealing. The database permissions below keep
@@ -1139,27 +1271,35 @@ convention. Columns keep their EF property names.
 | Application | `audit_entries`, `audit_pending`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection`, `authentication_access_context`, `access_pending` | `INSERT`, `SELECT` |
 | Application | `audit_seals`, `audit_chain_heads`, `audit_checkpoints`, `access_seals`, `access_chain_heads`, `access_checkpoints` | `SELECT` |
 | Application | `authentication_access_context` | also `DELETE`, for pruning and erasure |
-| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain` | `SELECT` |
+| Sealer | `audit_entries`, `authentication_audit`, `authentication_audit_chain`, `authentication_audit_inspection` | `SELECT` |
 | Sealer | `audit_pending`, `access_pending` | `SELECT`, `DELETE` |
 | Sealer | `audit_seals`, `access_seals`, `audit_checkpoints`, `access_checkpoints` | `INSERT`, `SELECT` |
 | Sealer | `audit_chain_heads`, `access_chain_heads` | `SELECT`, `INSERT`, `UPDATE`: the sealer creates a head at genesis |
 | Sealer | `audit_checkpoints`, `access_checkpoints` | `UPDATE` on the `ExternalReceipt` column only |
+| Application, Sealer | `audit_retirements` | `SELECT` |
+| Retention | `audit_entries`, `audit_seals`, `audit_pending`, `audit_checkpoints` | `SELECT`, `DELETE` |
+| Retention | `audit_chain_heads` | `SELECT` |
+| Retention | `audit_retirements` | `SELECT`, `INSERT`, and `UPDATE` on the `ExternalReceipt` column only |
 
-No principal gets `UPDATE` or `DELETE` on entries, seals or `authentication_audit`.
+No principal gets `UPDATE` on entries, seals or `authentication_audit`, and only
+the retention principal, which runs no request, gets `DELETE` on entries and
+seals. Skip the retention rows when you do not retire.
 The application also needs your usual rights on the rest of the identity
 tables; check them against your own workload.
 
 PostgreSQL. Quote the column names, because PostgreSQL folds unquoted names to
-lower case. Tasselli's tests do not run this script, so review it on a copy
-first:
+lower case. Tasselli's PostgreSQL tests run this script on a fresh database and
+retire a chain as `audit_retention`; still review it on a copy first:
 
 ```sql
--- Give the LOGIN roles a password, or grant audit_app and audit_sealer to your
--- existing login users instead.
+-- Give the LOGIN roles a password, or grant audit_app, audit_sealer and
+-- audit_retention to your existing login users instead.
 CREATE ROLE audit_app LOGIN;
 CREATE ROLE audit_sealer LOGIN;
+CREATE ROLE audit_retention LOGIN;
 
 GRANT USAGE ON SCHEMA audit, security TO audit_app, audit_sealer;
+GRANT USAGE ON SCHEMA audit TO audit_retention;
 
 GRANT INSERT, SELECT ON audit.audit_entries, audit.audit_pending,
     security.authentication_audit, security.authentication_audit_chain,
@@ -1171,7 +1311,8 @@ GRANT SELECT ON audit.audit_seals, audit.audit_chain_heads, audit.audit_checkpoi
 GRANT DELETE ON security.authentication_access_context TO audit_app;
 
 GRANT SELECT ON audit.audit_entries, security.authentication_audit,
-    security.authentication_audit_chain TO audit_sealer;
+    security.authentication_audit_chain, security.authentication_audit_inspection
+    TO audit_sealer;
 GRANT SELECT, DELETE ON audit.audit_pending, security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON audit.audit_seals, security.access_seals,
     audit.audit_checkpoints, security.access_checkpoints TO audit_sealer;
@@ -1179,6 +1320,13 @@ GRANT SELECT, INSERT, UPDATE ON audit.audit_chain_heads,
     security.access_chain_heads TO audit_sealer;
 GRANT UPDATE ("ExternalReceipt") ON audit.audit_checkpoints TO audit_sealer;
 GRANT UPDATE ("ExternalReceipt") ON security.access_checkpoints TO audit_sealer;
+
+GRANT SELECT ON audit.audit_retirements TO audit_app, audit_sealer;
+GRANT SELECT, DELETE ON audit.audit_entries, audit.audit_seals, audit.audit_pending,
+    audit.audit_checkpoints TO audit_retention;
+GRANT SELECT ON audit.audit_chain_heads TO audit_retention;
+GRANT SELECT, INSERT ON audit.audit_retirements TO audit_retention;
+GRANT UPDATE ("ExternalReceipt") ON audit.audit_retirements TO audit_retention;
 ```
 
 SQL Server. **Not verified against a live SQL Server.** Test it on a copy of your
@@ -1208,6 +1356,7 @@ GRANT DELETE ON OBJECT::security.authentication_access_context TO audit_app;
 GRANT SELECT ON OBJECT::audit.audit_entries TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit TO audit_sealer;
 GRANT SELECT ON OBJECT::security.authentication_audit_chain TO audit_sealer;
+GRANT SELECT ON OBJECT::security.authentication_audit_inspection TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_sealer;
 GRANT SELECT, DELETE ON OBJECT::security.access_pending TO audit_sealer;
 GRANT INSERT, SELECT ON OBJECT::audit.audit_seals TO audit_sealer;
@@ -1218,6 +1367,18 @@ GRANT SELECT, INSERT, UPDATE ON OBJECT::audit.audit_chain_heads TO audit_sealer;
 GRANT SELECT, INSERT, UPDATE ON OBJECT::security.access_chain_heads TO audit_sealer;
 GRANT UPDATE (ExternalReceipt) ON OBJECT::audit.audit_checkpoints TO audit_sealer;
 GRANT UPDATE (ExternalReceipt) ON OBJECT::security.access_checkpoints TO audit_sealer;
+
+CREATE ROLE audit_retention;
+ALTER ROLE audit_retention ADD MEMBER [retention_user];
+GRANT SELECT ON OBJECT::audit.audit_retirements TO audit_app;
+GRANT SELECT ON OBJECT::audit.audit_retirements TO audit_sealer;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_entries TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_seals TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_pending TO audit_retention;
+GRANT SELECT, DELETE ON OBJECT::audit.audit_checkpoints TO audit_retention;
+GRANT SELECT ON OBJECT::audit.audit_chain_heads TO audit_retention;
+GRANT SELECT, INSERT ON OBJECT::audit.audit_retirements TO audit_retention;
+GRANT UPDATE (ExternalReceipt) ON OBJECT::audit.audit_retirements TO audit_retention;
 
 ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
 ```
@@ -1261,11 +1422,12 @@ The meter `Tasselli.Auditing` publishes `tasselli.audit.entries`,
 `tasselli.audit.orphan_entries`, `tasselli.audit.pending_rejected`,
 `tasselli.audit.content_mismatches`, `tasselli.audit.verification_failures`,
 `tasselli.audit.observer_failures`, `tasselli.audit.capture_skipped` and
-`tasselli.audit.capture_switches_ignored`. The
+`tasselli.audit.capture_switches_ignored`. Retention adds
+`tasselli.audit.retirements_refused` and `tasselli.audit.entries_retired`. The
 tenant sealer adds `tasselli.audit.foreign_chains`,
 `tasselli.audit.closed_chain_pending` and `tasselli.audit.chains_closed`,
 tagged `tasselli.database` with the index.
-Alert on a non-zero `content_mismatches`, `orphan_entries`,
+Alert on a non-zero `retirements_refused`, `content_mismatches`, `orphan_entries`,
 `verification_failures`, `foreign_chains` or `closed_chain_pending`, and on a
 growing `seal_lag`.
 
