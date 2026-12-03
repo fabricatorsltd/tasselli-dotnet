@@ -128,7 +128,7 @@ public sealed class NotificationErasureTests
     {
         System.Text.RegularExpressions.Regex[] texts =
         [
-            new("(?<![\\p{L}\\p{N}_])Ada(?![\\p{L}\\p{N}_])"),
+            EfNotificationErasure.Word("Ada"),
         ];
         string title = string.Concat(Enumerable.Repeat("Ada ", 40));
 
@@ -224,6 +224,40 @@ public sealed class NotificationErasureTests
             text.Title = longTitle;
             await context.SaveChangesAsync();
         }
+        // A security notification to the other subject that names the
+        // subject as staff in its source key (impersonation), and an address
+        // snapshot of the subject on a delivery it does not own.
+        InboxPublishResult impersonated = await fixture
+            .Services.GetRequiredService<ITasselliInboxPublisher>()
+            .PublishTasselliAndSaveAsync(
+                Publication(
+                    NotificationKeys.AccountScope,
+                    "impersonation:" + key,
+                    InboxAudience.ForSubject(h.B),
+                    SecurityType
+                ) with
+                {
+                    PublisherApp = "tasselli",
+                    Params = default,
+                },
+                default
+            );
+        var snapshot = Guid.NewGuid();
+        await using (DbContext context = fixture.Open(1))
+        {
+            context.Add(
+                new NotificationDeliveryRecord
+                {
+                    Id = snapshot,
+                    NotificationId = seeded.Group,
+                    Channel = NotificationDeliveryChannel.Mail,
+                    State = NotificationDeliveryState.Pending,
+                    DueUtcTicks = fixture.Clock.GetUtcNow().UtcTicks,
+                    SnapshotAddress = "ada@example.com",
+                }
+            );
+            await context.SaveChangesAsync();
+        }
         string group = await RowAsync(fixture, 1, seeded.Group);
 
         SubjectErasureReport report = await h.Eraser(
@@ -234,12 +268,38 @@ public sealed class NotificationErasureTests
                 {
                     ActorKeys = ["staff-ada"],
                     PreviewTexts = ["Ada"],
+                    MailAddresses = ["ada@example.com"],
                 },
                 default
             );
 
         Assert.Equal(SubjectErasureStatus.Completed, report.Status);
-        Assert.Equal(3, Notifications(report)[1].Redacted);
+        Assert.Equal(4, Notifications(report)[1].Redacted);
+        Assert.Equal(1, Notifications(report)[0].Redacted);
+        await using (DbContext context = fixture.Open(0))
+        {
+            NotificationRecord row = await context
+                .Set<NotificationRecord>()
+                .AsNoTracking()
+                .SingleAsync(item => item.Id == impersonated.NotificationId);
+            Assert.DoesNotContain(key, row.SourceKey, StringComparison.Ordinal);
+            Assert.StartsWith(
+                "impersonation:erased-",
+                row.SourceKey,
+                StringComparison.Ordinal
+            );
+        }
+        await using (DbContext context = fixture.Open(1))
+        {
+            Assert.Null(
+                (
+                    await context
+                        .Set<NotificationDeliveryRecord>()
+                        .AsNoTracking()
+                        .SingleAsync(row => row.Id == snapshot)
+                ).SnapshotAddress
+            );
+        }
         await using (DbContext context = fixture.Open(1))
         {
             foreach (
@@ -466,7 +526,8 @@ public sealed class NotificationErasureTests
                         Channel = NotificationDeliveryChannel.Mail,
                         State = NotificationDeliveryState.Done,
                         DueUtcTicks = now,
-                        SnapshotAddress = index == 0 ? "ada@example.com" : null,
+                        SnapshotAddress =
+                            index == 0 ? key[..8] + "@example.com" : null,
                     }
                 );
                 context.Add(

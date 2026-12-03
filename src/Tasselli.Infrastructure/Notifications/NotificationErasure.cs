@@ -49,7 +49,10 @@ public static class NotificationErasureRegistration
 // the same ErasureId finishes it. Notifications the subject wrote or is
 // mentioned in are redacted in the same save that clears the author and
 // deletes the mention: that is how a rerun finds them, so no redacted row
-// loses its handle first. A legacy scope (no request) looks up only the
+// loses its handle first. A Tasselli security notification that names the
+// subject as staff in its source key is redacted the same way, and an
+// address snapshot of the subject on a delivery it does not own is
+// cleared. A legacy scope (no request) looks up only the
 // old account key, as the detection stage does. Probe runs every lookup,
 // writes nothing and reports zeros.
 internal sealed class EfNotificationErasure(
@@ -95,6 +98,7 @@ internal sealed class EfNotificationErasure(
                     key,
                     actors,
                     texts,
+                    [.. scope.MailAddresses],
                     cancellationToken
                 );
                 reports.Add(
@@ -147,7 +151,7 @@ internal sealed class EfNotificationErasure(
         return result[..end];
     }
 
-    private static Regex Word(string text) =>
+    internal static Regex Word(string text) =>
         new(
             "(?<![\\p{L}\\p{N}_])" + Regex.Escape(text) + "(?![\\p{L}\\p{N}_])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
@@ -160,6 +164,7 @@ internal sealed class EfNotificationErasure(
         string key,
         string[] actors,
         Regex[] texts,
+        string[] addresses,
         CancellationToken cancellationToken
     )
     {
@@ -180,6 +185,13 @@ internal sealed class EfNotificationErasure(
             cancellationToken
         );
         await OwnRowsAsync(context, probe, key, counts, cancellationToken);
+        await SnapshotsAsync(
+            context,
+            probe,
+            addresses,
+            counts,
+            cancellationToken
+        );
         return counts;
     }
 
@@ -269,9 +281,9 @@ internal sealed class EfNotificationErasure(
         }
     }
 
-    // Notifications the subject wrote or is mentioned in, by batch: texts
-    // redacted, parameters emptied, the author cleared and the mention
-    // deleted in one save.
+    // Notifications the subject wrote, is mentioned in or is named by as
+    // staff, by batch: texts redacted, parameters emptied, the author
+    // cleared, the source key rewritten and the mention deleted in one save.
     private static async Task RedactAsync(
         DbContext context,
         bool probe,
@@ -289,12 +301,17 @@ internal sealed class EfNotificationErasure(
             NotificationRecord,
             string?
         >(row => row.ActorKey, actors);
-        Expression<Func<NotificationRecord, bool>> mentioned = row =>
-            mentions.Any(item => item.NotificationId == row.Id);
+        // A Tasselli security notification may name the subject as the
+        // staff member in its source key (impersonation): the key is
+        // rewritten with a random token, so the row stays unique.
+        Expression<Func<NotificationRecord, bool>> other = row =>
+            mentions.Any(item => item.NotificationId == row.Id)
+            || row.Scope == NotificationKeys.AccountScope
+                && row.SourceKey.Contains(key);
         var either = Expression.Lambda<Func<NotificationRecord, bool>>(
             Expression.OrElse(
                 authored.Body,
-                Expression.Invoke(mentioned, authored.Parameters[0])
+                Expression.Invoke(other, authored.Parameters[0])
             ),
             authored.Parameters
         );
@@ -338,6 +355,11 @@ internal sealed class EfNotificationErasure(
             foreach (NotificationRecord row in rows)
             {
                 row.Params = Emptied;
+                row.SourceKey = row.SourceKey.Replace(
+                    key,
+                    "erased-" + Guid.NewGuid().ToString("N"),
+                    StringComparison.Ordinal
+                );
                 if (actors.Contains(row.ActorKey, StringComparer.Ordinal))
                 {
                     row.ActorKey = null;
@@ -426,6 +448,41 @@ internal sealed class EfNotificationErasure(
                 .Set<NotificationUnsubscribeTargetRecord>()
                 .Where(row => row.SubjectKey == key),
             probe,
+            cancellationToken
+        );
+    }
+
+    // The address snapshot a delivery keeps until it ends, on a delivery
+    // the subject's own notification no longer holds (a security
+    // notification is addressed to the subject and deleted above).
+    private static async Task SnapshotsAsync(
+        DbContext context,
+        bool probe,
+        string[] addresses,
+        Counts counts,
+        CancellationToken cancellationToken
+    )
+    {
+        if (addresses.Length == 0)
+        {
+            return;
+        }
+        IQueryable<NotificationDeliveryRecord> rows = context
+            .Set<NotificationDeliveryRecord>()
+            .Where(
+                MailStoreParts.In<NotificationDeliveryRecord, string?>(
+                    row => row.SnapshotAddress,
+                    addresses
+                )
+            );
+        if (probe)
+        {
+            await rows.AnyAsync(cancellationToken);
+            return;
+        }
+        counts.Redacted += await rows.ExecuteUpdateAsync(
+            update =>
+                update.SetProperty(row => row.SnapshotAddress, (string?)null),
             cancellationToken
         );
     }
