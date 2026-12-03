@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Optional ASP.NET Core routes for audit trail export and verification.</Description>
+    <Description>Optional ASP.NET Core routes for audit trail export, verification, reads and reveals.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
