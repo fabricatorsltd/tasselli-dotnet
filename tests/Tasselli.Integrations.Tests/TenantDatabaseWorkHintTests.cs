@@ -35,7 +35,7 @@ public sealed class TenantDatabaseWorkHintTests
     {
         await using HintFixture fixture = await HintFixture.CreateAsync(
             postgres: false,
-            failIndex: true
+            index: () => throw new InvalidOperationException("No tenant tag.")
         );
         await fixture.IdleAsync();
 
@@ -49,12 +49,37 @@ public sealed class TenantDatabaseWorkHintTests
         Assert.Equal(1, await fixture.CountAsync());
     }
 
+    [Fact]
+    public async Task ASynchronousSaveNeverWaitsForAPendingIndexAnswer()
+    {
+        var answer = new TaskCompletionSource<short?>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        await using HintFixture fixture = await HintFixture.CreateAsync(
+            postgres: false,
+            index: () => new ValueTask<short?>(answer.Task)
+        );
+        await fixture.IdleAsync();
+
+        await using (WorkContext context = fixture.Create())
+        {
+            context.Add(new WorkRow());
+#pragma warning disable CA1849
+            context.SaveChanges();
+#pragma warning restore CA1849
+        }
+        // The answer arrives after the save returned: no hint is sent.
+        answer.SetResult(0);
+
+        Assert.Equal(0, await fixture.StartedAsync());
+        Assert.Equal(1, await fixture.CountAsync());
+    }
+
     [PostgresFact, Trait("Category", "Postgres")]
     public async Task RunningPassesPickAHintedRowUpOnTheTestServer()
     {
         await using HintFixture fixture = await HintFixture.CreateAsync(
-            postgres: true,
-            failIndex: false
+            postgres: true
         );
         var discovered = new TaskCompletionSource<int>(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -117,8 +142,7 @@ public sealed class TenantDatabaseWorkHintTests
     private static async Task SaveHintsAsync(bool postgres)
     {
         await using HintFixture fixture = await HintFixture.CreateAsync(
-            postgres,
-            failIndex: false
+            postgres
         );
         await fixture.IdleAsync();
 
@@ -151,8 +175,7 @@ public sealed class TenantDatabaseWorkHintTests
     private static async Task TransactionHintsAsync(bool postgres)
     {
         await using HintFixture fixture = await HintFixture.CreateAsync(
-            postgres,
-            failIndex: false
+            postgres
         );
         await fixture.IdleAsync();
 
@@ -204,7 +227,7 @@ public sealed class TenantDatabaseWorkHintTests
 
         public static async Task<HintFixture> CreateAsync(
             bool postgres,
-            bool failIndex
+            Func<ValueTask<short?>>? index = null
         )
         {
             var fixture = new HintFixture(postgres);
@@ -229,9 +252,9 @@ public sealed class TenantDatabaseWorkHintTests
             ITenantDatabaseRouter single = services
                 .BuildServiceProvider()
                 .GetRequiredService<ITenantDatabaseRouter>();
-            fixture.Router = failIndex
-                ? new FailingIndexRouter(single)
-                : single;
+            fixture.Router = index is null
+                ? single
+                : new AnsweringRouter(single, index);
             fixture.Passes = new TenantDatabasePasses(
                 fixture.Router,
                 new() { IdleInterval = TimeSpan.FromMinutes(5) },
@@ -299,8 +322,10 @@ public sealed class TenantDatabaseWorkHintTests
         }
     }
 
-    private sealed class FailingIndexRouter(ITenantDatabaseRouter inner)
-        : ITenantDatabaseRouter
+    private sealed class AnsweringRouter(
+        ITenantDatabaseRouter inner,
+        Func<ValueTask<short?>> index
+    ) : ITenantDatabaseRouter
     {
         public TenantDatabase AccountDatabase => inner.AccountDatabase;
 
@@ -321,7 +346,7 @@ public sealed class TenantDatabaseWorkHintTests
         public ValueTask<short?> IndexOfAsync(
             DbContext context,
             CancellationToken cancellationToken
-        ) => throw new InvalidOperationException("No tenant tag.");
+        ) => index();
 
         public ValueTask<DbContext> OpenAsync(
             TenantDatabase database,
