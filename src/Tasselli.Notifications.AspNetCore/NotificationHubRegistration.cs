@@ -10,7 +10,12 @@ namespace Tasselli.Notifications.AspNetCore;
 
 public static class NotificationHubRegistration
 {
-    /// <summary>Adds SignalR with Tasselli's defaults (detailed errors off, 64 KiB messages) and TasselliNotificationHub.</summary>
+    /// <summary>
+    /// Adds SignalR with Tasselli's defaults (detailed errors off, 64 KiB
+    /// messages), TasselliNotificationHub and the IInboxRealtimeChannel the
+    /// notification dispatcher sends through, unless the host registered its
+    /// own: "inbox" with { v } to the group Watch joins.
+    /// </summary>
     public static IServiceCollection AddTasselliNotificationHub(
         this IServiceCollection services
     )
@@ -18,6 +23,10 @@ public static class NotificationHubRegistration
         ArgumentNullException.ThrowIfNull(services);
         RealtimeHubs.Add<TasselliNotificationHub>(services);
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<
+            IInboxRealtimeChannel,
+            HubInboxRealtimeChannel
+        >();
         return services;
     }
 
