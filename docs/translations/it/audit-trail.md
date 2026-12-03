@@ -777,6 +777,46 @@ da chi possiede le credenziali del database dell'applicazione, e un orologio di
 server sbagliato. Proteggi le credenziali e tieni database e host applicativi
 su NTP.
 
+### Scegliere l'intervallo dei checkpoint
+
+`CheckpointInterval` è 1 ora e `CheckpointEvery` è 10.000 voci per impostazione
+predefinita, sia su `AuditSealerOptions` sia su `AuditTenantSealerOptions`. Una
+chain ha un checkpoint dovuto quando ha voci dopo l'ultimo e uno dei due limiti
+è raggiunto, quindi una chain senza voci nuove non ne scrive. Una chain che non
+ha mai avuto un checkpoint è dovuta appena ha una voce.
+
+Per le chain dei registri delle modifiche, imposta `CheckpointInterval` a 24
+ore. Un host con un database per tenant ha una chain Records per azienda, e una
+in più per ogni classe di retention che un'azienda usa, e una chain che scrive
+poche voci al giorno guadagna comunque un checkpoint a ogni intervallo. Con il
+valore predefinito di 1 ora ogni chain attiva può scrivere fino a 24 checkpoint
+al giorno, ciascuno una riga di circa 350 byte e una firma ES256. Una stima, non
+una misura: 1.000 aziende con una chain ciascuna, attive ogni giorno per 10
+anni, scrivono al massimo 3,65 milioni di righe di checkpoint a 24 ore, circa
+1,3 GB, e fino a 24 volte tanto con il valore predefinito. Ogni classe di
+retention in più per azienda moltiplica di nuovo le righe. L'esempio in
+"Sigillare un database per tenant" imposta 24 ore.
+
+Un intervallo più lungo ha un prezzo che devi accettare consapevolmente:
+
+- Le voci dopo l'ultimo checkpoint sono segnalate come `Unauthenticated`:
+  coerenti, ma non ancora coperte da nessuna firma. Con 24 ore, fino a un giorno
+  di voci può stare in quella coda. Una verifica a metà intervallo segnala la
+  coda, quindi esporta fino a un checkpoint (`to`) quando consegni una copia
+  interamente firmata. `UnsignedTail` conta voci, non tempo: imposta un avviso
+  quando supera le voci che una chain scrive normalmente nell'intervallo che hai
+  scelto.
+- Un'ancora esterna riceve un checkpoint quando viene scritto, quindi lo stato
+  ancorato più recente è indietro rispetto alla testa fino a un intervallo.
+- `CheckpointEvery` forza comunque un checkpoint dopo 10.000 voci su una chain
+  molto trafficata.
+- L'intervallo appartiene al sealer, non a una chain. `AuditSealer` e
+  `AuditTenantSealer` sigillano i loro target registrati con le stesse
+  impostazioni, quindi l'intervallo governa anche la access chain che
+  sigillano. Un host che ha bisogno di una coda firmata più corta per gli eventi
+  di accesso che per i registri delle modifiche non può impostarli
+  separatamente.
+
 ## Concatenare gli eventi di accesso
 
 Per concatenare gli eventi di accesso e di sicurezza, mappa le tabelle della
@@ -803,9 +843,10 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
 - Una volta mappate le tabelle, lo store di autenticazione forte scrive una
   riga di chain e una riga pending accanto a ogni riga `authentication_audit`,
   nella stessa transazione, con o senza `AddTasselliAccessChain`. Quella
-  chiamata collega lo stream al sealer e all'export, e richiede
-  `AddTasselliAuditSealer`. Passa `sealerContextFactory` anche qui: lo stream
-  degli accessi sigilla con una factory propria, quella di
+  chiamata collega lo stream al sealer e all'export, e richiede un sealer che
+  registri il signer dei checkpoint, `AddTasselliAuditSealer` o
+  `AddTasselliAuditTenantSealer`. Passa `sealerContextFactory` anche qui: lo
+  stream degli accessi sigilla con una factory propria, quella di
   `AddTasselliAuditSealer` serve solo lo stream dei record, e senza questo
   argomento la access chain sigilla con la factory dell'applicazione senza
   alcun warning, cosa che i grant qui sotto non consentono.
@@ -1235,12 +1276,13 @@ app.MapTasselliAuditEntries(options =>
   e `new` per i valori in chiaro, `format`, `ref`, `oldLabel` e `newLabel`
   quando scritti, e `storeGenerated`. Un elemento il cui payload memorizzato
   non si analizza porta `fieldsError: "invalid"` al posto di `fields`.
-- Con un database per tenant il lettore segue la regola dell'export: con un tuo
-  router, o con `PrefixedPartitionsOnly`, il prefisso `s{Index}.` della
-  partizione indica il database, aperto come principal dell'applicazione; una
-  partizione senza prefisso o un indice sconosciuto risponde 404. Ogni query
-  filtra su `Records:{partition}`, quindi un id dell'azienda B chiesto sotto
-  l'azienda A risponde 404 anche nello stesso database.
+- Con un database per tenant il lettore segue la stessa regola dello scrittore
+  e dell'export (un tuo router, o `PrefixedPartitionsOnly`): il prefisso
+  `s{Index}.` della partizione indica il database, aperto come principal
+  dell'applicazione; una partizione senza prefisso o un indice sconosciuto
+  risponde 404. Ogni query filtra su `Records:{partition}`, quindi un id
+  dell'azienda B chiesto sotto l'azienda A risponde 404 anche nello stesso
+  database.
 
 ### Rivelare i valori protetti
 
@@ -1484,6 +1526,36 @@ applicativo (la factory usata da `AddTasselliAccessChainRecorder`), mai come
 principal del sealer: inserisce l'evento `Audit.Retired` e legge i sigilli di
 accesso, e non deve poterli scrivere.
 
+### Conservare le vecchie chiavi
+
+Una chain ritirata conserva la sua origine, il checkpoint firmato a `S`, e la
+riga di ritiro accanto. Entrambi devono verificare finché restano nel database,
+e spesso è per sempre: una chain ritirata del tutto conserva la sua origine, e
+le chain di una classe che non elenchi in `Classes`, e le access chain, non
+vengono mai ritirate. Una chiave pubblica resta quindi pubblicata finché esiste
+un checkpoint o un ritiro che ha firmato, il che nella maggior parte degli host
+significa a tempo indeterminato:
+
+- Conserva la chiave pubblica di ogni chiave di checkpoint che abbia mai firmato
+  un checkpoint ancora presente nel database: in `Signing.RetiredKeys` del
+  sealer, in `AuditExportOptions.PublicKeys` su un nodo che si limita a
+  verificare e in `AuditRetentionOptions.CheckpointKeys` sull'host di retention.
+  La retention verifica prima l'intervallo fino a `S`, e il checkpoint di origine
+  di un'esecuzione precedente è in quell'intervallo: con la sua chiave mancante
+  il checkpoint segnala `CheckpointSignatureInvalid`, la chain
+  `RetirementInvalid`, e ogni esecuzione successiva per quella chain viene
+  rifiutata.
+- Conserva la chiave pubblica di ogni chiave di retention che abbia firmato un
+  ritiro ancora presente nel database, o che un bundle che conservi porta con sé
+  (`RetiredKeys` di `AuditRetentionOptions.Signing`, oppure
+  `AuditExportOptions.RetentionKeys`). Senza, la chain segnala
+  `RetirementInvalid`.
+- Fai il backup della chiave privata di retention come fai quello delle chiavi di
+  checkpoint (vedi "Distribuirlo in sicurezza"). Una chiave di retention persa
+  ferma il ritiro successivo, perché l'host non si avvia senza una chiave valida
+  adesso; non impedisce a nulla di già firmato di verificare, e questo richiede
+  solo chiavi pubbliche.
+
 ### Cosa dimostra la verifica di una chain ritirata
 
 | Dopo il ritiro | Dimostrato da |
@@ -1514,6 +1586,13 @@ sigillate. Non ricevono mai una sequenza, quindi la chain non mostra alcun
 buco. Solo i record del prodotto (le righe di business che ogni voce descrive)
 lo rivelano.
 
+Un report è valido per le posizioni che ha controllato, `[FromSequence, to]` dopo
+l'origine, e non dice nulla su quelle ritirate. Un giudizio su una chain
+ritirata richiede quindi `RetiredThrough` nel report e un'ora di ritiro
+attestata: un report con `RetirementUnattested` non è valido, qualunque altra
+cosa abbia trovato. Cita `RetiredThrough` insieme al giudizio, così chi legge
+vede quanta parte della chain copre.
+
 ### Esportazioni e bundle di una chain ritirata
 
 Un'esportazione parte dopo l'origine e scrive il ritiro nel manifest come
@@ -1540,6 +1619,471 @@ parziale che parte dopo il checkpoint a `S` e può dichiararlo valido senza
 controllare il ritiro, la sua firma o la sua ora (un bundle ritirato del tutto
 non ha voci e lì non è mai valido). Verifica i bundle di chain ritirate con lo
 strumento 0.32.
+
+## Eseguirlo con un database per tenant
+
+Questa ricetta mette i pezzi di sopra nell'ordine di distribuzione per un host
+che tiene un database per tenant. Quando hai finito, ogni database di tenant ha
+le proprie tabelle di audit e le proprie chain, un solo host sealer le sigilla
+tutte, e export, letture del registro delle modifiche e retention raggiungono
+ogni chain nel database in cui è nata. Disponibile da **0.32.0**. Le sezioni che
+cita portano i dettagli; questa dà l'ordine e cosa rifiuta di avviarsi quando
+salti un passo.
+
+### Quale host registra cosa
+
+| Host | Registra | Si connette come |
+| --- | --- | --- |
+| Nodi applicativi | Il router, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditSessionActor`, e dove leggono o esportano `AddTasselliAuditEntryReader<TContext>`, `AddTasselliAuditExport` e le route | `Application` in ogni database di tenant; il database delle identità come suo principal applicativo |
+| Host sealer | Il router, `AddTasselliAuditTrail<TContext>`, `AddTasselliAuditTenantSealer<TContext>`, `AddTasselliAccessChain<IdentityDbContext>` | `Sealer` in ogni database di tenant; il database delle identità come suo principal del sealer. Detiene la chiave di checkpoint |
+| Host di retention | Il router, `AddTasselliAccessChainRecorder<IdentityDbContext>`, `AddTasselliAuditRetention` | `Retention` in ogni database di tenant; il database delle identità come suo principal applicativo. Detiene la chiave di retention, mai quella di checkpoint |
+
+Un nodo applicativo può eseguire anche il sealer. L'host di retention resta un
+container a sé: rifiuta di avviarsi accanto a qualsiasi sealer o signer di
+checkpoint.
+
+### La regola unica: quando le partizioni nominano i database
+
+Lo scrittore, la policy di cattura, il lettore del registro delle modifiche, e
+l'export e la verifica seguono una sola regola, enunciata in "Database per
+tenant: il prefisso del database" e "Un database per tenant": le partizioni
+nominano i database con un tuo router, o con il router integrato una volta
+impostato `AuditPartitionOptions.PrefixedPartitionsOnly`. Un sealer dei tenant
+imposta l'opzione sul proprio nodo. In questa ricetta impostala allo stesso modo
+su ogni nodo, come nel Passo 5.
+
+### Passo 1: implementare il router
+
+Implementa `ITenantDatabaseRouter` una volta per audit e notifiche (vedi
+[database dei tenant](doc:tenant-databases) per il contratto completo). Tre
+obblighi contano per l'audit: un indice non cambia mai né passa a un altro
+tenant, perché le partizioni lo portano per sempre; `IndexOfAsync` risponde
+dalla tua risoluzione dei tenant, qui una proprietà del context; e `OpenAsync`
+connette `Sealer` e `Retention` come principal propri.
+
+```csharp
+public sealed class TenantDbContext(DbContextOptions<TenantDbContext> options, short databaseIndex)
+    : DbContext(options)
+{
+    public short DatabaseIndex { get; } = databaseIndex;
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.ApplyTasselliAuditTables("audit").ApplyTasselliAuditRetirements("audit");
+}
+
+public sealed class AppTenantRouter(TenantCatalog catalog, IServiceProvider services) : ITenantDatabaseRouter
+{
+    // The account database must be listed by AllAsync: catalog.Indexes has to contain 0.
+    public TenantDatabase AccountDatabase { get; } = new(0);
+
+    public ValueTask<TenantDatabase?> ForScopeAsync(string scope, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<TenantDatabase?>(
+            catalog.IndexOfScope(scope) is { } index ? new TenantDatabase(index) : null);
+
+    public ValueTask<TenantDatabase?> ForIndexAsync(short index, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<TenantDatabase?>(catalog.Contains(index) ? new TenantDatabase(index) : null);
+
+    public async IAsyncEnumerable<TenantDatabase> AllAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask;
+        foreach (short index in catalog.Indexes)
+        {
+            yield return new TenantDatabase(index);
+        }
+    }
+
+    public ValueTask<short?> IndexOfAsync(DbContext context, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<short?>(context is TenantDbContext tenant ? tenant.DatabaseIndex : null);
+
+    public ValueTask<DbContext> OpenAsync(
+        TenantDatabase database, TenantDatabaseAccess access, CancellationToken cancellationToken)
+    {
+        // One connection string per role. Retention has none unless you configured one.
+        string connectionString = catalog.ConnectionString(database.Index, access)
+            ?? throw new InvalidOperationException($"No {access} principal for database {database.Index}.");
+        DbContextOptionsBuilder<TenantDbContext> options = new DbContextOptionsBuilder<TenantDbContext>()
+            .UseNpgsql(connectionString);
+        if (access == TenantDatabaseAccess.Application
+            && services.GetService<TasselliAuditSaveChangesInterceptor>() is not null)
+        {
+            // Contexts built by hand carry the audit interceptor only through this call.
+            options.UseTasselliAuditTrail(services);
+        }
+        return ValueTask.FromResult<DbContext>(new TenantDbContext(options.Options, database.Index));
+    }
+}
+```
+
+`TenantCatalog` sta per la tua directory dei tenant. Un context che costruisce
+`AddDbContext` o una context factory riceve l'interceptor da
+`AddTasselliAuditTrail`; uno che il router costruisce con `new` no, e i suoi
+salvataggi non scrivono voci, quindi il router lo aggiunge con
+`UseTasselliAuditTrail`, che richiede `AddTasselliAuditTrail` nel container. Il
+controllo qui sopra lascia l'host di retention, che non la registra, con un
+context semplice: apre comunque un context `Application` all'avvio, solo per
+leggere il modello, quindi il suo router deve saperne costruire uno. Un context
+che non scrive non ha bisogno dell'interceptor: i context `Sealer` e `Retention`
+non lo ricevono. Un context costruito a mano non riceve nemmeno il suggerimento
+di lavoro, quindi su un nodo che sigilla aggiungi
+`TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` come descrive
+"Sigillare un database per tenant"; gli altri nodi trovano le voci con il
+polling. Tasselli non può vedere quale principal usa un context restituito e lo
+controlla solo per il router integrato: il router rifiuta `Retention` senza un
+principal, come sopra, e non ripiega mai su quello applicativo.
+
+### Passo 2: mappare le tabelle e migrare ogni database
+
+Mappa le tabelle di audit nel context del tenant, come sopra, e genera la tua
+migration. Applicala a ogni database di tenant, compresi i nuovi, prima che il
+router li elenchi. Mappa le tabelle della access chain e
+`AuthenticationAuditInspectionConfiguration` nel context delle identità (vedi
+"Concatenare gli eventi di accesso"): `Access:<partition>` sta lì per ogni
+tenant. Aggiungi i grant di "Permessi con un database per tenant" nello stesso
+passo.
+
+### Passo 3: mandare ogni flusso alla partizione della sua azienda
+
+Apri la partizione dopo il tuo controllo di tenant e azienda, con l'indice del
+database che il tuo router conosce per quel tenant:
+
+```csharp
+string partition = AuditPartitions.Company(database.Index, company.Key);
+using (auditScope.BeginPartition(partition, "company-member"))
+using (auditScope.Begin(correlationId: operation.Id.ToString("N")))
+{
+    await useCase.RunAsync(context, cancellationToken);
+}
+```
+
+Ogni partizione in un host di questo tipo porta il prefisso `s{Index}.`. Un
+salvataggio in qualsiasi altra partizione fallisce con `Audit.InvalidPartition`
+e la sua modifica di business viene annullata. Lo scrittore chiede al router il
+database a cui è connesso il context e richiede che coincida con il prefisso,
+quindi un context del database A non può scrivere in una chain del database B
+(vedi "Database per tenant: il prefisso del database"). Le entità che devi
+conservare per un obbligo di legge e quelle che non devi conservare vanno in
+classi di retention diverse, che sono partizioni diverse: vedi "Cancellazione e
+audit trail".
+
+### Passo 4: sigillare con un sealer dei tenant
+
+```csharp
+services.AddTasselliAuditTrail<TenantDbContext>();
+services.AddTasselliAuditTenantSealer<TenantDbContext>(options =>
+{
+    options.PrefixedPartitionsOnly = true;
+    options.Signing.Keys = [new("audit-2026", checkpointPem)];
+    options.CheckpointInterval = TimeSpan.FromHours(24);
+});
+services.AddDbContextFactory<IdentityDbContext>(options => options.UseNpgsql(identityApplicationConnection));
+services.AddTasselliAccessChain<IdentityDbContext>(
+    options => options.ChainRefreshEvents = true,
+    sealerContextFactory: provider => identitySealerFactory);
+```
+
+Imposta `PrefixedPartitionsOnly` solo nel rilascio che porta ogni scrittore a
+partizioni con prefisso (vedi "Aggiornare dalla 0.31.0"). L'host rilegge ogni
+minuto la lista del router, quindi un database che aggiungi viene sigillato dal
+refresh successivo. Usa 24 ore per l'intervallo dei checkpoint, come spiega
+"Scegliere l'intervallo dei checkpoint". `AddTasselliAccessChain` richiede un
+signer di checkpoint registrato, e il sealer dei tenant registra quello
+predefinito. Nessun test sigilla ancora una access chain sotto il sealer dei
+tenant; il controllo di registrazione è l'unica parte provata, quindi esegui un
+tuo sigillo e una tua verifica di una chain `Access` prima di farci
+affidamento.
+
+Le registrazioni rifiutano di avviarsi in questi casi, per esempio, ciascuno
+indicando la correzione:
+
+| Registrazione | Rifiutata quando |
+| --- | --- |
+| `AddTasselliAuditTenantSealer` | `PrefixedPartitionsOnly` è false, o è registrato anche `AddTasselliAuditSealer` |
+| `AddTasselliAuditSealer` | L'host registra un proprio `ITenantDatabaseRouter`; sigilla un solo database, e lì le partizioni nominano i database |
+| `AuditPartitionOptions.PrefixedPartitionsOnly` | Non è registrato nessun `ITenantDatabaseRouter` |
+| `AddTasselliAuditRetention` | Non c'è una chiave di retention valida adesso, o nessun principal di retention con il router integrato, nello stesso container c'è un sealer o un signer di checkpoint, una chiave di retention condivide id o chiave pubblica con una chiave di checkpoint, o mancano sorgente e recorder della chain di accesso |
+
+### Passo 5: esportare, leggere e verificare
+
+```csharp
+services.Configure<AuditPartitionOptions>(options => options.PrefixedPartitionsOnly = true);
+services.AddTasselliAuditExport(options => options.PublicKeys = checkpointPublicKeys);
+services.AddTasselliAuditEntryReader<TenantDbContext>();
+services.AddTasselliAuditInspectionRecorder<IdentityDbContext>();
+```
+
+Mappa le route come in "Mappare le route" e "Leggere il registro delle
+modifiche". Ogni richiesta nomina una partizione, e il tuo permission binder e
+`IAuditReadAccess` devono autorizzare l'intera partizione, `s{Index}.` compreso:
+le chiavi azienda possono ripetersi tra database di tenant, quindi `s1.c-acme` e
+`s2.c-acme` possono essere due aziende. I nodi che verificano chain con posizioni
+ritirate impostano anche `RetentionKeys` e `MinimumRetention` sulle opzioni di
+export.
+
+### Passo 6: ritirare con un host dedicato
+
+```csharp
+services.AddDbContextFactory<IdentityDbContext>(options => options.UseNpgsql(identityApplicationConnection));
+services.AddTasselliAccessChainRecorder<IdentityDbContext>();
+services.AddTasselliAuditRetention(options =>
+{
+    options.Signing = new AuditCheckpointSigningOptions { Keys = [new("retention-2026", retentionPem)] };
+    options.Classes[""] = TimeSpan.FromDays(3653);
+    options.Classes["r2"] = TimeSpan.FromDays(731);
+    options.CheckpointKeys = checkpointPublicKeys;
+    options.PassInterval = TimeSpan.FromHours(6);
+});
+```
+
+Registra lo stesso router. L'host apre ogni database come `Retention`, e quel
+principal ha bisogno solo dei diritti di retention di "Concedere i permessi del
+database". Leggi "Ritirare le voci vecchie" e "Chiavi e chi le detiene" prima
+della prima esecuzione.
+
+### Spostare un'azienda in un altro database
+
+Una chain non si sposta mai: la sua partizione nomina il database in cui è nata e
+ogni anello ne fa l'hash. Tasselli non ha un'operazione che sposti un'azienda,
+quindi i passi sono tuoi. Scrivi una ultima voce nella vecchia chain che nomini
+la nuova partizione e lascia che un checkpoint la copra; apri la nuova chain
+dell'azienda nel database di destinazione con il prefisso di destinazione, con
+una prima voce che nomini l'id della vecchia chain e l'hash del suo checkpoint
+finale; tieni la vecchia chain in sola lettura nel suo database fino alla fine
+della retention, oppure esportala su uno storage write-once con una propria data
+di fine prima di dismettere il database. La storia completa di un'azienda sono
+allora due partizioni, e una lettura prende una partizione per richiesta.
+
+## Costruire il registro delle modifiche di un'azienda
+
+Questa ricetta costruisce la "storia di questo record" che un prodotto mostra al
+personale di un'azienda: cosa è cambiato, chi l'ha cambiato, perché, con le
+parole del prodotto, con i valori protetti dietro uno step-up recente. Non tiene
+nel trail nulla che non puoi tenere per tutta la vita del trail (vedi
+"Cancellazione e audit trail"). Disponibile da **0.32.0**. Un host con un
+database per tenant configura prima le partizioni, come in "Eseguirlo con un
+database per tenant"; un host con un solo database scrive su `default` o su una
+partizione del resolver ("Partizioni e multi-tenancy") e segue gli stessi passi.
+
+### Passo 1: contrassegnare i record e nominarne i campi
+
+Dai a ogni entità un nome di tipo stabile, e a ogni campo una chiave stabile e un
+suggerimento che dice ai lettori come mostrarlo:
+
+```csharp
+modelBuilder.Entity<Invoice>(invoice =>
+{
+    invoice.Property(row => row.Version).IsConcurrencyToken();
+    invoice.IsAuditedRecord(options => options
+        .EntityType("sales.invoice")
+        .ReasonRequired(AuditReasonRequirement.OnModifyAndDelete)
+        .Field(row => row.Status, "status", AuditFieldHint.Enum<InvoiceStatus>(status => status.ToKey()))
+        .Field(row => row.CustomerId, "customer", AuditFieldHint.Reference("sales.customer"))
+        .Field(row => row.Total, "total", AuditFieldHint.Decimal)
+        .Protect(row => row.BankDetails));
+});
+```
+
+- Il nome di tipo con i punti permette a un lettore di elencare un modulo con
+  `entityType=sales.`.
+- Una persona o un'azienda in un valore è un `Reference`: la voce memorizza la
+  chiave e il tipo stabile, e la tua schermata risolve il nome attuale quando
+  disegna. Un nome memorizzato come testo resta nel trail per sempre.
+- Le etichette degli enum sono chiavi stabili, mai testo tradotto. Traducile
+  nella schermata.
+- Fissa la forma auditata con un test di `AuditModelSnapshot.Describe`, così una
+  chiave rinominata fa fallire un test invece di spezzare lo storico di un
+  campo.
+
+"Chiavi stabili e suggerimenti di visualizzazione" ha le regole e cosa cambia
+quando adotti `Field` su un campo che ha già delle voci.
+
+### Passo 2: registrare motivi e attori che puoi conservare
+
+- Chiedi un motivo sulle modifiche e invia un codice dal tuo catalogo,
+  `new AuditReason("invoice.approved")`. Lascia il testo null: viene memorizzato
+  in chiaro e con hash, e non può mai essere rimosso, quindi non deve portare i
+  dati di nessuno.
+- Usa `AddTasselliAuditSessionActor`. Lascia `DisplayName` null, e lo snapshot in
+  chiaro non può essere cancellato, quindi tienilo null. La schermata risolve
+  `actor.key` tramite la tua tabella utenti: la chiave è
+  `AuthenticationRules.SubjectKey(subject)`, quindi memorizzala accanto a ogni
+  utente, oppure calcolala quando disegni.
+- Tieni fuori dal trail i dati che non ti serve conservare: `Exclude`. `Protect`
+  limita chi può leggere un valore, non quanto resta: un valore protetto viene
+  conservato fino al ritiro della sua chain, come ogni altro.
+
+### Passo 3: delimitare e correlare ogni caso d'uso
+
+Apri la partizione dopo il tuo controllo sull'azienda, e lega le voci di
+un'operazione con l'id della tua riga di operazione:
+
+```csharp
+using (auditScope.BeginPartition(partition, "company-member"))
+using (auditScope.Begin(new AuditReason("invoice.approved"), correlationId: operation.Id.ToString("N")))
+{
+    invoice.Approve();
+    await context.SaveChangesAsync(cancellationToken);
+}
+```
+
+Un id di correlazione è lungo al massimo 64 caratteri; senza, le voci portano
+l'id di trace corrente. Tieni una chiave di operazione più lunga nella tua riga e
+metti nello scope l'id della riga.
+
+### Passo 4: lasciare che un'azienda spenga il registro
+
+Un'azienda che può spegnere il proprio registro delle modifiche ha bisogno della
+policy di chain (`AddTasselliChainCapturePolicy`), così il trail stesso mostra
+quando la cattura si è fermata e quando è ripartita. La policy richiede un
+router: un host con un solo database registra prima
+`AddTasselliSingleTenantDatabase`, e l'host rifiuta di avviarsi senza. Autorizza
+prima il chiamante, come spiega "Attivare la cattura per azienda". Un'azienda che
+non può mai spegnerlo non ha bisogno di nulla qui: ogni voce viene catturata.
+
+### Passo 5: leggere il registro
+
+Registra il lettore e la tua porta di accesso, e mappa le route come in "Leggere
+il registro delle modifiche". La porta decide, per partizione, chi legge adesso e
+chi può rivelare:
+
+```csharp
+public sealed class CompanyAuditReaders(ICompanyAccess companies) : IAuditReadAccess
+{
+    public async ValueTask<AuditReader?> ResolveReaderAsync(
+        ClaimsPrincipal principal, string partition, CancellationToken cancellationToken)
+    {
+        string? subject = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (subject is null || !AuditPartitions.TryParse(partition, out AuditCompanyPartition company))
+        {
+            return null;
+        }
+        // Your own check, per tenant database and company key, retention class aside.
+        CompanyRole? role = await companies.RoleAsync(subject, company.Index, company.CompanyKey, cancellationToken);
+        return role is null ? null : new AuditReader(subject, role.MayRevealAudit);
+    }
+}
+```
+
+`ICompanyAccess` e `CompanyRole` sono tuoi. Una risposta null è un 404, quindi
+un'azienda che il chiamante non può leggere sembra una che non esiste.
+`AuditReader.SubjectKey` è solo l'ispettore registrato quando non c'è un attore
+utente registrato; impostalo a `AuthenticationRules.SubjectKey(subject)` del
+soggetto autenticato, non al claim grezzo, così coincide con le chiavi attore
+nelle voci. Poiché la partizione nomina una classe di retention (`s12.c-acme.r2`),
+il registro di un'azienda è una partizione per classe: chiedi una volta per
+ciascuna.
+
+Una lista risponde con una pagina, prima le più recenti, e ogni elemento è fatto
+così (valori inventati):
+
+```json
+{
+  "id": "0197a3c4-5e1b-7c52-9d0e-1f2a3b4c5d6e",
+  "recordedUtc": "2026-12-01T09:14:07.1234567Z",
+  "action": "Modified",
+  "entityType": "sales.invoice",
+  "entityKey": "[\"3f2504e0-4f89-41d3-9a0c-0305e82c3301\"]",
+  "actor": { "key": "9b2c...", "kind": "User", "onBehalfOfKey": null, "displayName": null },
+  "reason": { "code": "invoice.approved", "text": null },
+  "authority": "company-member",
+  "correlationId": "5d0c8e0a7b1f4c3a9e6d2b4f8a1c7e30",
+  "targetEntryId": null,
+  "sealed": true,
+  "sequence": 41,
+  "fields": [
+    { "key": "BankDetails", "capture": "protected" },
+    { "key": "customer", "capture": "plain", "old": "c-17", "new": "c-42",
+      "format": "reference", "ref": "sales.customer" },
+    { "key": "total", "capture": "plain", "old": 120.5, "new": 130, "format": "decimal" }
+  ]
+}
+```
+
+Disegnalo dai campi, non dai nomi delle proprietà:
+
+- Mostra `oldLabel` e `newLabel` quando presenti, tradotti dalla tua schermata, e
+  altrimenti il valore. Mostra un `reference` tramite `ref` e il valore, con un
+  segnaposto quando il record non c'è più.
+- Un campo `protected` mostra che è cambiato e nessun valore. Una rivelazione
+  aggiunge `revealed: { old, new }` oppure `revealError: "unavailable"`.
+- Un campo con `storeGenerated` non ha valore. Un elemento con
+  `fieldsError: "invalid"` non ha `fields`: mostra la voce e di' che il dettaglio
+  non si può leggere.
+- `sealed: false` significa che la chain non copre ancora la voce. Una pagina è
+  una vista, non una prova: dai a un ispettore un'esportazione (sotto).
+
+### Passo 6: rivelare i valori protetti
+
+Mappa le route di rivelazione con lo step-up di "Rivelare i valori protetti".
+Una schermata chiede la stessa query sulla forma `/reveal` dopo aver ottenuto lo
+step-up (una prova nell'header di step-up, o una finestra di elevazione aperta),
+per al massimo 20 voci a pagina. Mostra il motivo per cui lo chiedi: ogni
+rivelazione viene registrata in `Access:<partition>` con la persona presente, e
+una schermata che apre una finestra una volta lascia a chi legge di scorrere lo
+storico di un record senza una prova per pagina.
+
+### Passo 7: consegnare la prova a un ispettore
+
+Esporta una partizione e un intervallo come in "Esportare per l'ispezione", e dai
+all'ispettore le chiavi pubbliche e `tasselli-audit` ("Verificare
+un'esportazione"). Esporta fino a un checkpoint (`to`) per consegnare una copia
+interamente firmata.
+
+## Cancellazione e audit trail
+
+Questa sezione enuncia la posizione che la libreria prende e cosa lascia a te. È
+una posizione tecnica, non una consulenza legale: il tuo consulente la conferma
+per il tuo prodotto e la tua giurisdizione.
+
+L'audit trail viene conservato, non cancellato. `ISubjectEraser` lascia in pace
+l'audit trail e aggiunge un evento `Authentication.SubjectErased` (vedi
+[l'access context](doc:access-context)). Una voce è inserita nell'hash di una
+chain, quindi modificarne o eliminarne una rompe la chain per progetto. L'unico
+modo in cui le voci se ne vanno è il ritiro: intere posizioni fino a un
+checkpoint firmato, una volta trascorso il periodo di retention della chain
+("Ritirare le voci vecchie"). Lo shredding delle chiavi per soggetto non c'è
+nella 0.32.0: nessuna parte della libreria cifra le voci per soggetto, e la
+cattura `Protected` non è un sostituto, perché il suo ambito di chiave è
+(partizione, tipo di entità, campo), non un soggetto.
+
+Cosa ne segue:
+
+- L'articolo 17(3)(b) del GDPR copre i record che il titolare deve conservare in
+  forza di un obbligo di legge, e solo quelli. Metti un tipo di entità in una
+  chain con il periodo di retention lungo solo quando un tale obbligo lo copre,
+  per esempio le registrazioni contabili in diversi Stati membri dell'UE. Ogni
+  altro tipo di entità ha bisogno di una propria base e di un periodo più breve:
+  scrivilo in una chain con un'altra classe di retention
+  (`AuditPartitions.Company(index, company, "r2")`) e dai a quella classe un
+  periodo più breve in `AuditRetentionOptions.Classes`. La retention funziona per
+  chain, quindi ogni classe si ritira con la propria tempistica. Le voci
+  conservate sono trattate solo per lo scopo della retention e lette solo con il
+  permesso del registro delle modifiche. Se si applichi loro una limitazione
+  dell'articolo 18 lo decide il consulente.
+- Un flusso scrive una partizione, e un `BeginPartition` annidato con un'altra
+  partizione lancia un'eccezione a meno che lo scope esterno sia
+  cross-partition, quindi un caso d'uso che modifica entità di due classi le
+  salva in due scope, uno dopo l'altro.
+- La copia write-once di un `IAuditRetirementArchive` è una copia di dati
+  personali. Ha bisogno di una propria data di fine e di una propria
+  cancellazione, o sopravvive al periodo per cui è stata fatta.
+- Le chiavi attore sono pseudonimi, non anonime. La chiave è lo SHA-256 in
+  esadecimale minuscolo dell'authority, un byte zero e l'id utente, quindi
+  chiunque abbia un id utente e l'authority può calcolarla, e l'`EntityKey` di un
+  record utente o persona può portare quell'id utente. È la stessa
+  pseudonimizzazione che l'evento di cancellazione descrive per
+  `erased:<ErasureId>`.
+- `DisplayName` e il testo libero di un `AuditReason` sono memorizzati in chiaro
+  e con hash, quindi nessuno dei due può essere rimosso. Lascia `DisplayName`
+  null (l'attore di sessione lo fa) e invia codici motivo, mai testo che possa
+  nominare una persona.
+- Un valore che nomina una persona è una chiave con un suggerimento `Reference`,
+  non il nome, a meno che il record stesso sia sotto l'obbligo di conservazione.
+  Il nome vive allora nelle tue tabelle, dove la cancellazione lo raggiunge.
+
+Di' ai tuoi operatori cosa dice la tabella della cancellazione nell'[access
+context](doc:access-context): le voci dell'audit trail (il registro delle
+modifiche) sono conservate fino al ritiro della loro chain, e le chiavi attore
+restano calcolabili dall'id utente.
 
 ## Distribuirlo in sicurezza
 
@@ -1704,6 +2248,39 @@ Funzioni facoltative del database come le ledger table di SQL Server, la
 row-level security di PostgreSQL e i backup write-once sono una tua scelta e non
 sono richieste.
 
+#### Permessi con un database per tenant
+
+Ogni database di tenant ha le proprie `audit_entries`, `audit_pending`,
+`audit_seals`, `audit_chain_heads`, `audit_checkpoints` e `audit_retirements`,
+quindi le righe `audit` della tabella valgono in ogni database di tenant, per gli
+stessi tre principal. Le righe `security` valgono una volta, nel database a cui
+si connette il tuo context delle identità: la access chain, gli eventi di
+ispezione e `Audit.Retired` stanno lì, a qualunque tenant appartenga una chain.
+
+Non eseguire gli script qui sopra invariati in un database di tenant. Lo script
+PostgreSQL nomina entrambi gli schemi in singole istruzioni (`GRANT USAGE ON
+SCHEMA audit, security`, e ogni `GRANT` sulle tabelle `audit.` insieme alle
+tabelle `security.`), quindi fallisce dove lo schema `security` non esiste.
+Dividilo per schema: tieni gli oggetti `audit` e `USAGE ON SCHEMA audit` per i
+database di tenant, e gli oggetti `security` e `USAGE ON SCHEMA security` per il
+database delle identità. Lo script SQL Server ha un'istruzione per oggetto,
+quindi elimina le righe dell'altro schema. I ruoli PostgreSQL appartengono al
+server, quindi esegui le istruzioni `CREATE ROLE` una volta per server e le
+istruzioni `GRANT` una volta per database. Utenti e ruoli SQL Server
+appartengono a un database, quindi creali in ciascuno.
+
+Aggiungi un nuovo database di tenant a questa procedura prima che il router lo
+elenchi. Il sealer dei tenant apre ogni database elencato come principal del
+sealer, quindi aspettati che la passata di un database senza i grant fallisca.
+
+Il router sceglie con quale principal si connette ogni ruolo di accesso.
+Tasselli non può vederlo per un tuo router: un router che apre `Sealer` o
+`Retention` come principal applicativo elimina la separazione che queste
+tabelle descrivono, e Tasselli non lo rileva (vedi [database dei
+tenant](doc:tenant-databases)). Solo il router integrato rifiuta all'avvio un
+principal di retention mancante. Prova i ruoli da te: apri ciascuno e prova un
+`UPDATE` di `audit_entries`, che ogni principal deve vedersi rifiutare.
+
 ## Errori e metriche
 
 `AuditException` porta uno di questi codici. Un salvataggio o un append che
@@ -1737,6 +2314,87 @@ tag `tasselli.database` che porta l'indice. Imposta avvisi su
 `retirements_refused`, `content_mismatches`, `orphan_entries`,
 `verification_failures`, `foreign_chains` o `closed_chain_pending` diversi da
 zero, e su un `seal_lag` in crescita.
+
+## Aggiornare dalla 0.31.0
+
+Cosa non cambia: nessun contenuto di hash, quindi ogni chain scritta dalla 0.31.0
+verifica invariata e resta sigillabile. I test di Tasselli conservano un database
+che la 0.31.0 ha scritto e sigillato (cinque voci, cinque sigilli, un checkpoint
+firmato) e controllano che le sue voci mantengano i loro hash, che verifichi e
+che accetti voci nuove con suggerimenti di visualizzazione e verifichi ancora.
+L'aggiornamento non riscrive nessuna riga, e Tasselli non applica nessuna
+modifica di schema per te. Procedi con questi passi in ordine:
+
+1. Genera le migration consumer per i tuoi context e leggile prima di applicarle.
+   Aggiungono l'indice `(ChainId, EntityType, EntityKey, RecordedUtcTicks, Id)`
+   a `audit_entries` e sostituiscono `(ChainId, RecordedUtcTicks)` con
+   `(ChainId, RecordedUtcTicks, Id)`; allargano `Format` di
+   `authentication_audit_inspection` da 16 a 80 caratteri; e, se mappi
+   `ApplyTasselliAuditRetirements`, creano `audit_retirements`. Applica la
+   migration delle identità prima di mappare le route di rivelazione o di
+   attivare `RecordViews`, o ogni rivelazione risponde 503. Applica la
+   migration di `audit_retirements` a ogni database che ritira, esporta o
+   verifica una chain ritirata prima che giri l'host di retention. "Migrazione"
+   ha i consigli sulla creazione dell'indice per PostgreSQL e SQL Server.
+2. Applica i nuovi grant ("Concedere i permessi del database"): `SELECT` su
+   `audit_retirements` per i principal applicativo e del sealer, il principal di
+   retention se ritiri, e `SELECT` su `authentication_audit_inspection` per il
+   principal del sealer, che i grant documentati per la 0.31.0 non elencavano.
+3. Controlla le tue route di export e verifica. Una richiesta ora passa solo
+   quando `RequireTasselliAssurance` ha imposto un requisito su di essa. Una
+   convenzione di step-up che dichiara soltanto un `IAssuranceRequirementMetadata`
+   di un tipo tuo passava e ora fa fallire ogni richiesta.
+4. Un host con un solo database non cambia altro. `AddTasselliAuditSealer`
+   continua a funzionare, senza router o con quello integrato. Una partizione di
+   azienda che nomina un indice diverso da 0 viene rifiutata.
+5. Un host con un database per tenant: prima esporta ogni partizione con prefisso
+   che non segue la grammatica delle aziende (`s1.legacy`, per esempio). Fallo
+   sulla 0.32.0 prima di registrare un tuo router o di impostare l'opt-in: fino
+   ad allora le sorgenti registrate rispondono ancora per quelle. Dopo non sono
+   raggiungibili per export o verifica, e il sealer dei tenant non sigilla mai una
+   tale chain, quindi smetti di scriverci e scrivi le voci nuove su partizioni di
+   azienda.
+6. Poi, in un solo rilascio, perché ogni parte rompe l'host senza le altre:
+   - Implementa e registra `ITenantDatabaseRouter`, che la 0.31.0 non aveva
+     ("Passo 1: implementare il router"). `AllAsync` deve elencare ogni
+     database di tenant e l'`AccountDatabase`, e `ForIndexAsync` deve rispondere
+     per ogni indice elencato, o l'host rifiuta di avviarsi. Registrarlo è ciò
+     che fa nominare i database alle partizioni: `AddTasselliAuditSealer`
+     rifiuta di avviarsi accanto a esso, e ogni scrittura su `default` o su
+     un'altra partizione senza prefisso fallisce con `Audit.InvalidPartition`.
+     Quindi va in produzione insieme alle voci seguenti, mai prima.
+   - Cambia la risoluzione delle partizioni, o le chiamate a `BeginPartition`,
+     così che ogni partizione sia `s{Index}.c-{company}`. Da questo rilascio una
+     scrittura su `default`, o su qualsiasi partizione senza il prefisso,
+     fallisce con `Audit.InvalidPartition` e la sua modifica di business viene
+     annullata; non c'è nessuna impostazione che la ammetta.
+   - Sostituisci `AddTasselliAuditSealer` con `AddTasselliAuditTenantSealer` e
+     imposta `PrefixedPartitionsOnly`. `AddTasselliAuditSealer` rifiuta di
+     avviarsi accanto a un tuo router.
+   - Imposta `AuditPartitionOptions.PrefixedPartitionsOnly` allo stesso modo su
+     ogni nodo che legge il registro delle modifiche o esporta senza sigillare
+     ("La regola unica: quando le partizioni nominano i database").
+   - Aspettati che il sealer dei tenant sigilli e chiuda le chain delle vecchie
+     partizioni senza prefisso una volta che sono rimaste quiete per
+     `OrphanAge`. Le voci scritte in una dopo la chiusura non vengono mai
+     sigillate. Raggiungi una chain legacy con il parametro `database` ("Un
+     database per tenant").
+7. Se ritiri delle voci, aggiungi per ultimi l'host di retention, le sue chiavi e
+   il suo principal, dopo che le chain verificano sulla 0.32.0 ("Ritirare le voci
+   vecchie").
+8. Usa lo strumento `tasselli-audit` della 0.32 per i bundle di chain ritirate.
+   Uno strumento 0.31 ignora `origin` e può dichiarare valido un tale bundle senza
+   controllare il ritiro.
+
+I nuovi membri delle interfacce di audit sono membri di interfaccia predefiniti
+(`IAuditScope.BeginPartition`, `IAuditChainSource.ReadOriginAsync`,
+`FindSealAsync` e `CountSealedAsync`, `IAuditCheckpointAnchor.AnchorAsync` con
+un indice di database e `AnchorRetirementAsync`), quindi un'implementazione tua
+compila invariata, ma un `IAuditScope` personalizzato lancia
+`NotSupportedException` da `BeginPartition` finché non lo implementa. Il
+recorder di ispezione ora accetta `Audit.Revealed`, `Audit.Viewed` e
+`Audit.Retired`. `Tasselli.Auditing.EntityFrameworkCore` e
+`Tasselli.Infrastructure` ora referenziano `Tasselli.Tenancy.EntityFrameworkCore`.
 
 Avanti: l'[access context](doc:access-context) e l'[autenticazione
 forte](doc:strong-authentication).
