@@ -1,17 +1,81 @@
-# Notification contracts
+# Notifications
 
-Planned for **0.32.0**. This page lists the contracts in
-`Tasselli.Application.Notifications`: the ports a product implements, the type
-registry, the key grammar, the options and the error codes, and the store in
-`Tasselli.Infrastructure.Notifications`: the tables, the writer, the inbox
-reads and the preference storage, the HTTP routes, the realtime hub and the
-dispatcher that delivers notifications, digest mail included, and the
-one-click unsubscribe route. This page grows into the full guide before the
-release.
+Available since **0.32.0**. Notifications give each person an inbox per
+product scope with an unread count, mail that is immediate or collected into a
+digest, a realtime nudge when something new arrives, preferences per type and
+channel, and a one-click unsubscribe in every mail a person can opt out of.
+Tasselli stores and delivers them; your product decides who is notified, what
+the text says and how the inbox looks.
+
+This guide follows the order in which you build it, starting with
+[how the parts fit together](doc:notifications#how-it-fits-together) and
+[the setup](doc:notifications#set-up): types, ports and store, publishing,
+reading, delivery, unsubscribe, security notices, per-tenant databases and
+erasure. It ends with a [go-live checklist](doc:notifications#go-live) and the
+[reference](doc:notifications#reference).
 
 The existing `IRealtimePublisher`, `NotificationAudience` and `RealtimeNotice`
 are realtime routing types and do not change; the new types are named
 `Inbox...` and `Notification...`.
+
+## How it fits together
+
+Five terms carry the rest of this guide.
+
+| Term | Meaning |
+| --- | --- |
+| Scope | A boundary your product owns, such as a company or a workspace, written as an opaque string. `tasselli:account` is Tasselli's own scope for security notices and is merged into every scope an inbox reads |
+| Type | A registered key such as `helpdesk.ticket.assigned`, with a category, channel defaults and the catalog keys of its title and text |
+| Publisher app | The caller that publishes, granted the type prefixes it may use |
+| Audience | One subject, or one group that your product expands into subjects |
+| Channel | In-app (the inbox and the realtime nudge) or mail (immediate or digest) |
+
+A publication is written in the caller's transaction: the notification, its
+texts in the locales of the recipients and one pending delivery per channel the
+type allows. A hosted dispatcher then claims the deliveries. It sends the
+realtime nudge, expands a group, applies each person's preferences and enqueues
+mail through `IMailOutbox`. The inbox reads (`INotificationInbox`, the HTTP
+routes) and the hub serve the signed-in person; the unsubscribe route serves a
+mailbox provider.
+
+| Package | Holds |
+| --- | --- |
+| `Tasselli.Application` | The contracts and ports in `Tasselli.Application.Notifications`, the options, the error codes, the message formatter and the CLDR plural rules; no persistence |
+| `Tasselli.Infrastructure` | The type registration, the store, the writer, the inbox reads, the dispatcher, the notification erasure and the security notifications |
+| `Tasselli.Notifications.AspNetCore` | The inbox routes, the realtime hub and the one-click unsubscribe route |
+| `Tasselli.Tenancy.EntityFrameworkCore` | The per-tenant database router that notifications and the audit trail share (see [tenant databases](doc:tenant-databases)) |
+
+Your product keeps four things: the three ports (who may read, which catalog
+tenant applies, where to mail), the translation catalogs, the routes with their
+authorization and rate limiting policies, and the screens. The SvelteKit Kit
+serves the inbox routes to the browser through `@tasselli/sveltekit-bff/notifications`
+and answers the unsubscribe prefix with `@tasselli/sveltekit-bff/node-server`
+or `@tasselli/sveltekit-bff/unsubscribe-worker` (see
+[One-click unsubscribe](doc:notifications#one-click-unsubscribe)).
+
+## Set up
+
+1. Register the types and grants
+   ([Register types and grants](doc:notifications#register-types-and-grants)).
+2. Implement `IInboxAccess`, `IInboxCatalogScope` and
+   `IInboxRecipientDirectory` ([Ports](doc:notifications#ports)).
+3. Map the eleven tables in each database that holds notifications, generate
+   your migration and call `AddTasselliNotifications<TContext>()`
+   ([Store](doc:notifications#store)).
+4. Add the dispatcher with `AddTasselliNotificationDispatcher<TContext>()`
+   ([Dispatch](doc:notifications#dispatch)). Without it no realtime nudge and no
+   mail is sent; the inbox still reads.
+5. Map the inbox routes ([HTTP routes](doc:notifications#http-routes)) and, for
+   a live bell, the hub ([Realtime hub](doc:notifications#realtime-hub)).
+6. When a type that is not mandatory allows mail, set the unsubscribe keys and a
+   public origin, map the unsubscribe route and answer its prefix outside your
+   web app ([One-click unsubscribe](doc:notifications#one-click-unsubscribe)),
+   and serve the mail templates ([Mail templates](doc:notifications#mail-templates)).
+7. Optional: [Security notifications](doc:notifications#security-notifications),
+   [Per-tenant databases](doc:notifications#per-tenant-databases) and
+   [Erasure](doc:notifications#erasure).
+
+Then go through the [go-live checklist](doc:notifications#go-live).
 
 ## Register types and grants
 
@@ -72,51 +136,6 @@ The product implements three ports. Tasselli caches none of their answers.
 A group member sees notifications created at or after the instant the member
 joined the group.
 
-## Publication
-
-`InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` carries a
-tone, parameters, a link, an actor (left out of the audience), at most 8
-mentions and an optional lifetime. `InboxAudience.ForSubject` and
-`InboxAudience.ForGroup` build the audience. `IInboxPublisher` publishes and
-saves in its own context and answers `Duplicate = true` for a source key
-already published by the same app in the same scope.
-
-## Options
-
-| Option | Default | Range |
-| --- | --- | --- |
-| `NotificationOptions.DefaultLifetime` | 90 days | 1 to 365 days |
-| `NotificationOptions.AllowedLinkOrigins` | empty: relative links only | `https` origins without path or user info |
-| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | at most 16 locales, the default among them, each with a plural rule |
-| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | rules for every configured locale |
-| `NotificationOptions.CatalogAuthority` | `app` | 1 to 128 characters, the authority passed to `ITranslationCatalogSource` |
-| `NotificationOptions.CatalogCacheDuration` | 30 seconds | 0 (no cache) to 1 hour |
-| `NotificationOptions.CatalogTimeout` | 2 seconds | 100 ms to 30 seconds |
-| `NotificationOptions.MaxGroupRecipients` | 10 000 | 1 to 1 000 000 subjects reached through one group publication |
-| `NotificationOptions.PublishBudget` | null: off | `Max` 1 to 1000 per `Window` of 1 second to 366 days, per publisher app |
-| `NotificationOptions.UnsubscribeKeys` | empty | at most 8 `NotificationUnsubscribeKey(Id, Secret)`, ids 1 to 255 and distinct, secrets of at least 32 bytes; required when a type that is not mandatory allows mail |
-| `NotificationOptions.UnsubscribeTokenLifetime` | 180 days | 7 to 365 days |
-| `NotificationOptions.PreferencesUrl` | null: GET of the unsubscribe route answers 404 | a local path with one leading `/` or an `https` URL without user info, printable ASCII, at most 2048 characters |
-
-The host stops at start when an option is out of range.
-
-## Error codes
-
-| Code | Meaning |
-| --- | --- |
-| `Notifications.WrongStore` | The publishing context is not the database the scope routes to |
-| `Notifications.NotFound` | No reader, no database or no visible notification |
-| `Notifications.Mandatory` | A preference write on a mandatory type |
-| `Notifications.InvalidSetting` | A setting the channel does not accept, or a digest value out of range |
-| `Notifications.Denied` | The hub refused the scope; the client stops |
-| `Notifications.Unavailable` | A product port failed or timed out; the client retries |
-
-`NotificationException` carries one of these codes (or `ActionLimit.Exceeded`).
-`UseTasselliExceptionHandler` answers `Notifications.NotFound` with 404,
-`Notifications.Mandatory` with 409, `Notifications.InvalidSetting` with 400 and
-`ActionLimit.Exceeded` with 429 and `Retry-After`; `Notifications.WrongStore`
-is a programming error and stays a 500.
-
 ## Store
 
 `AddTasselliNotifications<TContext>()` registers the writer, `IInboxPublisher`,
@@ -161,7 +180,22 @@ Instants are UTC ticks. The tables run on SQLite and PostgreSQL in tests and on
 SQL Server 2022 through the `Category=Postgres` suite; the SQL Server DDL is
 checked without filtered indexes.
 
-### Publish
+## Publish
+
+A publication is one event for one audience in one scope. The writer adds it to
+your transaction, the publisher saves it on its own, and the dispatcher
+delivers it afterwards.
+
+### Publication
+
+`InboxPublication(Scope, PublisherApp, Type, Audience, SourceKey)` carries a
+tone, parameters, a link, an actor (left out of the audience), at most 8
+mentions and an optional lifetime. `InboxAudience.ForSubject` and
+`InboxAudience.ForGroup` build the audience. `IInboxPublisher` publishes and
+saves in its own context and answers `Duplicate = true` for a source key
+already published by the same app in the same scope.
+
+### Write a publication
 
 `INotificationWriter` adds a publication to the caller's context;
 nothing is saved until the caller saves, so the notification commits or rolls
@@ -229,14 +263,49 @@ stops the start; one in another locale logs a warning and counts
 `tasselli.notifications.start_check_warnings`, since publications fall back.
 The check also reports a declared sample parameter that no pattern uses, the
 sign of an apostrophe that swallowed a placeholder. A catalog source that loads
-lazily may answer differently later; the check does not cover that case.
+lazily may answer differently later; the check does not cover that case. The
+rules translators follow are in
+[Write patterns for translators](doc:notifications#write-patterns-for-translators).
 
 Patterns use the message formatter (named placeholders and plural selection,
 see [presentation and localization](doc:presentation-localization#notification-message-formatter)) with
 `NotificationOptions.PluralRules`, the generated CLDR table by default; the
 host stops at start when a configured locale has no plural rule.
 
-### Read
+### Write patterns for translators
+
+Translators write the patterns in your catalog, so the rules of the
+[notification message formatter](doc:presentation-localization#notification-message-formatter)
+reach them. Give them these:
+
+- Use the placeholders the type declares and no others. A type's `Sample`
+  names its parameters; a pattern that needs a parameter the publisher did not
+  pass fails the publication in the default locale and falls back in another.
+- Write plurals with `plural` and always an `other` branch, as in
+  `{n, plural, one {# file} other {# files}}`. An exact `=0` branch wins over a
+  category. Languages with more than two categories need their own branches:
+  do not reuse the English pair.
+- An apostrophe before a placeholder swallows it: in `l'{name}` it opens a
+  quoted span. Write `l''{name}` or use the typographic apostrophe U+2019,
+  which is plain text. An apostrophe elsewhere, as in `dell'ordine`, needs no
+  escape. The start check reports a declared parameter that no pattern uses.
+- Only named placeholders and `plural` exist: no dates, numbers, `select` or
+  ordinals. Format a date or a number in your product and pass it as a
+  string.
+- Pass the number of a plural as a JSON number, not as a string.
+- Patterns are plain text for the interface, and the mail template encodes
+  them for HTML. A title is one line of at most 160 characters and a text keeps
+  its newlines up to 1000; a parameter value is cut at 120 characters. Keep
+  markup and links out of the pattern: the link is its own field.
+- Provide the keys for every locale in `NotificationOptions.Locales`. A
+  missing key falls back to the parent locale, then to the default locale, and
+  counts on `tasselli.notifications.text_fallbacks`.
+
+Developers check the catalog with the start check (see [Texts](doc:notifications#texts)):
+it formats every type's `Sample` in every configured locale, stops the start
+for the default locale and warns for the others.
+
+## Read the inbox
 
 `INotificationInbox` serves one product scope merged with the account scope.
 Every call resolves the reader through `IInboxAccess` first; a malformed or
@@ -268,93 +337,6 @@ Every call resolves the reader through `IInboxAccess` first; a malformed or
   `Notifications.Mandatory`; a setting the channel does not accept, an hour
   outside 0 to 23 or a weekday outside 1 to 7 throws
   `Notifications.InvalidSetting`.
-
-
-### Per-tenant databases
-
-A host with a database per tenant registers its own `ITenantDatabaseRouter`
-before `AddTasselliNotifications`, once for notifications and audit. Every
-database the router lists maps the eleven tables, the account database
-included; the account database may use another `DbContext` type than the
-tenant databases, since the router hands out plain `DbContext` instances.
-
-- `ForScopeAsync` maps a product scope to exactly one database, so scope
-  strings must be unique across tenants. A null answer is
-  `Notifications.NotFound` on reads.
-- `IndexOfAsync` answers which database a caller's context is on, from the
-  product's own tenant resolution (for example a tag it sets on the contexts it
-  opens). The writer refuses with `Notifications.WrongStore`, before adding
-  anything, a context the router cannot place (null), a context on another
-  database than the scope's, and a `tasselli:account` publication on any
-  database but `AccountDatabase`.
-- Reads open the scope's database and the account database with
-  `TenantDatabaseAccess.Application`, only after the reader resolved. The list
-  merges both newest first; on an equal creation instant the scope's row comes
-  first, and the cursor keeps one position per database index, so a database
-  that runs out of rows leaves the other paging. Mark read writes in the
-  database that holds the notification; read-all writes one watermark in each.
-- Indexes are non-negative, unique and stable across restarts: the cursor and
-  the dispatcher name a database by its index.
-
-An account database of another context type gets the dispatcher's work hint
-through `AddTasselliNotificationWorkHint<TOtherContext>()` (see
-[Dispatch](doc:notifications#dispatch)).
-The router's own contexts need the hint too: a context the router builds in
-`OpenAsync` adds the registered `NotificationWorkHintForwarder` to its
-options, or publications through `IInboxPublisher.PublishAndSaveAsync` and the
-Tasselli security publisher, which open their context through the router,
-wait for the database's next poll (up to 30 seconds).
-
-A database whose pass fails is skipped for 30 seconds, a fixed delay and not
-an option; a work hint does not shorten it, and the other databases keep their
-own schedule meanwhile.
-
-### Erasure
-
-`AddTasselliNotificationErasure()` adds the notification stage to the subject
-erasure (see [Erase a data subject](doc:access-context#erase-a-data-subject)).
-Call it after `AddTasselliNotifications` and `AddTasselliSubjectErasure`:
-
-```csharp
-builder.Services.AddTasselliNotificationErasure();
-```
-
-The stage (`SubjectErasureStage.Notifications`, 150) runs after the first mail
-pass and before detection, and again after the identity stage, before the
-last mail pass, so a notification a product participant or a security notice
-wrote meanwhile is removed in the same run. Each pass opens every database `AllAsync` lists, the
-account database included, with `TenantDatabaseAccess.Application`, and finds
-the subject by its account key:
-
-| Rows | Action |
-| --- | --- |
-| Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
-| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted; the link stays, since your product controls it |
-| `tasselli:account` notifications whose source key names the subject as the staff member of an impersonation (its account key, or the SHA-256 of one of `ActorKeys`) | Kept and redacted as above; that key in the source key replaced with a random `erased-` token |
-| Delivery address snapshots equal to one of `MailAddresses` | Cleared |
-| Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
-
-Actor keys are compared without case. Group notifications that do not
-mention the subject are not touched. Mail the
-dispatcher already enqueued is erased by the mail stage, by address.
-
-The report holds one entry per database, `notifications:<index>`: `Deleted`
-counts the rows deleted, `Redacted` the notifications redacted plus the
-address snapshots cleared, summed over both passes. A redaction batch that
-would change nothing stops that database as `Partial`, and the run is
-`Incomplete`. A database that fails (it cannot
-be opened, or a statement throws) is `Failed` with `Erasure.ParticipantFailed`
-and logged with its index; the other databases are still erased and the run
-is `Incomplete`. Every step can run again, so a rerun with the same
-`ErasureId` finishes the failed database. A notification is redacted in the
-same save that clears its author and deletes the mention, so a failure never
-leaves a row the rerun cannot find. A decoy run opens every database in both
-passes and runs the same lookups, writes nothing and reports zeros. A legacy erasure looks up
-only the legacy account key.
-
-Your product makes the subject unknown to `IInboxAccess` and the recipient
-directory before it calls the eraser. A notification published after the
-second pass is removed by a rerun.
 
 ## HTTP routes
 
@@ -394,132 +376,6 @@ value; a missing, empty, malformed or `tasselli:` scope answers 404.
 body is the `value` of the Tasselli result envelope
 (`{ "isSuccess": true, "value": ... }`); a failure is the envelope with
 `error.code` and `traceId`. Answers carry `Cache-Control: no-store`.
-
-## One-click unsubscribe
-
-Mail of a type that is not mandatory, immediate or digest, carries the RFC
-2369 `List-Unsubscribe` header with an https URL and the RFC 8058
-`List-Unsubscribe-Post: List-Unsubscribe=One-Click` header. Mandatory mail,
-Tasselli's security notices included, carries neither. The URL is
-`PublicUnsubscribeOrigin` (or `PublicOrigin`) + `UnsubscribePath` + a token,
-and it is served by:
-
-```csharp
-builder.Services.AddTasselliNotifications<AppDbContext>(options =>
-    options.UnsubscribeKeys =
-    [
-        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
-    ]);
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("unsubscribe", http => /* a partition per client address */);
-});
-app.UseRateLimiter();
-app.MapTasselliNotificationUnsubscribe(
-    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
-    "unsubscribe");
-```
-
-The route is anonymous, has no antiforgery check and requires the named rate
-limiting policy. Mapping throws `ArgumentException` for a blank policy or a
-pattern that does not end with `/{token}`, and `InvalidOperationException`
-without `AddTasselliNotifications` or without a key.
-
-| Method | Request | Answer |
-| --- | --- | --- |
-| `POST` | `application/x-www-form-urlencoded` or `multipart/form-data`, at most 8 KiB (boundaries and part headers included), with exactly one field `List-Unsubscribe` equal to `One-Click` | 200 with an empty body, whatever the outcome |
-| `GET` | | 303 to `PreferencesUrl` when set, else 404; changes nothing and does not read the token |
-
-Every answer, refusals included, carries `Cache-Control: no-store`,
-`Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A wrong content
-type, a larger body, a missing, repeated or different field, a bad token and
-an error of the store all answer the same empty 200, so the answer tells
-nothing about the token. The time an answer takes is not made uniform. With
-the rate limiter, set `RejectionStatusCode` to 429 and a `Retry-After`: the
-kit's forwarders pass a 429 on and turn other statuses into the empty 200, so
-a rejection left at the default 503 reaches the mailbox provider as a success
-and that unsubscribe is lost. One-click POSTs come from the mailbox
-providers' servers, a few addresses that carry every recipient's clicks:
-size the limit for that volume per address, or partition by something other
-than the address, never by a value of the request body.
-
-**Where the URL must point.** Mailbox providers post the form without the
-app's `Origin` and without cookies, which SvelteKit refuses before any hook.
-Point the URL at a path that bypasses SvelteKit: the kit's Node server
-pre-handler (`startNodeServer({ unsubscribe })`), its unsubscribe Worker, or a
-proxy rule that sends only the prefix to the backend. The kit's default prefix
-is `/notifications/unsubscribe/`, the default `UnsubscribePath`. The
-forwarders set `X-Bff-Secret` and `X-Bff-Client-IP`; with the BFF client IP
-middleware the rate limiter sees each client's address. A proxy that cannot
-set the headers needs its own per-client limit on the prefix.
-
-**Token.** `u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
-characters. The 26-byte payload holds the key id, the store index of the
-database (`TenantDatabase.Index`), the id of a `notification_unsubscribe_targets`
-row and the issue time in Unix seconds; no subject, address, scope or type. A
-token is accepted only in its canonical spelling, signed by a configured key
-of its id, issued at most 5 minutes ahead of the clock and less than
-`UnsubscribeTokenLifetime` ago, naming a store the router knows and a target
-row that has not expired.
-
-**Keys and rotation.** Keep each secret (at least 32 random bytes) in the
-secret store. The first key signs and every key verifies. To rotate, put the
-new key first, keep the old one after it for `UnsubscribeTokenLifetime`, then
-remove it; mail signed with a removed key stops working. Start fails without a
-key when a type that is not mandatory allows mail, and the dispatcher's start
-fails without `PublicUnsubscribeOrigin` or `PublicOrigin` then.
-
-**Effect.** A type target sets that subject's mail setting for the type in
-the scope to Off; a digest target turns the scope's digest switch off and
-keeps the hour, the weekday and every per-type setting. Nothing else changes:
-no in-app setting, no other scope, no mandatory type, no read, no sign-in. A
-type that is gone, mandatory or no longer sends mail is left alone. The
-effect is idempotent, and every write is guarded on the database, so it never
-overwrites a newer choice:
-
-- a type token issued before the preference row's last update is ignored;
-- a digest token issued before the digest switch last changed is ignored, while
-  an edit of the hour or weekday does not void it.
-
-A digest whose switch is off when it is due is Skipped, so an unsubscribe
-also stops the digest already pending. A preference or digest setting is
-inserted only while the target row exists, in the same transaction, and
-subject erasure deletes the targets first, so an unsubscribe racing an erasure
-writes nothing for the erased subject.
-
-So an old mail cannot undo a later choice to turn mail back on. The issue time
-has one-second precision, and a token issued within the second of a later
-write counts as issued before it.
-
-**Targets.** One row per (subject, scope, type) and one per (subject, scope)
-digest, reused by every mail to it, written before the mail is enqueued: one
-read per batch of 50 immediate recipients (or per digest), an insert of the
-missing rows and one guarded update of the rows whose expiry falls less than
-30 days beyond the new token's expiry, which moves it 60 days beyond. So a
-busy target is written about once a month, and its expiry is never lowered.
-A row the purge deleted while a batch ran is inserted again, so no mail names
-a purged target. Raising `UnsubscribeTokenLifetime` later does not extend the
-existing rows: their expiry moves only when a new mail reaches the threshold,
-so a link of an earlier mail may stop working before the longer lifetime
-ends.
-The rows outlive the notifications, recipients and digests the retention
-purges, so a link keeps working for its whole lifetime, and they are purged
-at their own expiry.
-
-**Logs.** The path holds the token. Tasselli never logs it: its traces use
-the route template and the route logs only error types. The ASP.NET Core
-hosting log (`Microsoft.AspNetCore.Hosting.Diagnostics`) and proxies write the
-raw path: redact the path under the prefix there, or lower that category.
-
-**DKIM.** The signature must cover `List-Unsubscribe` and
-`List-Unsubscribe-Post` (RFC 8058 section 3.1); whether it does depends on the
-sender. Exchange Online drops `List-Unsubscribe-Post` (see the transactional
-mail guide), so one-click works only with senders that keep it.
-
-Metrics: `tasselli.notifications.unsubscribes` tagged with the outcome
-(`Applied`, `Unchanged`, `Superseded`, `Refused`) and
-`tasselli.notifications.unsubscribe.refused_bodies`, never an identifier.
 
 ## Realtime hub
 
@@ -563,6 +419,14 @@ out is logged as a warning with the exception type only. A reader with an
 invalid subject or group aborts the connection. Match the code at the end of
 the message.
 
+A browser reaches the hub through the BFF's realtime relay (see
+[Serve realtime hubs through the BFF](doc:bff-authentication#serve-realtime-hubs-through-the-bff)),
+and the Kit calls `Watch(scope)` after every connect. A notice sent while a
+connection was down is lost, so the client reads the inbox again after each
+reconnect. A product that cannot use the relay can read the same notices as
+server-sent events: the Kit's `notifications.stream` opens its own hub
+connection per stream and republishes each `inbox` notice.
+
 ## Dispatch
 
 `AddTasselliNotificationDispatcher<TContext>()` registers the hosted
@@ -573,7 +437,7 @@ commits delivery rows passes that database at once on the publishing node.
 Other nodes find the work by polling, at most `IdleInterval` later.
 
 A database whose contexts are of another `DbContext` type, such as an account
-database (NT 5), gets the same hint with
+database, gets the same hint with
 `AddTasselliNotificationWorkHint<TOtherContext>()`, called after the
 dispatcher registration. For context options built by hand, add the
 registered `NotificationWorkHintForwarder` as an interceptor:
@@ -639,7 +503,7 @@ again at once while the fan-out has pages left. A page:
 3. In one short transaction (A), inserts the digest rows the page's digest
    recipients need and does not find, then in another (B) renews the lease
    (guarded by its token), attaches the digest recipients and inserts the
-   page's recipient rows it does not hold yet (see Digest below). A
+   page's recipient rows it does not hold yet (see [Digest](doc:notifications#digest)). A
    retry finds the rows of an earlier attempt and reuses their ids.
 4. Enqueues the Immediate recipients through `IMailOutbox.EnqueueAndSaveAsync`
    in batches of 50, renewing the lease before each batch, with
@@ -650,8 +514,8 @@ again at once while the fan-out has pages left. A page:
    `Link`, `Tone` and `ProductName`, never the parameters. A relative link
    becomes absolute with `PublicOrigin` and is left out without it. For a
    type that is not mandatory, the batch's unsubscribe targets are written
-   first and each mail carries its one-click headers (see One-click
-   unsubscribe). A
+   first and each mail carries its one-click headers (see
+   [One-click unsubscribe](doc:notifications#one-click-unsubscribe)). A
    recipient without an address, or with one the outbox refuses, is Skipped;
    a duplicate deduplication key counts as sent.
 5. Stores the next cursor. The cursor moves only after the page's mails are
@@ -728,7 +592,7 @@ mail per notification. Mandatory types never go to a digest.
   keeps the items the subject may see now and one `IInboxRecipientDirectory`
   call gives the address and locale. With nothing left, or no address, the
   digest is Skipped. Otherwise the scope's digest unsubscribe target is
-  written (see One-click unsubscribe), the lease is renewed under its token (a
+  written (see [One-click unsubscribe](doc:notifications#one-click-unsubscribe)), the lease is renewed under its token (a
   digest another node took over meanwhile is left to it), then one
   `IMailOutbox.EnqueueAndSaveAsync` with
   `DeduplicationKey = "td:" + digestId`, template
@@ -800,36 +664,279 @@ rows covered by the subject's read-all watermark. Mail outbox markers follow
 least the notification lifetime plus the retry window (for example 120 days)
 so a late retry cannot send a mail twice.
 
-### Dispatcher options
+## One-click unsubscribe
 
-| Option | Default | Range |
+Mail of a type that is not mandatory, immediate or digest, carries the RFC
+2369 `List-Unsubscribe` header with an https URL and the RFC 8058
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` header. Mandatory mail,
+Tasselli's security notices included, carries neither. The URL is
+`PublicUnsubscribeOrigin` (or `PublicOrigin`) + `UnsubscribePath` + a token.
+Three parts make it work: the route in the backend, a public path that reaches
+that route without passing through your web app's form handling, and a sender
+that keeps both headers on the way out.
+
+### Map the route
+
+```csharp
+builder.Services.AddTasselliNotifications<AppDbContext>(options =>
+    options.UnsubscribeKeys =
+    [
+        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
+    ]);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("unsubscribe", http => /* a partition per client address */);
+});
+app.UseRateLimiter();
+app.MapTasselliNotificationUnsubscribe(
+    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
+    "unsubscribe");
+```
+
+The route is anonymous, has no antiforgery check and requires the named rate
+limiting policy. Mapping throws `ArgumentException` for a blank policy or a
+pattern that does not end with `/{token}`, and `InvalidOperationException`
+without `AddTasselliNotifications` or without a key.
+
+| Method | Request | Answer |
 | --- | --- | --- |
-| `BatchSize` | 50 | 1 to 500 realtime deliveries per pass |
-| `Lease` | 2 minutes | 30 seconds to 1 hour |
-| `RealtimeBacklog` | 5 minutes | 1 second to 1 day |
-| `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
-| `Parallelism` | 4 | 1 to 256 databases at a time |
-| `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
-| `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
-| `MaintenanceInterval` | 5 minutes | 1 minute to 1 day |
-| `PurgeBatchSize` | 500 | 1 to 10 000 |
-| `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
-| `ProductName` | empty | at most 100 characters |
-| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | an `https` origin without path or user info; one of the two is required when a type that is not mandatory allows mail |
-| `UnsubscribePath` | `/notifications/unsubscribe/` | starts and ends with `/`, letters, digits, `-`, `.`, `_` and `~`, at most 128 characters; origin and path at most 430 characters |
+| `POST` | `application/x-www-form-urlencoded` or `multipart/form-data`, at most 8 KiB (boundaries and part headers included), with exactly one field `List-Unsubscribe` equal to `One-Click` | 200 with an empty body, whatever the outcome |
+| `GET` | | 303 to `PreferencesUrl` when set, else 404; changes nothing and does not read the token |
 
-Sizing: a pass of an idle database runs three claim queries (realtime, mail
-and, when a non-mandatory type allows mail, digest), so 1 000 idle databases
-at a 30-second interval are about 100 small indexed queries per second per
-node.
+Every answer, refusals included, carries `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A wrong content
+type, a larger body, a missing, repeated or different field, a bad token and
+an error of the store all answer the same empty 200, so the answer tells
+nothing about the token. The time an answer takes is not made uniform. With
+the rate limiter, set `RejectionStatusCode` to 429 and a `Retry-After`: the
+kit's forwarders pass a 429 on and turn other statuses into the empty 200, so
+a rejection left at the default 503 reaches the mailbox provider as a success
+and that unsubscribe is lost. One-click POSTs come from the mailbox
+providers' servers, a few addresses that carry every recipient's clicks:
+size the limit for that volume per address, or partition by something other
+than the address, never by a value of the request body.
 
-Metrics on the `Tasselli.Notifications` meter:
-`tasselli.notifications.realtime.sent`, `.realtime.failed`,
-`.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
-`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
-`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.errors`,
-`.digest.roll_overs` (tagged `result=immediate` when an item gave up on the
-digest) and `.purged`. Logs carry error types and codes only.
+### Where the URL must point
+
+Mailbox providers post the form from their own servers, without the app's
+`Origin` and without cookies. SvelteKit refuses such a POST before any hook
+runs, and turning its origin check off is not acceptable. So the URL names a
+path that something else answers before SvelteKit, and that something forwards
+to the route above. There are three layouts:
+
+| Layout | What answers the public prefix | Use it when |
+| --- | --- | --- |
+| Node | `startNodeServer({ unsubscribe })` from `@tasselli/sveltekit-bff/node-server`, a pre-handler in front of adapter-node | The app runs as a Node server |
+| Cloudflare Workers | `createUnsubscribeWorker` from `@tasselli/sveltekit-bff/unsubscribe-worker`, a Worker of its own on a route for the prefix | The app runs on Workers, whose adapter has no custom entry |
+| Proxy | A reverse proxy or an edge rule that sends only the prefix to the backend | You run no Kit forwarder, or a proxy already fronts the backend |
+
+Three values name the same path and must agree: `UnsubscribePath` (what the
+mail's URL names), the forwarders' `prefix` and `upstream` options, and the
+pattern you give `MapTasselliNotificationUnsubscribe`. They default to
+`/notifications/unsubscribe/`, and to the pattern
+`/notifications/unsubscribe/{token}`. Change them together. A proxy that does
+not rewrite paths needs the public prefix and the backend pattern to be equal.
+
+The forwarders pass the method, the token segment (format-checked: `u1.`, then
+35 and 43 base64url characters), a `Content-Type` of
+`application/x-www-form-urlencoded` or `multipart/form-data` and at most 8 KiB
+of body. They add `X-Bff-Secret` and `X-Bff-Client-IP` and nothing else: no
+cookie, no query string, no other header. Every POST answers an empty 200,
+except a 429 with `Retry-After` when the backend limits the client. A GET
+changes nothing: the backend's 303 to `PreferencesUrl` passes only when its
+`Location` is a local path or an `https` URL that does not name the backend,
+and anything else answers 404. Set `PreferencesUrl` to a public page of your
+app, never to a backend host.
+
+The route stays anonymous: the token is its only credential. `X-Bff-Secret`
+proves the forwarded client address to `UseBffClientIp`; it does not gate the
+route, and a request that reaches the backend directly with a valid token has
+the same effect.
+
+The rate limiter sees the client address that `UseBffClientIp` resolves. Run
+it before `UseRateLimiter` and set `Network:TrustBffClientIpHeader` and
+`Network:BffClientIpSecret` to the secret the forwarders send as
+`X-Bff-Secret` (see
+[the trusted client address](doc:request-security#trusted-client-address)).
+Without that, the limiter sees the forwarder's own address, and one sender can
+spend the limit for every recipient.
+
+### Deploy on Node
+
+Start the app with the Kit's wrapper instead of `build/index.js`, passing
+`unsubscribe` with the BFF configuration. The wrapper answers the prefix before
+adapter-node's handler and forwards to the backend named in that configuration.
+
+- `prefix`, `upstream`, `tls` and `headers` are options of `unsubscribe`; the
+  defaults match the backend defaults above.
+- Behind a reverse proxy, set adapter-node's `ADDRESS_HEADER` and `XFF_DEPTH`.
+  Without them every click carries the proxy's address and the backend limit
+  counts all recipients as one client. A request whose header is missing, or
+  holds fewer addresses than `XFF_DEPTH`, is not forwarded: it gets the same
+  empty 200 and that unsubscribe is lost.
+- The wrapper reaches the backend by its origin; a service binding cannot be
+  used on Node. When `createBff` got its own `send` port, give `tls` (or
+  `realtime.tls`) and set `customSend`, or the wrapper exits with code 1 at
+  start.
+- A build without a realtime hub passes `realtime: false`.
+
+### Deploy on Cloudflare Workers
+
+adapter-cloudflare generates the app's Worker with no custom entry, so deploy
+the forwarder as a Worker of its own, on a route for the prefix of your custom
+domain, for example `app.example.com/notifications/unsubscribe/*`.
+
+- It reaches the backend through the service binding that `BACKEND_BINDING`
+  names, or at the backend origin, and needs the same variables as the app
+  (`PUBLIC_ORIGIN`, the backend origin or binding, `BFF_SECRET`, the locales).
+- The client address is `CF-Connecting-IP`; a request without one is not
+  forwarded.
+- A `*.workers.dev` host carries no routes. An app served only there gives the
+  unsubscribe Worker its own host, and `PublicUnsubscribeOrigin` names it.
+- Not verified: a route on a custom domain. The forwarder was exercised on a
+  `workers.dev` host and in local runs.
+
+### Deploy behind a proxy
+
+A reverse proxy or an edge rule may send only the prefix to the backend. The
+mail's URL names the public origin, never the backend's own host.
+
+- Set `X-Bff-Secret` and `X-Bff-Client-IP` on the forwarded request, from the
+  connecting address, and replace any value the client sent. The proxy holds
+  the same secret as `Network:BffClientIpSecret`, in its secret store.
+- A proxy that cannot add headers needs its own per-client rate limit on the
+  prefix. The backend limit then sees the proxy as one client, so relax that
+  policy: a burst of clicks answered with 429 reaches the mailbox provider as a
+  failure and those unsubscribes are lost.
+- Do not cache the prefix. The answers carry `Cache-Control: no-store`.
+
+### Check the deployment
+
+Post a well-formed token that no key signed (the forwarders refuse a malformed
+one before the backend) and read the answer from outside your network:
+
+```bash
+base=https://app.example.com/notifications/unsubscribe
+token="u1.$(printf 'A%.0s' $(seq 35)).$(printf 'A%.0s' $(seq 43))"
+curl -i -X POST --data 'List-Unsubscribe=One-Click' "$base/$token"
+curl -i "$base/$token"
+```
+
+The POST answers 200 with an empty body and the three headers above; the GET
+answers 303 to `PreferencesUrl`, or 404 when it is not set. Nothing changes, since
+no key signed the token. To prove the request reached the route, watch
+`tasselli.notifications.unsubscribes` with outcome `Refused` rise by one on the
+backend: if it does not move, a forwarder or the web app answered. To prove an
+effect, send a notification mail to a test mailbox, post the form to the URL in
+its `List-Unsubscribe` header and read the preferences: the type's mail
+setting is Off.
+
+### Token
+
+`u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
+characters. The 26-byte payload holds the key id, the store index of the
+database (`TenantDatabase.Index`), the id of a `notification_unsubscribe_targets`
+row and the issue time in Unix seconds; no subject, address, scope or type. A
+token is accepted only in its canonical spelling, signed by a configured key
+of its id, issued at most 5 minutes ahead of the clock and less than
+`UnsubscribeTokenLifetime` ago, naming a store the router knows and a target
+row that has not expired.
+
+### Keys and rotation
+
+Keep each secret (at least 32 random bytes) in the
+secret store. The first key signs and every key verifies. To rotate, put the
+new key first, keep the old one after it for `UnsubscribeTokenLifetime`, then
+remove it; mail signed with a removed key stops working. Start fails without a
+key when a type that is not mandatory allows mail, and the dispatcher's start
+fails without `PublicUnsubscribeOrigin` or `PublicOrigin` then.
+
+### Effect
+
+A type target sets that subject's mail setting for the type in
+the scope to Off; a digest target turns the scope's digest switch off and
+keeps the hour, the weekday and every per-type setting. Nothing else changes:
+no in-app setting, no other scope, no mandatory type, no read, no sign-in. A
+type that is gone, mandatory or no longer sends mail is left alone. The
+effect is idempotent, and every write is guarded on the database, so it never
+overwrites a newer choice:
+
+- a type token issued before the preference row's last update is ignored;
+- a digest token issued before the digest switch last changed is ignored, while
+  an edit of the hour or weekday does not void it.
+
+A digest whose switch is off when it is due is Skipped, so an unsubscribe
+also stops the digest already pending. A preference or digest setting is
+inserted only while the target row exists, in the same transaction, and
+subject erasure deletes the targets first, so an unsubscribe racing an erasure
+writes nothing for the erased subject.
+
+So an old mail cannot undo a later choice to turn mail back on. The issue time
+has one-second precision, and a token issued within the second of a later
+write counts as issued before it.
+
+### Targets
+
+One row per (subject, scope, type) and one per (subject, scope)
+digest, reused by every mail to it, written before the mail is enqueued: one
+read per batch of 50 immediate recipients (or per digest), an insert of the
+missing rows and one guarded update of the rows whose expiry falls less than
+30 days beyond the new token's expiry, which moves it 60 days beyond. So a
+busy target is written about once a month, and its expiry is never lowered.
+A row the purge deleted while a batch ran is inserted again, so no mail names
+a purged target. Raising `UnsubscribeTokenLifetime` later does not extend the
+existing rows: their expiry moves only when a new mail reaches the threshold,
+so a link of an earlier mail may stop working before the longer lifetime
+ends.
+The rows outlive the notifications, recipients and digests the retention
+purges, so a link keeps working for its whole lifetime, and they are purged
+at their own expiry.
+
+### Logs
+
+The path holds the token, so every place that records a request path holds a
+credential until its target expires. A leaked token can only turn off one mail
+type or one digest for one subject in one scope (see Effect above). Tasselli never
+logs it: its request logs and spans use the route template
+(`/notifications/unsubscribe/{token}`), the route logs only error types, and
+raw framework request logs are off unless you set
+`ObservabilityOptions.IncludeFrameworkRequestLogs` (see
+[the disclosure rules](doc:observability#disclosure-is-intentional)). What you
+add yourself is yours to redact:
+
+- The ASP.NET Core hosting log (`Microsoft.AspNetCore.Hosting.Diagnostics`)
+  writes the raw path at Information. Keep it off, or raise that category to
+  Warning, or redact the path under the prefix.
+- HTTP logging and W3C logging record the path when their request path
+  fields are on (`HttpLoggingFields.RequestPath`, `W3CLoggingFields.UriStem`):
+  leave them out for the prefix.
+- Reverse proxies, load balancers, CDNs and firewalls write the URL in their
+  access logs: mask the segment after the prefix, or drop the prefix from the
+  log.
+- On Workers, Workers Logs and Logpush record the request URL of the
+  unsubscribe Worker: redact or exclude it. The forwarders never log the path.
+- A tracing or APM agent you add may record the full URL or `url.path`.
+
+### DKIM and Exchange
+
+One-click unsubscribe needs both headers to arrive, and Gmail and Yahoo count
+it only when a DKIM signature covers both. The sending provider signs the
+message, not Tasselli, so Tasselli cannot guarantee it.
+
+- Check the `h=` tag of a delivered `DKIM-Signature` header: it must list
+  `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058 section 3.1). Whether
+  it does depends on the sender.
+- Exchange Online (Microsoft 365 through Graph, and expected through SMTP
+  submission) drops `List-Unsubscribe-Post` and signs a fixed list of headers
+  that covers neither, so one-click works only with senders that keep it (see
+  [List-Unsubscribe through Microsoft 365](doc:transactional-mail#list-unsubscribe-through-microsoft-365)).
+- Notification mail carries an https link and no `mailto`. Where the
+  `List-Unsubscribe-Post` header is dropped, a mailbox that offers the link
+  opens it in a browser with a GET, which answers 303 to `PreferencesUrl` or
+  404 and changes nothing. With Microsoft 365 as the sender, set
+  `PreferencesUrl` so that the link lands on a page where the person can turn
+  the type off.
 
 ## Security notifications
 
@@ -931,3 +1038,258 @@ cascade at the same instant stay two notices.
 
 Mandatory mail carries no `List-Unsubscribe` header, and the opt-in types send
 no mail.
+
+## Per-tenant databases
+
+A host with a database per tenant registers its own `ITenantDatabaseRouter`
+before `AddTasselliNotifications`, once for notifications and audit. Every
+database the router lists maps the eleven tables, the account database
+included; the account database may use another `DbContext` type than the
+tenant databases, since the router hands out plain `DbContext` instances.
+
+- `ForScopeAsync` maps a product scope to exactly one database, so scope
+  strings must be unique across tenants. A null answer is
+  `Notifications.NotFound` on reads.
+- `IndexOfAsync` answers which database a caller's context is on, from the
+  product's own tenant resolution (for example a tag it sets on the contexts it
+  opens). The writer refuses with `Notifications.WrongStore`, before adding
+  anything, a context the router cannot place (null), a context on another
+  database than the scope's, and a `tasselli:account` publication on any
+  database but `AccountDatabase`.
+- Reads open the scope's database and the account database with
+  `TenantDatabaseAccess.Application`, only after the reader resolved. The list
+  merges both newest first; on an equal creation instant the scope's row comes
+  first, and the cursor keeps one position per database index, so a database
+  that runs out of rows leaves the other paging. Mark read writes in the
+  database that holds the notification; read-all writes one watermark in each.
+- Indexes are non-negative, unique and stable across restarts: the cursor and
+  the dispatcher name a database by its index.
+
+An account database of another context type gets the dispatcher's work hint
+through `AddTasselliNotificationWorkHint<TOtherContext>()` (see
+[Dispatch](doc:notifications#dispatch)).
+The router's own contexts need the hint too: a context the router builds in
+`OpenAsync` adds the registered `NotificationWorkHintForwarder` to its
+options, or publications through `IInboxPublisher.PublishAndSaveAsync` and the
+Tasselli security publisher, which open their context through the router,
+wait for the database's next poll (up to 30 seconds).
+
+A database whose pass fails is skipped for 30 seconds, a fixed delay and not
+an option; a work hint does not shorten it, and the other databases keep their
+own schedule meanwhile.
+
+## Erasure
+
+`AddTasselliNotificationErasure()` adds the notification stage to the subject
+erasure (see [Erase a data subject](doc:access-context#erase-a-data-subject)).
+Call it after `AddTasselliNotifications` and `AddTasselliSubjectErasure`:
+
+```csharp
+builder.Services.AddTasselliNotificationErasure();
+```
+
+The stage (`SubjectErasureStage.Notifications`, 150) runs after the first mail
+pass and before detection, and again after the identity stage, before the
+last mail pass, so a notification a product participant or a security notice
+wrote meanwhile is removed in the same run. Each pass opens every database `AllAsync` lists, the
+account database included, with `TenantDatabaseAccess.Application`, and finds
+the subject by its account key:
+
+| Rows | Action |
+| --- | --- |
+| Notifications addressed to the subject | Deleted with their texts, mentions, reads, deliveries (address snapshot included) and recipient rows |
+| Notifications the subject wrote (`Actor`, or an `ActorKeys` value) or that mention it | Kept: author cleared, each `MailAddresses` value replaced with `erased@erased.invalid` and each `PreviewTexts` value with `[redacted]` in titles and texts (cut to 160 and 1000 characters), parameters set to `{}`, the subject's mention row deleted; the link stays, since your product controls it |
+| `tasselli:account` notifications whose source key names the subject as the staff member of an impersonation (its account key, or the SHA-256 of one of `ActorKeys`) | Kept and redacted as above; that key in the source key replaced with a random `erased-` token |
+| Delivery address snapshots equal to one of `MailAddresses` | Cleared |
+| Reads, read-all watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets of the subject | Deleted |
+
+Actor keys are compared without case. Group notifications that do not
+mention the subject are not touched. Mail the
+dispatcher already enqueued is erased by the mail stage, by address.
+
+The report holds one entry per database, `notifications:<index>`: `Deleted`
+counts the rows deleted, `Redacted` the notifications redacted plus the
+address snapshots cleared, summed over both passes. A redaction batch that
+would change nothing stops that database as `Partial`, and the run is
+`Incomplete`. A database that fails (it cannot
+be opened, or a statement throws) is `Failed` with `Erasure.ParticipantFailed`
+and logged with its index; the other databases are still erased and the run
+is `Incomplete`. Every step can run again, so a rerun with the same
+`ErasureId` finishes the failed database. A notification is redacted in the
+same save that clears its author and deletes the mention, so a failure never
+leaves a row the rerun cannot find. A decoy run opens every database in both
+passes and runs the same lookups, writes nothing and reports zeros. A legacy erasure looks up
+only the legacy account key.
+
+Your product makes the subject unknown to `IInboxAccess` and the recipient
+directory before it calls the eraser. A notification published after the
+second pass is removed by a rerun.
+
+## Go live
+
+Check each item before the first notification reaches a person.
+
+**Store and delivery**
+
+- The eleven tables are mapped in every database that holds notifications, the
+  account database included, and your migration ran before any node publishes.
+- The dispatcher runs on every node that should deliver. A context of another
+  type, and a context a router builds, have the work hint
+  ([Per-tenant databases](doc:notifications#per-tenant-databases)).
+- With several nodes, the hub has the product's SignalR backplane and a
+  distributed `ISessionEndChannel` is registered
+  ([Realtime hub](doc:notifications#realtime-hub)).
+- The `mail_outbox_markers` table is mapped in the outbox's context, and
+  `MailOutboxOptions.MarkerRetention` covers the notification lifetime plus the
+  retry window ([Retention](doc:notifications#retention)).
+
+**Mail and unsubscribe**
+
+- `PublicOrigin` names your https origin and the mail templates are served in
+  every configured locale ([Mail templates](doc:notifications#mail-templates)).
+- Your sending domain passes SPF, DKIM and DMARC
+  ([Transactional mail](doc:transactional-mail)).
+- At least one unsubscribe key of 32 random bytes is in the secret store, and
+  you know how to rotate it ([Keys and rotation](doc:notifications#keys-and-rotation)).
+- The route is mapped with a 429 rejection status, a rate limit sized for
+  mailbox providers and `UseBffClientIp` before `UseRateLimiter`.
+- A forwarder or a proxy answers the prefix, `PreferencesUrl` is a public page,
+  and the check in [Check the deployment](doc:notifications#check-the-deployment)
+  passes from outside your network.
+- A delivered mail shows both headers in its `DKIM-Signature`, or you accept
+  that your sender (Microsoft 365, for one) does not offer one-click.
+- The token path is redacted in every log ([Logs](doc:notifications#logs)).
+
+**Texts**
+
+- The catalog holds every key in every configured locale, the start check
+  reports no warning, and translators know the apostrophe rule
+  ([Write patterns for translators](doc:notifications#write-patterns-for-translators)).
+
+**People and privacy**
+
+- The erasure stage is registered after `AddTasselliSubjectErasure`, and your
+  product makes a subject unknown to the ports before it calls the eraser
+  ([Erasure](doc:notifications#erasure)).
+- `DefaultLifetime` and the purge match your retention policy.
+- When a person changes their email, your product notifies the old address
+  ([Address snapshot](doc:notifications#security-notifications)).
+
+**Operations**
+
+- You alert on the failure counters in [Metrics](doc:notifications#metrics) and
+  you sized the database for your volume ([Load figures](doc:notifications#load-figures)).
+
+## Reference
+
+Options, error codes, metrics and load figures in one place.
+
+### Notification options
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `NotificationOptions.DefaultLifetime` | 90 days | 1 to 365 days |
+| `NotificationOptions.AllowedLinkOrigins` | empty: relative links only | `https` origins without path or user info |
+| `NotificationOptions.Locales`, `DefaultLocale` | `en`, `en` | at most 16 locales, the default among them, each with a plural rule |
+| `NotificationOptions.PluralRules` | `InboxPluralRules.Cldr` | rules for every configured locale |
+| `NotificationOptions.CatalogAuthority` | `app` | 1 to 128 characters, the authority passed to `ITranslationCatalogSource` |
+| `NotificationOptions.CatalogCacheDuration` | 30 seconds | 0 (no cache) to 1 hour |
+| `NotificationOptions.CatalogTimeout` | 2 seconds | 100 ms to 30 seconds |
+| `NotificationOptions.MaxGroupRecipients` | 10 000 | 1 to 1 000 000 subjects reached through one group publication |
+| `NotificationOptions.PublishBudget` | null: off | `Max` 1 to 1000 per `Window` of 1 second to 366 days, per publisher app |
+| `NotificationOptions.UnsubscribeKeys` | empty | at most 8 `NotificationUnsubscribeKey(Id, Secret)`, ids 1 to 255 and distinct, secrets of at least 32 bytes; required when a type that is not mandatory allows mail |
+| `NotificationOptions.UnsubscribeTokenLifetime` | 180 days | 7 to 365 days |
+| `NotificationOptions.PreferencesUrl` | null: GET of the unsubscribe route answers 404 | a local path with one leading `/` or an `https` URL without user info, printable ASCII, at most 2048 characters |
+
+The host stops at start when an option is out of range.
+
+### Dispatcher options
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `BatchSize` | 50 | 1 to 500 realtime deliveries per pass |
+| `Lease` | 2 minutes | 30 seconds to 1 hour |
+| `RealtimeBacklog` | 5 minutes | 1 second to 1 day |
+| `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
+| `Parallelism` | 4 | 1 to 256 databases at a time |
+| `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
+| `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
+| `MaintenanceInterval` | 5 minutes | 1 minute to 1 day |
+| `PurgeBatchSize` | 500 | 1 to 10 000 |
+| `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
+| `ProductName` | empty | at most 100 characters |
+| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | an `https` origin without path or user info; one of the two is required when a type that is not mandatory allows mail |
+| `UnsubscribePath` | `/notifications/unsubscribe/` | starts and ends with `/`, letters, digits, `-`, `.`, `_` and `~`, at most 128 characters; origin and path at most 430 characters |
+
+### Error codes
+
+| Code | Meaning |
+| --- | --- |
+| `Notifications.WrongStore` | The publishing context is not the database the scope routes to |
+| `Notifications.NotFound` | No reader, no database or no visible notification |
+| `Notifications.Mandatory` | A preference write on a mandatory type |
+| `Notifications.InvalidSetting` | A setting the channel does not accept, or a digest value out of range |
+| `Notifications.Denied` | The hub refused the scope; the client stops |
+| `Notifications.Unavailable` | A product port failed or timed out; the client retries |
+
+`NotificationException` carries one of these codes (or `ActionLimit.Exceeded`).
+`UseTasselliExceptionHandler` answers `Notifications.NotFound` with 404,
+`Notifications.Mandatory` with 409, `Notifications.InvalidSetting` with 400 and
+`ActionLimit.Exceeded` with 429 and `Retry-After`; `Notifications.WrongStore`
+is a programming error and stays a 500.
+
+### Metrics
+
+Every counter is on the `Tasselli.Notifications` meter. Tags never carry an
+identifier or a value; logs carry error types and codes only.
+
+| Metric | Counts | Tags |
+| --- | --- | --- |
+| `tasselli.notifications.text_fallbacks` | A candidate text failed and resolution moved on | type, locale, reason |
+| `tasselli.notifications.stale_catalogs` | A last good catalog snapshot served because the source failed or timed out | |
+| `tasselli.notifications.start_check_warnings` | A start check failure in a locale other than the default | |
+| `tasselli.notifications.realtime.sent` | Notices sent | |
+| `tasselli.notifications.realtime.failed` | Sends that failed or timed out, never retried | error type |
+| `tasselli.notifications.realtime.dropped` | Notices older than `RealtimeBacklog`, not sent | |
+| `tasselli.notifications.realtime.unsent` | Notices claimed while no channel is registered | |
+| `tasselli.notifications.mail.enqueued` | Mails enqueued to the outbox | |
+| `tasselli.notifications.mail.skipped` | Recipients with no address or one the outbox refuses | |
+| `tasselli.notifications.mail.leases_lost` | Fan-outs that lost their lease | |
+| `tasselli.notifications.mail.errors` | Fan-out passes that threw and will be retried | |
+| `tasselli.notifications.mail.failed` | Deliveries that ended Failed | |
+| `tasselli.notifications.mail.recipient_caps` | Fan-outs that reached `MaxGroupRecipients` | |
+| `tasselli.notifications.digest.sent` | Digest mails enqueued | |
+| `tasselli.notifications.digest.skipped` | Digests with nothing left to send, or no address | |
+| `tasselli.notifications.digest.errors` | Digest sends that threw and will be retried | |
+| `tasselli.notifications.digest.failed` | Digests that ended Failed | |
+| `tasselli.notifications.digest.roll_overs` | Attaches that moved to the next period | `result=immediate` when an item gave up on the digest |
+| `tasselli.notifications.purged` | Rows deleted by the retention purge | table |
+| `tasselli.notifications.security.failed` | Security notices that failed or ran out of their budget | type, error type |
+| `tasselli.notifications.unsubscribes` | One-click requests | outcome: `Applied`, `Unchanged`, `Superseded`, `Refused` |
+| `tasselli.notifications.unsubscribe.refused_bodies` | POSTs refused before the token was read | |
+
+Alert on any rise of `mail.failed`, `digest.failed`, `mail.errors`,
+`digest.errors` and `security.failed`, and on `mail.leases_lost` that keeps
+rising. A few `Refused` unsubscribes are normal, since scanners post to the
+URL; a jump after a key rotation means a removed key still signs mail in the
+inbox.
+
+### Load figures
+
+The figures below are estimates from the design, marked INFERRED, until a load
+run on PostgreSQL 16 measures them. A pass runs three claim queries (realtime,
+mail and, when a non-mandatory type allows mail, digest), so 1 000 idle
+databases at a 30-second interval are about 100 small indexed queries per
+second per node. Each notice costs one reader resolution and one count query
+per watcher; the Kit waits 0 to `spreadMs` (2 seconds by default), coalesces
+the reads and reads only the count unless the bell is open.
+
+| Measurement | Estimate | Pass threshold | Measured |
+| --- | --- | --- | --- |
+| Unread count for one reader among 10 000 readers | none | p95 at most 50 ms | PLACEHOLDER: fill from the P22 load run |
+| 1 000 idle databases at the 30-second `IdleInterval` | about 100 queries per second per node (INFERRED) | at most 200 queries per second per node | PLACEHOLDER: fill from the P22 load run |
+| One notice to 10 000 watchers | about 5 000 reads per second (INFERRED) | the coalesced count reads finish within `spreadMs` plus 3 seconds | PLACEHOLDER: fill from the P22 load run |
+
+A measured figure above its threshold is not a defect by itself. Size your own
+database for your volume: the dispatcher's `Parallelism`, `IdleInterval` and
+`BatchSize` are the knobs, and the product may cache its reader answer briefly.
