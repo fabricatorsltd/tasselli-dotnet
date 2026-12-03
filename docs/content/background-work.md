@@ -91,6 +91,7 @@ MailOutboxEnqueueResult queued = await writer.EnqueueAsync(
     {
         CorrelationKey = "signup:" + user.Id,
         Context = contextJson,
+        Subject = new AuthenticationSubject(authority, user.Id),
     },
     db,
     ct
@@ -106,6 +107,21 @@ await db.SaveChangesAsync(ct);
 gets the Message-ID `{id:N}@{MessageIdDomain}`, which every attempt reuses.
 `Context` holds at most 2000 characters of non-secret product data; it reaches
 `IMailOutboxLocaleResolver`, the renderer and the observer.
+
+Set `Subject` to the account the mail is for whenever you know it (since
+0.33.0): account mail such as password reset and email login links, and
+product mail to a user. The row stores only its account key, in the
+`SubjectKey` column, and the [subject erasure](doc:subject-erasure#before-you-call-it)
+then finds the mail by that key even when you no longer know the address, and
+never redacts it by spelling for another subject. Notification and digest
+mail set it already. An invalid subject (blank authority, empty user id) is
+refused with `ArgumentException`.
+
+Upgrading to 0.33.0 maps the new nullable `SubjectKey` column (64 characters)
+and its index: generate the migration, which holds one `AddColumn` and one
+`CreateIndex` on `mail_outbox`. A host that cannot add the column yet calls
+`Ignore(r => r.SubjectKey)` in the `customize` hook; it then stores no key
+and the erasure matches its mail by spelling only.
 
 ### Deduplicate and supersede
 
@@ -302,12 +318,14 @@ they expire. Retention is unchanged.
 
 `AddTasselliMailErasure<TContext>()` adds the outbox, the delivery log, the
 markers and the previews to the [subject erasure](doc:subject-erasure). Rows are
-found by the exact recipient spellings the request names. Unsent rows are
+found by the subject's account key and, when they carry no key, by the exact
+recipient spellings the request names; a row keyed to another subject is never
+touched and is counted in `Protected`. Unsent rows are
 deleted. Sent and possibly sent rows keep their retention: the recipient
 becomes `erased@erased.invalid`, both payloads go (so an `UnknownOutcome` row
 can never be sent again, and `RequeueUnknownAsync` answers `PayloadPurged`),
-and every non-null `LastError`, `Error` and `ProviderErrorCode` becomes
-`erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
+the account key is cleared, and every non-null `LastError`, `Error` and
+`ProviderErrorCode` becomes `erased:<ErasureId>`. A completed row is never cancelled or abandoned, so its
 retention deadline does not move. Rows in flight are left for a retry after
 the lease. Queued mail of other recipients loses the subject's Cc, Bcc and
 Reply-To entries and is still sent. An observer redelivery of a redacted row

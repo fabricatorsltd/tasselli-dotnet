@@ -76,14 +76,27 @@ Your code owns three duties Tasselli cannot check:
   of the person asking. `LegacyTokenUserId` must equal the subject's user id;
   any other value is refused with `Erasure.InvalidRequest`.
 
-**Mail is matched by recipient spelling, not by owner.** Tasselli cannot tell
-who owns an address today. Every row whose recipient equals one of
-`MailAddresses` is deleted or redacted, whoever the mail was for. When an
-address the subject used now belongs to someone else (a shared mailbox, a
-recycled address, a colleague who took over a role address), passing it
-deletes that person's pending mail and redacts their sent mail. Pass only the
-exact spellings you mailed the subject at, and only while the subject still
-owned them. This check is yours.
+**Mail is matched by the subject's key first.** Since 0.33.0 the outbox
+stores the account key of `MailOutboxItem.Subject` with each queued mail, and
+the mail stage finds every row keyed to the subject whatever its recipient
+spelling: you do not need to remember the addresses the subject used.
+Notification and digest mail carry the key; set `Subject` on the mail you
+enqueue yourself, such as password reset and email login links (see
+[enqueue inside your transaction](doc:background-work#enqueue-inside-your-transaction)).
+A row keyed to another subject is never deleted or redacted by spelling, even
+when its recipient equals one of `MailAddresses`; the report counts it in
+`Protected`.
+
+**Mail without a key is matched by recipient spelling, not by owner.** Rows
+queued before 0.33.0, enqueued without `Subject` or in a host that ignores the
+column carry no key, and Tasselli cannot tell who owns their address today.
+Every such row whose recipient equals one of `MailAddresses` is deleted or
+redacted, whoever the mail was for. When an address the subject used now
+belongs to someone else (a shared mailbox, a recycled address, a colleague who
+took over a role address), passing it deletes that person's unkeyed pending
+mail and redacts their unkeyed sent mail. Pass only the exact spellings you
+mailed the subject at, and only while the subject still owned them. This check
+is yours.
 
 Logins are safer: since 0.33.0 the identity stage asks your
 `IAuthenticationAccountResolver` about each login and skips one that resolves
@@ -125,7 +138,7 @@ SubjectErasureReport report = await eraser.EraseAsync(
     {
         ErasureId = claim.ErasureId,                  // reuse it to finish an incomplete run
         Logins = ["ada@example.com", "ada"],          // at most 16
-        MailAddresses = ["ada@example.com"],          // exact spellings you mailed, at most 16
+        MailAddresses = ["ada@example.com"],          // exact spellings for mail without a key, at most 16
         MailMarkerKeys = ["welcome:" + userId],       // at most 64
         ActorKeys = ["staff-ada"],                    // keys the subject used as staff, at most 16
         PreviewTexts = ["Ada Lovelace"],              // names to replace in existing previews, at most 8
@@ -212,9 +225,10 @@ of every slice: the erasure is complete when each part of it was.
 | Access context rows of the subject and of its actor keys | Deleted, without a second event; `Failed` with `Erasure.StoreUnreachable` when the registered access context store is over another context |
 | Detection signals of the subject | Deleted after source and detail are removed from the deliveries of their alerts |
 | Other signals naming one of `ActorKeys` | Actor removed |
-| Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) | Deleted |
-| Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads removed |
-| Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>` |
+| Unsent mail (`Pending`, `Failed`, `Superseded`, `Cancelled`) keyed to the subject, or without a key at a named spelling | Deleted |
+| Sent or possibly sent mail (`Accepted`, `UnknownOutcome`, retried `Pending`) found the same way | Kept until its retention; recipient replaced with `erased@erased.invalid`, payloads and account key removed |
+| Error texts of those mail rows and delivery log rows | Replaced with `erased:<ErasureId>`; the delivery log of a row found by key is found through `OutboxItemId`, whatever its spelling |
+| Mail and delivery log rows at a named spelling whose outbox row is keyed to another subject (since 0.33.0) | Untouched; counted in `Protected` |
 | Mail previews of those rows | Anonymized: addresses and `PreviewTexts` replaced, expiry unchanged |
 | The subject in Cc, Bcc or Reply-To of other people's queued mail | Removed, display name included; the mail is still sent. Entries are compared as text (case, inner whitespace, quotes, comments, angle brackets and trailing dots ignored), so a spelling the mail parsers read differently goes too; an entry no parser reads that still carries the subject's local part stays and is counted `Unreadable`. An entry whose display name holds the subject's address (`"ada@example.com" <bob@example.com>`) is removed too, so that recipient loses the copy |
 | Notifications addressed to the subject, with everything that hangs from them, in every database the router lists (since 0.32.0) | Deleted |
@@ -251,9 +265,10 @@ declare that stage, in the order you registered them. A participant that
 declares the `Mail` or `Notifications` stage runs twice per run, in step 1 or
 2 and again in step 7.
 
-Every stage runs even when an earlier one failed: a failure is recorded as
-`Failed` and the run goes on. A participant therefore cannot assume that an
-earlier one succeeded. Two rules follow:
+By default every stage runs even when an earlier one failed: a failure is
+recorded as `Failed` and the run goes on, so the run erases as much as it can.
+A participant therefore cannot assume that an earlier one succeeded. Two rules
+follow:
 
 - **Register a dependent participant first.** When one participant needs rows
   another deletes (for example the order ids it finds through your user row),
@@ -261,6 +276,37 @@ earlier one succeeded. Two rules follow:
 - **Make every participant idempotent.** A rerun calls it again after a
   failure anywhere in the run, and with the same `ErasureId` it must change
   nothing more and report the same stores.
+
+### Stop after a failed participant
+
+When ordering and idempotency are not enough, because a later participant
+must not run once an earlier one failed (it deletes the rows the failed one
+still needs to read), turn on `StopProductsAfterFailure` (since 0.33.0):
+
+```csharp
+builder.Services.AddTasselliSubjectErasure(options =>
+    options.StopProductsAfterFailure = true
+);
+```
+
+After the first participant with a `Failed` store, the `Product` participants
+not yet run are not called. Each of their declared stores is reported
+`Skipped` with `Erasure.ParticipantNotRun` and the run is `Incomplete`; a
+rerun with the same `ErasureId` runs them. Participants of earlier stages, the
+Tasselli stores, the identity stage and the second notification and mail pass
+always run, so the event is written and late mail is still erased. A decoy run
+never calls participants and answers as before. Leave the option off unless
+your participants depend on each other: with it on, one failing participant
+holds back the erasure of every later product store until the rerun.
+
+### See earlier outcomes
+
+`SubjectErasureContext.EarlierStores` (since 0.33.0) holds the store reports
+of the same run before the call, in report order: Tasselli stores and
+participants alike, and in the second pass the identity stage too. A
+participant can check there whether a store it depends on ended `Done` before
+it deletes anything. It is a snapshot of this run only: on a rerun an earlier
+store may report zeros because its rows went in an earlier run.
 
 ## Read the report
 
@@ -270,7 +316,7 @@ texts. Decide on `Status`, never on the counts alone:
 | `Status` | When | What to do |
 | --- | --- | --- |
 | `Completed` | Every store `Done` or `Skipped`, nothing `Pending` or `Unreadable`, no `RerunAfter` and the account row gone | Nothing more for this request (or this slice) |
-| `Incomplete` | A store `Failed` or `Partial`, rows `Pending` or `Unreadable`, a `RerunAfter`, or `AccountRecreated` | Fix the cause the table below names, then run again with the same `ErasureId` |
+| `Incomplete` | A store `Failed` or `Partial`, a participant not run (`Erasure.ParticipantNotRun`), rows `Pending` or `Unreadable`, a `RerunAfter`, or `AccountRecreated` | Fix the cause the table below names, then run again with the same `ErasureId` |
 | `Refused` | An invalid request (`Erasure.InvalidRequest`), a gate that did not confirm (`Erasure.NotConfirmed`) or a legacy call on a current user id (`Erasure.NotLegacy`) | Nothing was touched; fix the request or the claim |
 
 A `Partial` store has always made the run `Incomplete`. Since 0.33.0 a
@@ -284,11 +330,14 @@ answer `Completed`.
 | A store `Failed` with `Erasure.ParticipantFailed` | That stage threw | Run again; if it keeps failing, read your logs |
 | A store `Failed` with `Erasure.StoreUnreachable` | A registered intent store, action limiter or access context store keeps its rows outside the identity erasure context | Map those tables in that context, or register the Tasselli EF stores over it |
 | A store `Failed` with `Erasure.StoreNotReported` | Your participant returned no entry for a store it declares | Fix the participant (see [your participants](doc:subject-erasure#your-participants)) |
+| A store `Skipped` with `Erasure.ParticipantNotRun` | `StopProductsAfterFailure` held back this participant after an earlier one failed | Fix the failure, then run again with the same `ErasureId` |
 | A store `Partial` | Some rows were left for a retry; `action_limits` is `Partial` when your resolver threw for a login | Run again |
 | `Pending` above zero | Mail was in flight | Run again later |
 | `Unreadable` above zero | Rows failed to decrypt | See below; these need your action |
 | `LoginsSkipped` above zero | Logins whose attempt limits were kept: your resolver maps them to another account now, or threw | Nothing when another account owns them; when it threw, the run is `Incomplete` and a rerun checks again |
 | `PreviewTextsSkipped` above zero | Preview texts of 1 or 2 characters were not replaced | Mask them yourself or accept them |
+| `Protected` above zero on `mail_outbox` or `mail_delivery_log` | Rows at a spelling you named that belong to another subject's mail; left untouched | Nothing: they are not the subject's |
+| `MatchedBySubjectKey` and `MatchedByText` | How the deleted and redacted rows of `mail_outbox` and `mail_delivery_log` were found: by the subject's key, or by a spelling on a row without a key | Nothing; `MatchedByText` falls to zero once every mail you queue carries `Subject` |
 
 A new `ErasureId` is a new erasure with its own event; reuse the id until the
 run answers `Completed`.
@@ -365,6 +414,8 @@ table, your own mail, product attempt limits, anything keyed by your user id):
 - report only declared stores: a report for an undeclared store fails every
   store of that participant;
 - be idempotent per `ErasureId` and do not throw for "nothing found";
+- read `context.EarlierStores` when you depend on a store that ran before you
+  (see [earlier outcomes](doc:subject-erasure#see-earlier-outcomes));
 - throw on failure: the run records `Failed` and goes on, and never copies the
   exception message;
 - never write `authentication_audit` rows;
@@ -432,7 +483,8 @@ with nothing touched.
 | Attempt limits under a changed window or a rotated partition key | Their expiry |
 | Attempt limits of a login another account resolves to now (`LoginsSkipped`) | That account's; they are not the subject's to erase |
 | Attempt limits of a login now held by an account your resolver does not return (disabled or not eligible, so it answers null) | None: they are reset with the subject's, which resets that account's counters too |
-| Recipient spellings, marker keys or texts you did not name | Your participant |
+| Mail without a key at a recipient spelling you did not name, marker keys or texts you did not name | Your participant |
+| Delivery log rows of keyed mail whose outbox row was already purged, at a spelling you did not name | `DeliveryLogRetention`, or your own purge |
 | Preview texts of 1 or 2 characters (`PreviewTextsSkipped`) | Your participant, or accepted |
 | Personal data in mail models, subjects, contexts or keys of other people's mail | Until sent or purged |
 | Previews of other people's mail that mention the subject, names you did not pass | Preview retention, at most 365 days |
@@ -461,10 +513,11 @@ rows proven to belong to the old key or the exact pair are touched; nothing
 keyed by a current user id is. The request limits, slices and report above
 apply to it too.
 
-`MailAddresses` are applied as given, and a re-enrolled subject often keeps
-its address. Name only addresses the current subject no longer uses:
-otherwise the legacy erasure deletes its pending mail and redacts its sent
-mail. Since 0.33.0 a login your resolver maps to the current subject (or any
+A re-enrolled subject often keeps its address. Since 0.33.0 mail keyed to the
+current subject, or to any account, is left untouched and counted in
+`Protected`. `MailAddresses` are still applied as given to mail without a key:
+name only addresses the current subject no longer uses, otherwise the legacy
+erasure deletes its unkeyed pending mail and redacts its unkeyed sent mail. Since 0.33.0 a login your resolver maps to the current subject (or any
 other account) is skipped and counted in `LoginsSkipped`, so its attempt
 limits stay; without a resolver every login is applied as given.
 

@@ -28,6 +28,13 @@
   login the resolver maps to the replacement account, so a re-enrolled
   subject's current login keeps its limits. Hosts without a resolver are
   unchanged.
+- Breaking (schema): `MailOutboxConfiguration` maps a new nullable
+  `SubjectKey` column (64 characters) on `mail_outbox` with an unfiltered
+  index. Generate and apply the migration before deploying; it holds one
+  `AddColumn` and one `CreateIndex` on SQLite, PostgreSQL and SQL Server.
+  Without it every enqueue and dispatcher read fails. A host that cannot add
+  the column yet calls `Ignore(r => r.SubjectKey)` in the `customize` hook and
+  keeps the spelling-only erasure.
 - A subject erasure preview text of 1 or 2 characters is skipped instead of
   refusing the whole request, and counted in the new
   `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
@@ -38,6 +45,24 @@
   page, "Erase a data subject", with the request limits, erasing in slices
   under one `ErasureId`, the status table, the rerun rule, the stage and
   participant order and the mail spelling warning.
+- `MailOutboxItem.Subject` names the account a mail is for; the outbox stores
+  only its account key. The mail stage of the subject erasure finds every row
+  keyed to the subject whatever its recipient spelling, with its delivery log
+  rows (through `OutboxItemId`) and its preview, and clears the key when it
+  redacts the row. A row keyed to another subject is never deleted or redacted
+  by spelling. Rows without a key keep the spelling match. Notification and
+  digest mail carry the subject; set it on the mail you enqueue yourself.
+  `SubjectErasureStoreReport` gains `MatchedBySubjectKey`, `MatchedByText` and
+  `Protected`, which counts rows at a named spelling that belong to another
+  subject.
+- `SubjectErasureOptions.StopProductsAfterFailure`, off by default, stops the
+  `Product` participants not yet run after the first participant with a
+  `Failed` store. Their stores are `Skipped` with the new
+  `Erasure.ParticipantNotRun`, the run is `Incomplete` and a rerun with the
+  same `ErasureId` runs them; Tasselli stores, the identity stage and the
+  second notification and mail pass always run.
+- `SubjectErasureContext.EarlierStores` holds the store reports of the run
+  before a participant's call, in report order.
 - Provider-only users can reauthenticate at their OIDC provider and get a
   Primary step-up proof, so a TOTP or passkey enrollment raises their session
   to MultiFactor instead of answering `signInAgainForMfa`.
