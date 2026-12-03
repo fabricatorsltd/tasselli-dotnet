@@ -326,6 +326,316 @@ public sealed class OidcTasselliReauthenticationTests
         );
     }
 
+    [Fact]
+    public async Task BeginAndCompleteNeedTheCsrfTokenAndTheAppOrigin()
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        string csrf = browser.Csrf;
+        browser.Csrf = "";
+        foreach (
+            HttpResponseMessage refused in new[]
+            {
+                await h.BeginResponseAsync(browser),
+                await browser.PostAsync(
+                    Identity + "/reauthentication/external/complete",
+                    new { }
+                ),
+            }
+        )
+        {
+            using (refused)
+            {
+                // The session scheme refuses the write before the route.
+                Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            }
+        }
+        browser.Csrf = csrf;
+        browser.Origin = "https://attacker.example.test";
+        using HttpResponseMessage foreign = await h.BeginResponseAsync(browser);
+        Assert.Equal(HttpStatusCode.Unauthorized, foreign.StatusCode);
+        Assert.False(foreign.Headers.Contains("Set-Cookie"));
+    }
+
+    [Theory]
+    [InlineData("https://attacker.example.test/")]
+    [InlineData("//attacker.example.test/")]
+    [InlineData("/settings?next=x")]
+    [InlineData("")]
+    public async Task AReturnPathThatIsNotLocalIsRefused(string returnPath)
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        await ErrorAsync(
+            await browser.PostAsync(
+                Identity + "/reauthentication/external/test-provider/begin",
+                new { returnPath }
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidInput"
+        );
+    }
+
+    [Fact]
+    public async Task ARecoverySessionIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync();
+        await h.Host.SeedFactorsAsync();
+        Browser browser = await h.SignedInAsync(
+            "recovery",
+            "0123456789ABCDEF0123456789ABCDEF"
+        );
+        await ErrorAsync(
+            await h.BeginResponseAsync(browser),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task AStepUpThatNeedsMoreThanPrimaryIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync();
+        string secret = await h.Host.SeedFactorsAsync();
+        Browser browser = await h.SignedInAsync(
+            "totp",
+            Totp.Compute(
+                secret,
+                h.Oidc.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+            )
+        );
+        await ErrorAsync(
+            await h.BeginResponseAsync(browser),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task BeginTakesTheExternalReauthenticationLimit()
+    {
+        await using Harness h = await Harness.StartAsync(identity: options =>
+            options.Password.ReauthSubjectLimits = [
+                new(TimeSpan.FromMinutes(1), 1),
+            ]
+        );
+        Browser browser = await h.SignedInAsync();
+        (await h.BeginAsync(browser)).GetHashCode();
+        using HttpResponseMessage limited = await h.BeginResponseAsync(browser);
+        Assert.True(limited.Headers.Contains("Retry-After"));
+        await ErrorAsync(
+            limited,
+            HttpStatusCode.TooManyRequests,
+            "Authentication.AttemptsExceeded"
+        );
+    }
+
+    [Fact]
+    public async Task APortWithoutFindLinkAsyncFailsStart()
+    {
+        Exception error = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            await using Harness h = await Harness.StartAsync(
+                port: new LegacyLinks()
+            );
+        });
+        Assert.Contains(
+            "FindLinkAsync",
+            error.ToString(),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
+    public async Task APortThatRefusesTheLookupIsRefusedAtBegin()
+    {
+        await using Harness h = await Harness.StartAsync(
+            port: new RefusingLinks()
+        );
+        Browser browser = await h.SignedInAsync();
+        await ErrorAsync(
+            await h.BeginResponseAsync(browser),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+    }
+
+    [Fact]
+    public async Task APasswordSetBetweenBeginAndCallbackMintsNothing()
+    {
+        await using Harness h = await Harness.StartAsync();
+        Browser browser = await h.SignedInAsync();
+        OidcBrowserStart start = await h.BeginAsync(browser);
+        // A new credential version, the session kept.
+        await h
+            .Services.GetRequiredService<PasswordCredentialService>()
+            .SetPasswordAsync(
+                h.Host.F.Subject,
+                "a new password for the account 42",
+                "test",
+                FactorChangeSessionEffect.Preserve
+            );
+        using HttpResponseMessage callback = await h.Oidc.CallbackAsync(
+            start,
+            await h.Oidc.AuthorizeAsync(start)
+        );
+        Assert.Equal(HttpStatusCode.Forbidden, callback.StatusCode);
+        Assert.False(
+            callback.Headers.TryGetValues(
+                "Set-Cookie",
+                out IEnumerable<string>? set
+            )
+                && set.Any(value =>
+                    value.StartsWith(
+                        HandoffCookie + "=",
+                        StringComparison.Ordinal
+                    )
+                    && !value.StartsWith(
+                        HandoffCookie + "=;",
+                        StringComparison.Ordinal
+                    )
+                )
+        );
+    }
+
+    [Fact]
+    public async Task ANativeUserEnrollsTotpWithTheProviderProof()
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        string token = h.Oidc.NativeToken(challenge);
+        using HttpResponseMessage completed = await h.NativeCompleteAsync(
+            app,
+            challenge,
+            token
+        );
+        Assert.False(completed.Headers.Contains("Set-Cookie"));
+        JsonElement proof = await LoginHost.ValueAsync(completed);
+        Assert.Equal("primary", proof.GetProperty("assurance").GetString());
+
+        // The challenge is single use.
+        await ErrorAsync(
+            await h.NativeCompleteAsync(app, challenge, token),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationRejected"
+        );
+
+        string oldAccess = app.Access;
+        JsonElement totp = await LoginHost.ValueAsync(
+            await app.PostAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        JsonElement enrolled = await LoginHost.ValueAsync(
+            await app.PostAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = Totp.Compute(
+                        totp.GetProperty("sharedSecret").GetString()!,
+                        h.Oidc.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+                    ),
+                },
+                proof.GetProperty("proof").GetString()
+            )
+        );
+        Assert.False(enrolled.GetProperty("signInAgainForMfa").GetBoolean());
+        Assert.NotEqual(
+            oldAccess,
+            enrolled.GetProperty("accessToken").GetString()
+        );
+        Assert.True(enrolled.TryGetProperty("refreshToken", out _));
+        app.Remember(enrolled);
+        Assert.Equal(
+            "multiFactor",
+            (
+                await LoginHost.ValueAsync(
+                    await app.PostAsync(Identity + "/state", null)
+                )
+            )
+                .GetProperty("session")
+                .GetProperty("assurance")
+                .GetString()
+        );
+    }
+
+    [Fact]
+    public async Task ANativeChallengeOrProofOfAnotherSessionIsRefused()
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient first = await h.NativeSignedInAsync();
+        NativeClient second = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(first);
+        string token = h.Oidc.NativeToken(challenge);
+        await ErrorAsync(
+            await h.NativeCompleteAsync(second, challenge, token),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationRejected"
+        );
+        JsonElement proof = await LoginHost.ValueAsync(
+            await h.NativeCompleteAsync(first, challenge, token)
+        );
+        JsonElement totp = await LoginHost.ValueAsync(
+            await second.PostAsync(
+                Identity + "/factors/totp/enrollment",
+                new { name = "Phone" }
+            )
+        );
+        await ErrorAsync(
+            await second.PostAsync(
+                Identity + "/factors/totp/enrollment/complete",
+                new
+                {
+                    challengeId = totp.GetProperty("challengeId").GetString(),
+                    code = Totp.Compute(
+                        totp.GetProperty("sharedSecret").GetString()!,
+                        h.Oidc.Clock.GetUtcNow().ToUnixTimeSeconds() / 30
+                    ),
+                },
+                proof.GetProperty("proof").GetString()
+            ),
+            HttpStatusCode.BadRequest,
+            "Authentication.InvalidProof"
+        );
+    }
+
+    [Theory]
+    [InlineData("old-auth-time")]
+    [InlineData("other-subject")]
+    public async Task AStaleOrForeignNativeTokenMintsNothing(string failure)
+    {
+        await using Harness h = await Harness.StartAsync(native: true);
+        NativeClient app = await h.NativeSignedInAsync();
+        OidcNativeChallenge challenge = await h.NativeBeginAsync(app);
+        await ErrorAsync(
+            await h.NativeCompleteAsync(
+                app,
+                challenge,
+                h.Oidc.NativeToken(challenge, failure)
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationRejected"
+        );
+    }
+
+    [Fact]
+    public async Task ANativeSessionIsRefusedWithoutTheNativeDelegates()
+    {
+        await using Harness h = await Harness.StartAsync();
+        NativeClient app = await h.NativeSignedInAsync();
+        await ErrorAsync(
+            await app.PostAsync(
+                Identity + "/reauthentication/external/test-provider/begin",
+                new { clientId = "mobile" }
+            ),
+            HttpStatusCode.Forbidden,
+            "Authentication.ReauthenticationUnavailable"
+        );
+    }
+
     private static async Task<JsonElement> ErrorAsync(
         HttpResponseMessage response,
         HttpStatusCode status,
@@ -346,11 +656,15 @@ public sealed class OidcTasselliReauthenticationTests
         public OidcFixture Oidc { get; private set; } = null!;
         public Links Links { get; private set; } = null!;
         public IServiceProvider Services { get; private set; } = null!;
+        private bool _seeded;
 
         public static async Task<Harness> StartAsync(
             bool reauthentication = true,
             bool productAuthority = false,
-            TimeSpan? stepUpMaximumAge = null
+            TimeSpan? stepUpMaximumAge = null,
+            bool native = false,
+            Action<TasselliIdentityOptions>? identity = null,
+            ILoginProviderLinks? port = null
         )
         {
             Harness harness = new();
@@ -365,11 +679,14 @@ public sealed class OidcTasselliReauthenticationTests
                     {
                         options.StepUpMaximumAge = age;
                     }
+                    identity?.Invoke(options);
                 });
                 harness.Links = new(harness.Host.F.Subject);
                 await harness.StartOidcAsync(
                     reauthentication,
-                    productAuthority
+                    productAuthority,
+                    native,
+                    port
                 );
                 return harness;
             }
@@ -380,8 +697,72 @@ public sealed class OidcTasselliReauthenticationTests
             }
         }
 
-        // A session through Tasselli OIDC login, with no password.
-        public async Task<Browser> SignedInAsync()
+        // A native session; Tasselli has no built-in native OIDC login, so
+        // it starts from a password login of the same subject.
+        public async Task<NativeClient> NativeSignedInAsync()
+        {
+            if (!_seeded)
+            {
+                await Host.SeedAsync();
+                _seeded = true;
+            }
+            var app = new NativeClient(Oidc.Browser);
+            await app.ContextAsync();
+            JsonElement signedIn = await LoginHost.ValueAsync(
+                await app.PostAsync(
+                    Identity + "/login/native/password",
+                    new
+                    {
+                        login = LoginHostDefaults.Login,
+                        password = PasswordFixture.Password,
+                        requestId = InteractiveSessionService.NewRequestId(),
+                    }
+                )
+            );
+            app.Remember(signedIn);
+            return app;
+        }
+
+        public async Task<OidcNativeChallenge> NativeBeginAsync(
+            NativeClient app
+        )
+        {
+            JsonElement value = await LoginHost.ValueAsync(
+                await app.PostAsync(
+                    Identity + "/reauthentication/external/test-provider/begin",
+                    new { clientId = "mobile" }
+                )
+            );
+            return new(
+                value.GetProperty("challengeId").GetString()!,
+                value.GetProperty("nonce").GetString()!,
+                value.GetProperty("expiresAt").GetDateTimeOffset()
+            );
+        }
+
+        public Task<HttpResponseMessage> NativeCompleteAsync(
+            NativeClient app,
+            OidcNativeChallenge challenge,
+            string token
+        ) =>
+            app.PostAsync(
+                Identity
+                    + "/reauthentication/external/test-provider/native/complete",
+                new
+                {
+                    clientId = "mobile",
+                    challengeId = challenge.Id,
+                    nonce = challenge.Nonce,
+                    idToken = token,
+                }
+            );
+
+        // A session through Tasselli OIDC login, with no password; with a
+        // factor, the second factor named by method.
+        public async Task<Browser> SignedInAsync(
+            string? method = null,
+            string? code = null
+        )
         {
             var browser = new Browser(
                 Oidc.Browser,
@@ -412,6 +793,22 @@ public sealed class OidcTasselliReauthenticationTests
                     new { requestId = InteractiveSessionService.NewRequestId() }
                 )
             );
+            if (method is not null)
+            {
+                signedIn = await LoginHost.ValueAsync(
+                    await browser.PostAsync(
+                        Identity + "/login/browser/second-factor/" + method,
+                        new
+                        {
+                            continuation = signedIn
+                                .GetProperty("continuation")
+                                .GetString(),
+                            code,
+                            requestId = InteractiveSessionService.NewRequestId(),
+                        }
+                    )
+                );
+            }
             Assert.Equal(
                 "signedIn",
                 signedIn.GetProperty("status").GetString()
@@ -536,7 +933,9 @@ public sealed class OidcTasselliReauthenticationTests
 
         private async Task StartOidcAsync(
             bool reauthentication,
-            bool productAuthority
+            bool productAuthority,
+            bool native,
+            ILoginProviderLinks? port
         )
         {
             LoginHost host = Host;
@@ -557,20 +956,48 @@ public sealed class OidcTasselliReauthenticationTests
                         ]
                     );
                     links.Issuer = () => fixture.TokenIssuer;
-                    services.AddSingleton<ILoginProviderLinks>(links);
+                    services.AddSingleton<ILoginProviderLinks>(port ?? links);
                     services.AddTasselliIdentityOidcLogin();
-                    services.AddTasselliIdentityOidcReauthentication(
-                        (http, providerId, context) =>
-                            http
-                                .RequestServices.GetRequiredService<OidcLoginBridge>()
-                                .BeginAsync(
-                                    http,
-                                    providerId == fixture.Provider.Id
-                                        ? fixture.Provider
-                                        : throw new InvalidOperationException(),
-                                    context
-                                )
-                    );
+                    OidcProvider Provider(string id) =>
+                        id == fixture.Provider.Id
+                            ? fixture.Provider
+                            : throw new InvalidOperationException();
+                    static OidcLoginBridge Bridge(HttpContext http) =>
+                        http.RequestServices.GetRequiredService<OidcLoginBridge>();
+                    if (native)
+                    {
+                        services.AddTasselliIdentityOidcReauthentication(
+                            (http, id, context) =>
+                                Bridge(http)
+                                    .BeginAsync(http, Provider(id), context),
+                            (http, id, client, context, binding) =>
+                                Bridge(http)
+                                    .BeginNativeAsync(
+                                        http,
+                                        Provider(id),
+                                        client,
+                                        context,
+                                        binding
+                                    ),
+                            (http, id, client, exchange, binding) =>
+                                Bridge(http)
+                                    .CompleteNativeAsync(
+                                        http,
+                                        Provider(id),
+                                        client,
+                                        exchange,
+                                        binding
+                                    )
+                        );
+                    }
+                    else
+                    {
+                        services.AddTasselliIdentityOidcReauthentication(
+                            (http, id, context) =>
+                                Bridge(http)
+                                    .BeginAsync(http, Provider(id), context)
+                        );
+                    }
                 },
                 map: (fixture, app) =>
                 {
@@ -629,10 +1056,112 @@ public sealed class OidcTasselliReauthenticationTests
             );
     }
 
+    // A links port from before FindLinkAsync.
+    private sealed class LegacyLinks : ILoginProviderLinks
+    {
+        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<ImmutableArray<string>>(["test-provider"]);
+
+        public Task<AccountResolution?> ResolveAsync(
+            OidcExternalIdentity identity,
+            CancellationToken cancellationToken
+        ) => Task.FromResult<AccountResolution?>(null);
+    }
+
+    // A port that implements FindLinkAsync but refuses at run time.
+    private sealed class RefusingLinks : ILoginProviderLinks
+    {
+        private readonly Links _links = new(
+            new("cloud", TestUserIds.Of("user-1"))
+        );
+
+        public Task<ImmutableArray<string>> ListLinkedProvidersAsync(
+            AuthenticationSubject subject,
+            CancellationToken cancellationToken
+        ) => _links.ListLinkedProvidersAsync(subject, cancellationToken);
+
+        public Task<AccountResolution?> ResolveAsync(
+            OidcExternalIdentity identity,
+            CancellationToken cancellationToken
+        ) => _links.ResolveAsync(identity, cancellationToken);
+
+        public Task<LoginProviderLink?> FindLinkAsync(
+            AuthenticationSubject subject,
+            string providerId,
+            CancellationToken cancellationToken
+        ) => throw new NotSupportedException();
+    }
+
+    // A native app: its session binding and tokens, no cookies and no Origin.
+    private sealed class NativeClient(HttpClient http)
+    {
+        private string _binding = "";
+
+        public string Access { get; private set; } = "";
+
+        public async Task ContextAsync()
+        {
+            using HttpResponseMessage response = await PostAsync(
+                "/auth/session/native/ios/context",
+                new { }
+            );
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync()
+            );
+            _binding = json.RootElement.GetProperty("binding").GetString()!;
+        }
+
+        public void Remember(JsonElement grant)
+        {
+            if (grant.TryGetProperty("binding", out JsonElement binding))
+            {
+                _binding = binding.GetString()!;
+            }
+            Access = grant.GetProperty("accessToken").GetString()!;
+        }
+
+        public async Task<HttpResponseMessage> PostAsync(
+            string path,
+            object? body,
+            string? stepUp = null
+        )
+        {
+            using var request = new HttpRequestMessage(
+                body is null ? HttpMethod.Get : HttpMethod.Post,
+                path
+            );
+            if (body is not null)
+            {
+                request.Content = JsonContent.Create(body);
+            }
+            if (_binding.Length > 0)
+            {
+                request.Headers.Add(
+                    SessionHttpTransport.BindingHeader,
+                    _binding
+                );
+            }
+            if (Access.Length > 0)
+            {
+                request.Headers.Authorization = new("Bearer", Access);
+            }
+            if (stepUp is not null)
+            {
+                request.Headers.Add(StepUpHeader, stepUp);
+            }
+            return await http.SendAsync(request);
+        }
+    }
+
     // A browser on the provider's public origin: its session cookies and CSRF
     // token. Provider cookies stay with the callback.
     private sealed class Browser(HttpClient http, string origin)
     {
+        public string Origin { get; set; } = origin;
+
         private readonly Dictionary<string, string> _cookies = new(
             StringComparer.Ordinal
         );
@@ -739,7 +1268,7 @@ public sealed class OidcTasselliReauthenticationTests
         {
             using (request)
             {
-                request.Headers.Add("Origin", origin);
+                request.Headers.Add("Origin", Origin);
                 if (_cookies.Count > 0)
                 {
                     request.Headers.Add(
