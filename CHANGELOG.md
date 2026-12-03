@@ -334,8 +334,9 @@
   subject are deleted with everything that hangs from them; notifications it
   wrote or that mention it are kept with the author cleared, `PreviewTexts`
   replaced in titles and texts and the parameters emptied (so are
-  `tasselli:account` notifications whose source key holds the subject's
-  account key, which is replaced with a random token); delivery address
+  `tasselli:account` notifications whose source key names the subject as
+  impersonating staff, by its account key or the SHA-256 of an `ActorKeys`
+  value, which is replaced with a random token); delivery address
   snapshots equal to one of `MailAddresses` are cleared; its reads, read
   marks, preferences, digest settings, digests, recipient rows and
   unsubscribe targets are deleted. The report holds one

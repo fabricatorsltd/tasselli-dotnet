@@ -372,8 +372,9 @@
   soggetto vengono eliminate con tutto ciò che ne dipende; quelle che ha
   scritto o che lo menzionano restano, con l'autore rimosso, i `PreviewTexts`
   sostituiti in titoli e testi e i parametri svuotati (così anche le notifiche
-  `tasselli:account` la cui chiave sorgente contiene la chiave dell'account del
-  soggetto, sostituita con un token casuale); gli snapshot dell'indirizzo delle
+  `tasselli:account` la cui chiave sorgente nomina il soggetto come staff che
+  impersona, con la sua chiave dell'account o lo SHA-256 di un valore di
+  `ActorKeys`, sostituita con un token casuale); gli snapshot dell'indirizzo delle
   consegne uguali a uno dei `MailAddresses` vengono rimossi; le sue letture, i
   watermark di lettura, le preferenze, le impostazioni del digest, i digest, le
   righe dei destinatari e i target di disiscrizione vengono eliminati. Il
