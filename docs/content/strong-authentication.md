@@ -687,8 +687,8 @@ that as Authentication.ElevationUnavailable (403 on the route).
 ### Raise after a factor enrollment
 
 Since **0.32.0** a factor enrollment completed on the identity routes under a
-fresh step-up proof of method Primary (password reauthentication or
-CompletePrimaryStepUpAsync) raises a Primary session to MultiFactor, unlike an
+fresh step-up proof of method Primary (password reauthentication, provider
+reauthentication since 0.33.0, or CompletePrimaryStepUpAsync) raises a Primary session to MultiFactor, unlike an
 elevation, which never changes the session's assurance. The raise keeps the
 session id, its first-factor method and its authentication time, so freshness
 checks still measure from the original sign-in, and opens no elevation window.

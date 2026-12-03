@@ -766,7 +766,8 @@ route).
 
 Dalla **0.32.0** la registrazione di un fattore completata sulle route di
 identità con una prova di verifica rafforzata recente di metodo Primary
-(riautenticazione con password o CompletePrimaryStepUpAsync) porta una sessione
+(riautenticazione con password, riautenticazione tramite provider dalla 0.33.0
+o CompletePrimaryStepUpAsync) porta una sessione
 Primary a MultiFactor, a differenza di un'elevazione, che non cambia mai il
 livello di garanzia della sessione. L'innalzamento mantiene l'id della
 sessione, il metodo del primo fattore e il suo istante di autenticazione,

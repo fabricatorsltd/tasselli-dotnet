@@ -137,7 +137,10 @@ soggetto e della coppia tramite `ReleaseAsync`) e `email-link.pair`,
 `email-link.login` e `email-link.network` per i link di login via email. La
 versione 0.29.0 aggiunge `password.reset.account` e `email-link.account`, i
 limiti delle email per account (10 all'ora e 30 al giorno per impostazione
-predefinita).
+predefinita). La versione 0.33.0 aggiunge `external.reauth` ed
+`external.network` per l'avvio della
+[riautenticazione tramite provider](doc:identity-http#reauthenticate-through-an-external-provider),
+con i limiti della riautenticazione con password.
 
 ## Provider supportati
 

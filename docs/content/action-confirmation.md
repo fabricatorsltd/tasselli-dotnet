@@ -22,6 +22,10 @@ hash. It never matches by email, registers an account or links a provider.
 `IOidcReauthenticationAuthority` must recheck live admission before redirect,
 at callback and atomically with its product completion/audit. A product must not
 register an allow-all adapter or accept these context records from browser JSON.
+Since **0.33.0** `AddTasselliIdentityOidcReauthentication` supplies such an
+authority and the routes around it for Tasselli identity hosts, ending in a
+Primary step-up proof: see
+[reauthenticate through an external provider](doc:identity-http#reauthenticate-through-an-external-provider).
 
 `OidcProvider.SupportsReauthentication` defaults to false. Opt in only after
 validating the configured issuer's freshness capability. Missing capability or

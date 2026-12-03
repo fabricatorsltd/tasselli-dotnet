@@ -39,6 +39,29 @@
   under one `ErasureId`, the status table, the rerun rule, the stage and
   participant order and the mail spelling warning.
 
+- Provider-only users can reauthenticate at their OIDC provider and get a
+  Primary step-up proof, so a TOTP or passkey enrollment raises their session
+  to MultiFactor instead of answering `signInAgainForMfa`.
+  `AddTasselliIdentityOidcReauthentication(challenge)` registers
+  `TasselliOidcReauthenticationAuthority` as the `IOidcReauthenticationAuthority`
+  unless the host registered its own, and `MapTasselliIdentity` then maps
+  `POST /reauthentication/external/{providerId}/begin` (`{returnPath}`, answers
+  `{authorizationUrl}`) and `POST /reauthentication/external/complete` (answers
+  `{proof, assurance, expiresAt}`). The challenge delegate starts the provider
+  redirect, for example with `OidcLoginBridge.BeginAsync`. Only providers with
+  `SupportsReauthentication` that the subject is linked to are offered; the
+  expected issuer and subject come from the stored link, the context binds the
+  session, its client and the account versions read at begin, the callback
+  records a single-use handoff (a one-time intent and the sealed
+  `__Host-tasselli-reauthentication` cookie) and the proof carries the
+  provider's `auth_time`. Browser sessions only. Begin takes the new
+  `external.reauth` and `external.network` limits. Needs an
+  `IOneTimeIntentStore`.
+- `ILoginProviderLinks.FindLinkAsync(subject, providerId)` returns the stored
+  `LoginProviderLink(Issuer, ExternalSubject)` of a subject, or null with no
+  link or more than one. The default throws `NotSupportedException`; implement
+  it to use provider reauthentication.
+
 ## 0.32.0 (2026-12-03)
 
 - Breaking for native clients: a factor enrollment completed under a fresh

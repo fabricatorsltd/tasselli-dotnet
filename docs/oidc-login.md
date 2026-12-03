@@ -106,7 +106,9 @@ product's, and a product that wrote its own `IOidcLoginCompletion` keeps it:
 `AddTasselliIdentityOidcLogin()` registers `TasselliOidcLoginCompletion` only
 when the host registered none, and a product completion calls
 `TasselliOidcLogin.CompleteLoginAsync` for the Login contexts it does not
-handle itself. Link and Reauthenticate contexts stay product-owned. Runtime providers have the
+handle itself. Link contexts stay product-owned; Reauthenticate contexts too,
+unless the host calls `AddTasselliIdentityOidcReauthentication` (since 0.33.0, see
+[provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider)). Runtime providers have the
 same flow through `AddTasselliIdentityExternalLogin()` (since 0.30.0): see
 [sign in through Tasselli](doc:runtime-external-login#sign-in-through-tasselli). The call
 needs `AddTasselliIdentity`, a host `ILoginProviderLinks` and an

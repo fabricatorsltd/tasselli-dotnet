@@ -154,9 +154,11 @@ con il primo fattore e il nuovo fattore, sia con MFA richiesta sia facoltativa.
 Anche la registrazione di una passkey dà MultiFactor, mai PhishingResistant,
 perché il primo fattore non lo era. La prova primaria è una prova di verifica
 rafforzata con metodo Primary: la `proof` di `POST /reauthentication/password`,
+dalla 0.33.0 la `proof` di `POST /reauthentication/external/complete` (vedi
+[riautenticati tramite un provider esterno](doc:identity-http#reauthenticate-through-an-external-provider)),
 oppure una che l'host emette con
 `StrongAuthenticationService.CompletePrimaryStepUpAsync` dopo una propria
-riautenticazione (per esempio con un provider esterno). Inviala nell'header di
+riautenticazione. Inviala nell'header di
 verifica rafforzata (`X-Tasselli-Step-Up` per impostazione predefinita) con
 l'avvio della registrazione, che la registra sulla challenge per il
 completamento, oppure con il completamento stesso. Deve essere emessa per
@@ -286,6 +288,8 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 | --- | --- | --- | --- |
 | GET `/state` | sessione | `AllowRestrictedSession()` | stato di autenticazione v1 |
 | POST `/reauthentication/password` | sessione, solo con le password | `AllowRestrictedSession(RepairKinds)` | `{proof, assurance, expiresAt}` |
+| POST `/reauthentication/external/{providerId}/begin` | sessione browser, solo con `AddTasselliIdentityOidcReauthentication` (0.33.0) | `AllowRestrictedSession(RepairKinds)` | `{authorizationUrl}` |
+| POST `/reauthentication/external/complete` | come sopra | come sopra | `{proof, assurance, expiresAt}` |
 | GET `/factors` | sessione | `AllowRestrictedSession(RepairKinds)` | `[{id, name, method, createdAt}]` |
 | POST `/factors/totp/enrollment` | sessione | come sopra, `AcceptTasselliStepUp()` | `{challengeId, sharedSecret, provisioningUri, expiresAt}` |
 | POST `/factors/totp/enrollment/complete` | sessione | come sopra | `{signInAgainForMfa}`, con il grant del login se innalzata |
@@ -303,8 +307,10 @@ valori predefiniti di `RepairKinds` e `SetupKinds` sono in
 I corpi delle richieste sono JSON: `{name}` per la registrazione TOTP,
 `{challengeId, code}` per il completamento TOTP, `{challengeId, credential, name}`
 e `{challengeId, credential}` per le passkey, dove `credential` è l'oggetto di
-risposta WebAuthn, `{password}` per la riautenticazione e `{}` per le route di
-avvio. I corpi sono limitati a 8 KB, e a 72 KB sulle route di completamento
+risposta WebAuthn, `{password}` per la riautenticazione con password,
+`{returnPath}` per l'avvio della riautenticazione tramite provider e `{}` per le
+altre route di avvio e per il completamento della riautenticazione tramite
+provider. I corpi sono limitati a 8 KB, e a 72 KB sulle route di completamento
 delle passkey.
 
 Il `provisioningUri` TOTP etichetta l'account con lo `UserId` del soggetto
@@ -735,6 +741,111 @@ una XHR, il callback imposta un cookie di continuazione e la SPA conclude con
 quella route. L'intero flusso, `ILoginProviderLinks` e il POST di modulo
 cross-site di Apple sono in
 [login esterno](doc:oidc-login#sign-in-through-tasselli).
+
+## Riautenticati tramite un provider esterno
+
+Disponibile dalla **0.33.0**. Un utente che accede solo tramite un provider
+OIDC non ha una password, quindi `POST /reauthentication/password` non può
+dargli la prova Primary che innalza la sessione dopo la registrazione di un
+fattore, e la registrazione risponde `signInAgainForMfa`.
+`AddTasselliIdentityOidcReauthentication` permette a questo utente di provare di
+nuovo il primo fattore presso il provider e restituisce lo stesso
+`{proof, assurance, expiresAt}` della route con password:
+
+```csharp
+// google è l'OidcProvider registrato con AddTasselliOidc, con
+// SupportsReauthentication = true.
+services.AddTasselliOidc(google);
+services.AddScoped<ILoginProviderLinks, ProductLoginProviderLinks>(); // con FindLinkAsync
+services.AddTasselliIdentityOidcReauthentication((http, providerId, context) =>
+    http.RequestServices.GetRequiredService<OidcLoginBridge>().BeginAsync(
+        http,
+        providerId == google.Id ? google : throw new InvalidOperationException(),
+        context));
+
+app.MapTasselliIdentity(); // mappa le due route reauthentication/external
+```
+
+Il delegato avvia solo il redirect verso il provider:
+`Tasselli.Authentication.AspNetCore` non fa riferimento a
+`Tasselli.Authentication.OpenIdConnect`, quindi è l'host a passare la chiamata
+al bridge. Tasselli lo chiama solo per un provider che ha già ammesso e con un
+contesto costruito da Tasselli. La chiamata registra
+`TasselliOidcReauthenticationAuthority` come `IOidcReauthenticationAuthority`
+a meno che l'host non abbia registrato la propria, e richiede
+`AddTasselliIdentity`, un `ILoginProviderLinks`, un `IOneTimeIntentStore` e un
+`IAuthenticationAttemptLimiter`; se ne manca uno l'avvio fallisce con
+`OptionsValidationException`. Un host che tiene la propria authority deve
+completare da sé i contesti della route di avvio: solo l'authority di Tasselli
+scrive il passaggio che la route di completamento legge.
+
+Il flusso ha tre passi:
+
+1. **Avvio, come XHR.** La SPA invia `{returnPath}`, un percorso locale, a
+   `/reauthentication/external/{providerId}/begin` dalla `PublicOrigin` del
+   provider (o da una delle sue `AdditionalPublicOrigins`), con l'header
+   `X-Session-CSRF`. Il provider è offerto con le stesse regole dell'elenco
+   `providers` dello [stato di autenticazione](doc:identity-http#read-the-authentication-state):
+   `ReauthenticationMethods` include `ExternalProvider`, la verifica rafforzata
+   richiede solo Primary, il provider ha `SupportsReauthentication` e il
+   soggetto è collegato a esso. Tasselli legge il collegamento con
+   `ILoginProviderLinks.FindLinkAsync(subject, providerId)`: l'issuer e il
+   subject che il provider deve restituire vengono da quel collegamento
+   salvato, mai dalla richiesta e mai da un indirizzo email. Il contesto lega
+   l'id di sessione, il binding del client, quel collegamento e le versioni
+   dell'account lette all'avvio, e al provider vengono chiesti `prompt=login`,
+   `max_age=0` e un `auth_time` firmato. Il 302 della challenge diventa un 200
+   `{authorizationUrl}` che mantiene gli header Set-Cookie; la SPA imposta
+   `window.location` su quell'URL.
+2. **Callback.** Il bridge valida il flusso con codice, l'issuer e il subject
+   attesi e un `auth_time` non precedente all'avvio meno 30 secondi ed entro
+   `StepUpMaximumAge`. L'authority controlla poi che le versioni dell'account
+   siano quelle dell'avvio e che il collegamento indichi ancora lo stesso
+   issuer e subject, e registra un passaggio monouso: un intent monouso
+   (purpose `oidc.reauthentication`, 5 minuti) e il cookie sigillato
+   `__Host-tasselli-reauthentication` (`HttpOnly`, `Secure`, `SameSite=Lax`)
+   che lo indica. Nell'URL di redirect non va nulla. Il bridge reindirizza a
+   `returnPath`; un callback rifiutato risponde 403
+   `Authentication.ReauthenticationRejected` e lascia la sessione com'era.
+3. **Completamento.** La SPA invia `{}` a `/reauthentication/external/complete`.
+   Tasselli legge e cancella il cookie, controlla che sia stato creato per
+   questa sessione, questo client e queste versioni dell'account, consuma
+   l'intent una sola volta ed emette una prova di verifica rafforzata Primary
+   con `CompletePrimaryStepUpAsync`. La prova porta le versioni lette all'avvio
+   e come momento di autenticazione l'`auth_time` del provider, non quello del
+   login originale, quindi è recente solo entro `StepUpMaximumAge`
+   dall'autenticazione presso il provider. Inviala nell'header di verifica
+   rafforzata con la registrazione, come la prova con password.
+
+| Codice | Stato | Quando |
+| --- | --- | --- |
+| `Authentication.ReauthenticationUnavailable` | 403 | Il provider non è offerto: id sconosciuto o `SupportsReauthentication` false, nessun collegamento, `ExternalProvider` disattivato, una verifica rafforzata che richiede più di Primary, una sessione Recovery o nativa |
+| `Authentication.ReauthenticationRejected` | 403 | Il bridge o l'authority hanno rifiutato l'avvio o il callback |
+| `Authentication.AttemptsExceeded` | 429 | Un limite dell'avvio è pieno |
+| `Authentication.InvalidProof` | 400 | Completamento senza un passaggio di questa sessione: mancante, scaduto, già usato, creato per un'altra sessione, oppure le versioni dell'account sono cambiate |
+| `Impersonation.ActorRefused` | 409 | Una sessione di impersonificazione |
+
+Ogni avvio usa `external.reauth` per soggetto (`ReauthSubjectLimits`, 10 al
+minuto e 200 al giorno per impostazione predefinita) ed `external.network` per
+rete del client (`NetworkLimit`), i limiti della riautenticazione con password
+in contatori propri. `amr` e `acr` del provider non contano mai come secondo
+fattore: la prova è Primary qualunque cosa riporti il provider.
+
+`FindLinkAsync` è un nuovo membro di `ILoginProviderLinks` che restituisce un
+`LoginProviderLink(Issuer, ExternalSubject)`, oppure null quando il soggetto non
+ha un collegamento con il provider o ne ha più di uno. L'implementazione
+predefinita lancia `NotSupportedException`, quindi l'avvio fallisce invece di
+indovinare un collegamento.
+
+`SupportsReauthentication` resta false per impostazione predefinita. Attivalo
+per un provider solo dopo aver verificato dal vivo che il provider restituisce
+un `auth_time` firmato e recente per questa richiesta. Risulta che Google
+ignori `prompt=login` ma rispetti `max_age`; Microsoft Entra ID (endpoint v2)
+può inviare `auth_time` solo quando la registrazione dell'app lo aggiunge come
+claim facoltativo. Entrambi richiedono una verifica dal vivo per la tua
+registrazione del client prima di attivare il flag; senza un `auth_time` recente
+ogni callback viene rifiutato. I test di Tasselli usano un issuer controllato e
+non certificano alcun provider.
 
 ## Mappa le route delle password
 

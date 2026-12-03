@@ -45,6 +45,31 @@
   degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
   l'avviso sulla grafia degli indirizzi di posta.
 
+- Gli utenti che accedono solo tramite provider possono riautenticarsi presso il
+  loro provider OIDC e ottenere una prova di verifica rafforzata Primary, così
+  la registrazione di un TOTP o di una passkey porta la loro sessione a
+  MultiFactor invece di rispondere `signInAgainForMfa`.
+  `AddTasselliIdentityOidcReauthentication(challenge)` registra
+  `TasselliOidcReauthenticationAuthority` come `IOidcReauthenticationAuthority`
+  a meno che l'host non abbia registrato la propria, e `MapTasselliIdentity`
+  mappa poi `POST /reauthentication/external/{providerId}/begin`
+  (`{returnPath}`, risponde `{authorizationUrl}`) e
+  `POST /reauthentication/external/complete` (risponde
+  `{proof, assurance, expiresAt}`). Il delegato challenge avvia il redirect
+  verso il provider, per esempio con `OidcLoginBridge.BeginAsync`. Sono offerti
+  solo i provider con `SupportsReauthentication` a cui il soggetto è collegato;
+  l'issuer e il subject attesi vengono dal collegamento salvato, il contesto
+  lega la sessione, il suo client e le versioni dell'account lette all'avvio, il
+  callback registra un passaggio monouso (un intent monouso e il cookie
+  sigillato `__Host-tasselli-reauthentication`) e la prova porta l'`auth_time`
+  del provider. Solo sessioni browser. L'avvio usa i nuovi limiti
+  `external.reauth` ed `external.network`. Richiede un `IOneTimeIntentStore`.
+- `ILoginProviderLinks.FindLinkAsync(subject, providerId)` restituisce il
+  `LoginProviderLink(Issuer, ExternalSubject)` salvato di un soggetto, oppure
+  null senza collegamento o con più di uno. L'implementazione predefinita lancia
+  `NotSupportedException`; implementalo per usare la riautenticazione tramite
+  provider.
+
 ## 0.32.0 (2026-12-03)
 
 - Breaking per i client nativi: una registrazione di un fattore completata con

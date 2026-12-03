@@ -129,7 +129,10 @@ factor of a login (a correct factor gives its subject and pair attempts back
 through `ReleaseAsync`) and `email-link.pair`, `email-link.login` and
 `email-link.network` for email login links. Version 0.29.0 adds
 `password.reset.account` and `email-link.account`, the per-account mail
-limits (10 per hour and 30 per day by default).
+limits (10 per hour and 30 per day by default). Version 0.33.0 adds
+`external.reauth` and `external.network` for the begin of
+[provider reauthentication](doc:identity-http#reauthenticate-through-an-external-provider),
+with the limits of password reauthentication.
 
 ## Supported providers
 
