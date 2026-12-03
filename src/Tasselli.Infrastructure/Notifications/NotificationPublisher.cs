@@ -33,15 +33,14 @@ internal sealed class NotificationPublisher(
             trusted,
             cancellationToken
         );
-        TenantDatabase database =
-            (
-                publication.Scope == NotificationKeys.AccountScope
-                    ? router.AccountDatabase
-                    : await router.ForScopeAsync(
-                        publication.Scope,
-                        cancellationToken
-                    )
-            ) ?? throw new NotificationException(NotificationErrors.WrongStore);
+        TenantDatabase database = (
+            publication.Scope == NotificationKeys.AccountScope
+                ? router.AccountDatabase
+                : await router.ForScopeAsync(
+                    publication.Scope,
+                    cancellationToken
+                )
+        ) ?? throw new NotificationException(NotificationErrors.WrongStore);
         await using DbContext context = await router.OpenAsync(
             database,
             TenantDatabaseAccess.Application,

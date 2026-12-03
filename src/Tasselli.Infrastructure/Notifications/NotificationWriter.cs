@@ -82,9 +82,7 @@ internal sealed class EfNotificationWriter(
 ) : INotificationWriter
 {
     internal const string BudgetName = "notifications.publish";
-    private static readonly TimeSpan PreparedLifetime = TimeSpan.FromMinutes(
-        1
-    );
+    private static readonly TimeSpan PreparedLifetime = TimeSpan.FromMinutes(1);
 
     public async Task<PreparedInboxPublication> PrepareAsync(
         InboxPublication publication,
@@ -150,9 +148,14 @@ internal sealed class EfNotificationWriter(
             return new(duplicate, true);
         }
         DateTimeOffset now = clock.GetUtcNow();
-        await SpendBudgetAsync(publication.PublisherApp, now, cancellationToken);
+        await SpendBudgetAsync(
+            publication.PublisherApp,
+            now,
+            cancellationToken
+        );
         IReadOnlyList<NotificationText> resolved =
-            prepared is not null && now - prepared.PreparedAt <= PreparedLifetime
+            prepared is not null
+            && now - prepared.PreparedAt <= PreparedLifetime
                 ? prepared.Texts
                 : await ResolveTextsAsync(publication, type, cancellationToken);
         return new(Add(context, publication, type, resolved, now), false);
@@ -225,7 +228,10 @@ internal sealed class EfNotificationWriter(
             );
     }
 
-    private NotificationType Validate(InboxPublication publication, bool trusted)
+    private NotificationType Validate(
+        InboxPublication publication,
+        bool trusted
+    )
     {
         ArgumentNullException.ThrowIfNull(publication);
         NotificationOptions settings = options.Value;
@@ -251,14 +257,17 @@ internal sealed class EfNotificationWriter(
             || !Enum.IsDefined(publication.Tone)
         )
         {
-            throw Invalid("Invalid scope, publisher app, source key, audience or tone.");
+            throw Invalid(
+                "Invalid scope, publisher app, source key, audience or tone."
+            );
         }
-        NotificationType type =
-            registry.Find(publication.Type)
+        NotificationType type = registry.Find(publication.Type)
             ?? throw Invalid("The notification type is not registered.");
         if (!registry.IsGranted(publication.PublisherApp, publication.Type))
         {
-            throw Invalid("The publisher app is not granted the notification type.");
+            throw Invalid(
+                "The publisher app is not granted the notification type."
+            );
         }
         if (
             publication.Audience.Kind == InboxAudienceKind.Group
@@ -344,7 +353,14 @@ internal sealed class EfNotificationWriter(
         }
         IActionLimiter limiter = services.GetRequiredService<IActionLimiter>();
         Result acquired = await limiter.TryAcquireAsync(
-            [new ActionLimitKey(BudgetName, publisherApp, budget.Window, budget.Max)],
+            [
+                new ActionLimitKey(
+                    BudgetName,
+                    publisherApp,
+                    budget.Window,
+                    budget.Max
+                ),
+            ],
             now,
             cancellationToken
         );
@@ -367,24 +383,27 @@ internal sealed class EfNotificationWriter(
     {
         // Tasselli's types read the base catalogs only, so a tenant cannot
         // rewrite a security notice.
-        string? tenant = NotificationKeys.IsReservedType(type.Key)
-            ? null
+        string? tenant =
+            NotificationKeys.IsReservedType(type.Key) ? null
             : services.GetService<IInboxCatalogScope>() is { } catalogScope
                 ? await catalogScope.CatalogTenantAsync(
                     publication.Scope,
                     cancellationToken
                 )
-                : null;
+            : null;
         IEnumerable<string?> locales = [];
         if (publication.Audience.Subject is { } subject)
         {
-            if (services.GetService<IInboxRecipientDirectory>() is { } directory)
+            if (
+                services.GetService<IInboxRecipientDirectory>() is { } directory
+            )
             {
-                IReadOnlyList<InboxRecipient> found = await directory.ResolveAsync(
-                    publication.Scope,
-                    [subject],
-                    cancellationToken
-                );
+                IReadOnlyList<InboxRecipient> found =
+                    await directory.ResolveAsync(
+                        publication.Scope,
+                        [subject],
+                        cancellationToken
+                    );
                 locales = found.Select(recipient => recipient.Locale);
             }
         }
@@ -415,8 +434,8 @@ internal sealed class EfNotificationWriter(
     {
         long ticks = now.UtcTicks;
         var id = Guid.CreateVersion7(now);
-        TimeSpan lifetime =
-            publication.Lifetime ?? options.Value.DefaultLifetime;
+        TimeSpan lifetime = publication.Lifetime
+            ?? options.Value.DefaultLifetime;
         context
             .Set<NotificationRecord>()
             .Add(
@@ -471,7 +490,10 @@ internal sealed class EfNotificationWriter(
                 .Add(new() { NotificationId = id, SubjectKey = mention });
         }
         foreach (
-            (InboxChannel channel, NotificationDeliveryChannel delivery) in new[]
+            (
+                InboxChannel channel,
+                NotificationDeliveryChannel delivery
+            ) in new[]
             {
                 (InboxChannel.InApp, NotificationDeliveryChannel.Realtime),
                 (InboxChannel.Mail, NotificationDeliveryChannel.Mail),

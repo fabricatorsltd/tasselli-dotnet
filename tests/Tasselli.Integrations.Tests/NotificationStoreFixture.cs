@@ -23,6 +23,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public const string TicketType = "helpdesk.ticket.assigned";
     public const string MailType = "helpdesk.ticket.closed";
     public const string QuietType = "helpdesk.ticket.watched";
+    public const string MandatoryType = "helpdesk.ticket.escalated";
     public const string App = "helpdesk";
     public const string SecurityType = "tasselli.security.test";
 
@@ -43,6 +44,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
     public FakeLimiter Limiter { get; } = new();
 
+    public ManualClock Clock { get; } = new();
+
+    public int Opened => ((TestRouter)Router).Opened;
+
     public Dictionary<string, string?> CatalogTenants { get; } = [];
 
     public IServiceProvider Services { get; private set; } = null!;
@@ -58,7 +63,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         bool limiter = false
     )
     {
-        var fixture = new NotificationStoreFixture(server) { Tenants = tenants };
+        var fixture = new NotificationStoreFixture(server)
+        {
+            Tenants = tenants,
+        };
         fixture.Catalog.SetDefaults();
         if (tenants)
         {
@@ -103,6 +111,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         IServiceCollection services = builder.Services;
         services.AddLogging();
         services.AddSingleton(Router);
+        services.AddSingleton<TimeProvider>(Clock);
         services.AddSingleton<ITranslationCatalogSource>(Catalog);
         services.AddSingleton<IInboxAccess>(Access);
         services.AddSingleton<IInboxRecipientDirectory>(Directory);
@@ -115,32 +124,29 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         }
         services.AddTasselliNotificationTypes(types =>
             types
-                .Add(
-                    TicketType,
-                    type =>
-                        type.Catalog(App, "assigned.title", "assigned.text")
-                            .Allow(InboxChannel.InApp, InboxChannel.Mail)
-                            .Sample(Json("""{"name":"Ada"}"""))
+                .Add(TicketType, type =>
+                    type.Catalog(App, "assigned.title", "assigned.text")
+                        .Allow(InboxChannel.InApp, InboxChannel.Mail)
+                        .Sample(Json("""{"name":"Ada"}"""))
                 )
-                .Add(
-                    MailType,
-                    type =>
-                        type.Catalog(App, "closed.title", "closed.text")
-                            .Allow(InboxChannel.Mail)
+                .Add(MailType, type =>
+                    type.Catalog(App, "closed.title", "closed.text")
+                        .Allow(InboxChannel.Mail)
                 )
-                .Add(
-                    QuietType,
-                    type =>
-                        type.Catalog(App, "closed.title", "closed.text")
-                            .Defaults(InboxSetting.Off, InboxSetting.Off)
-                            .Allow(InboxChannel.InApp, InboxChannel.Mail)
+                .Add(QuietType, type =>
+                    type.Catalog(App, "closed.title", "closed.text")
+                        .Defaults(InboxSetting.Off, InboxSetting.Off)
+                        .Allow(InboxChannel.InApp, InboxChannel.Mail)
+                )
+                .Add(MandatoryType, type =>
+                    type.Catalog(App, "closed.title", "closed.text")
+                        .Allow(InboxChannel.InApp, InboxChannel.Mail)
+                        .Mandatory()
                 )
                 .Grant(App, "helpdesk.")
-                .AddTasselli(
-                    SecurityType,
-                    type =>
-                        type.Catalog(App, "security.title", "security.text")
-                            .Mandatory()
+                .AddTasselli(SecurityType, type =>
+                    type.Catalog(App, "security.title", "security.text")
+                        .Mandatory()
                 )
                 .GrantTasselli("tasselli")
         );
@@ -154,6 +160,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     }
 
     public DbContext Open(short index) => _openers[index]();
+
+    public INotificationInbox Inbox =>
+        Services.GetRequiredService<INotificationInbox>();
 
     public INotificationWriter Writer =>
         Services.GetRequiredService<INotificationWriter>();
@@ -187,9 +196,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     )
     {
         short index = Tenants
-            ? publication.Scope.StartsWith("b/", StringComparison.Ordinal) ? (short)2
-            : publication.Scope == NotificationKeys.AccountScope ? (short)0
-            : (short)1
+            ? publication.Scope.StartsWith("b/", StringComparison.Ordinal)
+                ? (short)2
+                : publication.Scope == NotificationKeys.AccountScope
+                    ? (short)0
+                    : (short)1
             : (short)0;
         await using DbContext context = Open(index);
         InboxPublishResult result = await Writer.PublishAsync(
@@ -225,9 +236,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         }
     }
 
-    private Func<DbContext> Database<T>(
-        Func<DbContextOptions<T>, T> create
-    )
+    private Func<DbContext> Database<T>(Func<DbContextOptions<T>, T> create)
         where T : DbContext
     {
         DbContextOptions<T> options;
@@ -275,6 +284,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     ) : ITenantDatabaseRouter
     {
         private readonly ConditionalWeakTable<DbContext, object> _opened = [];
+        private int _count;
+
+        public int Opened => _count;
 
         public TenantDatabase AccountDatabase { get; } = new(0);
 
@@ -332,6 +344,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         {
             DbContext context = fixture.Open(database.Index);
             _opened.Add(context, database.Index);
+            Interlocked.Increment(ref _count);
             return ValueTask.FromResult(context);
         }
 
@@ -449,18 +462,16 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             IReadOnlyList<AuthenticationSubject> subjects,
             CancellationToken cancellationToken
         ) =>
-            ValueTask.FromResult<IReadOnlyList<InboxRecipient>>(
-                [
-                    .. subjects
-                        .Where(Locales.ContainsKey)
-                        .Select(subject => new InboxRecipient(
-                            subject,
-                            null,
-                            Locales[subject],
-                            "UTC"
-                        )),
-                ]
-            );
+            ValueTask.FromResult<IReadOnlyList<InboxRecipient>>([
+                .. subjects
+                    .Where(Locales.ContainsKey)
+                    .Select(subject => new InboxRecipient(
+                        subject,
+                        null,
+                        Locales[subject],
+                        "UTC"
+                    )),
+            ]);
     }
 
     internal sealed class FakeAccess : IInboxAccess
@@ -512,7 +523,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public ValueTask<IReadOnlySet<int>> VisibleItemsAsync(
             AuthenticationSubject subject,
             string scope,
-            IReadOnlyList<(InboxAudience Audience, DateTimeOffset CreatedAt)> items,
+            IReadOnlyList<(
+                InboxAudience Audience,
+                DateTimeOffset CreatedAt
+            )> items,
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<int>>(
@@ -532,7 +546,8 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
             CancellationToken cancellationToken
         ) =>
             ValueTask.FromResult<IReadOnlySet<string>>(
-                types.Where(type => VisibleTypes?.Contains(type) ?? true)
+                types
+                    .Where(type => VisibleTypes?.Contains(type) ?? true)
                     .ToHashSet()
             );
 
@@ -550,8 +565,21 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         )
         {
             Readers[name + "|" + scope] = new(subject, [.. groups], locale);
-            return new(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test"));
+            return new(
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test")
+            );
         }
+    }
+
+    // Starts at a fixed instant and moves only when a test advances it.
+    internal sealed class ManualClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } =
+            new(2026, 12, 3, 8, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public void Advance(TimeSpan by) => Now += by;
     }
 
     internal sealed class FakeLimiter : IActionLimiter

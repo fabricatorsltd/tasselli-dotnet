@@ -25,9 +25,7 @@ internal sealed class NotificationTextResolver(
 {
     public MailTemplateLocales Locales { get; } =
         options.Value.TryLocales()
-        ?? throw new InvalidOperationException(
-            "Invalid notification locales."
-        );
+        ?? throw new InvalidOperationException("Invalid notification locales.");
 
     public async Task<IReadOnlyList<NotificationText>> ResolveAsync(
         NotificationType type,
@@ -50,8 +48,13 @@ internal sealed class NotificationTextResolver(
                 cancellationToken
             );
         }
-        first ??=
-            await TryAsync(type, null, fallback, parameters, cancellationToken)
+        first ??= await TryAsync(
+            type,
+            null,
+            fallback,
+            parameters,
+            cancellationToken
+        )
             ?? throw new InvalidOperationException(
                 "The default base pattern of notification type "
                     + type.Key

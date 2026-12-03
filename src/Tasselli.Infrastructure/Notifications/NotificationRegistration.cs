@@ -53,6 +53,7 @@ public static class NotificationRegistration
         services.TryAddScoped<INotificationWriter>(provider =>
             provider.GetRequiredService<EfNotificationWriter>()
         );
+        services.TryAddScoped<INotificationInbox, EfNotificationInbox>();
         services.TryAddScoped<NotificationPublisher>();
         services.TryAddScoped<IInboxPublisher>(provider =>
             provider.GetRequiredService<NotificationPublisher>()

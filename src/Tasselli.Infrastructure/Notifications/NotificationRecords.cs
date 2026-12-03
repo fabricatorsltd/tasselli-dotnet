@@ -222,5 +222,6 @@ public sealed class NotificationUnsubscribeTargetRecord
     public string Type { get; set; } = "";
     public long ExpiresUtcTicks { get; set; }
 
-    public override string ToString() => "[notification unsubscribe target record]";
+    public override string ToString() =>
+        "[notification unsubscribe target record]";
 }

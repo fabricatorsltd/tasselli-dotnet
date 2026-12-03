@@ -61,7 +61,10 @@ public sealed class NotificationConfiguration(
             .Property(row => row.Scope)
             .IsRequired()
             .HasMaxLength(NotificationKeys.MaximumScopeLength);
-        builder.Property(row => row.PublisherApp).IsRequired().HasMaxLength(128);
+        builder
+            .Property(row => row.PublisherApp)
+            .IsRequired()
+            .HasMaxLength(128);
         builder
             .Property(row => row.Type)
             .IsRequired()
@@ -317,8 +320,7 @@ public sealed class NotificationPreferenceConfiguration(
 public sealed class NotificationDigestSettingConfiguration(
     string? schema = null,
     string table = "notification_digest_settings",
-    Action<EntityTypeBuilder<NotificationDigestSettingRecord>>? customize =
-        null
+    Action<EntityTypeBuilder<NotificationDigestSettingRecord>>? customize = null
 ) : IEntityTypeConfiguration<NotificationDigestSettingRecord>
 {
     public void Configure(

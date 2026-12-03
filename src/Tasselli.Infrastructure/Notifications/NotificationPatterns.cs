@@ -25,7 +25,8 @@ internal interface INotificationPattern
 
 // Interim formatter until the reviewed message formatter lands: named
 // placeholders only, "''" for an apostrophe, any other brace malformed.
-internal sealed class PlaceholderPatternFormatter : INotificationPatternFormatter
+internal sealed class PlaceholderPatternFormatter
+    : INotificationPatternFormatter
 {
     private const int MaximumValueLength = 120;
     private const string Ellipsis = "...";
@@ -162,7 +163,8 @@ internal sealed class PlaceholderPatternFormatter : INotificationPatternFormatte
                         Clean(found.GetString()!, keepNewlines: false),
                         MaximumValueLength
                     ),
-                    JsonValueKind.Number when found.TryGetInt64(out long number) =>
+                    JsonValueKind.Number
+                        when found.TryGetInt64(out long number) =>
                         number.ToString(CultureInfo.InvariantCulture),
                     _ => null,
                 };
