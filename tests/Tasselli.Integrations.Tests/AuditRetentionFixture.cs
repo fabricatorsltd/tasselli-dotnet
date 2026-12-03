@@ -4,6 +4,7 @@ using System.Globalization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Tasselli.Application.Auditing;
 using Tasselli.Auditing;
@@ -250,7 +251,7 @@ internal sealed class AuditRetentionFixture
         await context.Database.EnsureCreatedAsync();
     }
 
-    public AuditRetention Retention() =>
+    public AuditRetention Retention(ILogger<AuditRetention>? logger = null) =>
         new(
             Microsoft.Extensions.Options.Options.Create(Options),
             new SingleTenantDatabaseRouter<RetentionContext>(
@@ -262,7 +263,7 @@ internal sealed class AuditRetentionFixture
             [Access],
             [Recorder],
             Clock,
-            NullLogger<AuditRetention>.Instance,
+            logger ?? NullLogger<AuditRetention>.Instance,
             Anchors
         );
 

@@ -209,6 +209,47 @@ public sealed class AuditRetentionTests
     }
 
     [Fact]
+    public async Task AChainRetentionCannotPlaceIsLoggedOnEveryPass()
+    {
+        await using var f = new AuditRetentionFixture();
+        await f.InitializeAsync();
+        await f.WriteAndSealAsync(4);
+        await using (RetentionContext context = f.CreateDbContext())
+        {
+            // Sealed by a single-database host: a prefix outside the company
+            // grammar, and a company partition of another index.
+            foreach (
+                string chainId in new[]
+                {
+                    "Records:s1.legacy",
+                    "Records:s1.c-x",
+                }
+            )
+            {
+                context.Add(
+                    new AuditChainHeadRecord
+                    {
+                        ChainId = chainId,
+                        Sequence = 3,
+                        ChainHash = AuditHashes.Genesis(chainId),
+                    }
+                );
+            }
+            await context.SaveChangesAsync();
+        }
+        f.Advance(AuditRetentionFixture.Year + TimeSpan.FromDays(1));
+        var logger = new CountingLogger<AuditRetention>();
+        using AuditRetention retention = f.Retention(logger);
+
+        AuditRetentionResult result = await retention.RetireDatabaseAsync(
+            new(0)
+        );
+
+        Assert.Equal(1, result.ChainsRetired);
+        Assert.Equal(2, logger.Warnings);
+    }
+
+    [Fact]
     public async Task ABrokenRangeIsNeverRetired()
     {
         await using var f = new AuditRetentionFixture();

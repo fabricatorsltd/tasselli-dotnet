@@ -278,6 +278,14 @@ public sealed class AuditRetention : IDisposable
             {
                 if (!BelongsTo(chainId, database))
                 {
+                    // Sealed here, yet its prefix names no retention class or
+                    // another database (a single-database host admits both):
+                    // it is never retired, so it must not be kept silently.
+                    _logger.LogWarning(
+                        "Audit retention cannot retire chain {ChainId} in database {DatabaseIndex}: its partition prefix names no retention class or another database.",
+                        chainId,
+                        database.Index
+                    );
                     continue;
                 }
                 (AuditRetirement? done, bool wasRefused) = await RetireAsync(
