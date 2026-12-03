@@ -126,7 +126,7 @@
   publisher. Le chiavi delle notifiche rifiutano i surrogati spaiati.
 - Cambio di comportamento: le connessioni degli hub ora si chiudono alla
   revoca, sull'hub di `AddTasselliRealtime<THub>` e sull'hub delle notifiche
-  (un hub solo mappato con `MapTasselliRealtime` mantiene la chiusura alla
+  (un hub mappato solo con `MapTasselliRealtime` mantiene la chiusura alla
   scadenza). `AddTasselliRealtime` registra ogni connessione TasselliSession in un
   `RealtimeConnectionRegistry` e i servizi Tasselli pubblicano un `SessionEnd`
   verso ogni `ISessionEndChannel` dopo ogni scrittura confermata che termina

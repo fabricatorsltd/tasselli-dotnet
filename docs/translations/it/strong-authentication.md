@@ -346,8 +346,8 @@ sessione e la sua chiave di soggetto prima che venga eseguito OnConnectedAsync
 dell'hub. Le connessioni di altri schemi non vengono registrate e mantengono
 solo la chiusura alla scadenza, come ogni connessione di un hub senza il
 filtro: `MapTasselliRealtime<THub>` aggiunge la chiusura alla scadenza, non il
-filtro, quindi un hub mappato con esso deve essere il THub di
-`AddTasselliRealtime<THub>` o l'hub delle notifiche. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
+filtro. Per avere la chiusura immediata su un hub mappato con esso, registra
+quell'hub con `AddTasselliRealtime<THub>`. Ogni scrittura dei servizi Tasselli che termina sessioni pubblica un
 `SessionEnd` dopo il commit: logout, revoca di una, di tutte o delle altre
 sessioni, invalidazione del soggetto, avvio e fine di un'impersonazione (e le
 impersonazioni terminate da una cascata, ciascuna con il suo id di sessione),
