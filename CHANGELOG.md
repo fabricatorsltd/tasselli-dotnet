@@ -165,6 +165,21 @@
   joining the subject, account-scope and reader groups named by the new
   `InboxRealtimeGroups`; refusals reach the client as
   `HubException: Notifications.Denied` or `Notifications.Unavailable`.
+- Add the notification dispatcher in `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotificationDispatcher<TContext>()` with
+  `NotificationDispatcherOptions`, one pass per router database on
+  `TenantDatabasePasses` and a work hint on delivery rows. Realtime notices are
+  claimed with one guarded statement each and sent at most once through the
+  new `IInboxRealtimeChannel` port as an `InboxNotice` whose only client value
+  is a random `V`. Mail fan-out leases one delivery, expands pages of 200
+  outside any transaction, skips Off and digest-off subjects, renews the lease
+  per batch of 50 and enqueues with `tn:` deduplication keys, so a lost lease
+  never mails anyone twice; after 6 attempts it is Failed and the address
+  snapshot is cleared. Retention purges expired notifications, finished
+  realtime rows, digests, unsubscribe targets and read rows under a watermark.
+  `NotificationMailTemplates.Packaged` ships `tasselli.notification` in en
+  and it. Mail deliveries of a subject audience store the subject in their
+  cursor.
 
 ## 0.31.0 (2026-12-02)
 

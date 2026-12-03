@@ -186,6 +186,24 @@
   che entra nei gruppi del soggetto, dello scope dell'account e del lettore
   nominati dal nuovo `InboxRealtimeGroups`; i rifiuti arrivano al client come
   `HubException: Notifications.Denied` o `Notifications.Unavailable`.
+- Aggiunge il dispatcher delle notifiche in
+  `Tasselli.Infrastructure.Notifications`:
+  `AddTasselliNotificationDispatcher<TContext>()` con
+  `NotificationDispatcherOptions`, un passaggio per database del router su
+  `TenantDatabasePasses` e un segnale di lavoro sulle righe di consegna. Gli
+  avvisi realtime vengono presi con un'istruzione controllata ciascuno e
+  inviati al massimo una volta tramite la nuova porta `IInboxRealtimeChannel`
+  come `InboxNotice`, il cui unico valore per il client è un `V` casuale.
+  L'espansione della posta prende in lease una consegna, espande pagine di 200
+  fuori da ogni transazione, salta i soggetti con Off o digest spento, rinnova
+  il lease a ogni gruppo di 50 e accoda con chiavi di deduplicazione `tn:`,
+  così un lease perso non invia mai due volte la stessa mail; dopo 6
+  tentativi è Failed e lo snapshot dell'indirizzo viene cancellato. La
+  conservazione elimina le notifiche scadute, le righe realtime concluse, i
+  digest, i target di disiscrizione e le letture sotto un watermark.
+  `NotificationMailTemplates.Packaged` include `tasselli.notification` in en e
+  it. Le consegne di posta di un singolo soggetto memorizzano il soggetto nel
+  cursore.
 
 ## 0.31.0 (2026-12-02)
 

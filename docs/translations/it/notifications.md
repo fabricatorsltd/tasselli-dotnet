@@ -4,8 +4,9 @@ Prevista per la **0.32.0**. Questa pagina elenca i contratti di
 `Tasselli.Application.Notifications`: le porte che il prodotto implementa, il
 registro dei tipi, la grammatica delle chiavi, le opzioni e i codici di errore,
 e lo store di `Tasselli.Infrastructure.Notifications`: le tabelle, il writer,
-le letture dell'inbox e la memorizzazione delle preferenze. Il dispatcher,
-l'hub e le route HTTP che li usano non sono ancora in questa build; la pagina
+le letture dell'inbox e la memorizzazione delle preferenze, le route HTTP,
+l'hub realtime e il dispatcher che consegna le notifiche. La mail di digest e
+la disiscrizione con un clic non sono ancora in questa build; la pagina
 diventa la guida completa quando arrivano.
 
 Gli esistenti `IRealtimePublisher`, `NotificationAudience` e `RealtimeNotice`
@@ -352,3 +353,153 @@ memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
 Entrambi i rifiuti lasciano i gruppi precedenti. Un lettore con un soggetto o un
 gruppo non validi interrompe la connessione. Confronta il codice alla fine del
 messaggio.
+
+## Consegna
+
+`AddTasselliNotificationDispatcher<TContext>()` registra il dispatcher in
+background sopra `AddTasselliNotifications<TContext>()`. Esegue un passaggio
+per ogni database del router (`TenantDatabasePasses`, al massimo
+`Parallelism` database alla volta) e aggiunge a `TContext` un segnale di
+lavoro: un salvataggio che conferma righe di consegna fa passare subito quel
+database sul nodo che pubblica. Gli altri nodi trovano il lavoro con il
+polling, al massimo `IdleInterval` dopo.
+
+```csharp
+services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
+services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
+{
+    options.PublicOrigin = "https://app.example.com";
+    options.ProductName = "Helpdesk";
+});
+```
+
+Ogni presa in carico e ogni transizione è un `ExecuteUpdate` condizionale
+sull'id della consegna e, per la posta, sul suo token di lease, così più
+dispatcher su più nodi condividono un database senza lock tenuti durante una
+chiamata a una porta.
+
+### Realtime
+
+Un passaggio prende fino a `BatchSize` consegne realtime in attesa, ciascuna
+con una sola istruzione da Pending a Done, poi invia un `InboxNotice` per ogni
+riga presa tramite l'`IInboxRealtimeChannel` registrato, entro
+`PublishTimeout`. L'avviso indica lo scope, il tipo di destinatario e la sua
+chiave memorizzata per l'instradamento del canale; l'unico valore destinato al
+client è `V`, un valore casuale a 64 bit nuovo per ogni avviso, mai un
+contatore, un id o un tipo. Un invio fallito viene contato
+(`tasselli.notifications.realtime.failed`) e mai ripetuto: il realtime arriva
+al massimo una volta e il client rilegge l'inbox. Un avviso più vecchio di
+`RealtimeBacklog` diventa Dropped senza invio. Senza un canale registrato gli
+avvisi vengono presi e contati (`tasselli.notifications.realtime.unsent`), non
+inviati.
+
+### Posta
+
+Un passaggio prende una consegna di posta (Pending, oppure Leased con il lease
+scaduto), aggiunge un tentativo ed esegue una pagina della sua espansione; il
+database viene ripassato subito finché l'espansione ha pagine. Una pagina:
+
+1. Espande i destinatari fuori da ogni transazione: `IInboxAccess.ExpandAsync`
+   a pagine di 200 per un gruppo, oppure il soggetto della pubblicazione, che
+   il writer memorizza nel cursore della consegna. L'autore è escluso.
+   `MaxGroupRecipients` chiude l'espansione. Poi una chiamata a
+   `VisibleToAsync` (diritti attuali e `JoinedAt`), una a
+   `IInboxRecipientDirectory` (indirizzo, lingua, fuso orario) e una lettura
+   delle preferenze e delle impostazioni del digest della pagina.
+2. Sceglie la modalità di ogni soggetto: un tipo obbligatorio invia subito;
+   altrimenti l'impostazione di posta memorizzata o il predefinito del tipo;
+   Off salta; Daily o Weekly con il digest dello scope spento salta; Daily o
+   Weekly con il digest acceso è un destinatario del digest, il cui periodo si
+   calcola dal fuso orario che la directory ha restituito in questa pagina (UTC
+   se sconosciuto).
+3. In una transazione breve rinnova il lease (controllato dal token) e
+   inserisce le righe dei destinatari della pagina che non ha ancora. Un nuovo
+   tentativo trova le righe di quello precedente e ne riusa gli id.
+4. Accoda i destinatari Immediate con `IMailOutbox.EnqueueAndSaveAsync` a
+   gruppi di 50, rinnovando il lease prima di ogni gruppo, con
+   `DeduplicationKey = "tn:" + recipientId`, il template
+   `NotificationMailTemplates.NotificationKey` dell'app
+   `NotificationMailTemplates.AppId`, il testo memorizzato nella prima lingua
+   della catena di fallback della lingua della directory e un modello con
+   `Title`, `Text`, `Link`, `Tone` e `ProductName`, mai i parametri. Un link
+   relativo diventa assoluto con `PublicOrigin` e senza viene omesso. Un
+   destinatario senza indirizzo, o con uno che l'outbox rifiuta, è Skipped;
+   una chiave di deduplicazione già vista conta come inviata.
+5. Memorizza il cursore successivo. Il cursore avanza solo dopo che la posta
+   della pagina è stata accodata, così un'espansione che perde il lease o il
+   nodo riparte dalla stessa pagina e l'outbox scarta la posta già inviata.
+
+A cursore esaurito la consegna è Done; lo snapshot dell'indirizzo di una
+notifica di sicurezza viene cancellato nella stessa istruzione.
+Un'espansione ritentata più di 6 volte è Failed (`Notifications.Attempts`);
+un'espansione che il dispatcher non può memorizzare (un cursore del prodotto
+oltre 198 caratteri) è Failed (`Notifications.Expansion`). Da lì i nuovi
+tentativi di posta spettano all'outbox e arrivano a `IMailOutboxObserver`. I
+destinatari del digest restano Pending per la mail di digest, che non è
+ancora in questa build.
+
+Quando un tipo registrato consente la posta, l'avvio fallisce senza
+`IMailOutbox`, `IInboxAccess` e `IInboxRecipientDirectory`.
+
+### Template di posta
+
+`NotificationMailTemplates.Packaged` contiene il template
+`tasselli.notification` dell'app `tasselli` in `en` e `it`. Servilo con lo
+store dei template dell'host come ogni template incluso: uniscilo al pacchetto
+del prodotto per `AddTasselliPackagedMailTemplateStore`, oppure sincronizzalo
+nello store EF:
+
+```csharp
+await store.SyncAsync(
+    NotificationMailTemplates.Packaged,
+    MailTemplateSyncMode.InsertMissing,
+    timeProvider.GetUtcNow(),
+    cancellationToken
+);
+```
+
+Risponde un solo store dei template, e ogni lingua della catena di fallback
+viene cercata in ordine. Con `InsertMissing` una riga che l'operatore ha
+memorizzato o modificato per una lingua resta e vince su quella inclusa; le
+lingue senza una riga memorizzata ricevono la riga inclusa. Quindi, con una
+riga `it` memorizzata e le righe incluse `en` e `it`, i destinatari italiani
+ricevono il testo memorizzato e quelli inglesi quello incluso.
+`ReplaceChanged` rimette le righe incluse sopra le modifiche.
+
+### Conservazione
+
+Ogni database esegue la pulizia ogni `MaintenanceInterval`, a blocchi di
+`PurgeBatchSize`: le notifiche scadute con testi, menzioni, letture, consegne
+e righe dei destinatari; le consegne realtime un giorno dopo la fine; i
+digest conclusi dopo 30 giorni; i target di disiscrizione scaduti; le righe
+di lettura coperte dal watermark di lettura totale del soggetto. I marker
+dell'outbox seguono `MailOutboxOptions.MarkerRetention`, che di default non
+pulisce mai; tienilo almeno pari alla durata della notifica più la finestra
+dei tentativi (per esempio 120 giorni), così un tentativo tardivo non può
+inviare due volte la stessa mail.
+
+### Opzioni del dispatcher
+
+| Opzione | Predefinito | Intervallo |
+| --- | --- | --- |
+| `BatchSize` | 50 | da 1 a 500 consegne realtime per passaggio |
+| `Lease` | 2 minuti | da 30 secondi a 1 ora |
+| `RealtimeBacklog` | 5 minuti | da 1 secondo a 1 giorno |
+| `PublishTimeout` | 2 secondi | da 100 ms a 30 secondi per invio realtime |
+| `Parallelism` | 4 | da 1 a 256 database alla volta |
+| `PollInterval` | 1 secondo | almeno 10 ms; l'intervallo dopo lavoro o un segnale |
+| `IdleInterval` | 30 secondi | da `PollInterval` a 1 giorno, il tetto del raddoppio a vuoto |
+| `MaintenanceInterval` | 5 minuti | da 1 minuto a 1 giorno |
+| `PurgeBatchSize` | 500 | da 1 a 10 000 |
+| `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
+| `ProductName` | vuoto | al massimo 100 caratteri |
+
+Dimensionamento: un passaggio di un database inattivo esegue due query di
+presa in carico, quindi 1 000 database inattivi con intervallo di 30 secondi
+sono circa 70 piccole query indicizzate al secondo per nodo.
+
+Metriche sul meter `Tasselli.Notifications`:
+`tasselli.notifications.realtime.sent`, `.realtime.failed`,
+`.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
+`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
+e `.purged`. I log riportano solo tipi e codici di errore.

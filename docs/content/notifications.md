@@ -4,9 +4,10 @@ Planned for **0.32.0**. This page lists the contracts in
 `Tasselli.Application.Notifications`: the ports a product implements, the type
 registry, the key grammar, the options and the error codes, and the store in
 `Tasselli.Infrastructure.Notifications`: the tables, the writer, the inbox
-reads and the preference storage. The dispatcher, hub and HTTP routes that use
-them are not in this build yet, and this page grows into the full guide when
-they land.
+reads and the preference storage, the HTTP routes, the realtime hub and the
+dispatcher that delivers notifications. The digest mail and one-click
+unsubscribe are not in this build yet, and this page grows into the full
+guide when they land.
 
 The existing `IRealtimePublisher`, `NotificationAudience` and `RealtimeNotice`
 are realtime routing types and do not change; the new types are named
@@ -333,3 +334,146 @@ event with `{ v }`, a random value the client ignores.
 
 Both refusals leave the previous groups. A reader with an invalid subject or
 group aborts the connection. Match the code at the end of the message.
+
+## Dispatch
+
+`AddTasselliNotificationDispatcher<TContext>()` registers the hosted
+dispatcher on top of `AddTasselliNotifications<TContext>()`. It runs one pass
+per database of the router (`TenantDatabasePasses`, at most `Parallelism`
+databases at a time) and attaches a work hint to `TContext`: a save that
+commits delivery rows passes that database at once on the publishing node.
+Other nodes find the work by polling, at most `IdleInterval` later.
+
+```csharp
+services.AddSingleton<IInboxRealtimeChannel, ProductInboxChannel>();
+services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
+{
+    options.PublicOrigin = "https://app.example.com";
+    options.ProductName = "Helpdesk";
+});
+```
+
+Every claim and transition is a conditional `ExecuteUpdate` keyed by the
+delivery id and, for mail, its lease token, so dispatchers on several nodes
+share a database without locks held across a port call.
+
+### Realtime
+
+A pass claims up to `BatchSize` pending realtime deliveries, each with one
+statement from Pending to Done, then sends one `InboxNotice` per claimed row
+through the registered `IInboxRealtimeChannel`, bounded by `PublishTimeout`.
+The notice names the scope, the audience kind and its stored key for the
+channel's routing; the only value meant for the client is `V`, a fresh random
+64-bit value per notice, never a counter, an id or a type. A failed send is
+counted (`tasselli.notifications.realtime.failed`) and never retried: realtime
+is at most once, and the client reads the inbox again. A notice older than
+`RealtimeBacklog` is marked Dropped without a send. Without a registered
+channel, notices are claimed and counted
+(`tasselli.notifications.realtime.unsent`), not sent.
+
+### Mail
+
+A pass claims one mail delivery (Pending, or Leased with an expired lease),
+adding one attempt, and runs one page of its fan-out; the database is passed
+again at once while the fan-out has pages left. A page:
+
+1. Expands the audience outside any transaction: `IInboxAccess.ExpandAsync`
+   with pages of 200 for a group, or the publication's subject, which the
+   writer stores in the delivery's cursor. The actor is left out.
+   `MaxGroupRecipients` ends the expansion. Then one `VisibleToAsync` call
+   (rights now and `JoinedAt`), one `IInboxRecipientDirectory` call (address,
+   locale, time zone) and one read of the page's preferences and digest
+   settings.
+2. Chooses each subject's mode: a mandatory type mails at once; otherwise the
+   stored mail setting or the type default; Off skips; Daily or Weekly with
+   the scope's digest switched off skips; Daily or Weekly with it on is a
+   digest recipient, whose period is computed from the time zone the
+   directory returned on this page (UTC when unknown).
+3. In one short transaction, renews the lease (guarded by its token) and
+   inserts the page's recipient rows it does not hold yet. A retry finds the
+   rows of an earlier attempt and reuses their ids.
+4. Enqueues the Immediate recipients through `IMailOutbox.EnqueueAndSaveAsync`
+   in batches of 50, renewing the lease before each batch, with
+   `DeduplicationKey = "tn:" + recipientId`, template
+   `NotificationMailTemplates.NotificationKey` of app
+   `NotificationMailTemplates.AppId`, the stored text in the first locale of
+   the directory locale's fallback chain, and a model of `Title`, `Text`,
+   `Link`, `Tone` and `ProductName`, never the parameters. A relative link
+   becomes absolute with `PublicOrigin` and is left out without it. A
+   recipient without an address, or with one the outbox refuses, is Skipped;
+   a duplicate deduplication key counts as sent.
+5. Stores the next cursor. The cursor moves only after the page's mails are
+   enqueued, so a fan-out that loses its lease or its node is retried from the
+   same page and the outbox drops the mails already sent.
+
+When the cursor is exhausted the delivery is Done; a Security notification's
+address snapshot is cleared in the same statement. A fan-out retried more than
+6 times is Failed (`Notifications.Attempts`); an expansion the dispatcher
+cannot store (a product cursor over 198 characters) is Failed
+(`Notifications.Expansion`). Mail retries after that belong to the outbox and
+reach `IMailOutboxObserver`. Digest recipients stay Pending for the digest
+mail, which is not in this build yet.
+
+When a registered type allows mail, start fails without `IMailOutbox`,
+`IInboxAccess` and `IInboxRecipientDirectory`.
+
+### Mail templates
+
+`NotificationMailTemplates.Packaged` holds the `tasselli.notification`
+template of app `tasselli` in `en` and `it`. Serve it through the host's
+template store like any packaged template: combine it with the product's own
+package for `AddTasselliPackagedMailTemplateStore`, or sync it into the EF
+store:
+
+```csharp
+await store.SyncAsync(
+    NotificationMailTemplates.Packaged,
+    MailTemplateSyncMode.InsertMissing,
+    timeProvider.GetUtcNow(),
+    cancellationToken
+);
+```
+
+Only one template store answers, and each locale of the fallback chain is
+looked up in it in order. With `InsertMissing` a row the operator stored or
+edited for a locale is kept and wins over the packaged one; locales without a
+stored row get the packaged row. So with a stored `it` row and the packaged
+`en` and `it`, Italian recipients get the stored text and English recipients
+the packaged one. `ReplaceChanged` puts the packaged rows back over edits.
+
+### Retention
+
+Each database runs the purge every `MaintenanceInterval`, in batches of
+`PurgeBatchSize`: expired notifications with their texts, mentions, reads,
+deliveries and recipient rows; realtime deliveries one day after they ended;
+finished digests after 30 days; unsubscribe targets once expired; and read
+rows covered by the subject's read-all watermark. Mail outbox markers follow
+`MailOutboxOptions.MarkerRetention`, which never purges by default; keep it at
+least the notification lifetime plus the retry window (for example 120 days)
+so a late retry cannot send a mail twice.
+
+### Dispatcher options
+
+| Option | Default | Range |
+| --- | --- | --- |
+| `BatchSize` | 50 | 1 to 500 realtime deliveries per pass |
+| `Lease` | 2 minutes | 30 seconds to 1 hour |
+| `RealtimeBacklog` | 5 minutes | 1 second to 1 day |
+| `PublishTimeout` | 2 seconds | 100 ms to 30 seconds per realtime send |
+| `Parallelism` | 4 | 1 to 256 databases at a time |
+| `PollInterval` | 1 second | at least 10 ms; the interval after work or a hint |
+| `IdleInterval` | 30 seconds | `PollInterval` to 1 day, the ceiling of the idle doubling |
+| `MaintenanceInterval` | 5 minutes | 1 minute to 1 day |
+| `PurgeBatchSize` | 500 | 1 to 10 000 |
+| `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
+| `ProductName` | empty | at most 100 characters |
+
+Sizing: a pass of an idle database runs two claim queries, so 1 000 idle
+databases at a 30-second interval are about 70 small indexed queries per
+second per node.
+
+Metrics on the `Tasselli.Notifications` meter:
+`tasselli.notifications.realtime.sent`, `.realtime.failed`,
+`.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
+`.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`
+and `.purged`. Logs carry error types and codes only.
