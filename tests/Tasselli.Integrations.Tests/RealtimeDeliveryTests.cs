@@ -354,7 +354,8 @@ public sealed class RealtimeDeliveryTests
         }
 
         // Built the 0.31 way, a service revokes as before and publishes
-        // nothing: the connection stays until its expiry close.
+        // nothing: the connection stays until its expiry close. WebSockets
+        // only: a long polling request after the logout is refused by itself.
         await using var data =
             new StrongAuthenticationTests.AuthenticationFixture();
         await data.InitializeAsync();
@@ -363,7 +364,10 @@ public sealed class RealtimeDeliveryTests
             data.Clock
         );
         Session session = await host.LoginAsync(data.Subject);
-        await using Watch watch = await host.ConnectAsync(session);
+        await using Watch watch = await host.ConnectAsync(
+            session,
+            HttpTransportType.WebSockets
+        );
         var old = new InteractiveSessionService(
             data.Store,
             host.Principals,
