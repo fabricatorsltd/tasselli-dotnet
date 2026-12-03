@@ -64,6 +64,13 @@ public enum AuditVerificationIssueKind
     /// time-stamped receipt. Not an integrity issue, like Unauthenticated.
     /// </summary>
     RetirementUnattested = 12,
+
+    /// <summary>
+    /// The requested range ends before the chain's origin: every position in
+    /// it is retired, so nothing was checked. Not an integrity issue;
+    /// RetiredThrough says how far the chain is retired.
+    /// </summary>
+    RangeRetired = 13,
 }
 
 public sealed record AuditVerificationIssue(
@@ -792,6 +799,19 @@ public sealed class AuditChainVerifier
         if (!report.IsValid)
         {
             AuditMetrics.VerificationFailures.Add(1);
+        }
+        // A range ending at the origin still checks the retirement and the
+        // checkpoint at its sequence; one ending before it checks nothing,
+        // which a reader of IsValid alone must not take for a valid range.
+        // Not an integrity issue, so it is added after the metric.
+        if (origin is not null && !openEnded && to < origin.ThroughSequence)
+        {
+            report = report with
+            {
+                Issues = report.Issues.Add(
+                    new(AuditVerificationIssueKind.RangeRetired, to)
+                ),
+            };
         }
         return report;
     }

@@ -182,6 +182,20 @@ internal static class AuditRunner
         {
             return "valid";
         }
+        if (
+            report.Issues.Any(issue =>
+                issue.Kind == AuditVerificationIssueKind.RangeRetired
+            )
+            && report.Issues.All(issue =>
+                issue.Kind
+                    is AuditVerificationIssueKind.RangeRetired
+                        or AuditVerificationIssueKind.Unauthenticated
+                        or AuditVerificationIssueKind.RetirementUnattested
+            )
+        )
+        {
+            return "retired";
+        }
         return report.Issues.All(issue =>
             issue.Kind
                 is AuditVerificationIssueKind.Unauthenticated
@@ -364,6 +378,8 @@ internal static class AuditRunner
                     "Result: VALID. The bundle is consistent and a trusted key signed a checkpoint that covers it.\n",
                 "unauthenticated" =>
                     "Result: CONSISTENT BUT NOT AUTHENTICATED. No tampering was found, but no checkpoint signed by a trusted key covers the last entry, or the time of the retirement the bundle starts after is unproven. Give --keys with the published public keys, and --checkpoints with checkpoints kept outside the database; a retirement time is proven by its anchor receipt or from the database.\n",
+                "retired" =>
+                    "Result: RETIRED. The bundle's range ends before the retirement it starts after, so no entry was checked. Export a range that ends after the retirement to verify entries.\n",
                 _ =>
                     "Result: BROKEN. The issues above show where the bundle no longer matches its chain.\n",
             }

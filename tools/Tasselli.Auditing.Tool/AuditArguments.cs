@@ -77,6 +77,10 @@ internal sealed record AuditArguments(
         host's anchor receipt format, so the time of a retirement is unproven
         here. Verify the receipt with the anchor's own tooling, or verify the
         chain from the database, where the access chain attests it.
+
+        RangeRetired is not tampering: the bundle's range ends before the
+        retirement it starts after, so no entry was checked. The status is
+        "retired" and the exit code 1.
         """;
 
     public static bool TryParse(
