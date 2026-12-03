@@ -775,6 +775,10 @@ builder.Services.AddTasselliAccessChain<IdentityDbContext>(
   The performer is kept as given (up to 128 characters), so it is recorded even
   when it is not a Tasselli subject key. A call to `AuditChainVerifier` from
   your own code records nothing.
+- The inspection recorder also accepts `Audit.Revealed`, `Audit.Viewed` and
+  `Audit.Retired` (`AuditInspection.Revealed`, `Viewed`, `Retired`) with the same
+  details, for the change-log reads and retention of this release; any other
+  event code is refused.
 - The hosted sealer also checks the access stream like the operation one:
   chained events with neither seal nor pending row are counted on
   `tasselli.audit.orphan_entries`, and pending rows that match no chained
@@ -974,6 +978,46 @@ app.MapTasselliAuditExport(options =>
 - Both routes carry the partition in the query string, so your permission
   binder reads it from the `HttpContext` it receives (`Request.Query["partition"]`)
   and decides per partition before the handler runs; write that decision.
+
+### Databases per tenant
+
+With a database per tenant, register your `ITenantDatabaseRouter` (see
+[Route work to tenant databases](doc:tenant-databases)). `AddTasselliAuditExport` then finds
+each Records chain through `IAuditChainSources`: the `s{Index}.` prefix of the
+partition names the database, which is opened as the application principal
+with `OpenAsync`. No `IDbContextFactory<TContext>` has to be registered for
+export and verify; the `IAuditChainSource` that `AddTasselliAuditTrail`
+registers still resolves without one and throws only when used. Access chains
+stay in the identity database and use the registered access source. A host
+with one database, or with the built-in single database router, keeps the
+registered sources and every partition belongs to it.
+
+```csharp
+IAuditChainSource? source = await chainSources.ForChainAsync(
+    "Records:s12.c-acme",
+    cancellationToken
+);
+```
+
+An unprefixed partition written before the upgrade (a legacy chain such as
+`default`) names no database, so `ForChainAsync` answers null and the routes
+answer 404. Reach it by naming the database:
+
+- Programmatic: `ForDatabaseAsync(chainId, database, cancellationToken)` with
+  the verifier, and `exporter.ExportAsync(output, database, request,
+  cancellationToken)` or `AuditExportRequest.Database`. Both refuse a prefixed
+  partition and an Access chain with `Audit.InvalidPartition`.
+- HTTP: `database=<index>` on export and verify, admin-only. Set
+  `LegacyChainPermission`; the caller then needs it in addition to the export or
+  verify permission. Without that option the parameter answers 400, as it does
+  with a prefixed partition, the `access` stream or a negative index; a missing
+  permission answers 403 and an unknown database 404, all before anything is
+  read or recorded. The parameter is in the query, so your permission binder
+  sees it too.
+
+A legacy chain id exists in several databases, so a copy of one database's
+legacy chain also verifies in another. The export names the chain, not the
+database; keep the database index with the bundle.
 
 ## Verify an export
 

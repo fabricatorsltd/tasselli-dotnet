@@ -210,6 +210,24 @@
   `NotificationMailTemplates.Packaged` include `tasselli.notification` in en e
   it. Le consegne di posta di un singolo soggetto memorizzano il soggetto nel
   cursore.
+- Export e verifica dell'audit raggiungono i database dei tenant.
+  `AddTasselliAuditExport` registra `IAuditChainSources` (in
+  `Tasselli.Auditing`): con un `ITenantDatabaseRouter` dell'host, una chain
+  Records viene letta dal database indicato dal prefisso `s{Index}.` della sua
+  partizione, aperto come principal applicativo, quindi non serve alcun
+  `IDbContextFactory<TContext>`, e l'`IAuditChainSource` Records di
+  `AddTasselliAuditTrail` ora si risolve anche senza. Gli host con un solo
+  database o con il router integrato mantengono le sorgenti registrate. Una
+  chain legacy senza prefisso si raggiunge solo indicando il database:
+  `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` o
+  l'estensione `ExportAsync(output, TenantDatabase, request)`, e sulle route il
+  parametro di query `database`, solo per gli amministratori, che richiede il
+  nuovo `AuditExportRouteOptions.LegacyChainPermission` facoltativo oltre al
+  permesso di export o di verifica. `AuditExporter` ottiene un parametro
+  facoltativo `IAuditChainSources` nel costruttore. Il recorder delle ispezioni
+  degli accessi accetta anche `Audit.Revealed`, `Audit.Viewed` e
+  `Audit.Retired` (nuove costanti di `AuditInspection`); nessun contenuto
+  sottoposto a hash cambia e non c'è nulla da migrare.
 
 ## 0.31.0 (2026-12-02)
 

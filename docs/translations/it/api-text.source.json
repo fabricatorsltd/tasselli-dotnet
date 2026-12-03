@@ -1737,5 +1737,17 @@
   "Prefix and the lowercase hex SHA-256 of authority, scope, kind (\"subject\" or \"group\") and key joined by \"\\n\". Authority is NotificationOptions.CatalogAuthority; key is the audience key the store keeps: SubjectKey for a subject, the group key for a group.",
   "The SignalR group names of the notification hub. The hub joins them and the realtime channel sends to them; they never reach a client.",
   "The audience key the store keeps for a subject: the lowercase hex SHA-256 of the authority, a 0x00 byte and the \"D\" text of the user id.",
-  "The notification hub. A connection joins nothing until it calls Watch(scope). The client receives the HubException messages Notifications.Denied (stop) and Notifications.Unavailable (retry with jitter) as the end of the invocation error, also with detailed errors off."
+  "The notification hub. A connection joins nothing until it calls Watch(scope). The client receives the HubException messages Notifications.Denied (stop) and Notifications.Unavailable (retry with jitter) as the end of the invocation error, also with detailed errors off.",
+  "An inspection of a chain range: Audit.Exported, Audit.Verified, Audit.Revealed, Audit.Viewed or Audit.Retired.",
+  "Exports an unprefixed legacy Records chain of that database.",
+  "Exports any registered IAuditChainSource; with chains, the source comes from IAuditChainSources and sources is not read.",
+  "Finds the chain source that holds a chain, for export and verification. A host with a database per tenant resolves Records chains by the s{Index}. prefix of their partition; an unprefixed legacy chain names no database and is reached only through ForDatabaseAsync.",
+  "Optional, admin-only: required in addition to the export or verify permission for the database query parameter, which reaches an unprefixed legacy Records chain in the tenant database with that index. Empty: the parameter is refused with 400.",
+  "TenantDatabase overloads of export and legacy chain reach.",
+  "The first registered source of each stream: a host with one database, whose only database index is 0.",
+  "The index of the database that holds an unprefixed legacy Records chain in a host with a database per tenant; refused with Audit.InvalidPartition for an Access chain or a prefixed partition.",
+  "The source of an unprefixed legacy Records chain in that database; null when the router does not know it.",
+  "The source of an unprefixed legacy Records chain in the database with this index; null when the database is unknown. Throws Audit.InvalidPartition for an Access chain or a prefixed partition, which name their own source.",
+  "The source that holds the chain; null when no source or database holds it.",
+  "Writes audit inspection events (Audit.Exported, Audit.Verified, Audit.Revealed, Audit.Viewed, Audit.Retired) into authentication_audit."
 ]
