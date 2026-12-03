@@ -426,9 +426,16 @@ public sealed class AuditRetention : IDisposable
         TimeSpan minimum = _minimum[retentionClass];
         long through = origin?.ThroughSequence ?? 0;
 
-        // 2. The newest checkpoint signed at least the retention period ago.
+        // 2. The newest checkpoint signed at least the retention period ago,
+        // below the latest capture switch of every pattern: with that switch
+        // retired the built-in policy would answer "enabled".
         long now = _clock.GetUtcNow().UtcTicks;
+        long? keep = await source.ReadKeptSwitchAsync(
+            chainId,
+            cancellationToken
+        );
         AuditCheckpoint? target = null;
+        bool stopped = false;
         await foreach (
             AuditCheckpoint checkpoint in source.ReadCheckpointsAsync(
                 chainId,
@@ -437,13 +444,28 @@ public sealed class AuditRetention : IDisposable
         )
         {
             if (
-                checkpoint.Sequence > through
-                && checkpoint.CreatedUtcTicks <= now - period.Ticks
-                && (target is null || checkpoint.Sequence > target.Sequence)
+                checkpoint.Sequence <= through
+                || checkpoint.CreatedUtcTicks > now - period.Ticks
             )
+            {
+                continue;
+            }
+            if (checkpoint.Sequence >= keep)
+            {
+                stopped = true;
+            }
+            else if (target is null || checkpoint.Sequence > target.Sequence)
             {
                 target = checkpoint;
             }
+        }
+        if (stopped && _logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+                "Audit retention of chain {ChainId} stops before sequence {Sequence}, which holds the latest capture switch of a pattern.",
+                chainId,
+                keep
+            );
         }
         if (target is null)
         {

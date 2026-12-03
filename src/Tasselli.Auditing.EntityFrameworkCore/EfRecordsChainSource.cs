@@ -818,6 +818,72 @@ public sealed class EfRecordsChainSource<TContext>
                 );
     }
 
+    // The lowest sealed sequence that retention must keep so the built-in
+    // capture policy answers as before: per pattern, its latest switch and
+    // every switch within the policy's clock skew of it, whatever their
+    // value or trust (a retired "on" under a kept "off" of a shorter prefix
+    // turns capture off). Null when the chain holds no sealed switch.
+    internal async Task<long?> ReadKeptSwitchAsync(
+        string chainId,
+        CancellationToken cancellationToken
+    )
+    {
+        await using DbContext context = await _open(cancellationToken);
+        var rows = await context
+            .Set<AuditEntryRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.ChainId == chainId
+                && row.EntityType == AuditCaptureSwitches.EntityType
+            )
+            .Select(row => new
+            {
+                row.Id,
+                row.EntityKey,
+                row.RecordedUtcTicks,
+            })
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+        Guid[] ids = [.. rows.Select(row => row.Id)];
+        Dictionary<Guid, long> sequences = await context
+            .Set<AuditSealRecord>()
+            .AsNoTracking()
+            .Where(seal =>
+                seal.ChainId == chainId && ids.Contains(seal.EntryId)
+            )
+            .ToDictionaryAsync(
+                seal => seal.EntryId,
+                seal => seal.Sequence,
+                cancellationToken
+            );
+        long? kept = null;
+        foreach (
+            var group in rows.GroupBy(
+                row => row.EntityKey,
+                StringComparer.Ordinal
+            )
+        )
+        {
+            long latest = group.Max(row => row.RecordedUtcTicks);
+            foreach (var row in group)
+            {
+                if (
+                    row.RecordedUtcTicks
+                        >= latest - ChainAuditCapturePolicy.ClockSkew.Ticks
+                    && sequences.TryGetValue(row.Id, out long sequence)
+                    && (kept is null || sequence < kept)
+                )
+                {
+                    kept = sequence;
+                }
+            }
+        }
+        return kept;
+    }
+
     // One idempotent batch in one transaction: the lowest seals at or below
     // the retirement with their pending rows and entries, by entry id, so a
     // crash never leaves an entry whose seal is gone. Returns the seals
