@@ -8,6 +8,7 @@
         <ProjectReference Include="..\Tasselli.Kernel\Tasselli.Kernel.csproj" />
         <ProjectReference Include="..\Tasselli.Application\Tasselli.Application.csproj" />
         <ProjectReference Include="../Tasselli.Caching.FusionCache/Tasselli.Caching.FusionCache.csproj" />
+        <ProjectReference Include="../Tasselli.Tenancy.EntityFrameworkCore/Tasselli.Tenancy.EntityFrameworkCore.csproj" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Microsoft.EntityFrameworkCore" />

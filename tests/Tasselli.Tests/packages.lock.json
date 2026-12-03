@@ -324,6 +324,7 @@
           "Tasselli.Application": "[0.31.0, )",
           "Tasselli.Caching.FusionCache": "[0.31.0, )",
           "Tasselli.Kernel": "[0.31.0, )",
+          "Tasselli.Tenancy.EntityFrameworkCore": "[0.31.0, )",
           "ZiggyCreatures.FusionCache": "[2.9.0, )"
         }
       },

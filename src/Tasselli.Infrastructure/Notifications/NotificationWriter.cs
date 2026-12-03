@@ -1,0 +1,502 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Tasselli.Application.Notifications;
+using Tasselli.Application.Security.ActionLimits;
+using Tasselli.Application.Security.StrongAuthentication;
+using Tasselli.Kernel.Common;
+using Tasselli.Tenancy;
+
+namespace Tasselli.Infrastructure.Notifications;
+
+/// <summary>
+/// A publication whose texts were resolved by PrepareAsync, outside any
+/// transaction. It stays valid for one minute; PublishAsync resolves the
+/// texts again after that.
+/// </summary>
+public sealed class PreparedInboxPublication
+{
+    internal PreparedInboxPublication(
+        InboxPublication publication,
+        IReadOnlyList<NotificationText> texts,
+        DateTimeOffset preparedAt
+    )
+    {
+        Publication = publication;
+        Texts = texts;
+        PreparedAt = preparedAt;
+    }
+
+    public InboxPublication Publication { get; }
+
+    internal IReadOnlyList<NotificationText> Texts { get; }
+
+    internal DateTimeOffset PreparedAt { get; }
+
+    public override string ToString() => "[prepared inbox publication]";
+}
+
+/// <summary>
+/// Adds notifications to the caller's context inside the caller's
+/// transaction; nothing is saved until the caller saves. Shape errors throw
+/// ArgumentException before anything is read; a context that is not the
+/// scope's database throws Notifications.WrongStore; a source key already
+/// published returns Duplicate before any catalog read; a publication over
+/// NotificationOptions.PublishBudget throws ActionLimit.Exceeded. Translation
+/// content problems fall back and never throw, except a failure of the
+/// default locale's base pattern. Types under "tasselli." and scopes under
+/// "tasselli:" are refused.
+/// </summary>
+public interface INotificationWriter
+{
+    /// <summary>Validates the shape and resolves the texts; call it before opening the transaction.</summary>
+    Task<PreparedInboxPublication> PrepareAsync(
+        InboxPublication publication,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Adds the notification, its texts, mentions and delivery rows to the context.</summary>
+    Task<InboxPublishResult> PublishAsync(
+        InboxPublication publication,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Adds a prepared publication; texts older than one minute are resolved again.</summary>
+    Task<InboxPublishResult> PublishAsync(
+        PreparedInboxPublication prepared,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    );
+}
+
+internal sealed class EfNotificationWriter(
+    NotificationTypeRegistry registry,
+    NotificationTextResolver texts,
+    ITenantDatabaseRouter router,
+    IOptions<NotificationOptions> options,
+    TimeProvider clock,
+    IServiceProvider services
+) : INotificationWriter
+{
+    internal const string BudgetName = "notifications.publish";
+    private static readonly TimeSpan PreparedLifetime = TimeSpan.FromMinutes(
+        1
+    );
+
+    public async Task<PreparedInboxPublication> PrepareAsync(
+        InboxPublication publication,
+        CancellationToken cancellationToken = default
+    ) => await PrepareCoreAsync(publication, false, cancellationToken);
+
+    public Task<InboxPublishResult> PublishAsync(
+        InboxPublication publication,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    ) => PublishCoreAsync(publication, null, context, false, cancellationToken);
+
+    public Task<InboxPublishResult> PublishAsync(
+        PreparedInboxPublication prepared,
+        DbContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        return PublishCoreAsync(
+            prepared.Publication,
+            prepared,
+            context,
+            false,
+            cancellationToken
+        );
+    }
+
+    internal async Task<PreparedInboxPublication> PrepareCoreAsync(
+        InboxPublication publication,
+        bool trusted,
+        CancellationToken cancellationToken
+    )
+    {
+        NotificationType type = Validate(publication, trusted);
+        return new(
+            publication,
+            await ResolveTextsAsync(publication, type, cancellationToken),
+            clock.GetUtcNow()
+        );
+    }
+
+    internal async Task<InboxPublishResult> PublishCoreAsync(
+        InboxPublication publication,
+        PreparedInboxPublication? prepared,
+        DbContext context,
+        bool trusted,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        NotificationType type = Validate(publication, trusted);
+        await GuardAsync(publication.Scope, context, cancellationToken);
+        Guid? stored = await FindAsync(
+            context,
+            publication.Scope,
+            publication.PublisherApp,
+            publication.SourceKey,
+            cancellationToken
+        );
+        if (stored is { } duplicate)
+        {
+            return new(duplicate, true);
+        }
+        DateTimeOffset now = clock.GetUtcNow();
+        await SpendBudgetAsync(publication.PublisherApp, now, cancellationToken);
+        IReadOnlyList<NotificationText> resolved =
+            prepared is not null && now - prepared.PreparedAt <= PreparedLifetime
+                ? prepared.Texts
+                : await ResolveTextsAsync(publication, type, cancellationToken);
+        return new(Add(context, publication, type, resolved, now), false);
+    }
+
+    // The stored or added notification with this source key.
+    internal static async Task<Guid?> FindAsync(
+        DbContext context,
+        string scope,
+        string publisherApp,
+        string sourceKey,
+        CancellationToken cancellationToken
+    )
+    {
+        NotificationRecord? added = context
+            .ChangeTracker.Entries<NotificationRecord>()
+            .Where(entry => entry.State != EntityState.Deleted)
+            .Select(entry => entry.Entity)
+            .FirstOrDefault(row =>
+                row.Scope == scope
+                && row.PublisherApp == publisherApp
+                && row.SourceKey == sourceKey
+            );
+        if (added is not null)
+        {
+            return added.Id;
+        }
+        Guid[] found = await context
+            .Set<NotificationRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.Scope == scope
+                && row.PublisherApp == publisherApp
+                && row.SourceKey == sourceKey
+            )
+            .Select(row => row.Id)
+            .Take(1)
+            .ToArrayAsync(cancellationToken);
+        return found.Length == 0 ? null : found[0];
+    }
+
+    internal static bool IsLink(string link, IEnumerable<string> origins)
+    {
+        if (
+            link.Length is 0 or > NotificationKeys.MaximumLinkLength
+            || link.Any(character =>
+                char.GetUnicodeCategory(character)
+                    is UnicodeCategory.Control
+                        or UnicodeCategory.Format
+                        or UnicodeCategory.Surrogate
+            )
+            || link.Contains('\\')
+        )
+        {
+            return false;
+        }
+        if (link[0] == '/')
+        {
+            return link.Length == 1 || link[1] != '/';
+        }
+        return Uri.TryCreate(link, UriKind.Absolute, out Uri? uri)
+            && uri.Scheme == Uri.UriSchemeHttps
+            && uri.UserInfo.Length == 0
+            && origins.Any(origin =>
+                string.Equals(
+                    uri.GetLeftPart(UriPartial.Authority),
+                    origin,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
+    }
+
+    private NotificationType Validate(InboxPublication publication, bool trusted)
+    {
+        ArgumentNullException.ThrowIfNull(publication);
+        NotificationOptions settings = options.Value;
+        bool reserved =
+            NotificationKeys.IsReservedType(publication.Type)
+            || NotificationKeys.IsReservedScope(publication.Scope);
+        if (
+            trusted
+                ? !NotificationKeys.IsReservedType(publication.Type)
+                    || publication.Scope != NotificationKeys.AccountScope
+                : reserved
+        )
+        {
+            throw Invalid(
+                "Types under \"tasselli.\" and scopes under \"tasselli:\" are published only by Tasselli."
+            );
+        }
+        if (
+            !NotificationKeys.IsScope(publication.Scope)
+            || !NotificationKeys.IsPublisherApp(publication.PublisherApp)
+            || !NotificationKeys.IsKey(publication.SourceKey)
+            || publication.Audience is null
+            || !Enum.IsDefined(publication.Tone)
+        )
+        {
+            throw Invalid("Invalid scope, publisher app, source key, audience or tone.");
+        }
+        NotificationType type =
+            registry.Find(publication.Type)
+            ?? throw Invalid("The notification type is not registered.");
+        if (!registry.IsGranted(publication.PublisherApp, publication.Type))
+        {
+            throw Invalid("The publisher app is not granted the notification type.");
+        }
+        if (
+            publication.Audience.Kind == InboxAudienceKind.Group
+            && NotificationKeys.IsReservedScope(publication.Scope)
+        )
+        {
+            throw Invalid("A group audience is refused in the account scope.");
+        }
+        if (
+            publication.Audience.Kind == InboxAudienceKind.Subject
+            && !NotificationSubjects.IsSubject(publication.Audience.Subject)
+        )
+        {
+            throw Invalid("Invalid audience subject.");
+        }
+        if (!NotificationKeys.AreParameters(publication.Params))
+        {
+            throw Invalid(
+                "Params is an object of at most 20 string or safe integer values in 2048 bytes."
+            );
+        }
+        if (
+            publication.Link is not null
+            && !IsLink(publication.Link, settings.AllowedLinkOrigins)
+        )
+        {
+            throw Invalid(
+                "The link is neither a relative path nor an https URL on an allowed origin."
+            );
+        }
+        if (
+            publication.Actor is not null
+            && !NotificationSubjects.IsSubject(publication.Actor)
+        )
+        {
+            throw Invalid("Invalid actor.");
+        }
+        if (
+            publication.Mentions.IsDefault
+            || publication.Mentions.Length > NotificationKeys.MaximumMentions
+            || !publication.Mentions.All(NotificationSubjects.IsSubject)
+        )
+        {
+            throw Invalid("At most 8 valid mentions.");
+        }
+        if (
+            publication.Lifetime is { } lifetime
+            && !NotificationOptions.IsLifetime(lifetime)
+        )
+        {
+            throw Invalid("The lifetime is 1 to 365 days.");
+        }
+        return type;
+    }
+
+    private async Task GuardAsync(
+        string scope,
+        DbContext context,
+        CancellationToken cancellationToken
+    )
+    {
+        short? index = await router.IndexOfAsync(context, cancellationToken);
+        TenantDatabase? database =
+            scope == NotificationKeys.AccountScope
+                ? router.AccountDatabase
+                : await router.ForScopeAsync(scope, cancellationToken);
+        if (index is null || database is null || database.Index != index)
+        {
+            throw new NotificationException(NotificationErrors.WrongStore);
+        }
+    }
+
+    // The product chose the budget, so going over it stops the write.
+    private async Task SpendBudgetAsync(
+        string publisherApp,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (options.Value.PublishBudget is not { } budget)
+        {
+            return;
+        }
+        IActionLimiter limiter = services.GetRequiredService<IActionLimiter>();
+        Result acquired = await limiter.TryAcquireAsync(
+            [new ActionLimitKey(BudgetName, publisherApp, budget.Window, budget.Max)],
+            now,
+            cancellationToken
+        );
+        if (acquired.IsFailure)
+        {
+            throw new NotificationException(
+                ActionLimits.ErrorCode,
+                acquired.Error is RetryAfterError retry
+                    ? retry.RetryAfterSeconds
+                    : 1
+            );
+        }
+    }
+
+    private async Task<IReadOnlyList<NotificationText>> ResolveTextsAsync(
+        InboxPublication publication,
+        NotificationType type,
+        CancellationToken cancellationToken
+    )
+    {
+        // Tasselli's types read the base catalogs only, so a tenant cannot
+        // rewrite a security notice.
+        string? tenant = NotificationKeys.IsReservedType(type.Key)
+            ? null
+            : services.GetService<IInboxCatalogScope>() is { } catalogScope
+                ? await catalogScope.CatalogTenantAsync(
+                    publication.Scope,
+                    cancellationToken
+                )
+                : null;
+        IEnumerable<string?> locales = [];
+        if (publication.Audience.Subject is { } subject)
+        {
+            if (services.GetService<IInboxRecipientDirectory>() is { } directory)
+            {
+                IReadOnlyList<InboxRecipient> found = await directory.ResolveAsync(
+                    publication.Scope,
+                    [subject],
+                    cancellationToken
+                );
+                locales = found.Select(recipient => recipient.Locale);
+            }
+        }
+        else if (services.GetService<IInboxAccess>() is { } access)
+        {
+            locales = await access.GroupLocalesAsync(
+                publication.Scope,
+                publication.Audience.Group!,
+                cancellationToken
+            );
+        }
+        return await texts.ResolveAsync(
+            type,
+            tenant,
+            publication.Params,
+            locales,
+            cancellationToken
+        );
+    }
+
+    private Guid Add(
+        DbContext context,
+        InboxPublication publication,
+        NotificationType type,
+        IReadOnlyList<NotificationText> resolved,
+        DateTimeOffset now
+    )
+    {
+        long ticks = now.UtcTicks;
+        var id = Guid.CreateVersion7(now);
+        TimeSpan lifetime =
+            publication.Lifetime ?? options.Value.DefaultLifetime;
+        context
+            .Set<NotificationRecord>()
+            .Add(
+                new()
+                {
+                    Id = id,
+                    Scope = publication.Scope,
+                    PublisherApp = publication.PublisherApp,
+                    Type = publication.Type,
+                    Tone = publication.Tone,
+                    AudienceKind = publication.Audience.Kind,
+                    AudienceKey = publication.Audience.Subject is { } subject
+                        ? NotificationSubjects.Key(subject)
+                        : publication.Audience.Group!,
+                    ActorKey = publication.Actor is { } actor
+                        ? NotificationSubjects.Key(actor)
+                        : null,
+                    SourceKey = publication.SourceKey,
+                    Params =
+                        publication.Params.ValueKind == JsonValueKind.Undefined
+                            ? null
+                            : publication.Params.GetRawText(),
+                    Link = publication.Link,
+                    Mandatory = type.Mandatory,
+                    CreatedUtcTicks = ticks,
+                    ExpiresUtcTicks = ticks + lifetime.Ticks,
+                }
+            );
+        foreach (NotificationText text in resolved)
+        {
+            context
+                .Set<NotificationTextRecord>()
+                .Add(
+                    new()
+                    {
+                        NotificationId = id,
+                        Locale = text.Locale,
+                        Title = text.Title,
+                        Text = text.Text,
+                        CatalogRevision = text.Revision,
+                    }
+                );
+        }
+        foreach (
+            string mention in publication
+                .Mentions.Select(NotificationSubjects.Key)
+                .Distinct(StringComparer.Ordinal)
+        )
+        {
+            context
+                .Set<NotificationMentionRecord>()
+                .Add(new() { NotificationId = id, SubjectKey = mention });
+        }
+        foreach (
+            (InboxChannel channel, NotificationDeliveryChannel delivery) in new[]
+            {
+                (InboxChannel.InApp, NotificationDeliveryChannel.Realtime),
+                (InboxChannel.Mail, NotificationDeliveryChannel.Mail),
+            }
+        )
+        {
+            if (type.Allows(channel))
+            {
+                context
+                    .Set<NotificationDeliveryRecord>()
+                    .Add(
+                        new()
+                        {
+                            Id = Guid.CreateVersion7(now),
+                            NotificationId = id,
+                            Channel = delivery,
+                            State = NotificationDeliveryState.Pending,
+                            DueUtcTicks = ticks,
+                        }
+                    );
+            }
+        }
+        return id;
+    }
+
+    // A shape error is a programming error of the publisher.
+    private static ArgumentException Invalid(string message) => new(message);
+}
