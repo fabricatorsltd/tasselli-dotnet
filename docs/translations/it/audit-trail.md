@@ -414,7 +414,8 @@ subito quel database invece di attendere `IdleInterval`. Chiamala dopo
 `AddTasselliAuditTrail`. Gli altri nodi trovano le voci con il polling. I
 contesti di altri tipi, o costruiti a mano, aggiungono da soli
 `TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` preso dal service
-provider.
+provider, al primo salvataggio e non mentre si costruiscono le loro opzioni:
+risolverlo richiede il router, che può richiedere quelle opzioni.
 
 Più nodi possono eseguire il sealer dei tenant: ogni chain viene sigillata
 sotto il lease della sua testa, quindi due driver non sigillano mai due volte

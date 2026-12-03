@@ -384,7 +384,8 @@ entries commit, the writing node seals that database at once instead of
 waiting for `IdleInterval`. Call it after `AddTasselliAuditTrail`. Other nodes
 find the entries by polling. Contexts of other types, or built by hand, add
 `TenantDatabaseWorkHintInterceptor<AuditPendingRecord>` from the service
-provider themselves.
+provider themselves, at the first save rather than while their options are
+built: resolving it needs the router, which may need those options.
 
 Several nodes can run the tenant sealer: every chain is sealed under its head
 lease, so two drivers never seal a chain twice. The sealer also seals the
