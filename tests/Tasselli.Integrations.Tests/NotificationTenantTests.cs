@@ -250,7 +250,8 @@ public sealed class NotificationTenantTests
         Assert.Equal(tenant, Assert.Single(harness.Runs).Pending);
         harness.Runs.Clear();
 
-        // The account database has its own context type; its hint is index 0.
+        // The test attaches the hint to the account context type itself
+        // (the dispatcher registration covers only its TContext); index 0.
         await harness.PublishAsync(0, Account("t-1"));
         Assert.Equal([0], await harness.RunDueAsync());
         Assert.Equal(

@@ -293,11 +293,9 @@ tenant databases, since the router hands out plain `DbContext` instances.
 - Indexes are non-negative, unique and stable across restarts: the cursor and
   the dispatcher name a database by its index.
 
-The dispatcher passes each database on `TenantDatabasePasses` with the
-notification timing: a database without work waits 2, 4, 8 and 16 seconds and
-then `IdleInterval` (30 seconds); a failing database is skipped for 30
-seconds, work hints included, while the others keep their schedule; a commit
-of delivery rows on the publishing node passes that database at once.
+An account database of another context type gets the dispatcher's work hint
+through `AddTasselliNotificationWorkHint<TOtherContext>()` (see
+[Dispatch](doc:notifications#dispatch)).
 
 ## HTTP routes
 

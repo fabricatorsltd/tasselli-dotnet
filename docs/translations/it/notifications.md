@@ -310,12 +310,9 @@ restituisce semplici istanze di `DbContext`.
 - Gli indici sono non negativi, unici e stabili tra i riavvii: il cursore e il
   dispatcher identificano un database con il suo indice.
 
-Il dispatcher passa ogni database con `TenantDatabasePasses` e i tempi delle
-notifiche: un database senza lavoro attende 2, 4, 8 e 16 secondi e poi
-`IdleInterval` (30 secondi); un database in errore viene saltato per 30
-secondi, segnali di lavoro compresi, mentre gli altri mantengono il proprio
-ritmo; il commit di righe di consegna sul nodo che pubblica passa subito quel
-database.
+Un database dell'account con un altro tipo di contesto riceve il segnale di
+lavoro del dispatcher tramite `AddTasselliNotificationWorkHint<TOtherContext>()`
+(vedi [Consegna](doc:notifications#dispatch)).
 
 ## Route HTTP
 

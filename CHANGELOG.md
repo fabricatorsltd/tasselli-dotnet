@@ -221,7 +221,7 @@
 - Document notifications on a database per tenant: the host router, an
   account database of another context type, the store guard (a context the
   router cannot place and the account scope on a tenant database are refused),
-  the merged cursor across databases and the dispatcher's per-database timing.
+  and the merged cursor across databases.
 
 ## 0.31.0 (2026-12-02)
 
