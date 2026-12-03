@@ -57,7 +57,7 @@ internal sealed partial class NotificationDispatcher
         }
         if (stale.Count > 0)
         {
-            await rows.Where(
+            int extended = await rows.Where(
                     EfNotificationInbox.In<
                         NotificationUnsubscribeTargetRecord,
                         Guid
@@ -69,6 +69,37 @@ internal sealed partial class NotificationDispatcher
                         update.SetProperty(row => row.ExpiresUtcTicks, expires),
                     cancellationToken
                 );
+            if (extended < stale.Count)
+            {
+                // The retention purge may have deleted an expired row since
+                // the read: a row not found again is inserted anew, so no
+                // mail names a purged target. A row another pass extended
+                // is still found.
+                HashSet<Guid> kept =
+                [
+                    .. await rows.AsNoTracking()
+                        .Where(
+                            EfNotificationInbox.In<
+                                NotificationUnsubscribeTargetRecord,
+                                Guid
+                            >(row => row.Id, stale)
+                        )
+                        .Select(row => row.Id)
+                        .ToArrayAsync(cancellationToken),
+                ];
+                foreach (
+                    string key in targets
+                        .Where(pair =>
+                            stale.Contains(pair.Value)
+                            && !kept.Contains(pair.Value)
+                        )
+                        .Select(pair => pair.Key)
+                        .ToArray()
+                )
+                {
+                    targets.Remove(key);
+                }
+            }
         }
         string[] missing = [.. keys.Where(key => !targets.ContainsKey(key))];
         if (missing.Length == 0)
