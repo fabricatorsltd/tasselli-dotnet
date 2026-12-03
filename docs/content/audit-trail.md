@@ -1429,6 +1429,29 @@ The retention host reaches the identity database as its application principal
 principal: it inserts the `Audit.Retired` event and reads the access seals, and
 must not be able to write them.
 
+### Keep the old keys
+
+A retired chain keeps its origin, the signed checkpoint at `S`, and the
+retirement row beside it. Both must verify for as long as they stay in the
+database, so keys outlive the period they sign in:
+
+- Keep the public key of every checkpoint key that signed a checkpoint still
+  in the database (`Signing.RetiredKeys` of the sealer, or
+  `AuditExportOptions.PublicKeys` on a node that only verifies). The checkpoint
+  at `S` is at least the retention period of its class old when it becomes an
+  origin, and it stays until a later retirement moves the origin past it, so
+  publish a retired checkpoint key for the retention period plus the interval
+  between your retention runs. Without it the checkpoint reports
+  `CheckpointSignatureInvalid` and the chain `RetirementInvalid`.
+- Keep the public key of every retention key that signed a retirement that is
+  still an origin, or that a bundle you keep carries (`RetiredKeys` of
+  `AuditRetentionOptions.Signing`, or `AuditExportOptions.RetentionKeys`).
+  Without it the chain reports `RetirementInvalid`.
+- Back up the retention private key the way you back up the checkpoint keys
+  (see "Deploy it safely"). A lost retention key stops the next retirement,
+  because the host does not start without a key valid now; it does not stop
+  anything already signed from verifying, which needs only public keys.
+
 ### What a verification of a retired chain proves
 
 | After retirement | Proven by |
@@ -1456,6 +1479,13 @@ A second residual: the retention principal holds `DELETE` on `audit_entries`
 and `audit_pending`, so it can delete rows that were recorded but not yet sealed.
 They never get a sequence, so the chain shows no gap. Only the product's own
 records (the business rows each entry describes) reveal it.
+
+A report is valid for the positions it checked, `[FromSequence, to]` after the
+origin, and says nothing about the retired ones. A verdict on a retired chain
+therefore needs `RetiredThrough` in the report and a retirement time that is
+attested: a report with `RetirementUnattested` is not valid, whatever else it
+found. Quote `RetiredThrough` with the verdict, so a reader sees how much of the
+chain it covers.
 
 ### Exports and bundles of a retired chain
 
