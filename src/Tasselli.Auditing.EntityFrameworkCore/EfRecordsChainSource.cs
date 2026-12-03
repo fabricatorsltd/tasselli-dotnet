@@ -819,11 +819,12 @@ public sealed class EfRecordsChainSource<TContext>
     }
 
     // The lowest sealed sequence that retention must keep so the built-in
-    // capture policy answers as before: per pattern, its latest switch not
-    // dated past now plus the policy's clock skew, every switch within the
-    // skew of it and every switch dated past that limit, whatever their
-    // value or trust (a retired "on" under a kept "off" of a shorter prefix
-    // turns capture off). Null when the chain holds no sealed switch.
+    // capture policy answers as before: per pattern, of the switches the
+    // policy trusts, its latest not dated past now plus the policy's clock
+    // skew, every switch within the skew of it and every switch dated past
+    // that limit, whatever their value (a retired "on" under a kept "off" of
+    // a shorter prefix turns capture off). A switch the policy never trusts
+    // never stops retention. Null when no such switch is sealed.
     internal async Task<long?> ReadKeptSwitchAsync(
         string chainId,
         long now,
@@ -831,25 +832,19 @@ public sealed class EfRecordsChainSource<TContext>
     )
     {
         await using DbContext context = await _open(cancellationToken);
-        var rows = await context
-            .Set<AuditEntryRecord>()
-            .AsNoTracking()
-            .Where(row =>
-                row.ChainId == chainId
-                && row.EntityType == AuditCaptureSwitches.EntityType
-            )
-            .Select(row => new
-            {
-                row.Id,
-                row.EntityKey,
-                row.RecordedUtcTicks,
-            })
-            .ToListAsync(cancellationToken);
-        if (rows.Count == 0)
+        (List<(string Pattern, bool Enabled, AuditEntryRecord Row)> usable, _) =
+            await ChainAuditCapturePolicy.UsableAsync(
+                context,
+                chainId,
+                long.MaxValue,
+                false,
+                cancellationToken
+            );
+        if (usable.Count == 0)
         {
             return null;
         }
-        Guid[] ids = [.. rows.Select(row => row.Id)];
+        Guid[] ids = [.. usable.Select(item => item.Row.Id)];
         Dictionary<Guid, long> sequences = await context
             .Set<AuditSealRecord>()
             .AsNoTracking()
@@ -864,16 +859,19 @@ public sealed class EfRecordsChainSource<TContext>
         long limit = now + ChainAuditCapturePolicy.ClockSkew.Ticks;
         long? kept = null;
         foreach (
-            var group in rows.GroupBy(
-                row => row.EntityKey,
+            IGrouping<
+                string,
+                (string Pattern, bool Enabled, AuditEntryRecord Row)
+            > group in usable.GroupBy(
+                item => item.Pattern,
                 StringComparer.Ordinal
             )
         )
         {
             long? latest = group
-                .Where(row => row.RecordedUtcTicks <= limit)
-                .Max(row => (long?)row.RecordedUtcTicks);
-            foreach (var row in group)
+                .Where(item => item.Row.RecordedUtcTicks <= limit)
+                .Max(item => (long?)item.Row.RecordedUtcTicks);
+            foreach ((string _, bool _, AuditEntryRecord row) in group)
             {
                 if (
                     (

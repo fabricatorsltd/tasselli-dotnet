@@ -164,17 +164,20 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         );
     }
 
-    // Reads every switch row of the partition and keeps the latest usable
-    // one per pattern; rows that cannot be trusted count as absent.
-    private static async Task<IReadOnlyDictionary<string, bool>> ReadAsync(
+    // The switch rows of the chain the policy trusts, dated at most latest,
+    // with their parsed pattern and value, and the count of the others.
+    // Retention reads them too, so it keeps the switch the policy uses.
+    internal static async Task<(
+        List<(string Pattern, bool Enabled, AuditEntryRecord Row)> Usable,
+        int Ignored
+    )> UsableAsync(
         DbContext context,
-        string partition,
-        long now,
+        string chainId,
+        long latest,
         bool sync,
         CancellationToken cancellationToken
     )
     {
-        string chainId = AuditChains.ChainId(AuditStream.Records, partition);
         IQueryable<AuditEntryRecord> query = context
             .Set<AuditEntryRecord>()
             .AsNoTracking()
@@ -187,7 +190,6 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
             ? [.. query]
             : await query.ToListAsync(cancellationToken);
 #pragma warning restore CA1849
-        long latest = now + ClockSkew.Ticks;
         var usable =
             new List<(string Pattern, bool Enabled, AuditEntryRecord Row)>();
         int ignored = 0;
@@ -231,6 +233,29 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
                 );
         ignored += usable.RemoveAll(item =>
             !item.Enabled && !kept.Contains(item.Row.Id)
+        );
+        return (usable, ignored);
+    }
+
+    // Reads every switch row of the partition and keeps the latest usable
+    // one per pattern; rows that cannot be trusted count as absent.
+    private static async Task<IReadOnlyDictionary<string, bool>> ReadAsync(
+        DbContext context,
+        string partition,
+        long now,
+        bool sync,
+        CancellationToken cancellationToken
+    )
+    {
+        (
+            List<(string Pattern, bool Enabled, AuditEntryRecord Row)> usable,
+            int ignored
+        ) = await UsableAsync(
+            context,
+            AuditChains.ChainId(AuditStream.Records, partition),
+            now + ClockSkew.Ticks,
+            sync,
+            cancellationToken
         );
         if (ignored > 0)
         {
