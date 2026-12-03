@@ -349,7 +349,8 @@ memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
 `{ v }`, un valore casuale che il client ignora.
 
 `AddTasselliNotificationHub` registra anche l'`IInboxRealtimeChannel` con cui
-il dispatcher invia, a meno che l'host non ne abbia registrato uno proprio:
+il dispatcher invia, a meno che l'host non ne abbia registrato uno proprio
+prima, o lo sostituisca con `AddSingleton`:
 invia `inbox` con `{ v }` al gruppo che `Watch` ha aperto per lo scope, il
 tipo di destinatario e la chiave del destinatario della notifica, così chi
 osserva un altro scope o gruppo non riceve nulla. Un invio raggiunge le
@@ -389,7 +390,7 @@ services.AddTasselliNotificationWorkHint<AccountDbContext>();
 ```
 
 ```csharp
-builder.Services.AddTasselliNotificationHub(); // il canale realtime
+services.AddTasselliNotificationHub(); // il canale realtime
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
 {
     options.PublicOrigin = "https://app.example.com";

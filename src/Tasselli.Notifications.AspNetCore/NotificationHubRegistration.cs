@@ -14,7 +14,8 @@ public static class NotificationHubRegistration
     /// Adds SignalR with Tasselli's defaults (detailed errors off, 64 KiB
     /// messages), TasselliNotificationHub and the IInboxRealtimeChannel the
     /// notification dispatcher sends through, unless the host registered its
-    /// own: "inbox" with { v } to the group Watch joins.
+    /// own first, or replaces it with AddSingleton: "inbox" with { v } to the
+    /// group Watch joins.
     /// </summary>
     public static IServiceCollection AddTasselliNotificationHub(
         this IServiceCollection services

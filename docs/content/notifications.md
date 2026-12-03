@@ -330,7 +330,8 @@ stored audience key, never sent to the client. Notices arrive as the `inbox`
 event with `{ v }`, a random value the client ignores.
 
 `AddTasselliNotificationHub` also registers the `IInboxRealtimeChannel` the
-dispatcher sends through, unless the host registered its own: it sends
+dispatcher sends through, unless the host registered its own first, or
+replaces it with `AddSingleton`: it sends
 `inbox` with `{ v }` to the group `Watch` joined for the notification's
 scope, audience kind and audience key, so a watcher of another scope or
 group receives nothing. A send reaches the connections of the node that
@@ -369,7 +370,7 @@ services.AddTasselliNotificationWorkHint<AccountDbContext>();
 ```
 
 ```csharp
-builder.Services.AddTasselliNotificationHub(); // the realtime channel
+services.AddTasselliNotificationHub(); // the realtime channel
 services.AddTasselliNotificationDispatcher<AppDbContext>(options =>
 {
     options.PublicOrigin = "https://app.example.com";
