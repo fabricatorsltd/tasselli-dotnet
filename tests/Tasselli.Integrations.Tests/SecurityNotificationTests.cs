@@ -586,6 +586,67 @@ public sealed class SecurityNotificationTests
     }
 
     [Fact]
+    public async Task AShortBudgetWithASlowCatalogSourceStillPublishesThePackagedText()
+    {
+        await using NotificationStoreFixture fixture = await SecureAsync(
+            options => options.PublishTimeout = TimeSpan.FromMilliseconds(150)
+        );
+        fixture.Catalog.DelayedApp = SecurityNotificationTypes.AppId;
+        fixture.Catalog.Delay = TimeSpan.FromSeconds(1);
+
+        await Observer(fixture)
+            .OnEventAsync(
+                new(SecurityEventKind.FactorsReset, Subject(1), At),
+                default
+            );
+
+        Assert.Equal(
+            "Your sign-in methods were reset",
+            Assert.Single(await Rows<NotificationTextRecord>(fixture)).Title
+        );
+    }
+
+    [Fact]
+    public async Task StartChecksTheOperatorOverrideEvenFromASlowSource()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Catalog.Set(
+            null,
+            "en",
+            new()
+            {
+                [
+                    SecurityNotificationTypes.TitleKey(
+                        SecurityNotificationTypes.PasswordChanged
+                    )
+                ] = "Broken {",
+            },
+            SecurityNotificationTypes.AppId
+        );
+        fixture.Catalog.DelayedApp = SecurityNotificationTypes.AppId;
+        fixture.Catalog.Delay = TimeSpan.FromMilliseconds(1500);
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(
+            new HostApplicationBuilderSettings()
+        );
+        // One locale, so no later check finds the override by chance.
+        fixture.AddServices(builder.Services, options =>
+            options.Locales = ["en"]
+        );
+        builder.Services.AddTasselliSecurityNotifications();
+        using IHost host = builder.Build();
+
+        InvalidOperationException error =
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.StartAsync()
+            );
+        Assert.Contains(
+            SecurityNotificationTypes.PasswordChanged,
+            error.Message,
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact]
     public async Task MandatorySecurityMailCarriesNoUnsubscribeHeader()
     {
         await using NotificationStoreFixture fixture = await SecureAsync();

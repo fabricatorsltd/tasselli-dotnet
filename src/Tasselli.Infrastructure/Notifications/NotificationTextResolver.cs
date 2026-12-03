@@ -114,7 +114,8 @@ internal sealed class NotificationTextResolver(
             type.CatalogAppId,
             null,
             locale,
-            cancellationToken
+            cancellationToken,
+            waitForSource: true
         );
         if (!read.Available)
         {

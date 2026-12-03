@@ -455,6 +455,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         // Reads never complete and ignore their token when set.
         public bool Hanging { get; set; }
 
+        // Reads of this app wait Delay first, ignoring their token.
+        public string? DelayedApp { get; set; }
+
+        public TimeSpan Delay { get; set; }
+
         public void SetDefaults()
         {
             Set(
@@ -495,10 +500,22 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         public void Remove(string? tenant, string locale) =>
             _catalogs.Remove((App, tenant, locale));
 
-        public Task<TranslationCatalogSnapshot?> ReadAsync(
+        public async Task<TranslationCatalogSnapshot?> ReadAsync(
             TranslationCatalogScope scope,
             string locale,
             CancellationToken cancellationToken
+        )
+        {
+            if (scope.AppId == DelayedApp)
+            {
+                await Task.Delay(Delay, CancellationToken.None);
+            }
+            return await ReadNowAsync(scope, locale);
+        }
+
+        private Task<TranslationCatalogSnapshot?> ReadNowAsync(
+            TranslationCatalogScope scope,
+            string locale
         )
         {
             Reads++;

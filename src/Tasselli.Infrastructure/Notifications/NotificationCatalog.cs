@@ -89,11 +89,13 @@ internal sealed class NotificationCatalogCache(
     ITranslationCatalogSource source,
     IOptions<NotificationOptions> options,
     TimeProvider clock,
-    ILogger<NotificationCatalogCache> logger
+    ILogger<NotificationCatalogCache> logger,
+    SecurityNotificationSettings? security = null
 )
 {
     // How long a security text waits for the source before the packaged
-    // text answers, and how long a failed read of it is not tried again.
+    // text answers (at most a quarter of the security publish budget), and
+    // how long a failed read of it is not tried again.
     private static readonly TimeSpan PackagedWait = TimeSpan.FromMilliseconds(
         250
     );
@@ -116,7 +118,8 @@ internal sealed class NotificationCatalogCache(
         string app,
         string? tenant,
         string locale,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool waitForSource = false
     )
     {
         NotificationOptions settings = options.Value;
@@ -144,6 +147,18 @@ internal sealed class NotificationCatalogCache(
             { } packaged
         )
         {
+            if (waitForSource)
+            {
+                // The start check validates the operator's override, so it
+                // waits up to CatalogTimeout for the source.
+                await RefreshAsync(key, scope, locale);
+                return new(
+                    true,
+                    _entries.TryGetValue(key, out Entry? refreshed)
+                        ? refreshed.Snapshot
+                        : packaged
+                );
+            }
             return await PackagedAsync(
                 key,
                 scope,
@@ -217,11 +232,25 @@ internal sealed class NotificationCatalogCache(
                     TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default
                 );
+                TimeSpan wait = security is null
+                    ? PackagedWait
+                    : TimeSpan.FromTicks(
+                        Math.Min(
+                            PackagedWait.Ticks,
+                            security.Options.PublishTimeout.Ticks / 4
+                        )
+                    );
                 try
                 {
-                    await read.WaitAsync(PackagedWait, cancellationToken);
+                    await read.WaitAsync(wait, cancellationToken);
                 }
                 catch (TimeoutException) { }
+                catch (OperationCanceledException)
+                    when (cancellationToken.IsCancellationRequested)
+                {
+                    // The packaged texts answer; the publication decides
+                    // what its own cancellation means.
+                }
             }
         }
         return new(
