@@ -114,8 +114,12 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
         CancellationToken cancellationToken
     ) =>
         await router.ForIndexAsync(index, cancellationToken) is { } database
-            ? new EfRecordsChainSource<DbContext>(
-                new RouterContextFactory(router, database)
+            ? new EfRecordsChainSource<DbContext>(token =>
+                router.OpenAsync(
+                    database,
+                    TenantDatabaseAccess.Application,
+                    token
+                )
             )
             : null;
 
@@ -126,26 +130,6 @@ internal sealed class TenantAuditChainSources(IServiceProvider services)
         && router.GetType().Assembly != typeof(ITenantDatabaseRouter).Assembly
             ? router
             : null;
-
-    private sealed class RouterContextFactory(
-        ITenantDatabaseRouter router,
-        TenantDatabase database
-    ) : IDbContextFactory<DbContext>
-    {
-        public DbContext CreateDbContext() =>
-            throw new NotSupportedException(
-                "Tenant database contexts are opened asynchronously."
-            );
-
-        public async Task<DbContext> CreateDbContextAsync(
-            CancellationToken cancellationToken = default
-        ) =>
-            await router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                cancellationToken
-            );
-    }
 }
 
 // Stands in for IDbContextFactory<TContext> when the host registers none
