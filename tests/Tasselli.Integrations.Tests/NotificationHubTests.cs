@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Tasselli.Application.Notifications;
 using Tasselli.Infrastructure.Notifications;
@@ -171,6 +172,78 @@ public sealed class NotificationHubTests
     }
 
     [Fact]
+    public async Task ADispatchedNoticeReachesTheWatchersOfItsGroupOnly()
+    {
+        await using NotificationStoreFixture fixture = await CreateAsync();
+        fixture.Access.Reader(
+            "ada",
+            "a/1",
+            Subject(1),
+            null,
+            new InboxGroup("team", fixture.Clock.Now.AddMinutes(-1))
+        );
+        fixture.Access.Reader("bob", "b/2", Subject(2));
+        await using WebApplication app = await StartAsync(
+            fixture,
+            dispatcher: true
+        );
+        Assert.IsNotType<FakeChannel>(
+            app.Services.GetRequiredService<IInboxRealtimeChannel>()
+        );
+        NotificationDispatcher dispatcher =
+            app.Services.GetRequiredService<NotificationDispatcher>();
+        await using HubConnection ada = Connect(app, "ada");
+        await using HubConnection bob = Connect(app, "bob");
+        var adaNotices = Channel.CreateUnbounded<long>();
+        var bobNotices = Channel.CreateUnbounded<long>();
+        ada.On<JsonElement>("inbox", notice =>
+            adaNotices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
+        );
+        bob.On<JsonElement>("inbox", notice =>
+            bobNotices.Writer.TryWrite(notice.GetProperty("v").GetInt64())
+        );
+        await ada.StartAsync();
+        await bob.StartAsync();
+        await ada.InvokeAsync("Watch", "a/1");
+        await bob.InvokeAsync("Watch", "b/2");
+        await fixture.PublishAsync(
+            Publication("a/1", "group", InboxAudience.ForGroup("team"))
+        );
+        await fixture.PublishAsync(Publication("a/1", "subject"));
+
+        Assert.Equal(2, await dispatcher.SendRealtimeAsync(new(0), default));
+
+        long first = await NextAsync(adaNotices);
+        long second = await NextAsync(adaNotices);
+        Assert.NotEqual(first, second);
+        // The other scope's watcher got nothing: the first notice it reads
+        // is a marker sent after the dispatch.
+        await SendAsync(
+            app.Services.GetRequiredService<
+                IHubContext<TasselliNotificationHub>
+            >(),
+            InboxRealtimeGroups.Name(
+                "app",
+                "b/2",
+                InboxAudienceKind.Subject,
+                InboxRealtimeGroups.SubjectKey(Subject(2))
+            ),
+            42
+        );
+        Assert.Equal(42, await NextAsync(bobNotices));
+        await using DbContext context = fixture.Open(0);
+        Assert.All(
+            await context
+                .Set<NotificationDeliveryRecord>()
+                .Where(row =>
+                    row.Channel == NotificationDeliveryChannel.Realtime
+                )
+                .ToArrayAsync(),
+            row => Assert.Equal(NotificationDeliveryState.Done, row.State)
+        );
+    }
+
+    [Fact]
     public async Task DeniedAndUnavailableReachTheDotNetClientAsSent()
     {
         await using NotificationStoreFixture fixture = await CreateAsync();
@@ -292,9 +365,13 @@ public sealed class NotificationHubTests
         "An unexpected error occurred invoking 'Watch' on the server. HubException: "
         + code;
 
+    // With dispatcher, the hub's own channel replaces the fixture's fake and
+    // the dispatcher is resolvable without its hosted loop, so a test passes
+    // the database itself.
     private static async Task<WebApplication> StartAsync(
         NotificationStoreFixture fixture,
-        ILoggerProvider? logs = null
+        ILoggerProvider? logs = null,
+        bool dispatcher = false
     )
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -304,6 +381,11 @@ public sealed class NotificationHubTests
             builder.Logging.AddProvider(logs);
         }
         fixture.AddServices(builder.Services);
+        if (dispatcher)
+        {
+            builder.Services.RemoveAll<IInboxRealtimeChannel>();
+            builder.Services.AddSingleton<NotificationDispatcher>();
+        }
         builder.Services.AddTasselliNotificationHub();
         builder
             .Services.AddAuthentication("reader")
