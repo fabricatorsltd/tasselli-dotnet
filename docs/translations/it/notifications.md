@@ -605,11 +605,18 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   (`d:2026-12-03`) o la settimana ISO (`w:2026-W49`, quindi venerdì
   2027-01-01 è in `w:2026-W53`).
 - **Transazione A.** Inserisce le righe di digest `(soggetto, scope,
-  periodo)` mancanti, in ordine crescente di chiave del soggetto, ognuna
-  sotto un savepoint: quando un'altra espansione inserisce prima la stessa
-  riga, viene annullato solo quell'inserimento (su PostgreSQL un errore
-  altrimenti interrompe l'intera transazione) e si legge la riga confermata.
-  Le porte non vengono mai chiamate dentro A o B.
+  periodo)` mancanti in ordine crescente di chiave del soggetto, al massimo
+  50 per transazione, in un unico blocco sotto un savepoint. Quando un'altra
+  espansione ne ha inserita prima una, il blocco viene annullato fino al
+  savepoint (su PostgreSQL un errore altrimenti interrompe l'intera
+  transazione) e le righe vengono inserite una alla volta, ognuna sotto il
+  proprio savepoint, leggendo la riga confermata in caso di conflitto. I
+  savepoint automatici di EF sono disattivati dentro A, quindi una
+  transazione non ne tiene mai più di 51, sotto le 64 sottotransazioni in
+  cache di PostgreSQL. Su SQL Server con `XACT_ABORT ON` un conflitto rende
+  la transazione non più utilizzabile, quindi il ritorno al savepoint lancia
+  un'eccezione; l'espansione viene allora ritentata dopo il suo lease e
+  trova le righe confermate. Le porte non vengono mai chiamate dentro A o B.
 - **Transazione B (aggancio).** In ordine crescente di chiave del soggetto,
   così due espansioni bloccano le righe di digest nello stesso ordine e non
   possono andare in deadlock, un'istruzione controllata per soggetto
@@ -633,20 +640,33 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   chiamata a `IInboxAccess.VisibleItemsAsync` tiene gli elementi che il
   soggetto può vedere ora e una a `IInboxRecipientDirectory` fornisce
   indirizzo e lingua. Senza elementi rimasti, o senza indirizzo, il digest è
-  Skipped. Altrimenti una `IMailOutbox.EnqueueAndSaveAsync` con
+  Skipped. Altrimenti il lease viene rinnovato con il suo token (un digest
+  che un altro nodo ha ripreso nel frattempo resta a quel nodo), poi una
+  `IMailOutbox.EnqueueAndSaveAsync` con
   `DeduplicationKey = "td:" + digestId`, il template
   `NotificationMailTemplates.DigestKey` e un modello con `ProductName`,
   `Count`, `More` e al massimo 50 `Items` (dal più recente, ognuno con
-  `Title`, `Text`, `Link` e `Tone`), mai i parametri. Il digest diventa poi
+  `Title`, `Text`, `Link` e `Tone`), mai i parametri; un elemento senza un
+  testo memorizzato resta fuori dalla mail e da `Count` e `More`, e la sua
+  riga di destinatario diventa Skipped. Il digest diventa poi
   Done, con l'id della mail, e nella stessa transazione le sue righe di
   destinatario inviate diventano Done e tutte le altre Skipped, così nessun
   destinatario resta Pending sotto un digest concluso.
 - **Nuovi tentativi.** Un digest che fallisce viene ritentato dopo il suo
   lease; preso in carico più di 6 volte è Failed (`Notifications.Attempts`)
   e le sue righe di destinatario Skipped; una riga senza un soggetto valido
-  è subito Failed (`Notifications.Subject`). Una riga di digest conserva
-  l'autorità e l'id utente del soggetto, che servono alle porte (la chiave
-  del soggetto è un hash), e la fine del digest li cancella.
+  è subito Failed (`Notifications.Subject`). Un digest che lancia
+  un'eccezione conta su `tasselli.notifications.digest.errors` e il blocco
+  prosegue con il successivo.
+- **Identità memorizzata.** Una riga di digest conserva in chiaro
+  l'autorità e l'id utente del soggetto (`SubjectAuthority`,
+  `SubjectUserId`), perché le porte hanno bisogno del soggetto e la chiave
+  del soggetto è un hash, come una consegna di posta a un singolo soggetto
+  li conserva nel cursore. Restano dal primo aggancio alla fine del digest
+  (Done, Skipped o Failed li cancella): fino a un giorno per un digest Daily
+  e fino a 7 giorni per uno Weekly, più i nuovi tentativi di un invio che
+  fallisce. La cancellazione di un soggetto elimina i suoi digest Pending
+  per chiave del soggetto.
 - **Impostazioni.** Un cambio di ora, giorno della settimana o interruttore
   vale dal prossimo aggancio; un digest Pending mantiene il suo istante di
   invio. Cambiare l'ora o il giorno lascia `enabled_changed_utc_ticks` com'è,
@@ -719,9 +739,9 @@ Metriche sul meter `Tasselli.Notifications`:
 `tasselli.notifications.realtime.sent`, `.realtime.failed`,
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
 `.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
-`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.roll_overs`
-(con il tag `result=immediate` quando un elemento rinuncia al digest) e
-`.purged`. I log riportano solo tipi e codici di errore.
+`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.errors`,
+`.digest.roll_overs` (con il tag `result=immediate` quando un elemento
+rinuncia al digest) e `.purged`. I log riportano solo tipi e codici di errore.
 
 ## Notifiche di sicurezza
 

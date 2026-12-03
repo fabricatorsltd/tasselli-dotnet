@@ -402,7 +402,8 @@
   le sue righe di destinatario si chiudono in una transazione.
   `notification_digests` acquista le colonne nullable `SubjectAuthority` e
   `SubjectUserId`, che l'invio passa alle porte e la fine del digest
-  cancella.
+  cancella; la 0.31.0 non ha tabelle delle notifiche, ma un database di
+  sviluppo creato da una pre-release della 0.32 ha bisogno delle due colonne.
 
 ## 0.31.0 (2026-12-02)
 

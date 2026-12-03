@@ -1861,5 +1861,6 @@
   "Maps GET {prefix}/{stream}/export and POST {prefix}/{stream}/verify behind the host's permissions; the permission binder sees the request (partition in the query) and decides per partition. The fresh step-up is mandatory: options.RequireStepUp is applied to the group and every request fails unless the assurance wrapper enforced a requirement on it. Requires AddTasselliAuditExport and an IAuditInspectionRecorder.",
   "\"JsonLines\" or \"Csv\" for exports, \"retire\" for retirements, \"reveal:\" or \"view:\" plus the query hash for reveals and views (at most 80 characters); null for verifications.",
   "\"JsonLines\" or \"Csv\" for exports, \"retire\" for retirements, \"reveal:\" or \"view:\" plus the AuditEntryQuery hash for reveals and views.",
-  "The authority and user id of the subject, which the send passes to the product ports (the key is a hash); cleared when the digest ends."
+  "The authority and user id of the subject, which the send passes to the product ports (the key is a hash); cleared when the digest ends.",
+  "The user id of the subject, kept and cleared with SubjectAuthority."
 ]

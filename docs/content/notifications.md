@@ -567,10 +567,16 @@ mail per notification. Mandatory types never go to a digest.
   local date (`d:2026-12-03`) or the ISO week (`w:2026-W49`, so Friday
   2027-01-01 is in `w:2026-W53`).
 - **Transaction A.** Inserts the missing `(subject, scope, period)` digest
-  rows, in ascending subject key order, each under a savepoint: when another
-  fan-out inserts the same row first, only that insert is rolled back (on
-  PostgreSQL an error otherwise aborts the whole transaction) and the
-  committed row is read. Ports are never called inside A or B.
+  rows in ascending subject key order, at most 50 per transaction, in one
+  batch under one savepoint. When another fan-out inserted one of them
+  first, the batch is rolled back to the savepoint (on PostgreSQL an error
+  otherwise aborts the whole transaction) and the rows are inserted one by
+  one, each under its own savepoint, reading the committed row on a
+  conflict. EF's own savepoints are off inside A, so a transaction never
+  holds more than 51, below PostgreSQL's 64 cached subtransactions. On SQL
+  Server with `XACT_ABORT ON` a conflict dooms the transaction, so the
+  rollback to the savepoint throws; the fan-out is then retried after its
+  lease and finds the committed rows. Ports are never called inside A or B.
 - **Transaction B (attach).** In ascending subject key order, so two
   fan-outs lock digest rows in the same order and cannot deadlock, one
   guarded statement per subject adds one item to its digest while that
@@ -589,20 +595,31 @@ mail per notification. Mandatory types never go to a digest.
   that expired are dropped, then one `IInboxAccess.VisibleItemsAsync` call
   keeps the items the subject may see now and one `IInboxRecipientDirectory`
   call gives the address and locale. With nothing left, or no address, the
-  digest is Skipped. Otherwise one `IMailOutbox.EnqueueAndSaveAsync` with
+  digest is Skipped. Otherwise the lease is renewed under its token (a
+  digest another node took over meanwhile is left to it), then one
+  `IMailOutbox.EnqueueAndSaveAsync` with
   `DeduplicationKey = "td:" + digestId`, template
   `NotificationMailTemplates.DigestKey` and a model of `ProductName`,
   `Count`, `More` and at most 50 `Items` (newest first, each with `Title`,
-  `Text`, `Link` and `Tone`), never the parameters. The digest is then Done,
+  `Text`, `Link` and `Tone`), never the parameters; an item without a
+  stored text is left out of the mail and of `Count` and `More`, and its
+  recipient row ends Skipped. The digest is then Done,
   with the mail item id, and in the same transaction its sent recipient rows
   are Done and every other one Skipped, so no recipient stays Pending under a
   finished digest.
 - **Retries.** A digest that fails is retried after its lease; claimed more
   than 6 times it is Failed (`Notifications.Attempts`) and its recipient rows
   Skipped; a row without a valid subject is Failed at once
-  (`Notifications.Subject`). A digest row keeps the subject's authority and user id, which the
-  ports need (the subject key is a hash), and the end of the digest clears
-  them.
+  (`Notifications.Subject`). A digest that throws counts on
+  `tasselli.notifications.digest.errors` and the batch goes on with the
+  next one.
+- **Stored identity.** A digest row keeps the subject's authority and user
+  id in plain text (`SubjectAuthority`, `SubjectUserId`), because the ports
+  need the subject and the subject key is a hash, as a single-subject mail
+  delivery keeps them in its cursor. They live from the first attach until
+  the digest ends (Done, Skipped or Failed clears them): up to a day for a
+  Daily digest and up to 7 days for a Weekly one, plus the retries of a
+  failing send. Subject erasure deletes the Pending digests by subject key.
 - **Settings.** A changed hour, weekday or switch applies from the next
   attach; a Pending digest keeps its due instant. Changing the hour or
   weekday leaves `enabled_changed_utc_ticks` as it was, so the digest
@@ -672,9 +689,9 @@ Metrics on the `Tasselli.Notifications` meter:
 `tasselli.notifications.realtime.sent`, `.realtime.failed`,
 `.realtime.dropped`, `.realtime.unsent`, `.mail.enqueued`, `.mail.skipped`,
 `.mail.leases_lost`, `.mail.errors`, `.mail.failed`, `.mail.recipient_caps`,
-`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.roll_overs`
-(tagged `result=immediate` when an item gave up on the digest) and
-`.purged`. Logs carry error types and codes only.
+`.digest.sent`, `.digest.skipped`, `.digest.failed`, `.digest.errors`,
+`.digest.roll_overs` (tagged `result=immediate` when an item gave up on the
+digest) and `.purged`. Logs carry error types and codes only.
 
 ## Security notifications
 

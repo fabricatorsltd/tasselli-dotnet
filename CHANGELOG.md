@@ -359,7 +359,9 @@
   of the rest) and a `td:` deduplication key; the digest and its recipient
   rows end in one transaction. `notification_digests` gains the nullable
   `SubjectAuthority` and `SubjectUserId` columns, which the send passes to
-  the ports and the end of the digest clears.
+  the ports and the end of the digest clears; 0.31.0 has no notification
+  tables, but a development database created from a 0.32 pre-release needs
+  the two columns added.
 
 ## 0.31.0 (2026-12-02)
 
