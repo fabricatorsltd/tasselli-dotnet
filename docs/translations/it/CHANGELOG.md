@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: un'esecuzione di cancellazione del soggetto è `Incomplete` finché è
+  dovuta una ripetizione per la detection e quando `AccountRecreated` è vero;
+  prima entrambi i casi rispondevano `Completed`. È nuovo
+  `SubjectErasureReport.RerunAfter`: il `RerunAfter` più lungo tra gli store.
+  La fase di detection conta il suo ritardo dall'evento di cancellazione, così
+  una ripetizione con lo stesso `ErasureId` dopo `FlushInterval` non
+  restituisce `RerunAfter` e completa, mentre una precedente restituisce il
+  tempo che manca; prima ogni ripetizione ne chiedeva un'altra, e un host che
+  la seguiva non si fermava mai.
+- Breaking: uno store dichiarato che un partecipante di prodotto omette dal suo
+  risultato viene riportato `Failed` con il nuovo `Erasure.StoreNotReported` e
+  l'esecuzione resta `Incomplete`; prima veniva completato come `Done`.
+  Restituisci una voce per ogni store dichiarato a ogni esecuzione, zeri
+  compresi.
+- Breaking: `AddTasselliDetectionErasure<TContext>` lancia
+  `InvalidOperationException` quando `AddTasselliSecurityAlerts` non è
+  registrato prima o usa un altro contesto; una fase di detection su un
+  contesto senza segnali riportava `Done`.
+- Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
+  viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
+  `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
+  non cambiano.
+- La fase di identità della cancellazione del soggetto non elimina più i
+  limiti di tentativi con chiave sul login di un login che
+  `IAuthenticationAccountResolver` ora associa a un altro account (un
+  indirizzo riassegnato non azzera più il limitatore di quella persona). Questi
+  login, e quelli che il resolver non è riuscito a controllare, sono contati
+  nel nuovo `SubjectErasureReport.LoginsSkipped`; un errore del resolver lascia
+  `action_limits` `Partial` e l'esecuzione `Incomplete`. Gli host senza
+  resolver non cambiano.
+- La guida alla cancellazione del soggetto passa dalla pagina dell'access
+  context a una pagina propria, "Cancellare un interessato", con i limiti della
+  richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella
+  degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
+  l'avviso sulla grafia degli indirizzi di posta.
+
 ## 0.32.0 (2026-12-03)
 
 - Breaking per i client nativi: una registrazione di un fattore completata con

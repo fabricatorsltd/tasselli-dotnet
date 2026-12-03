@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+- Breaking: a subject erasure run is `Incomplete` while a detection rerun is
+  owed and when `AccountRecreated` is true; both used to answer `Completed`.
+  `SubjectErasureReport.RerunAfter` is new: the longest `RerunAfter` of any
+  store. The detection stage counts its delay from the erasure event, so a
+  rerun with the same `ErasureId` once `FlushInterval` has passed returns no
+  `RerunAfter` and completes, while an earlier one returns the time left;
+  before, every rerun asked for another, and a host that obeyed it never
+  stopped.
+- Breaking: a declared store a product participant leaves out of its result is
+  reported `Failed` with the new `Erasure.StoreNotReported` and the run stays
+  `Incomplete`; it used to be filled in as `Done`. Return one entry per
+  declared store on every run, zeros included.
+- Breaking: `AddTasselliDetectionErasure<TContext>` throws
+  `InvalidOperationException` when `AddTasselliSecurityAlerts` is not
+  registered first or uses another context; a detection stage over a context
+  without signals used to report `Done`.
+- A subject erasure preview text of 1 or 2 characters is skipped instead of
+  refusing the whole request, and counted in the new
+  `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
+  unchanged.
+- The identity stage of a subject erasure no longer deletes the login-keyed
+  attempt limits of a login that `IAuthenticationAccountResolver` maps to
+  another account now (a recycled address resets that person's limiter no
+  more). Such logins, and logins the resolver failed to check, are counted in
+  the new `SubjectErasureReport.LoginsSkipped`; a resolver failure leaves
+  `action_limits` `Partial` and the run `Incomplete`. Hosts without a resolver
+  are unchanged.
+- The subject erasure guide moved from the access context page to its own
+  page, "Erase a data subject", with the request limits, erasing in slices
+  under one `ErasureId`, the status table, the rerun rule, the stage and
+  participant order and the mail spelling warning.
+
 ## 0.32.0 (2026-12-03)
 
 - Breaking for native clients: a factor enrollment completed under a fresh
