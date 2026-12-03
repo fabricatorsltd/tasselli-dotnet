@@ -35,16 +35,23 @@
   Without it every enqueue fails, and so does the mail erasure. A host that
   cannot add the column yet calls `Ignore(r => r.SubjectKey)` in the
   `customize` hook and keeps the spelling-only erasure.
-- A subject erasure preview text of 1 or 2 characters is skipped instead of
-  refusing the whole request, and counted in the new
+- Behavior change: a subject erasure preview text of 1 or 2 characters is
+  skipped instead of refusing the whole request, and counted in the new
   `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
   unchanged. The length counts UTF-16 code units, so a two-ideograph name or a
   single emoji is skipped too, and a run with skipped texts still answers
   `Completed`: check the count and mask those names yourself.
-- The subject erasure guide moved from the access context page to its own
-  page, "Erase a data subject", with the request limits, erasing in slices
-  under one `ErasureId`, the status table, the rerun rule, the stage and
-  participant order and the mail spelling warning.
+- Behavior change: a decoy run of the mail stage no longer counts the decoy's
+  own mail: rows in flight or with an unreadable preview used to report
+  `Pending` or `Unreadable`, which told the decoy apart from a subject with
+  nothing to erase.
+- Behavior change: audit retention picks the capture switch it keeps as
+  `ChainAuditCapturePolicy` does: it groups switches by their parsed pattern
+  rather than by the raw entity key, and only switches the policy trusts
+  (current payload format, matching content hash, an "off" with its pending or
+  seal row) count. A newer switch the policy ignores no longer lets retention
+  retire the one the policy uses, and an untrusted switch dated ahead no longer
+  stops a run.
 - `MailOutboxItem.Subject` names the account a mail is for; the outbox stores
   only its account key. The mail stage of the subject erasure finds every row
   keyed to the subject whatever its recipient spelling, with its delivery log
@@ -65,10 +72,10 @@
   second notification and mail pass always run.
 - `SubjectErasureContext.EarlierStores` holds the store reports of the run
   before a participant's call, in report order.
-- A decoy run of the mail stage no longer counts the decoy's own mail: rows in
-  flight or with an unreadable preview used to report `Pending` or
-  `Unreadable`, which told the decoy apart from a subject with nothing to
-  erase.
+- The subject erasure guide moved from the access context page to its own
+  page, "Erase a data subject", with the request limits, erasing in slices
+  under one `ErasureId`, the status table, the rerun rule, the stage and
+  participant order and the mail spelling warning.
 - Provider-only users can reauthenticate at their OIDC provider and get a
   Primary step-up proof, so a TOTP or passkey enrollment raises their session
   to MultiFactor instead of answering `signInAgainForMfa`.
@@ -97,12 +104,36 @@
   `LoginProviderLink(Issuer, ExternalSubject)` of a subject, or null with no
   link or more than one. The default throws `NotSupportedException`; implement
   it to use provider reauthentication.
-- Audit retention picks the capture switch it keeps as `ChainAuditCapturePolicy`
-  does: it groups switches by their parsed pattern rather than by the raw
-  entity key, and only switches the policy trusts (current payload format,
-  matching content hash, an "off" with its pending or seal row) count. A newer
-  switch the policy ignores no longer lets retention retire the one the policy
-  uses, and an untrusted switch dated ahead no longer stops a run.
+
+### Upgrade to 0.33.0
+
+- Generate and apply the `mail_outbox` migration before deploying: one
+  `AddColumn` for the nullable `SubjectKey` column and one `CreateIndex`.
+  Without it every enqueue and the mail erasure fail. A host that cannot add
+  the column yet calls `Ignore(r => r.SubjectKey)` in the `customize` hook and
+  keeps the spelling-only mail erasure.
+- Register `AddTasselliSecurityAlerts` over the same context before
+  `AddTasselliDetectionErasure<TContext>`: the registration now throws
+  otherwise.
+- Hosts that read the subject erasure status treat `Incomplete` as not
+  finished: a run is `Incomplete` while a detection rerun is owed (rerun with
+  the same `ErasureId` after `RerunAfter`), when `AccountRecreated` is true,
+  when a product participant leaves a declared store out of its result
+  (`Erasure.StoreNotReported`) and when the `IAuthenticationAccountResolver`
+  throws. Product participants return one entry per declared store on every
+  run, zeros included.
+- A `Completed` run can still leave data a host must handle: check
+  `PreviewTextsSkipped` (preview texts of 1 or 2 characters, mask those names
+  yourself), `LoginsSkipped` (logins the resolver maps to another account or
+  failed to check) and each store's `Protected` (rows at a named spelling that
+  belong to another subject).
+- Set `MailOutboxItem.Subject` on the mail you enqueue yourself, so the mail
+  erasure finds it by the subject's key; mail without it keeps the spelling
+  match.
+- Hosts that adopt provider reauthentication implement
+  `ILoginProviderLinks.FindLinkAsync` and register an `IOneTimeIntentStore`:
+  `AddTasselliIdentityOidcReauthentication` fails start with a port that keeps
+  the default `FindLinkAsync`. Hosts that do not register it see no change.
 
 ## 0.32.0 (2026-12-03)
 

@@ -39,18 +39,25 @@
   essa falliscono ogni accodamento e la cancellazione della posta. Un host che
   non può ancora aggiungere la colonna chiama `Ignore(r => r.SubjectKey)`
   nell'hook `customize` e mantiene la cancellazione solo per grafia.
-- Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
-  viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
-  `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
-  non cambiano. La lunghezza conta le unità di codice UTF-16, quindi viene
-  saltato anche un nome di due ideogrammi o una singola emoji, e un'esecuzione
-  con testi saltati risponde comunque `Completed`: controlla il conteggio e
-  maschera tu quei nomi.
-- La guida alla cancellazione del soggetto passa dalla pagina dell'access
-  context a una pagina propria, "Cancellare un interessato", con i limiti della
-  richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella
-  degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
-  l'avviso sulla grafia degli indirizzi di posta.
+- Cambio di comportamento: un testo di anteprima di 1 o 2 caratteri nella
+  cancellazione del soggetto viene saltato invece di rifiutare l'intera
+  richiesta, e contato nel nuovo `SubjectErasureReport.PreviewTextsSkipped`;
+  gli altri limiti della richiesta non cambiano. La lunghezza conta le unità di
+  codice UTF-16, quindi viene saltato anche un nome di due ideogrammi o una
+  singola emoji, e un'esecuzione con testi saltati risponde comunque
+  `Completed`: controlla il conteggio e maschera tu quei nomi.
+- Cambio di comportamento: un'esecuzione su un decoy della fase di posta non
+  conta più la posta del decoy stesso: le righe in volo o con un'anteprima non
+  decifrabile riportavano `Pending` o `Unreadable`, e così distinguevano il
+  decoy da un soggetto senza nulla da cancellare.
+- Cambio di comportamento: la retention dell'audit sceglie l'interruttore di
+  cattura da mantenere come fa `ChainAuditCapturePolicy`: raggruppa gli
+  interruttori per pattern analizzato anziché per chiave grezza dell'entità, e
+  contano solo gli interruttori di cui la policy si fida (formato di payload
+  corrente, hash del contenuto corrispondente, un "off" con la sua riga pending
+  o di sigillo). Un interruttore più recente che la policy ignora non permette
+  più alla retention di ritirare quello che la policy usa, e un interruttore
+  non affidabile datato più avanti non ferma più un'esecuzione.
 - `MailOutboxItem.Subject` indica l'account a cui è destinata una posta;
   l'outbox ne salva solo la chiave di account. La fase di posta della
   cancellazione del soggetto trova ogni riga con la chiave del soggetto
@@ -75,10 +82,11 @@
 - `SubjectErasureContext.EarlierStores` contiene i report degli store
   dell'esecuzione prima della chiamata di un partecipante, nell'ordine del
   report.
-- Un'esecuzione su un decoy della fase di posta non conta più la posta del
-  decoy stesso: le righe in volo o con un'anteprima non decifrabile
-  riportavano `Pending` o `Unreadable`, e così distinguevano il decoy da un
-  soggetto senza nulla da cancellare.
+- La guida alla cancellazione del soggetto passa dalla pagina dell'access
+  context a una pagina propria, "Cancellare un interessato", con i limiti della
+  richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella
+  degli stati, la regola della ripetizione, l'ordine di fasi e partecipanti e
+  l'avviso sulla grafia degli indirizzi di posta.
 - Gli utenti che accedono solo tramite provider possono riautenticarsi presso il
   loro provider OIDC e ottenere una prova di verifica rafforzata Primary, così
   la registrazione di un TOTP o di una passkey porta la loro sessione a
@@ -111,14 +119,39 @@
   null senza collegamento o con più di uno. L'implementazione predefinita lancia
   `NotSupportedException`; implementalo per usare la riautenticazione tramite
   provider.
-- La retention dell'audit sceglie l'interruttore di cattura da mantenere come
-  fa `ChainAuditCapturePolicy`: raggruppa gli interruttori per pattern
-  analizzato anziché per chiave grezza dell'entità, e contano solo gli
-  interruttori di cui la policy si fida (formato di payload corrente, hash del
-  contenuto corrispondente, un "off" con la sua riga pending o di sigillo). Un
-  interruttore più recente che la policy ignora non permette più alla
-  retention di ritirare quello che la policy usa, e un interruttore non
-  affidabile datato più avanti non ferma più un'esecuzione.
+
+### Aggiornamento alla 0.33.0
+
+- Genera e applica la migrazione di `mail_outbox` prima del deploy: un
+  `AddColumn` per la colonna nullable `SubjectKey` e un `CreateIndex`. Senza di
+  essa falliscono ogni accodamento e la cancellazione della posta. Un host che
+  non può ancora aggiungere la colonna chiama `Ignore(r => r.SubjectKey)`
+  nell'hook `customize` e mantiene la cancellazione della posta solo per
+  grafia.
+- Registra `AddTasselliSecurityAlerts` sullo stesso contesto prima di
+  `AddTasselliDetectionErasure<TContext>`: altrimenti la registrazione ora
+  lancia un'eccezione.
+- Gli host che leggono lo stato della cancellazione del soggetto trattano
+  `Incomplete` come non concluso: un'esecuzione è `Incomplete` finché è dovuta
+  una ripetizione per la detection (ripeti con lo stesso `ErasureId` dopo
+  `RerunAfter`), quando `AccountRecreated` è vero, quando un partecipante di
+  prodotto omette uno store dichiarato dal suo risultato
+  (`Erasure.StoreNotReported`) e quando l'`IAuthenticationAccountResolver`
+  lancia un'eccezione. I partecipanti di prodotto restituiscono una voce per
+  ogni store dichiarato a ogni esecuzione, zeri compresi.
+- Anche un'esecuzione `Completed` può lasciare dati che l'host deve gestire:
+  controlla `PreviewTextsSkipped` (testi di anteprima di 1 o 2 caratteri,
+  maschera tu quei nomi), `LoginsSkipped` (login che il resolver associa a un
+  altro account o che non è riuscito a controllare) e `Protected` di ogni store
+  (righe a una grafia indicata che appartengono a un altro soggetto).
+- Imposta `MailOutboxItem.Subject` sulla posta che accodi tu, così la
+  cancellazione della posta la trova con la chiave del soggetto; la posta
+  senza di esso mantiene il confronto per grafia.
+- Gli host che adottano la riautenticazione tramite provider implementano
+  `ILoginProviderLinks.FindLinkAsync` e registrano un `IOneTimeIntentStore`:
+  `AddTasselliIdentityOidcReauthentication` fa fallire l'avvio con una porta che
+  mantiene il `FindLinkAsync` predefinito. Gli host che non lo registrano non
+  vedono cambiamenti.
 
 ## 0.32.0 (2026-12-03)
 
