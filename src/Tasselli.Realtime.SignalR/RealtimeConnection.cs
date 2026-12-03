@@ -37,6 +37,17 @@ internal sealed class RealtimeConnection
     private readonly IPAddress? _remoteAddress;
     private readonly Endpoint? _endpoint;
 
+    internal string ConnectionId => _context.ConnectionId;
+
+    internal string SessionKey { get; }
+
+    internal string SubjectKey { get; }
+
+    // The access ticket's expiry; the hub's expiry close ends it there. A
+    // long polling handshake context carries no authenticate result, so the
+    // first successful check fills it in.
+    internal DateTimeOffset? ExpiresAt { get; set; }
+
     internal RealtimeConnection(
         HubCallerContext context,
         string sessionKey,
@@ -67,15 +78,6 @@ internal sealed class RealtimeConnection
             ?.Features.Get<IAuthenticateResultFeature>()
             ?.AuthenticateResult?.Properties?.ExpiresUtc;
     }
-
-    internal string ConnectionId => _context.ConnectionId;
-
-    internal string SessionKey { get; }
-
-    internal string SubjectKey { get; }
-
-    // The access ticket's expiry; the hub's expiry close ends it there.
-    internal DateTimeOffset? ExpiresAt { get; }
 
     // A connection of the Tasselli session scheme; any other carries neither
     // claim and keeps the expiry bound only.

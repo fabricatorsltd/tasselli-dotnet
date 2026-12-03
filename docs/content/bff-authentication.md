@@ -273,7 +273,7 @@ A client-supplied nonce with no server-bound intent is not the same protection.
 
 Map hubs with `MapTasselliRealtime<THub>(route, policy)`, not plain `MapHub`:
 the connection closes at access expiry and gets the immediate-close registry of
-[strong authentication](strong-authentication.md#immediate-close-on-revocation),
+[strong authentication](doc:strong-authentication#immediate-close-on-revocation),
 which closes it as soon as its session is revoked and authenticates it again
 every 60 seconds. Keep `EnableDetailedErrors` off and keep internal detail out
 of `HubException` messages: hub frames reach the browser unchanged. Run

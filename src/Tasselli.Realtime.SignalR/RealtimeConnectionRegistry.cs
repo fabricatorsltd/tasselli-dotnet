@@ -61,6 +61,18 @@ public sealed class RealtimeConnectionRegistry
     private readonly int _capacity;
     private DateTimeOffset _overflowUntil = DateTimeOffset.MinValue;
 
+    /// <summary>The registered connections.</summary>
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _connections.Count;
+            }
+        }
+    }
+
     /// <summary>Tombstones live for the hub handshake timeout (15 seconds by default) plus 15 seconds.</summary>
     public RealtimeConnectionRegistry(
         IOptions<TasselliRealtimeOptions> options,
@@ -84,18 +96,6 @@ public sealed class RealtimeConnectionRegistry
         _lifetime =
             (hubs.Value.HandshakeTimeout ?? TimeSpan.FromSeconds(15))
             + TimeSpan.FromSeconds(15);
-    }
-
-    /// <summary>The registered connections.</summary>
-    public int Count
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _connections.Count;
-            }
-        }
     }
 
     /// <summary>

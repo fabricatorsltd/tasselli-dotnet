@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -11,7 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Tasselli.Application.Security.StrongAuthentication;
 using Tasselli.Authentication;
 using Tasselli.Authentication.AspNetCore;
-using Tasselli.Authentication.EntityFrameworkCore;
 using Tasselli.Realtime.SignalR;
 
 namespace Tasselli.Integrations.Tests;
@@ -21,15 +19,6 @@ namespace Tasselli.Integrations.Tests;
 internal sealed class RealtimeHost : IAsyncDisposable
 {
     public const string Policy = "realtime";
-
-    private RealtimeHost(
-        WebApplication app,
-        StrongAuthenticationTests.TestClock clock
-    )
-    {
-        App = app;
-        Clock = clock;
-    }
 
     public WebApplication App { get; }
 
@@ -45,6 +34,15 @@ internal sealed class RealtimeHost : IAsyncDisposable
 
     public StrongAuthenticationTests.TestAuthority Authority =>
         App.Services.GetRequiredService<StrongAuthenticationTests.TestAuthority>();
+
+    private RealtimeHost(
+        WebApplication app,
+        StrongAuthenticationTests.TestClock clock
+    )
+    {
+        App = app;
+        Clock = clock;
+    }
 
     public static async Task<RealtimeHost> StartAsync<TStore>(
         TStore store,
@@ -261,6 +259,16 @@ internal sealed class RealtimeHost : IAsyncDisposable
         await App.DisposeAsync();
     }
 
+    public static async Task StayOpenAsync(params Watch[] watches)
+    {
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        foreach (Watch watch in watches)
+        {
+            Assert.False(watch.Closed.IsCompleted);
+            Assert.Equal(HubConnectionState.Connected, watch.Connection.State);
+        }
+    }
+
     public sealed record Session(
         AuthenticationSubject Subject,
         SessionGrant Grant,
@@ -278,6 +286,10 @@ internal sealed class RealtimeHost : IAsyncDisposable
             TaskCreationOptions.RunContinuationsAsynchronously
         );
 
+        public HubConnection Connection { get; }
+
+        public Task<Exception?> Closed => _closed.Task;
+
         public Watch(HubConnection connection)
         {
             Connection = connection;
@@ -288,25 +300,11 @@ internal sealed class RealtimeHost : IAsyncDisposable
             };
         }
 
-        public HubConnection Connection { get; }
-
-        public Task<Exception?> Closed => _closed.Task;
-
         // RT 4.2: a matching connection closes within one second.
         public Task<Exception?> ClosesAsync(TimeSpan? within = null) =>
             Closed.WaitAsync(within ?? TimeSpan.FromSeconds(1));
 
         public ValueTask DisposeAsync() => Connection.DisposeAsync();
-    }
-
-    public static async Task StayOpenAsync(params Watch[] watches)
-    {
-        await Task.Delay(TimeSpan.FromMilliseconds(300));
-        foreach (Watch watch in watches)
-        {
-            Assert.False(watch.Closed.IsCompleted);
-            Assert.Equal(HubConnectionState.Connected, watch.Connection.State);
-        }
     }
 
     public sealed class SessionHub : Hub;
@@ -333,7 +331,7 @@ internal sealed class RealtimePrincipals : ISessionPrincipalSource
                 ? null
                 : new SessionPrincipal(
                     subject,
-                    ImmutableArray.Create("member"),
+                    ["member"],
                     new(
                         AuthenticationAssurance.Primary,
                         StrongAuthenticationMethods.Primary

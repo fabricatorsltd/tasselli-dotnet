@@ -72,10 +72,14 @@ internal sealed partial class RealtimeSessionChecks(
             AuthenticateResult result = await scope
                 .ServiceProvider.GetRequiredService<IAuthenticationService>()
                 .AuthenticateAsync(request, RealtimeConnection.SessionScheme);
-            return
-                result.Succeeded && connection.Authenticates(result.Principal)
-                ? SessionCheck.Live
-                : SessionCheck.Ended;
+            if (
+                !result.Succeeded || !connection.Authenticates(result.Principal)
+            )
+            {
+                return SessionCheck.Ended;
+            }
+            connection.ExpiresAt ??= result.Properties?.ExpiresUtc;
+            return SessionCheck.Live;
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)

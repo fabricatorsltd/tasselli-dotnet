@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.AspNetCore.Http.Connections;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Tasselli.Application.Security.Erasure;
@@ -390,6 +389,71 @@ public sealed class RealtimeDeliveryTests
     [PostgresFact, Trait("Category", "Postgres")]
     public Task PostgresSubjectErasureClosesTheSubject() => ErasureAsync(true);
 
+    [Fact]
+    public async Task APasswordChangeKeepsTheCurrentSessionOpen()
+    {
+        var channel = new FakeDistributedChannel();
+        await using var f = new PasswordFixture(more: services =>
+            services.AddSingleton<ISessionEndChannel>(channel)
+        );
+        await f.InitializeAsync();
+        await f.SeedAsync();
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            f.Store,
+            f.Clock
+        );
+        channel.Registries = [host.Registry];
+        Session current = await host.LoginAsync(f.Subject);
+        Session other = await host.LoginAsync(f.Subject);
+        Session bob = await host.LoginAsync(Bob);
+        await using Watch kept = await host.ConnectAsync(current);
+        await using Watch closing = await host.ConnectAsync(other);
+        await using Watch untouched = await host.ConnectAsync(bob);
+
+        Assert.True(
+            await f.Passwords.ChangePasswordAsync(
+                PasswordFixture.Password,
+                "another correct horse battery",
+                PasswordFixture.Network,
+                current.Id
+            )
+        );
+
+        await closing.ClosesAsync();
+        await StayOpenAsync(kept, untouched);
+    }
+
+    // A connection whose access token expired is left to the hub's expiry
+    // close, which lets the client reconnect, instead of a plain abort.
+    // WebSockets only: every long polling request is authorized again, so
+    // that transport ends at the expiry by itself.
+    [Fact]
+    public async Task ThePeriodicCheckLeavesAnExpiringConnectionToTheExpiryClose()
+    {
+        await using var data =
+            new StrongAuthenticationTests.AuthenticationFixture();
+        await data.InitializeAsync();
+        await using RealtimeHost host = await RealtimeHost.StartAsync(
+            data.Store,
+            data.Clock,
+            configure: options =>
+                options.ReauthenticationInterval = TimeSpan.FromSeconds(1)
+        );
+        Session session = await host.LoginAsync(data.Subject);
+        await using Watch watch = await host.ConnectAsync(
+            session,
+            HttpTransportType.WebSockets
+        );
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+
+        data.Clock.Advance(TimeSpan.FromMinutes(6));
+
+        // The store now refuses the token; the hub's wall-clock expiry close
+        // has not fired, and the check must not abort in its place.
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+        await StayOpenAsync(watch);
+    }
+
     private static async Task ErasureAsync(bool postgres)
     {
         await using ErasureHarness h = await ErasureHarness.CreateAsync(
@@ -523,6 +587,10 @@ public sealed class RealtimeDeliveryTests
         private int _failures;
         private int _timeouts;
 
+        public int Failures => Volatile.Read(ref _failures);
+
+        public int Timeouts => Volatile.Read(ref _timeouts);
+
         public SessionEndCounts()
         {
             _listener.InstrumentPublished = (instrument, listener) =>
@@ -556,10 +624,6 @@ public sealed class RealtimeDeliveryTests
             );
             _listener.Start();
         }
-
-        public int Failures => Volatile.Read(ref _failures);
-
-        public int Timeouts => Volatile.Read(ref _timeouts);
 
         public void Dispose() => _listener.Dispose();
     }

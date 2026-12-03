@@ -21,13 +21,6 @@ public sealed class RealtimeFunnelTests
         TestUserIds.Of("realtime-bob")
     );
 
-    public enum Store
-    {
-        Sqlite,
-        Custom,
-        Postgres,
-    }
-
     [Theory]
     [InlineData(Store.Sqlite)]
     [InlineData(Store.Custom)]
@@ -450,5 +443,12 @@ public sealed class RealtimeFunnelTests
             }
         );
         await StayOpenAsync(again);
+    }
+
+    public enum Store
+    {
+        Sqlite,
+        Custom,
+        Postgres,
     }
 }

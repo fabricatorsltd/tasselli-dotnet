@@ -19,6 +19,38 @@ public sealed class SessionEndGuardTests
     private const string SessionDelete = "SessionDelete";
     private const string TokenExpiry = "TokenExpiry";
 
+    private static readonly string[] SourceFolders =
+    [
+        "src/Tasselli.Authentication",
+        "src/Tasselli.Authentication.EntityFrameworkCore",
+    ];
+
+    private static readonly string[] Accounts =
+    [
+        "AuthenticationAccount",
+        "AuthenticationAccountRecord",
+    ];
+
+    private static readonly string[] Sessions = ["InteractiveSessionRecord"];
+
+    private static readonly string[] Tokens = ["InteractiveSessionTokenRecord"];
+
+    private static readonly Lazy<ImmutableArray<MetadataReference>> References =
+        new(() =>
+            [
+                .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+                    .Split(Path.PathSeparator)
+                    .Where(path =>
+                        Path.GetFileName(path)
+                            is not (
+                                "Tasselli.Authentication.dll"
+                                or "Tasselli.Authentication.EntityFrameworkCore.dll"
+                            )
+                    )
+                    .Select(path => MetadataReference.CreateFromFile(path)),
+            ]
+        );
+
     // File, member and kind of a site, its count, and the funnel row of RT
     // 4.2 that publishes its SessionEnd.
     private static readonly Dictionary<string, (int Count, string Row)> Map =
@@ -153,7 +185,7 @@ public sealed class SessionEndGuardTests
                 global using System.Threading.Tasks;
                 """
             ),
-            .. sourceArray
+            .. SourceFolders
                 .SelectMany(folder =>
                     Directory.EnumerateFiles(
                         Path.Combine(root, folder),
@@ -313,16 +345,6 @@ public sealed class SessionEndGuardTests
         }
     }
 
-    private static readonly string[] Accounts =
-    [
-        "AuthenticationAccount",
-        "AuthenticationAccountRecord",
-    ];
-
-    private static readonly string[] Sessions = ["InteractiveSessionRecord"];
-
-    private static readonly string[] Tokens = ["InteractiveSessionTokenRecord"];
-
     private static bool Reads(
         SyntaxNode expression,
         SemanticModel model,
@@ -362,27 +384,6 @@ public sealed class SessionEndGuardTests
             )
             .FirstOrDefault(name => name is not null)
         ?? "(type)";
-
-    private static readonly Lazy<ImmutableArray<MetadataReference>> References =
-        new(() =>
-            [
-                .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-                    .Split(Path.PathSeparator)
-                    .Where(path =>
-                        Path.GetFileName(path)
-                            is not (
-                                "Tasselli.Authentication.dll"
-                                or "Tasselli.Authentication.EntityFrameworkCore.dll"
-                            )
-                    )
-                    .Select(path => MetadataReference.CreateFromFile(path)),
-            ]
-        );
-    private static readonly string[] sourceArray = new[]
-    {
-        "src/Tasselli.Authentication",
-        "src/Tasselli.Authentication.EntityFrameworkCore",
-    };
 
     private static string Root()
     {
