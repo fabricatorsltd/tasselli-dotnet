@@ -256,6 +256,7 @@ store is read. So does an `ErasureId` that already names another audit event.
 | The subject's notification reads, watermarks, preferences, digest settings, digests, recipient rows and unsubscribe targets | Deleted |
 | Legacy `RefreshSessions` and `UserSessionCounters` | Deleted for `LegacyTokenUserId` |
 | `authentication_audit`, access chain, audit trail | Kept; one `Authentication.SubjectErased` event added |
+| Audit trail entries (change log) | Kept until their chain is retired; actor keys stay computable from the user id (see [the audit trail](doc:audit-trail#erasure-and-the-audit-trail)) |
 
 The `erased:<ErasureId>` token resolves to the erasure event, whose `Id` is the
 `ErasureId`. Anyone who can read `authentication_audit` and knows the user id
