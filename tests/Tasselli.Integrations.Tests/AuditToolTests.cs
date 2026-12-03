@@ -106,24 +106,7 @@ public sealed partial class AuditToolTests : IAsyncLifetime
     [Trait("Platform", "true")]
     public async Task AFormat2BundleVerifiesWithTheTool()
     {
-        await using AuditFixture fixture = new();
-        await fixture.InitializeAsync();
-        await fixture.AddBatchesAsync("alpha", "beta");
-        using (fixture.Scope.RunAs(AuditFixture.Staff))
-        {
-            await using AuditTestContext db = fixture.CreateDbContext();
-            db.Add(
-                new AuditLedger
-                {
-                    Status = LedgerStatus.Paid,
-                    CustomerId = Guid.NewGuid(),
-                    Total = 3m,
-                    Memo = "m",
-                }
-            );
-            await db.SaveChangesAsync();
-        }
-        BundleData data = await ExportedAsync(fixture);
+        BundleData data = await Format2BundleAsync();
         Assert.Contains(
             "\"payloadVersion\":2",
             data.Bundle,
@@ -150,6 +133,79 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         );
         Assert.Equal(
             3,
+            document.RootElement.GetProperty("entriesChecked").GetInt64()
+        );
+    }
+
+    [Fact]
+    [Trait("Platform", "true")]
+    public async Task AnAlteredLabelInAFormat2EntryFailsVerification()
+    {
+        BundleData data = await Format2BundleAsync();
+        string altered = data.Bundle.Replace(
+            "paid",
+            "void",
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(data.Bundle, altered);
+
+        ToolResult result = await RunToolAsync(
+            "verify",
+            Write("bundle.jsonl", altered),
+            "--keys",
+            data.KeysFile,
+            "--json"
+        );
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("broken", Status(result));
+        Assert.Contains("ContentAltered", IssueKinds(result));
+    }
+
+    [Fact]
+    [Trait("Platform", "true")]
+    public async Task AnExportOfTheA031FixtureVerifiesWithTheTool()
+    {
+        await using AuditFixture fixture = AuditUpgradeFixtureTests.Open();
+        fixture.Clock.Advance(TimeSpan.FromHours(1));
+        // The 0.31.0 checkpoint stops at entry 3: cover the head with the new key.
+        Assert.NotNull(await fixture.SignHeadAsync());
+        using var output = new MemoryStream();
+        await new AuditExporter(
+            [fixture.Source],
+            [],
+            fixture.Clock,
+            fixture.Signer
+        ).ExportAsync(
+            output,
+            AuditExportRequest.For(
+                AuditStream.Records,
+                "default",
+                AuditExportFormat.JsonLines
+            ),
+            default
+        );
+        string keys = Write(
+            "keys.json",
+            JsonSerializer.Serialize(fixture.Signer.PublicKeys, Web)
+        );
+
+        ToolResult result = await RunToolAsync(
+            "verify",
+            Write("bundle.jsonl", Encoding.UTF8.GetString(output.ToArray())),
+            "--keys",
+            keys,
+            "--json"
+        );
+
+        Assert.Equal(0, result.ExitCode);
+        using var document = JsonDocument.Parse(result.Output);
+        Assert.Equal(
+            "valid",
+            document.RootElement.GetProperty("status").GetString()
+        );
+        Assert.Equal(
+            5,
             document.RootElement.GetProperty("entriesChecked").GetInt64()
         );
     }
@@ -500,6 +556,29 @@ public sealed partial class AuditToolTests : IAsyncLifetime
         await fixture.AddBatchesAsync(
             names.Length == 0 ? ["alpha", "beta", "gamma"] : names
         );
+        return await ExportedAsync(fixture);
+    }
+
+    // Two format 1 entries and one format 2 entry, sealed and exported.
+    private async Task<BundleData> Format2BundleAsync()
+    {
+        await using AuditFixture fixture = new();
+        await fixture.InitializeAsync();
+        await fixture.AddBatchesAsync("alpha", "beta");
+        using (fixture.Scope.RunAs(AuditFixture.Staff))
+        {
+            await using AuditTestContext db = fixture.CreateDbContext();
+            db.Add(
+                new AuditLedger
+                {
+                    Status = LedgerStatus.Paid,
+                    CustomerId = Guid.NewGuid(),
+                    Total = 3m,
+                    Memo = "m",
+                }
+            );
+            await db.SaveChangesAsync();
+        }
         return await ExportedAsync(fixture);
     }
 

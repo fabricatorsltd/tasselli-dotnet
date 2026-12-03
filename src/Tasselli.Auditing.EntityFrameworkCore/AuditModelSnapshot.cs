@@ -108,7 +108,7 @@ public static class AuditModelSnapshot
         {
             return line.ToString();
         }
-        line.Append(' ').Append(hint.Format.ToString().ToUpperInvariant());
+        line.Append(' ').Append(AuditPayload.FormatName(hint.Format));
         if (hint.ReferenceType is { } reference)
         {
             line.Append(' ').Append(reference);

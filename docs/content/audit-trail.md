@@ -148,7 +148,7 @@ optionally a hint that tells readers how to show the value:
 ```csharp
 batch.IsAuditedRecord(options =>
     options
-        .EntityType("sales.invoice")
+        .EntityType("invoice")
         .Field(row => row.Status, "status",
             AuditFieldHint.Enum<InvoiceStatus>(status => status.ToKey()))
         .Field(row => row.CustomerId, "customer",

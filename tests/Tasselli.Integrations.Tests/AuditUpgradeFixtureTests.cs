@@ -105,7 +105,7 @@ public sealed class AuditUpgradeFixtureTests
     }
 
     // After a key rotation: k2 signs, the 0.31.0 key k1 stays published as retired.
-    private static AuditFixture Open() =>
+    internal static AuditFixture Open() =>
         new(
             seedDatabase: FixturePath("audit-0.31.0.db"),
             signingKeyId: "k2",

@@ -13,12 +13,12 @@ public sealed class AuditFieldKeyTests
         "ledger\n"
         + "  Id plain\n"
         + "  Version plain\n"
-        + "  customer plain REFERENCE sales.customer\n"
-        + "  memo protected TEXT\n"
-        + "  previous plain ENUM [Draft=draft, Paid=paid, Void=void]\n"
-        + "  status plain ENUM [Draft=draft, Paid=paid, Void=void]\n"
+        + "  customer plain reference sales.customer\n"
+        + "  memo protected text\n"
+        + "  previous plain enum [Draft=draft, Paid=paid, Void=void]\n"
+        + "  status plain enum [Draft=draft, Paid=paid, Void=void]\n"
         + "  title plain\n"
-        + "  total plain DECIMAL\n";
+        + "  total plain decimal\n";
 
     [Theory]
     [InlineData("")]
@@ -159,7 +159,7 @@ public sealed class AuditFieldKeyTests
     public void AFormatHintWithoutLabelsIsAllowedOnAProtectedField()
     {
         Assert.Contains(
-            "memo protected TEXT",
+            "memo protected text",
             DescribeLedger(options => LedgerKeys.Configure(options)),
             StringComparison.Ordinal
         );

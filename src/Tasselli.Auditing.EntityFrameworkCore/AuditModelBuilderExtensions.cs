@@ -220,6 +220,10 @@ internal sealed class AuditModel
 
     public bool HasAuditedTypes => _types.Count > 0;
 
+    public IEnumerable<
+        KeyValuePair<IEntityType, AuditedRecordSettings>
+    > Types => _types;
+
     private AuditModel(Dictionary<IEntityType, AuditedRecordSettings> types)
     {
         _types = types;
@@ -227,10 +231,6 @@ internal sealed class AuditModel
 
     public AuditedRecordSettings? Settings(IEntityType type) =>
         _types.GetValueOrDefault(type);
-
-    public IEnumerable<
-        KeyValuePair<IEntityType, AuditedRecordSettings>
-    > Types => _types;
 
     public static AuditModel For(IModel model, AuditTrailOptions options) =>
         For(model, options.DisconnectedUpdates);

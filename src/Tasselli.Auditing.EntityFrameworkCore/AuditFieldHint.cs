@@ -12,19 +12,6 @@ public sealed class AuditFieldHint
 {
     private readonly Func<object, string>? _label;
 
-    private AuditFieldHint(
-        AuditValueFormat format,
-        string? referenceType = null,
-        Type? enumType = null,
-        Func<object, string>? label = null
-    )
-    {
-        Format = format;
-        ReferenceType = referenceType;
-        EnumType = enumType;
-        _label = label;
-    }
-
     public static AuditFieldHint Text { get; } = new(AuditValueFormat.Text);
 
     public static AuditFieldHint Number { get; } = new(AuditValueFormat.Number);
@@ -62,6 +49,19 @@ public sealed class AuditFieldHint
     internal Type? EnumType { get; }
 
     internal bool HasLabels => _label is not null;
+
+    private AuditFieldHint(
+        AuditValueFormat format,
+        string? referenceType = null,
+        Type? enumType = null,
+        Func<object, string>? label = null
+    )
+    {
+        Format = format;
+        ReferenceType = referenceType;
+        EnumType = enumType;
+        _label = label;
+    }
 
     /// <summary>
     /// The value is an enum member. The label is the stable key stored beside

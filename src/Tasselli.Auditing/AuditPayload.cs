@@ -50,6 +50,9 @@ public static class AuditPayload
     /// <summary>HasMaxLength counts UTF-16 code units.</summary>
     public const int MaximumLength = 262_144;
 
+    /// <summary>Longest enum label an entry stores.</summary>
+    public const int MaximumLabelLength = 128;
+
     // Frozen pre-rename format label: never change it.
     public const string ProtectionAuthority = "fabricators.audit";
 
@@ -210,6 +213,21 @@ public static class AuditPayload
         return revealed.RootElement.Clone();
     }
 
+    /// <summary>The frozen wire name of a format (text, number, decimal, boolean, date, datetime, enum, reference).</summary>
+    public static string FormatName(AuditValueFormat format) =>
+        format switch
+        {
+            AuditValueFormat.Text => "text",
+            AuditValueFormat.Number => "number",
+            AuditValueFormat.Decimal => "decimal",
+            AuditValueFormat.Boolean => "boolean",
+            AuditValueFormat.Date => "date",
+            AuditValueFormat.DateTime => "datetime",
+            AuditValueFormat.Enum => "enum",
+            AuditValueFormat.Reference => "reference",
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
+
     public static ImmutableArray<AuditPayloadField> FromChanges(
         IEnumerable<AuditFieldChange> changes
     ) =>
@@ -227,23 +245,6 @@ public static class AuditPayload
                 ReferenceType = change.ReferenceType,
             }),
         ];
-
-    public const int MaximumLabelLength = 128;
-
-    // Wire names are frozen: never derive them from the enum member names.
-    private static string FormatName(AuditValueFormat format) =>
-        format switch
-        {
-            AuditValueFormat.Text => "text",
-            AuditValueFormat.Number => "number",
-            AuditValueFormat.Decimal => "decimal",
-            AuditValueFormat.Boolean => "boolean",
-            AuditValueFormat.Date => "date",
-            AuditValueFormat.DateTime => "datetime",
-            AuditValueFormat.Enum => "enum",
-            AuditValueFormat.Reference => "reference",
-            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
-        };
 
     // A hint that cannot be written exactly as given is refused, not trimmed.
     private static void ValidateHint(AuditPayloadField field)

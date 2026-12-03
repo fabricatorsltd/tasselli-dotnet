@@ -86,6 +86,9 @@ public sealed class AuditPayloadFormatTests
         return entry;
     }
 
+    private static JsonElement Json(string raw) =>
+        JsonSerializer.SerializeToElement(JsonDocument.Parse(raw).RootElement);
+
     private sealed class ReversibleProtector : ISecretProtector
     {
         public string Protect(SecretProtectionScope scope, string plaintext) =>
@@ -96,7 +99,4 @@ public sealed class AuditPayloadFormatTests
             string ciphertext
         ) => Encoding.UTF8.GetString(Convert.FromBase64String(ciphertext[4..]));
     }
-
-    private static JsonElement Json(string raw) =>
-        JsonSerializer.SerializeToElement(JsonDocument.Parse(raw).RootElement);
 }
