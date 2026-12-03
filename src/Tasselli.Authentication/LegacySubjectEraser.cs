@@ -81,6 +81,7 @@ internal sealed class LegacySubjectEraser(
                 )
                 {
                     TenantVerified = binding.TenantVerified,
+                    PreviewTextsSkipped = scope.PreviewTextsSkipped,
                 };
         }
         DecoyLookup lookup = await SubjectErasureRun.DecoyAsync(

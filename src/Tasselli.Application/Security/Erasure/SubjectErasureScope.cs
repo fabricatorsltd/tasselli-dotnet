@@ -23,6 +23,10 @@ internal sealed record SubjectErasureScope(
     public ImmutableArray<string> PreviewTexts { get; init; } = [];
     public Guid? LegacyTokenUserId { get; init; }
 
+    // Distinct preview texts of 1 or 2 characters left out of the scope:
+    // too short to replace without destroying unrelated text.
+    public int PreviewTextsSkipped { get; init; }
+
     // When this erasure's event was written by an earlier run with the
     // same ErasureId; null on the first run.
     public DateTimeOffset? EventAt { get; init; }

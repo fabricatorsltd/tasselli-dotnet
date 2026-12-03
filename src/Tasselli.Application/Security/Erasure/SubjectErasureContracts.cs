@@ -68,7 +68,7 @@ public sealed record SubjectErasureRequest(
     /// <summary>User id in the legacy RefreshSessions and UserSessionCounters tables, when the host maps them. Must equal Subject.UserId, else the request is refused.</summary>
     public Guid? LegacyTokenUserId { get; init; }
 
-    /// <summary>Display names or other free texts of the subject to replace in existing mail previews and in the texts of notifications the subject wrote or is named in. At most 8, 3 to 200 characters.</summary>
+    /// <summary>Display names or other free texts of the subject to replace in existing mail previews and in the texts of notifications the subject wrote or is named in. At most 8, up to 200 characters each; a text of 1 or 2 characters is not replaced and is counted in SubjectErasureReport.PreviewTextsSkipped.</summary>
     public ImmutableArray<string> PreviewTexts { get; init; } = [];
 
     /// <summary>Redacted.</summary>
@@ -181,6 +181,9 @@ public sealed record SubjectErasureReport(
 
     /// <summary>Run the erasure again with the same ErasureId after this delay: the longest RerunAfter of any store. A rerun after the delay returns null.</summary>
     public TimeSpan? RerunAfter { get; init; }
+
+    /// <summary>Distinct PreviewTexts of 1 or 2 characters that were not replaced anywhere: too short to replace safely. Mask them yourself or accept them.</summary>
+    public int PreviewTextsSkipped { get; init; }
 
     /// <summary>Refused runs only: Erasure.InvalidRequest, Erasure.NotConfirmed or Erasure.NotLegacy.</summary>
     public string? ErrorCode { get; init; }
@@ -313,7 +316,7 @@ public sealed record LegacySubjectErasureRequest(
     /// <summary>Actor keys the subject used as staff; at most 16.</summary>
     public ImmutableArray<string> ActorKeys { get; init; } = [];
 
-    /// <summary>Display names to replace in existing mail previews; at most 8, 3 to 200 characters.</summary>
+    /// <summary>Display names to replace in existing mail previews; at most 8, up to 200 characters each; a text of 1 or 2 characters is not replaced and is counted in SubjectErasureReport.PreviewTextsSkipped.</summary>
     public ImmutableArray<string> PreviewTexts { get; init; } = [];
 
     /// <summary>Redacted.</summary>

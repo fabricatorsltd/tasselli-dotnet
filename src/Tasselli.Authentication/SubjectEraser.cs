@@ -237,9 +237,13 @@ internal sealed class SubjectEraser : ISubjectEraser
 }
 
 // Request limits (design 2): any violation refuses the whole request before
-// a store is touched.
+// a store is touched. A preview text of 1 or 2 characters is no violation:
+// it is left out and counted, because replacing it would mangle unrelated
+// words, and the host learns it was not masked.
 internal static class SubjectErasureInput
 {
+    private const int ShortestPreview = 3;
+
     public static SubjectErasureScope? Scope(
         SubjectErasureRequest request,
         DateTimeOffset now
@@ -294,8 +298,14 @@ internal static class SubjectErasureInput
         ImmutableArray<string> markerKeys,
         ImmutableArray<string> actorKeys,
         ImmutableArray<string> previewTexts
-    ) =>
-        scope with
+    )
+    {
+        ImmutableArray<string> previews = List(previewTexts, 8, PreviewText);
+        ImmutableArray<string> kept =
+        [
+            .. previews.Where(value => value.Length >= ShortestPreview),
+        ];
+        return scope with
         {
             Logins = List(logins, 16, value =>
                 AuthenticationRules.Text(value, 256)
@@ -307,8 +317,10 @@ internal static class SubjectErasureInput
                 AuthenticationRules.Text(value, 100)
             ),
             ActorKeys = List(actorKeys, 16, AuthenticationRules.ActorKey),
-            PreviewTexts = List(previewTexts, 8, PreviewText),
+            PreviewTexts = kept,
+            PreviewTextsSkipped = previews.Length - kept.Length,
         };
+    }
 
     private static ImmutableArray<string> List(
         ImmutableArray<string> values,
@@ -335,7 +347,7 @@ internal static class SubjectErasureInput
     }
 
     private static string PreviewText(string value) =>
-        value.Length is < 3 or > 200
+        value.Length > 200
         || string.IsNullOrWhiteSpace(value)
         || value.Any(char.IsControl)
             ? throw new ArgumentException("Invalid preview text.")
@@ -505,6 +517,7 @@ internal sealed class SubjectErasureRun(
             EventWritten = eventWritten,
             AccountRecreated = recreated,
             RerunAfter = rerunAfter,
+            PreviewTextsSkipped = scope.PreviewTextsSkipped,
         };
     }
 
