@@ -45,6 +45,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     );
 
     private readonly bool _server;
+    private readonly string _prefix;
     private readonly List<string> _files = [];
     private readonly Dictionary<short, Func<DbContext>> _openers = [];
 
@@ -87,7 +88,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
     public INotificationWriter Writer =>
         Services.GetRequiredService<INotificationWriter>();
 
-    private NotificationStoreFixture(bool server) => _server = server;
+    private NotificationStoreFixture(bool server, string prefix)
+    {
+        _server = server;
+        _prefix = prefix;
+    }
 
     public static async Task<NotificationStoreFixture> CreateAsync(
         bool server = false,
@@ -96,10 +101,11 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         bool limiter = false,
         Action<NotificationDispatcherOptions>? dispatch = null,
         bool realOutbox = false,
-        Action<IServiceCollection>? extra = null
+        Action<IServiceCollection>? extra = null,
+        string prefix = "notify"
     )
     {
-        var fixture = new NotificationStoreFixture(server)
+        var fixture = new NotificationStoreFixture(server, prefix)
         {
             Tenants = tenants,
         };
@@ -326,9 +332,7 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         {
             options = new DbContextOptionsBuilder<T>(
                 TestServer.Options<T>(
-                    TestServer.ConnectionString(
-                        TestServer.NewDatabase("notify")
-                    )
+                    TestServer.ConnectionString(TestServer.NewDatabase(_prefix))
                 )
             )
                 .AddInterceptors(Commands)
