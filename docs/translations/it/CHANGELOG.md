@@ -23,15 +23,22 @@
 - Un testo di anteprima di 1 o 2 caratteri nella cancellazione del soggetto
   viene saltato invece di rifiutare l'intera richiesta, e contato nel nuovo
   `SubjectErasureReport.PreviewTextsSkipped`; gli altri limiti della richiesta
-  non cambiano.
-- La fase di identità della cancellazione del soggetto non elimina più i
-  limiti di tentativi con chiave sul login di un login che
+  non cambiano. La lunghezza conta le unità di codice UTF-16, quindi viene
+  saltato anche un nome di due ideogrammi o una singola emoji, e un'esecuzione
+  con testi saltati risponde comunque `Completed`: controlla il conteggio e
+  maschera tu quei nomi.
+- Breaking: la fase di identità della cancellazione del soggetto non elimina
+  più i limiti di tentativi con chiave sul login di un login che
   `IAuthenticationAccountResolver` ora associa a un altro account (un
   indirizzo riassegnato non azzera più il limitatore di quella persona). Questi
   login, e quelli che il resolver non è riuscito a controllare, sono contati
-  nel nuovo `SubjectErasureReport.LoginsSkipped`; un errore del resolver lascia
-  `action_limits` `Partial` e l'esecuzione `Incomplete`. Gli host senza
-  resolver non cambiano.
+  una volta per login normalizzato nel nuovo
+  `SubjectErasureReport.LoginsSkipped`. Un resolver che lancia un'eccezione ora
+  lascia `action_limits` `Partial` e l'esecuzione `Incomplete` invece di
+  `Completed`. `ILegacySubjectEraser` ora salta ogni login che il resolver
+  associa all'account sostitutivo, così il login attuale di un soggetto
+  registrato di nuovo conserva i suoi limiti. Gli host senza resolver non
+  cambiano.
 - La guida alla cancellazione del soggetto passa dalla pagina dell'access
   context a una pagina propria, "Cancellare un interessato", con i limiti della
   richiesta, la cancellazione a blocchi con un solo `ErasureId`, la tabella

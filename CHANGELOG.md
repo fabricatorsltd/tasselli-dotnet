@@ -21,14 +21,19 @@
 - A subject erasure preview text of 1 or 2 characters is skipped instead of
   refusing the whole request, and counted in the new
   `SubjectErasureReport.PreviewTextsSkipped`; the other request limits are
+  unchanged. The length counts UTF-16 code units, so a two-ideograph name or a
+  single emoji is skipped too, and a run with skipped texts still answers
+  `Completed`: check the count and mask those names yourself.
+- Breaking: the identity stage of a subject erasure no longer deletes the
+  login-keyed attempt limits of a login that `IAuthenticationAccountResolver`
+  maps to another account now (a recycled address resets that person's limiter
+  no more). Such logins, and logins the resolver failed to check, are counted
+  once per normalized login in the new `SubjectErasureReport.LoginsSkipped`. A
+  resolver that throws now leaves `action_limits` `Partial` and the run
+  `Incomplete` instead of `Completed`. `ILegacySubjectEraser` now skips every
+  login the resolver maps to the replacement account, so a re-enrolled
+  subject's current login keeps its limits. Hosts without a resolver are
   unchanged.
-- The identity stage of a subject erasure no longer deletes the login-keyed
-  attempt limits of a login that `IAuthenticationAccountResolver` maps to
-  another account now (a recycled address resets that person's limiter no
-  more). Such logins, and logins the resolver failed to check, are counted in
-  the new `SubjectErasureReport.LoginsSkipped`; a resolver failure leaves
-  `action_limits` `Partial` and the run `Incomplete`. Hosts without a resolver
-  are unchanged.
 - The subject erasure guide moved from the access context page to its own
   page, "Erase a data subject", with the request limits, erasing in slices
   under one `ErasureId`, the status table, the rerun rule, the stage and
