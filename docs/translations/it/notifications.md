@@ -301,7 +301,8 @@ il controllo di scrittura del browser del gestore di sessione
 (`X-Session-CSRF`) prima che la route venga eseguita; una scrittura del
 browser senza di esso risponde 401. Il corpo di una scrittura deve essere un
 oggetto JSON di al massimo 8 KiB; un corpo più grande, un altro tipo di
-contenuto o un JSON malformato rispondono 400 `Notifications.InvalidSetting`.
+contenuto o un JSON malformato rispondono 400 `Notifications.InvalidSetting`,
+come un valore della query ripetuto, `scope` compreso, su ogni route.
 `scope` è un valore della query; uno scope mancante, vuoto, malformato o
 `tasselli:` risponde 404.
 
@@ -354,9 +355,8 @@ memorizzata, mai inviato al client. Gli avvisi arrivano come evento `inbox` con
 
 Entrambi i rifiuti lasciano i gruppi precedenti. Una porta del lettore che
 lancia un'eccezione o scade viene registrata come avviso con il solo tipo
-dell'eccezione. Un lettore con un soggetto o un
-gruppo non validi interrompe la connessione. Confronta il codice alla fine del
-messaggio.
+dell'eccezione. Un lettore con un soggetto o un gruppo non validi interrompe la
+connessione. Confronta il codice alla fine del messaggio.
 
 ## Consegna
 
