@@ -228,6 +228,12 @@
   degli accessi accetta anche `Audit.Revealed`, `Audit.Viewed` e
   `Audit.Retired` (nuove costanti di `AuditInspection`); nessun contenuto
   sottoposto a hash cambia e non c'è nulla da migrare.
+- Un accesso a una chain legacy registra il database letto:
+  `AuditInspection.Database` e `AccessInspectionDetails.Database` (inclusi nel
+  digest dell'ispezione e nel JSON dell'evento solo quando valorizzati, salvati
+  come `{chainId}@{indice}` nella colonna della chain esistente, senza
+  migrazione), e un'etichetta `database` nel manifest dell'export. Ispezioni e
+  bundle senza database restano identici byte per byte a prima.
 
 ## 0.31.0 (2026-12-02)
 

@@ -1060,6 +1060,13 @@ registrata. Un host con un solo database, o con il router integrato a database
 singolo, mantiene le sorgenti registrate e ogni partizione appartiene a quel
 database.
 
+Una partizione con prefisso di un database che il router non conosce risponde
+404, mentre una di un database noto risponde normalmente, anche quando la chain
+è vuota. Chi ha il permesso di export o di verifica può quindi sapere quali
+indici di database esistono; il permission binder decide per partizione, quindi
+rifiuta lì le partizioni fuori dai database del chiamante se l'elenco degli
+indici non è pubblico.
+
 ```csharp
 IAuditChainSource? source = await chainSources.ForChainAsync(
     "Records:s12.c-acme",
@@ -1085,8 +1092,14 @@ risponde null e le route rispondono 404. La si raggiunge indicando il database:
   quindi lo vede anche il tuo permission binder.
 
 L'id di una chain legacy esiste in più database, quindi una copia della chain
-legacy di un database si verifica anche in un altro. L'export indica la chain,
-non il database: conserva l'indice del database insieme al bundle.
+legacy di un database si verifica anche in un altro. Un accesso legacy registra
+il database letto: l'evento `Audit.Exported` o `Audit.Verified` lo porta nei
+dettagli di ispezione sottoposti a hash (`AuditInspection.Database`, salvato
+come `{chainId}@{indice}` nella colonna della chain di
+`authentication_audit_inspection`, senza migrazione), e il manifest del bundle
+porta un membro `database`. Il membro del manifest è un'etichetta per chi legge
+il bundle, non firmata; il record è l'evento di accesso. Le ispezioni senza
+database producono hash ed export esattamente come prima.
 
 ## Verificare un'esportazione
 

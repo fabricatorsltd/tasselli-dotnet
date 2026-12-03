@@ -992,6 +992,12 @@ stay in the identity database and use the registered access source. A host
 with one database, or with the built-in single database router, keeps the
 registered sources and every partition belongs to it.
 
+A prefixed partition of a database the router does not know answers 404, while
+one it knows answers normally, even when that chain is empty. Anyone with the
+export or verify permission can therefore learn which database indexes exist;
+the permission binder decides per partition, so refuse partitions outside the
+caller's own databases there if the index list is not public.
+
 ```csharp
 IAuditChainSource? source = await chainSources.ForChainAsync(
     "Records:s12.c-acme",
@@ -1016,8 +1022,13 @@ answer 404. Reach it by naming the database:
   sees it too.
 
 A legacy chain id exists in several databases, so a copy of one database's
-legacy chain also verifies in another. The export names the chain, not the
-database; keep the database index with the bundle.
+legacy chain also verifies in another. A legacy reach records the database it
+read: the `Audit.Exported` or `Audit.Verified` event carries it in its hashed
+inspection details (`AuditInspection.Database`, stored as `{chainId}@{index}`
+in the chain column of `authentication_audit_inspection`, no migration), and
+the bundle manifest carries a `database` member. The manifest member is a label
+for whoever reads the bundle, not signed; the access event is the record.
+Inspections without a database hash and export exactly as before.
 
 ## Verify an export
 

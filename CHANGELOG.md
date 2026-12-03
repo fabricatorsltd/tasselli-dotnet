@@ -201,6 +201,12 @@
   constructor parameter. The access inspection recorder also accepts
   `Audit.Revealed`, `Audit.Viewed` and `Audit.Retired` (new `AuditInspection`
   constants); no hashed content changes and nothing to migrate.
+- A legacy chain reach records the database it read: `AuditInspection.Database`
+  and `AccessInspectionDetails.Database` (committed into the inspection digest
+  and the event JSON only when set, stored as `{chainId}@{index}` in the
+  existing chain column, no migration), and a `database` label in the export
+  manifest. Inspections and bundles without a database are byte-identical to
+  before.
 
 ## 0.31.0 (2026-12-02)
 
