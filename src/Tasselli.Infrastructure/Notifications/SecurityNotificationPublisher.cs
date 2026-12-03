@@ -26,7 +26,14 @@ internal sealed class SecurityNotificationPublisher(
     ILogger<SecurityNotificationPublisher> logger
 ) : IPostLoginHook, ISecurityEventObserver
 {
+    // Publications running at once, including those abandoned at the budget
+    // whose store has not returned; a notice beyond it is dropped and
+    // counted, so a stuck database cannot pile up scopes and connections.
+    internal const int MaximumPending = 64;
     private const string Timeout = "Timeout";
+    private const string Saturated = "Saturated";
+
+    private int _pending;
 
     public Task OnLoginAsync(
         PostLoginContext context,
@@ -171,8 +178,10 @@ internal sealed class SecurityNotificationPublisher(
             };
             // Off the calling thread, so a store that blocks synchronously
             // cannot hold the request past the budget either.
-            error = await Task.Run(() => PublishInScopeAsync(publication))
-                .WaitAsync(settings.Options.PublishTimeout);
+            error = !TryEnter()
+                ? Saturated
+                : await Task.Run(() => PublishInScopeAsync(publication))
+                    .WaitAsync(settings.Options.PublishTimeout);
         }
         catch (TimeoutException)
         {
@@ -224,6 +233,20 @@ internal sealed class SecurityNotificationPublisher(
         {
             return error.GetType().Name;
         }
+        finally
+        {
+            Interlocked.Decrement(ref _pending);
+        }
+    }
+
+    private bool TryEnter()
+    {
+        if (Interlocked.Increment(ref _pending) <= MaximumPending)
+        {
+            return true;
+        }
+        Interlocked.Decrement(ref _pending);
+        return false;
     }
 
     private static string? Actor(SecurityEvent securityEvent) =>

@@ -647,6 +647,50 @@ public sealed class SecurityNotificationTests
     }
 
     [Fact]
+    public async Task PublicationsBeyondThePendingCapAreDropped()
+    {
+        var gated = new GatedDirectory();
+        await using NotificationStoreFixture fixture = await SecureAsync(
+            options => options.PublishTimeout = TimeSpan.FromMilliseconds(100),
+            services => services.AddSingleton<IInboxRecipientDirectory>(gated)
+        );
+        ISecurityEventObserver observer = Observer(fixture);
+
+        // Every publication is abandoned at the budget while its store
+        // still holds; the one beyond the cap never reaches the store.
+        await Task.WhenAll(
+            Enumerable
+                .Range(0, SecurityNotificationPublisher.MaximumPending + 1)
+                .Select(index =>
+                    observer.OnEventAsync(
+                        new(
+                            SecurityEventKind.PasswordChanged,
+                            Subject(1),
+                            At.AddTicks(index)
+                        ),
+                        default
+                    )
+                )
+        );
+        Assert.Equal(SecurityNotificationPublisher.MaximumPending, gated.Calls);
+
+        gated.Open();
+        var watch = Stopwatch.StartNew();
+        while (
+            (await Rows<NotificationRecord>(fixture)).Length == 0
+            && watch.Elapsed < TimeSpan.FromSeconds(10)
+        )
+        {
+            await observer.OnEventAsync(
+                new(SecurityEventKind.FactorsReset, Subject(1), At),
+                default
+            );
+        }
+        // The slots come back once the stores return.
+        Assert.Single(await Rows<NotificationRecord>(fixture));
+    }
+
+    [Fact]
     public async Task MandatorySecurityMailCarriesNoUnsubscribeHeader()
     {
         await using NotificationStoreFixture fixture = await SecureAsync();
@@ -976,6 +1020,33 @@ public sealed class SecurityNotificationTests
             }
         }
         throw new InvalidOperationException("The dispatcher never went idle.");
+    }
+
+    // Holds every call, ignoring its token, until opened.
+    private sealed class GatedDirectory : IInboxRecipientDirectory
+    {
+        private readonly TaskCompletionSource _gate = new(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public void Open() => _gate.TrySetResult();
+
+        public async ValueTask<IReadOnlyList<InboxRecipient>> ResolveAsync(
+            string scope,
+            IReadOnlyList<AuthenticationSubject> subjects,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _calls);
+            await _gate.Task.WaitAsync(
+                TimeSpan.FromSeconds(30),
+                CancellationToken.None
+            );
+            return [];
+        }
     }
 
     // Blocks the calling thread for 5 seconds, ignoring its token.
