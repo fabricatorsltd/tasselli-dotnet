@@ -172,6 +172,18 @@ internal sealed class AuditRetentionFixture
 
     public List<IAuditCheckpointAnchor> Anchors { get; } = [];
 
+    public ImmutableArray<AuditPublicKey> RetentionKeys
+    {
+        get
+        {
+            using var keys = new PemAuditCheckpointSigner(Options.Signing);
+            return keys.PublicKeys;
+        }
+    }
+
+    public ImmutableDictionary<string, TimeSpan> MinimumRetention =>
+        Options.EffectiveMinimumRetention();
+
     public AuditRetentionFixture(
         bool postgres = false,
         DateTimeOffset? start = null
@@ -401,18 +413,6 @@ internal sealed class AuditRetentionFixture
             adjust is null ? options : adjust(options)
         );
     }
-
-    public ImmutableArray<AuditPublicKey> RetentionKeys
-    {
-        get
-        {
-            using var keys = new PemAuditCheckpointSigner(Options.Signing);
-            return keys.PublicKeys;
-        }
-    }
-
-    public ImmutableDictionary<string, TimeSpan> MinimumRetention =>
-        Options.EffectiveMinimumRetention();
 
     public async Task<string> ExportAsync()
     {
