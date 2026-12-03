@@ -92,10 +92,25 @@ internal sealed class NotificationCatalogCache(
     ILogger<NotificationCatalogCache> logger
 )
 {
+    // How long a security text waits for the source before the packaged
+    // text answers, and how long a failed read of it is not tried again.
+    private static readonly TimeSpan PackagedWait = TimeSpan.FromMilliseconds(
+        250
+    );
+    private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(30);
+
     private readonly ConcurrentDictionary<
         (string Authority, string App, string Tenant, string Locale),
         Entry
     > _entries = new();
+    private readonly ConcurrentDictionary<
+        (string Authority, string App, string Tenant, string Locale),
+        Lazy<Task>
+    > _reads = new();
+    private readonly ConcurrentDictionary<
+        (string Authority, string App, string Tenant, string Locale),
+        DateTimeOffset
+    > _failures = new();
 
     public async Task<CatalogRead> ReadAsync(
         string app,
@@ -119,23 +134,36 @@ internal sealed class NotificationCatalogCache(
         {
             return new(true, cached.Snapshot);
         }
+        TranslationCatalogScope scope = new(
+            settings.CatalogAuthority,
+            app,
+            tenant
+        );
+        if (
+            SecurityNotificationCatalog.Compose(scope, locale, null) is
+            { } packaged
+        )
+        {
+            return await PackagedAsync(
+                key,
+                scope,
+                locale,
+                packaged,
+                now,
+                cancellationToken
+            );
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken
         );
         timeout.CancelAfter(settings.CatalogTimeout);
         try
         {
-            TranslationCatalogScope scope = new(
-                settings.CatalogAuthority,
-                app,
-                tenant
+            TranslationCatalogSnapshot? snapshot = await source.ReadAsync(
+                scope,
+                locale,
+                timeout.Token
             );
-            TranslationCatalogSnapshot? snapshot =
-                SecurityNotificationCatalog.Compose(
-                    scope,
-                    locale,
-                    await source.ReadAsync(scope, locale, timeout.Token)
-                );
             _entries[key] = new(snapshot, now);
             return new(true, snapshot);
         }
@@ -153,14 +181,88 @@ internal sealed class NotificationCatalogCache(
                 locale,
                 error.GetType().Name
             );
-            // The security types still have their packaged texts.
-            TranslationCatalogSnapshot? packaged =
-                SecurityNotificationCatalog.Compose(
-                    new(settings.CatalogAuthority, app, tenant),
-                    locale,
-                    null
+            return new(false, null);
+        }
+    }
+
+    // The security texts (app "tasselli", null tenant) never spend the
+    // publish budget on the source: one read per key runs off the caller,
+    // only the publication that started it waits, at most PackagedWait, and
+    // a failed read is not tried again for FailureBackoff. Meanwhile the
+    // last good snapshot or the packaged texts answer.
+    private async Task<CatalogRead> PackagedAsync(
+        (string, string, string, string) key,
+        TranslationCatalogScope scope,
+        string locale,
+        TranslationCatalogSnapshot packaged,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            !_failures.TryGetValue(key, out DateTimeOffset failedAt)
+            || now - failedAt >= FailureBackoff
+        )
+        {
+            var mine = new Lazy<Task>(() =>
+                Task.Run(() => RefreshAsync(key, scope, locale))
+            );
+            Lazy<Task> running = _reads.GetOrAdd(key, mine);
+            if (ReferenceEquals(running, mine))
+            {
+                Task read = mine.Value;
+                _ = read.ContinueWith(
+                    _ => _reads.TryRemove(new(key, mine)),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default
                 );
-            return new(packaged is not null, packaged);
+                try
+                {
+                    await read.WaitAsync(PackagedWait, cancellationToken);
+                }
+                catch (TimeoutException) { }
+            }
+        }
+        return new(
+            true,
+            _entries.TryGetValue(key, out Entry? latest)
+                ? latest.Snapshot
+                : packaged
+        );
+    }
+
+    // Never throws; a source that ignores its token is abandoned at
+    // CatalogTimeout.
+    private async Task RefreshAsync(
+        (string, string, string, string) key,
+        TranslationCatalogScope scope,
+        string locale
+    )
+    {
+        TimeSpan limit = options.Value.CatalogTimeout;
+        using var timeout = new CancellationTokenSource(limit);
+        try
+        {
+            TranslationCatalogSnapshot? read = await source
+                .ReadAsync(scope, locale, timeout.Token)
+                .WaitAsync(limit);
+            _entries[key] = new(
+                SecurityNotificationCatalog.Compose(scope, locale, read),
+                clock.GetUtcNow()
+            );
+            _failures.TryRemove(key, out _);
+        }
+        catch (Exception error)
+        {
+            _failures[key] = clock.GetUtcNow();
+            NotificationTelemetry.StaleCatalogs.Add(1);
+            logger.LogWarning(
+                "Notification catalog {App} for locale {Locale} is unavailable: {Error}; the packaged texts answer.",
+                scope.AppId,
+                locale,
+                error.GetType().Name
+            );
         }
     }
 

@@ -522,6 +522,42 @@ public sealed class SecurityNotificationTests
     }
 
     [Fact]
+    public async Task AHangingCatalogSourceDoesNotSpendThePublishBudget()
+    {
+        await using NotificationStoreFixture fixture = await SecureAsync();
+        fixture.Catalog.Hanging = true;
+        int before = fixture.Catalog.Reads;
+        var watch = Stopwatch.StartNew();
+
+        // CatalogTimeout and PublishTimeout are both 2 seconds: waiting for
+        // the source would drop the notice.
+        await Observer(fixture)
+            .OnEventAsync(
+                new(SecurityEventKind.FactorsReset, Subject(1), At),
+                default
+            );
+        await Observer(fixture)
+            .OnEventAsync(
+                new(SecurityEventKind.PasswordReset, Subject(1), At),
+                default
+            );
+
+        watch.Stop();
+        Assert.True(
+            watch.Elapsed < TimeSpan.FromSeconds(2),
+            watch.Elapsed.ToString()
+        );
+        Assert.Equal(
+            ["Your password was reset", "Your sign-in methods were reset"],
+            (await Rows<NotificationTextRecord>(fixture))
+                .Select(text => text.Title)
+                .Order(StringComparer.Ordinal)
+        );
+        // One read is in flight; the second notice did not start or wait on another.
+        Assert.Equal(1, fixture.Catalog.Reads - before);
+    }
+
+    [Fact]
     public async Task MandatorySecurityMailCarriesNoUnsubscribeHeader()
     {
         await using NotificationStoreFixture fixture = await SecureAsync();

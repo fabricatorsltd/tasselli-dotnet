@@ -452,6 +452,9 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
 
         public bool Failing { get; set; }
 
+        // Reads never complete and ignore their token when set.
+        public bool Hanging { get; set; }
+
         public void SetDefaults()
         {
             Set(
@@ -499,6 +502,10 @@ internal sealed class NotificationStoreFixture : IAsyncDisposable
         )
         {
             Reads++;
+            if (Hanging)
+            {
+                return new TaskCompletionSource<TranslationCatalogSnapshot?>().Task;
+            }
             if (Failing)
             {
                 throw new InvalidOperationException("Catalog outage.");
