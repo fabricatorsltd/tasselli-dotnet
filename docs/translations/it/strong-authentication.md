@@ -352,13 +352,21 @@ RevokeOthers, scrittura di un fattore che sposta la versione di sicurezza o
 revoca le altre sessioni, reset amministrativo dei fattori, cancellazione del
 soggetto e innalzamento alla registrazione di un fattore (`Raised`: la sessione
 continua, terminano solo le credenziali emesse prima). `SessionEnd.Reason` è
-uno dei valori di `SessionEndReasons`. Un prodotto che termina sessioni fuori
+uno dei valori di `SessionEndReasons`. Una connessione di impersonazione viene
+registrata anche sotto l'account dello staff (il claim `tasselli:actor_key`),
+quindi ogni fine dell'intero soggetto dello staff chiude le impersonazioni che
+ha avviato, comprese quelle che una scrittura di un fattore, un reset dei
+fattori o una cancellazione hanno terminato nello store senza segnalarle. Un prodotto che termina sessioni fuori
 da questi servizi pubblica il proprio `SessionEnd`.
 
 - `ISessionEndChannel` riceve ogni fine. La pubblicazione è attesa con un
   limite di 2 secondi; un canale che lancia un'eccezione o si blocca viene
   contato (`tasselli.session_end.channel_failures`, `channel_timeouts` sul meter
-  `Tasselli.Authentication`) e non fa mai fallire la revoca.
+  `Tasselli.Authentication`) e non fa mai fallire la revoca. Il pacchetto non
+  scrive log: imposta gli allarmi su quei contatori, perché un canale
+  distribuito che fallisce lascia gli altri processi alla riautenticazione
+  periodica. Le impersonazioni terminate vengono pubblicate in parallelo con lo
+  stesso limite.
 - `LocalSessionEndChannel` (aggiunto da AddTasselliRealtime) chiama
   `RealtimeConnectionRegistry.Apply` nello stesso processo. Un prodotto le cui
   revoche girano in un altro processo, o che esegue più istanze dell'hub,
@@ -366,7 +374,8 @@ da questi servizi pubblica il proprio `SessionEnd`.
   (pub/sub, un bus di messaggi) e lì chiama `Apply`, mittente compreso. L'avvio
   registra un avviso quando è registrato solo il canale locale;
   `TasselliRealtimeOptions.RequireDistributedChannel` lo trasforma in un errore
-  di avvio.
+  di avvio. Il controllo vede solo che è registrato un altro canale; non può
+  sapere se quel canale raggiunge tutti i processi dell'hub.
 - `Apply` interrompe le connessioni corrispondenti: una sessione (solo di quel
   soggetto) oppure tutte le sessioni del soggetto tranne `KeepSessionId`. Una
   tombstone copre l'intervallo tra l'autenticazione dell'handshake e la
@@ -394,7 +403,10 @@ quello .NET si riconnettono da soli; SignalR non offre una chiamata pubblica
 che dia un nome alla chiusura di una connessione in corso. Una connessione che
 incontra una tombstone durante la registrazione viene rifiutata con una
 chiusura il cui errore contiene `Authentication.SessionRevoked` (il testo ha un
-prefisso, quindi confronta una sottostringa). La correttezza non dipende mai
+prefisso, quindi confronta una sottostringa). Dopo un innalzamento alla
+registrazione di un fattore la sessione continua, quindi una registrazione che
+non supera il controllo perché porta ancora le vecchie credenziali riceve una
+chiusura senza quel nome: il client rinnova e si riconnette. La correttezza non dipende mai
 dal motivo della chiusura: un client che si riconnette si autentica di nuovo e
 una sessione revocata riceve 401.
 

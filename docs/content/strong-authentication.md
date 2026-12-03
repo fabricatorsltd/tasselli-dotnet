@@ -305,13 +305,20 @@ replay, a password write with RevokeAll or RevokeOthers, a factor write that
 moves the security version or revokes the other sessions, an admin factor
 reset, a subject erasure, and the enrollment raise (`Raised`: the session lives
 on, only the credentials issued before it ended). `SessionEnd.Reason` is one of
-the `SessionEndReasons` values. A product that ends sessions outside these
+the `SessionEndReasons` values. An impersonation connection is also registered
+under its staff account (the `tasselli:actor_key` claim), so every
+subject-wide end of the staff member closes the impersonations it started,
+including those a factor write, a factor reset or an erasure ended in the
+store without reporting them. A product that ends sessions outside these
 services publishes its own `SessionEnd`.
 
 - `ISessionEndChannel` receives each end. Publishing is awaited with a 2 second
   limit; a channel that throws or hangs is counted
   (`tasselli.session_end.channel_failures`, `channel_timeouts` on the
-  `Tasselli.Authentication` meter) and never fails the revocation.
+  `Tasselli.Authentication` meter) and never fails the revocation. The
+  package logs nothing: alert on those counters, since a failing distributed
+  channel leaves other processes to the periodic re-authentication. Ended
+  impersonations are published concurrently under the same limit.
 - `LocalSessionEndChannel` (added by AddTasselliRealtime) calls
   `RealtimeConnectionRegistry.Apply` in the same process. A product whose
   revocations run in another process, or that runs more than one hub instance,
@@ -319,6 +326,8 @@ services publishes its own `SessionEnd`.
   message bus) and calls `Apply` there, the sender included. The start logs a
   warning when only the local channel is registered;
   `TasselliRealtimeOptions.RequireDistributedChannel` makes it a start failure.
+  The check only sees that some other channel is registered; it cannot tell
+  whether that channel reaches every hub process.
 - `Apply` aborts the matching connections: one session (of that subject only)
   or every session of the subject except `KeepSessionId`. A tombstone covers
   the gap between a handshake's authentication and its registration (hub
@@ -343,7 +352,10 @@ error and without `allowReconnect`, so neither the JS nor the .NET client
 reconnects on its own; SignalR has no public call that names the close of a
 running connection. A connection that meets a tombstone while it registers is
 refused with a close whose error contains `Authentication.SessionRevoked`
-(the text is prefixed, so match a substring). Correctness never depends on the
+(the text is prefixed, so match a substring). After an enrollment raise the
+session lives on, so a registration that fails its check because it still
+carries the old credentials gets a close without that name: the client renews
+and reconnects. Correctness never depends on the
 close reason: a client that reconnects authenticates again and a revoked
 session gets 401.
 

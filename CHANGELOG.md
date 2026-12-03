@@ -115,7 +115,11 @@
   process; several hub processes need a distributed channel, and
   `RequireDistributedChannel` fails the start without one. New constructor
   overloads take `IEnumerable<ISessionEndChannel>`; the existing constructors
-  stay and publish nothing.
+  stay and publish nothing, and a call that passes a literal `null` in the new
+  parameter's position still binds them (the new overloads carry
+  `OverloadResolutionPriority(-1)`). Impersonation sessions carry the new
+  `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, the staff
+  account key), so their connections close with the staff account's ends.
 
 ## 0.31.0 (2026-12-02)
 

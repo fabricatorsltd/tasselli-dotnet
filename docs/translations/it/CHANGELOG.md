@@ -130,7 +130,12 @@
   dell'hub richiedono un canale distribuito e `RequireDistributedChannel` fa
   fallire l'avvio senza. Nuovi overload dei costruttori accettano
   `IEnumerable<ISessionEndChannel>`; i costruttori esistenti restano e non
-  pubblicano nulla.
+  pubblicano nulla, e una chiamata che passa un `null` letterale nella
+  posizione del nuovo parametro continua a usarli (i nuovi overload hanno
+  `OverloadResolutionPriority(-1)`). Le sessioni di impersonazione portano il
+  nuovo `InteractiveSessionDefaults.ActorKeyClaim` (`tasselli:actor_key`, la
+  chiave dell'account dello staff), quindi le loro connessioni si chiudono con
+  le fini dell'account dello staff.
 
 ## 0.31.0 (2026-12-02)
 
