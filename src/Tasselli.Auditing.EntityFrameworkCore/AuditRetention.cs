@@ -293,8 +293,9 @@ public sealed class AuditRetention : IDisposable
                         continue;
                     }
                     // Sealed here, yet its prefix names no retention class or
-                    // another database (a single-database host admits both):
-                    // it is never retired, so it must not be kept silently.
+                    // another database (written before 0.32 refused both in
+                    // a single-database host): it is never retired, so it
+                    // must not be kept silently.
                     _logger.LogWarning(
                         "Audit retention cannot retire chain {ChainId} in database {DatabaseIndex}: its partition prefix names no retention class or another database.",
                         chainId,

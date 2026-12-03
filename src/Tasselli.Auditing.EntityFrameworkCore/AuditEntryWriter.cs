@@ -196,8 +196,9 @@ internal sealed class AuditEntryWriter(
     /// AuditPartitionOptions.PrefixedPartitionsOnly) the partition must
     /// follow the company grammar, name a database the router knows, and be
     /// the database the context is connected to. A single-database host (no
-    /// router, or the built-in single one without the opt-in) only refuses a
-    /// company partition of another index.
+    /// router, or the built-in single one without the opt-in) refuses a
+    /// prefixed partition outside the company grammar and a company
+    /// partition of another index; an unprefixed partition passes.
     /// </summary>
     public async ValueTask GuardAsync(
         DbContext context,
@@ -215,13 +216,18 @@ internal sealed class AuditEntryWriter(
         )
         {
             // A company partition of another database in a host without a
-            // router is a host that forgot to register it: refuse loudly.
+            // router is a host that forgot to register it: refuse loudly. A
+            // prefix outside the company grammar names a database no
+            // retention or sealer can place.
             if (
-                AuditPartitions.TryParse(
-                    partition,
-                    out AuditCompanyPartition named
+                AuditPartitions.IsPrefixed(partition)
+                && (
+                    !AuditPartitions.TryParse(
+                        partition,
+                        out AuditCompanyPartition named
+                    )
+                    || named.Index != 0
                 )
-                && named.Index != 0
             )
             {
                 throw new AuditException(AuditErrorCodes.InvalidPartition);
