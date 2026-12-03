@@ -362,6 +362,30 @@
   the ports and the end of the digest clears; 0.31.0 has no notification
   tables, but a development database created from a 0.32 pre-release needs
   the two columns added.
+- Add one-click unsubscribe (RFC 8058) for notification mail: mail of a type
+  that is not mandatory, immediate or digest, carries `List-Unsubscribe` and
+  `List-Unsubscribe-Post` with an https URL of `PublicUnsubscribeOrigin` (or
+  `PublicOrigin`), the new `UnsubscribePath` (default
+  `/notifications/unsubscribe/`) and a token; mandatory mail carries neither.
+  `MapTasselliNotificationUnsubscribe(pattern, rateLimitPolicy)` in
+  `Tasselli.Notifications.AspNetCore` maps an anonymous, rate limited route
+  without antiforgery: a POST of `application/x-www-form-urlencoded` or
+  `multipart/form-data` of at most 8 KiB with `List-Unsubscribe=One-Click`
+  turns the target off and every POST answers the same empty 200; a GET
+  changes nothing and answers 303 to the new `NotificationOptions.PreferencesUrl`
+  or 404. The token is `u1.` + base64url of the key id, store index, target id
+  and issue time + `.` + base64url of its HMAC-SHA256, signed by the first of
+  the new `NotificationOptions.UnsubscribeKeys` and verified by all of them;
+  it works for `UnsubscribeTokenLifetime` (180 days, 7 to 365). A type token
+  sets that type's mail to Off in the scope and a digest token turns the
+  scope's digest switch off, each ignored when the subject changed that
+  choice after the token was issued. Target rows are written once per batch
+  and extended about every 30 days, so a link outlives the notification
+  retention. Start fails without a key, and the dispatcher without an
+  unsubscribe origin, when a type that is not mandatory allows mail. New
+  `INotificationUnsubscriber`, `NotificationUnsubscribeKey` and
+  `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`.
+  The path holds the token: redact it in proxy and hosting logs.
 
 ## 0.31.0 (2026-12-02)
 

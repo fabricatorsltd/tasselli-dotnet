@@ -404,6 +404,32 @@
   `SubjectUserId`, che l'invio passa alle porte e la fine del digest
   cancella; la 0.31.0 non ha tabelle delle notifiche, ma un database di
   sviluppo creato da una pre-release della 0.32 ha bisogno delle due colonne.
+- Aggiunta la disiscrizione con un clic (RFC 8058) per la posta delle
+  notifiche: la posta di un tipo non obbligatorio, immediata o di digest,
+  porta `List-Unsubscribe` e `List-Unsubscribe-Post` con un URL https fatto
+  di `PublicUnsubscribeOrigin` (o `PublicOrigin`), il nuovo `UnsubscribePath`
+  (predefinito `/notifications/unsubscribe/`) e un token; la posta
+  obbligatoria non porta nessuno dei due.
+  `MapTasselliNotificationUnsubscribe(pattern, rateLimitPolicy)` in
+  `Tasselli.Notifications.AspNetCore` mappa una route anonima, con rate
+  limiting e senza antiforgery: una POST `application/x-www-form-urlencoded` o
+  `multipart/form-data` di al massimo 8 KiB con `List-Unsubscribe=One-Click`
+  spegne il target e ogni POST risponde lo stesso 200 vuoto; una GET non cambia
+  nulla e risponde 303 verso il nuovo `NotificationOptions.PreferencesUrl` o
+  404. Il token è `u1.` + base64url di id della chiave, indice dello store, id
+  del target e istante di emissione + `.` + base64url del suo HMAC-SHA256,
+  firmato dalla prima delle nuove `NotificationOptions.UnsubscribeKeys` e
+  verificato da tutte; vale per `UnsubscribeTokenLifetime` (180 giorni, da 7 a
+  365). Un token di tipo imposta a Off la posta di quel tipo nello scope e un
+  token di digest spegne l'interruttore del digest dello scope, ognuno
+  ignorato quando il soggetto ha cambiato quella scelta dopo l'emissione del
+  token. Le righe target vengono scritte una volta per lotto ed estese circa
+  ogni 30 giorni, così un link sopravvive alla conservazione delle notifiche.
+  L'avvio fallisce senza una chiave, e il dispatcher senza un'origine di
+  disiscrizione, quando un tipo non obbligatorio consente la posta. Nuovi
+  `INotificationUnsubscriber`, `NotificationUnsubscribeKey` e
+  `NotificationUnsubscribeOutcome` in `Tasselli.Application.Notifications`. Il
+  percorso contiene il token: oscuralo nei log del proxy e di hosting.
 
 ## 0.31.0 (2026-12-02)
 

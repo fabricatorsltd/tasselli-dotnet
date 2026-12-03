@@ -5,9 +5,9 @@ Planned for **0.32.0**. This page lists the contracts in
 registry, the key grammar, the options and the error codes, and the store in
 `Tasselli.Infrastructure.Notifications`: the tables, the writer, the inbox
 reads and the preference storage, the HTTP routes, the realtime hub and the
-dispatcher that delivers notifications, digest mail included. One-click
-unsubscribe is not in this build yet, and this page grows into the full guide
-when it lands.
+dispatcher that delivers notifications, digest mail included, and the
+one-click unsubscribe route. This page grows into the full guide before the
+release.
 
 The existing `IRealtimePublisher`, `NotificationAudience` and `RealtimeNotice`
 are realtime routing types and do not change; the new types are named
@@ -94,6 +94,9 @@ already published by the same app in the same scope.
 | `NotificationOptions.CatalogTimeout` | 2 seconds | 100 ms to 30 seconds |
 | `NotificationOptions.MaxGroupRecipients` | 10 000 | 1 to 1 000 000 subjects reached through one group publication |
 | `NotificationOptions.PublishBudget` | null: off | `Max` 1 to 1000 per `Window` of 1 second to 366 days, per publisher app |
+| `NotificationOptions.UnsubscribeKeys` | empty | at most 8 `NotificationUnsubscribeKey(Id, Secret)`, ids 1 to 255 and distinct, secrets of at least 32 bytes; required when a type that is not mandatory allows mail |
+| `NotificationOptions.UnsubscribeTokenLifetime` | 180 days | 7 to 365 days |
+| `NotificationOptions.PreferencesUrl` | null: GET of the unsubscribe route answers 404 | a local path with one leading `/` or an `https` URL without user info, printable ASCII, at most 2048 characters |
 
 The host stops at start when an option is out of range.
 
@@ -392,6 +395,115 @@ body is the `value` of the Tasselli result envelope
 (`{ "isSuccess": true, "value": ... }`); a failure is the envelope with
 `error.code` and `traceId`. Answers carry `Cache-Control: no-store`.
 
+## One-click unsubscribe
+
+Mail of a type that is not mandatory, immediate or digest, carries the RFC
+2369 `List-Unsubscribe` header with an https URL and the RFC 8058
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` header. Mandatory mail,
+Tasselli's security notices included, carries neither. The URL is
+`PublicUnsubscribeOrigin` (or `PublicOrigin`) + `UnsubscribePath` + a token,
+and it is served by:
+
+```csharp
+builder.Services.AddTasselliNotifications<AppDbContext>(options =>
+    options.UnsubscribeKeys =
+    [
+        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
+    ]);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("unsubscribe", http => /* a partition per client address */);
+});
+app.MapTasselliNotificationUnsubscribe(
+    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
+    "unsubscribe");
+```
+
+The route is anonymous, has no antiforgery check and requires the named rate
+limiting policy. Mapping throws `ArgumentException` for a blank policy or a
+pattern that does not end with `/{token}`, and `InvalidOperationException`
+without `AddTasselliNotifications` or without a key.
+
+| Method | Request | Answer |
+| --- | --- | --- |
+| `POST` | `application/x-www-form-urlencoded` or `multipart/form-data`, at most 8 KiB (boundaries and part headers included), with exactly one field `List-Unsubscribe` equal to `One-Click` | 200 with an empty body, whatever the outcome |
+| `GET` | | 303 to `PreferencesUrl` when set, else 404; changes nothing and does not read the token |
+
+Every answer, refusals included, carries `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A wrong content
+type, a larger body, a missing, repeated or different field, a bad token and
+an error of the store all answer the same empty 200, so the answer tells
+nothing about the token. The time an answer takes is not made uniform. With
+the rate limiter, set `RejectionStatusCode` to 429 and a `Retry-After`: the
+kit's forwarders pass a 429 on and turn other statuses into the empty 200.
+
+**Where the URL must point.** Mailbox providers post the form without the
+app's `Origin` and without cookies, which SvelteKit refuses before any hook.
+Point the URL at a path that bypasses SvelteKit: the kit's Node server
+pre-handler (`startNodeServer({ unsubscribe })`), its unsubscribe Worker, or a
+proxy rule that sends only the prefix to the backend. The kit's default prefix
+is `/notifications/unsubscribe/`, the default `UnsubscribePath`. The
+forwarders set `X-Bff-Secret` and `X-Bff-Client-IP`; with the BFF client IP
+middleware the rate limiter sees each client's address. A proxy that cannot
+set the headers needs its own per-client limit on the prefix.
+
+**Token.** `u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
+characters. The 26-byte payload holds the key id, the store index of the
+database (`TenantDatabase.Index`), the id of a `notification_unsubscribe_targets`
+row and the issue time in Unix seconds; no subject, address, scope or type. A
+token is accepted only in its canonical spelling, signed by a configured key
+of its id, issued at most 5 minutes ahead of the clock and less than
+`UnsubscribeTokenLifetime` ago, naming a store the router knows and a target
+row that has not expired.
+
+**Keys and rotation.** Keep each secret (at least 32 random bytes) in the
+secret store. The first key signs and every key verifies. To rotate, put the
+new key first, keep the old one after it for `UnsubscribeTokenLifetime`, then
+remove it; mail signed with a removed key stops working. Start fails without a
+key when a type that is not mandatory allows mail, and the dispatcher's start
+fails without `PublicUnsubscribeOrigin` or `PublicOrigin` then.
+
+**Effect.** A type target sets that subject's mail setting for the type in
+the scope to Off; a digest target turns the scope's digest switch off and
+keeps the hour, the weekday and every per-type setting. Nothing else changes:
+no in-app setting, no other scope, no mandatory type, no read, no sign-in. A
+type that is gone, mandatory or no longer sends mail is left alone. The
+effect is idempotent, and every write is guarded on the database, so it never
+overwrites a newer choice:
+
+- a type token issued before the preference row's last update is ignored;
+- a digest token issued before the digest switch last changed is ignored, while
+  an edit of the hour or weekday does not void it.
+
+So an old mail cannot undo a later choice to turn mail back on. The issue time
+has one-second precision, and a token issued within the second of a later
+write counts as issued before it.
+
+**Targets.** One row per (subject, scope, type) and one per (subject, scope)
+digest, reused by every mail to it, written before the mail is enqueued: one
+read per batch of 50 immediate recipients (or per digest), an insert of the
+missing rows and one guarded update of the rows whose expiry falls less than
+30 days beyond the new token's expiry, which moves it 60 days beyond. So a
+busy target is written about once a month, and its expiry is never lowered.
+The rows outlive the notifications, recipients and digests the retention
+purges, so a link keeps working for its whole lifetime, and they are purged
+at their own expiry.
+
+**Logs.** The path holds the token. Tasselli never logs it: its traces use
+the route template and the route logs only error types. The ASP.NET Core
+hosting log (`Microsoft.AspNetCore.Hosting.Diagnostics`) and proxies write the
+raw path: redact the path under the prefix there, or lower that category.
+
+**DKIM.** The signature must cover `List-Unsubscribe` and
+`List-Unsubscribe-Post` (RFC 8058 section 3.1); whether it does depends on the
+sender. Exchange Online drops `List-Unsubscribe-Post` (see the transactional
+mail guide), so one-click works only with senders that keep it.
+
+Metrics: `tasselli.notifications.unsubscribes` tagged with the outcome
+(`Applied`, `Unchanged`, `Superseded`, `Refused`) and
+`tasselli.notifications.unsubscribe.refused_bodies`, never an identifier.
+
 ## Realtime hub
 
 ```csharp
@@ -519,7 +631,10 @@ again at once while the fan-out has pages left. A page:
    `NotificationMailTemplates.AppId`, the stored text in the first locale of
    the directory locale's fallback chain, and a model of `Title`, `Text`,
    `Link`, `Tone` and `ProductName`, never the parameters. A relative link
-   becomes absolute with `PublicOrigin` and is left out without it. A
+   becomes absolute with `PublicOrigin` and is left out without it. For a
+   type that is not mandatory, the batch's unsubscribe targets are written
+   first and each mail carries its one-click headers (see One-click
+   unsubscribe). A
    recipient without an address, or with one the outbox refuses, is Skipped;
    a duplicate deduplication key counts as sent.
 5. Stores the next cursor. The cursor moves only after the page's mails are
@@ -595,13 +710,15 @@ mail per notification. Mandatory types never go to a digest.
   that expired are dropped, then one `IInboxAccess.VisibleItemsAsync` call
   keeps the items the subject may see now and one `IInboxRecipientDirectory`
   call gives the address and locale. With nothing left, or no address, the
-  digest is Skipped. Otherwise the lease is renewed under its token (a
+  digest is Skipped. Otherwise the scope's digest unsubscribe target is
+  written (see One-click unsubscribe), the lease is renewed under its token (a
   digest another node took over meanwhile is left to it), then one
   `IMailOutbox.EnqueueAndSaveAsync` with
   `DeduplicationKey = "td:" + digestId`, template
   `NotificationMailTemplates.DigestKey` and a model of `ProductName`,
   `Count`, `More` and at most 50 `Items` (newest first, each with `Title`,
-  `Text`, `Link` and `Tone`), never the parameters; an item without a
+  `Text`, `Link` and `Tone`), never the parameters, with the one-click
+  unsubscribe headers of the digest; an item without a
   stored text is left out of the mail and of `Count` and `More`, and its
   recipient row ends Skipped. The digest is then Done,
   with the mail item id, and in the same transaction its sent recipient rows
@@ -626,8 +743,7 @@ mail per notification. Mandatory types never go to a digest.
 - **Settings.** A changed hour, weekday or switch applies from the next
   attach; a Pending digest keeps its due instant. Changing the hour or
   weekday leaves `enabled_changed_utc_ticks` as it was, so the digest
-  unsubscribe links of earlier mails (one-click unsubscribe, a later build)
-  stay valid.
+  unsubscribe links of earlier mails stay valid.
 
 A digest becomes due without a work hint, so it is sent at most
 `IdleInterval` after its instant.
@@ -682,6 +798,8 @@ so a late retry cannot send a mail twice.
 | `PurgeBatchSize` | 500 | 1 to 10 000 |
 | `PublicOrigin` | null: relative links left out of mail | an `https` origin without path or user info |
 | `ProductName` | empty | at most 100 characters |
+| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | an `https` origin without path or user info; one of the two is required when a type that is not mandatory allows mail |
+| `UnsubscribePath` | `/notifications/unsubscribe/` | starts and ends with `/`, letters, digits, `-`, `.`, `_` and `~`, at most 128 characters; origin and path at most 430 characters |
 
 Sizing: a pass of an idle database runs three claim queries (realtime, mail
 and, when a non-mandatory type allows mail, digest), so 1 000 idle databases

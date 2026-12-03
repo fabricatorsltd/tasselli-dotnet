@@ -6,8 +6,8 @@ registro dei tipi, la grammatica delle chiavi, le opzioni e i codici di errore,
 e lo store di `Tasselli.Infrastructure.Notifications`: le tabelle, il writer,
 le letture dell'inbox e la memorizzazione delle preferenze, le route HTTP,
 l'hub realtime e il dispatcher che consegna le notifiche, mail di digest
-compresa. La disiscrizione con un clic non è ancora in questa build; la
-pagina diventa la guida completa quando arriva.
+compresa, e la route di disiscrizione con un clic. La pagina diventa la guida
+completa prima del rilascio.
 
 Gli esistenti `IRealtimePublisher`, `NotificationAudience` e `RealtimeNotice`
 sono tipi di instradamento realtime e non cambiano; i nuovi tipi si chiamano
@@ -96,6 +96,9 @@ origine già pubblicata dalla stessa app nello stesso scope.
 | `NotificationOptions.CatalogTimeout` | 2 secondi | Da 100 ms a 30 secondi |
 | `NotificationOptions.MaxGroupRecipients` | 10 000 | Da 1 a 1 000 000 soggetti raggiunti da una pubblicazione di gruppo |
 | `NotificationOptions.PublishBudget` | null: disattivato | `Max` da 1 a 1000 per `Window` da 1 secondo a 366 giorni, per app publisher |
+| `NotificationOptions.UnsubscribeKeys` | vuoto | al massimo 8 `NotificationUnsubscribeKey(Id, Secret)`, id da 1 a 255 e distinti, segreti di almeno 32 byte; obbligatorio quando un tipo non obbligatorio consente la posta |
+| `NotificationOptions.UnsubscribeTokenLifetime` | 180 giorni | da 7 a 365 giorni |
+| `NotificationOptions.PreferencesUrl` | null: la GET della route di disiscrizione risponde 404 | un percorso locale con un solo `/` iniziale o un URL `https` senza credenziali, ASCII stampabile, al massimo 2048 caratteri |
 
 L'host si ferma all'avvio quando un'opzione è fuori intervallo.
 
@@ -421,6 +424,125 @@ dell'envelope dei risultati di Tasselli (`{ "isSuccess": true, "value": ... }`);
 un errore è l'envelope con `error.code` e `traceId`. Le risposte portano
 `Cache-Control: no-store`.
 
+## Disiscrizione con un clic
+
+La posta di un tipo non obbligatorio, immediata o di digest, porta l'header
+`List-Unsubscribe` della RFC 2369 con un URL https e l'header
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` della RFC 8058. La posta
+obbligatoria, avvisi di sicurezza di Tasselli compresi, non porta nessuno dei
+due. L'URL è `PublicUnsubscribeOrigin` (o `PublicOrigin`) + `UnsubscribePath`
++ un token, e lo serve:
+
+```csharp
+builder.Services.AddTasselliNotifications<AppDbContext>(options =>
+    options.UnsubscribeKeys =
+    [
+        new(1, [.. Convert.FromBase64String(secrets["notifications:unsubscribe:1"])]),
+    ]);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("unsubscribe", http => /* una partizione per indirizzo del client */);
+});
+app.MapTasselliNotificationUnsubscribe(
+    NotificationUnsubscribeEndpoints.DefaultPattern, // "/notifications/unsubscribe/{token}"
+    "unsubscribe");
+```
+
+La route è anonima, non ha il controllo antiforgery e richiede la policy di
+rate limiting indicata. La mappatura lancia `ArgumentException` per una policy
+vuota o un pattern che non finisce con `/{token}`, e
+`InvalidOperationException` senza `AddTasselliNotifications` o senza una
+chiave.
+
+| Metodo | Richiesta | Risposta |
+| --- | --- | --- |
+| `POST` | `application/x-www-form-urlencoded` o `multipart/form-data`, al massimo 8 KiB (boundary e header delle parti compresi), con esattamente un campo `List-Unsubscribe` uguale a `One-Click` | 200 con corpo vuoto, qualunque sia l'esito |
+| `GET` | | 303 verso `PreferencesUrl` se impostato, altrimenti 404; non cambia nulla e non legge il token |
+
+Ogni risposta, rifiuti compresi, porta `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer` e `X-Robots-Tag: noindex`. Un content type
+sbagliato, un corpo più grande, un campo mancante, ripetuto o diverso, un token
+non valido e un errore dello store rispondono tutti lo stesso 200 vuoto, così
+la risposta non dice nulla del token. Il tempo di risposta non è reso
+uniforme. Con il rate limiter, imposta `RejectionStatusCode` a 429 e un
+`Retry-After`: i forwarder del kit inoltrano un 429 e trasformano gli altri
+stati nel 200 vuoto.
+
+**Dove deve puntare l'URL.** I provider di posta inviano il form senza
+l'`Origin` dell'app e senza cookie, cosa che SvelteKit rifiuta prima di ogni
+hook. Fai puntare l'URL a un percorso che non passa da SvelteKit: il
+pre-handler del server Node del kit (`startNodeServer({ unsubscribe })`), il
+suo Worker di disiscrizione, o una regola del proxy che manda al backend solo
+il prefisso. Il prefisso predefinito del kit è `/notifications/unsubscribe/`,
+lo `UnsubscribePath` predefinito. I forwarder impostano `X-Bff-Secret` e
+`X-Bff-Client-IP`; con il middleware dell'IP client del BFF il rate limiter
+vede l'indirizzo di ogni client. Un proxy che non può impostare gli header ha
+bisogno di un proprio limite per client sul prefisso.
+
+**Token.** `u1.` + base64url(payload) + `.` + base64url(HMAC-SHA256), 82
+caratteri. Il payload di 26 byte contiene l'id della chiave, l'indice dello
+store del database (`TenantDatabase.Index`), l'id di una riga di
+`notification_unsubscribe_targets` e l'istante di emissione in secondi Unix;
+nessun soggetto, indirizzo, scope o tipo. Un token è accettato solo nella sua
+grafia canonica, firmato da una chiave configurata con il suo id, emesso al
+massimo 5 minuti avanti rispetto all'orologio e da meno di
+`UnsubscribeTokenLifetime`, se nomina uno store che il router conosce e una
+riga target non scaduta.
+
+**Chiavi e rotazione.** Tieni ogni segreto (almeno 32 byte casuali) nel secret
+store. La prima chiave firma e tutte verificano. Per ruotare, metti la nuova
+chiave per prima, tieni la vecchia dopo di lei per `UnsubscribeTokenLifetime`,
+poi toglila; la posta firmata con una chiave tolta smette di funzionare.
+L'avvio fallisce senza una chiave quando un tipo non obbligatorio consente la
+posta, e in quel caso l'avvio del dispatcher fallisce senza
+`PublicUnsubscribeOrigin` o `PublicOrigin`.
+
+**Effetto.** Un target di tipo imposta a Off l'impostazione di posta del
+soggetto per quel tipo nello scope; un target di digest spegne l'interruttore
+del digest dello scope e mantiene ora, giorno della settimana e ogni
+impostazione per tipo. Nient'altro cambia: nessuna impostazione in-app, nessun
+altro scope, nessun tipo obbligatorio, nessuna lettura, nessun accesso. Un tipo
+rimosso, obbligatorio o che non invia più posta resta com'è. L'effetto è
+idempotente e ogni scrittura è condizionata sul database, quindi non
+sovrascrive mai una scelta più recente:
+
+- un token di tipo emesso prima dell'ultimo aggiornamento della riga di
+  preferenza viene ignorato;
+- un token di digest emesso prima dell'ultimo cambio dell'interruttore viene
+  ignorato, mentre una modifica dell'ora o del giorno non lo annulla.
+
+Così una mail vecchia non può annullare una scelta successiva di riattivare la
+posta. L'istante di emissione ha la precisione di un secondo, e un token
+emesso nello stesso secondo di una scrittura successiva conta come emesso
+prima.
+
+**Target.** Una riga per (soggetto, scope, tipo) e una per il digest di
+(soggetto, scope), riusata da ogni mail verso di essa, scritta prima che la
+mail venga accodata: una lettura per lotto di 50 destinatari immediati (o per
+digest), un inserimento delle righe mancanti e un aggiornamento condizionato
+delle righe la cui scadenza cade meno di 30 giorni oltre la scadenza del nuovo
+token, che la sposta 60 giorni oltre. Così un target molto usato viene scritto
+circa una volta al mese e la sua scadenza non scende mai. Le righe
+sopravvivono a notifiche, destinatari e digest che la conservazione elimina,
+così un link funziona per tutta la sua durata, e vengono eliminate alla loro
+scadenza.
+
+**Log.** Il percorso contiene il token. Tasselli non lo scrive mai nei log: le
+sue tracce usano il template della route e la route registra solo tipi di
+errore. Il log di hosting di ASP.NET Core
+(`Microsoft.AspNetCore.Hosting.Diagnostics`) e i proxy scrivono il percorso
+grezzo: oscura lì il percorso sotto il prefisso, o abbassa quella categoria.
+
+**DKIM.** La firma deve coprire `List-Unsubscribe` e `List-Unsubscribe-Post`
+(RFC 8058 sezione 3.1); dipende dal mittente. Exchange Online scarta
+`List-Unsubscribe-Post` (vedi la guida alla posta transazionale), quindi il
+clic singolo funziona solo con mittenti che lo mantengono.
+
+Metriche: `tasselli.notifications.unsubscribes` con il tag dell'esito
+(`Applied`, `Unchanged`, `Superseded`, `Refused`) e
+`tasselli.notifications.unsubscribe.refused_bodies`, mai un identificativo.
+
 ## Hub in tempo reale
 
 ```csharp
@@ -553,8 +675,10 @@ database viene ripassato subito finché l'espansione ha pagine. Una pagina:
    `NotificationMailTemplates.AppId`, il testo memorizzato nella prima lingua
    della catena di fallback della lingua della directory e un modello con
    `Title`, `Text`, `Link`, `Tone` e `ProductName`, mai i parametri. Un link
-   relativo diventa assoluto con `PublicOrigin` e senza viene omesso. Un
-   destinatario senza indirizzo, o con uno che l'outbox rifiuta, è Skipped;
+   relativo diventa assoluto con `PublicOrigin` e senza viene omesso. Per un
+   tipo non obbligatorio vengono prima scritti i target di disiscrizione del
+   lotto e ogni mail porta i suoi header di disiscrizione con un clic (vedi
+   Disiscrizione con un clic). Un destinatario senza indirizzo, o con uno che l'outbox rifiuta, è Skipped;
    una chiave di deduplicazione già vista conta come inviata.
 5. Memorizza il cursore successivo. Il cursore avanza solo dopo che la posta
    della pagina è stata accodata, così un'espansione che perde il lease o il
@@ -640,13 +764,16 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
   chiamata a `IInboxAccess.VisibleItemsAsync` tiene gli elementi che il
   soggetto può vedere ora e una a `IInboxRecipientDirectory` fornisce
   indirizzo e lingua. Senza elementi rimasti, o senza indirizzo, il digest è
-  Skipped. Altrimenti il lease viene rinnovato con il suo token (un digest
+  Skipped. Altrimenti viene scritto il target di disiscrizione dal digest
+  dello scope (vedi Disiscrizione con un clic), il lease viene rinnovato con
+  il suo token (un digest
   che un altro nodo ha ripreso nel frattempo resta a quel nodo), poi una
   `IMailOutbox.EnqueueAndSaveAsync` con
   `DeduplicationKey = "td:" + digestId`, il template
   `NotificationMailTemplates.DigestKey` e un modello con `ProductName`,
   `Count`, `More` e al massimo 50 `Items` (dal più recente, ognuno con
-  `Title`, `Text`, `Link` e `Tone`), mai i parametri; un elemento senza un
+  `Title`, `Text`, `Link` e `Tone`), mai i parametri, con gli header di
+  disiscrizione con un clic del digest; un elemento senza un
   testo memorizzato resta fuori dalla mail e da `Count` e `More`, e la sua
   riga di destinatario diventa Skipped. Il digest diventa poi
   Done, con l'id della mail, e nella stessa transazione le sue righe di
@@ -674,8 +801,8 @@ una mail per notifica. I tipi obbligatori non vanno mai in un digest.
 - **Impostazioni.** Un cambio di ora, giorno della settimana o interruttore
   vale dal prossimo aggancio; un digest Pending mantiene il suo istante di
   invio. Cambiare l'ora o il giorno lascia `enabled_changed_utc_ticks` com'è,
-  così i link di disiscrizione dal digest delle mail precedenti
-  (disiscrizione con un clic, in una build successiva) restano validi.
+  così i link di disiscrizione dal digest delle mail precedenti restano
+  validi.
 
 Un digest arriva al suo istante senza un segnale di lavoro, quindi viene
 inviato al massimo `IdleInterval` dopo quell'istante.
@@ -733,6 +860,8 @@ inviare due volte la stessa mail.
 | `PurgeBatchSize` | 500 | da 1 a 10 000 |
 | `PublicOrigin` | null: link relativi omessi dalla posta | un'origine `https` senza percorso né credenziali |
 | `ProductName` | vuoto | al massimo 100 caratteri |
+| `PublicUnsubscribeOrigin` | null: `PublicOrigin` | un'origine `https` senza percorso né credenziali; una delle due è obbligatoria quando un tipo non obbligatorio consente la posta |
+| `UnsubscribePath` | `/notifications/unsubscribe/` | inizia e finisce con `/`, lettere, cifre, `-`, `.`, `_` e `~`, al massimo 128 caratteri; origine e percorso al massimo 430 caratteri |
 
 Dimensionamento: un passaggio di un database inattivo esegue tre query di
 presa in carico (realtime, posta e, quando un tipo non obbligatorio consente
