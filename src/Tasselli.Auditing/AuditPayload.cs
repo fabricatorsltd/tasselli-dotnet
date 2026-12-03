@@ -213,6 +213,46 @@ public static class AuditPayload
         return revealed.RootElement.Clone();
     }
 
+    /// <summary>
+    /// Parses a stored payload of format 1 or 2 in stored order. Protected
+    /// and Excluded fields come back with their capture and no values,
+    /// store-generated ones flagged and without values. Throws
+    /// Audit.InvalidValue for any other version or a payload that does not
+    /// follow its format.
+    /// </summary>
+    public static ImmutableArray<AuditPayloadField> Read(
+        string payload,
+        int payloadVersion
+    )
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        bool hinted = payloadVersion switch
+        {
+            AuditRecordContent.CurrentPayloadVersion => false,
+            AuditRecordContent.HintedPayloadVersion => true,
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new AuditException(AuditErrorCodes.InvalidValue);
+            }
+            return
+            [
+                .. document.RootElement.EnumerateArray()
+                    .Select(field => ReadField(field, hinted)),
+            ];
+        }
+        // Text that is not well-formed UTF-16 fails to transcode.
+        catch (Exception error)
+            when (error is JsonException or InvalidOperationException)
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+    }
+
     public static ImmutableArray<AuditPayloadField> FromChanges(
         IEnumerable<AuditFieldChange> changes
     ) =>
@@ -243,6 +283,134 @@ public static class AuditPayload
             AuditValueFormat.DateTime => "datetime",
             AuditValueFormat.Enum => "enum",
             AuditValueFormat.Reference => "reference",
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
+
+    // The reverse of Write: every member is known, typed and allowed for the
+    // capture, so a payload never reads back as something it was not.
+    private static AuditPayloadField ReadField(JsonElement field, bool hinted)
+    {
+        if (field.ValueKind != JsonValueKind.Object)
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        var members = new Dictionary<string, JsonElement>(
+            StringComparer.Ordinal
+        );
+        foreach (JsonProperty member in field.EnumerateObject())
+        {
+            if (
+                member.Name
+                    is not (
+                        "name"
+                        or "format"
+                        or "ref"
+                        or "capture"
+                        or "storeGenerated"
+                        or "old"
+                        or "new"
+                        or "oldLabel"
+                        or "newLabel"
+                    )
+                || !members.TryAdd(member.Name, member.Value)
+            )
+            {
+                throw new AuditException(AuditErrorCodes.InvalidValue);
+            }
+        }
+        string name = Text(members, "name")
+            ?? throw new AuditException(AuditErrorCodes.InvalidValue);
+        string? format = Text(members, "format");
+        string? reference = Text(members, "ref");
+        string? oldLabel = Text(members, "oldLabel");
+        string? newLabel = Text(members, "newLabel");
+        if (
+            !hinted
+            && (format ?? reference ?? oldLabel ?? newLabel) is not null
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        bool storeGenerated = members.TryGetValue(
+            "storeGenerated",
+            out JsonElement generated
+        );
+        if (storeGenerated && generated.ValueKind != JsonValueKind.True)
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        AuditFieldCapture capture = Text(members, "capture") switch
+        {
+            null => AuditFieldCapture.Plain,
+            "protected" => AuditFieldCapture.Protected,
+            "excluded" => AuditFieldCapture.Excluded,
+            _ => throw new AuditException(AuditErrorCodes.InvalidValue),
+        };
+        bool values = members.ContainsKey("old") || members.ContainsKey("new");
+        if (
+            storeGenerated
+                && (members.ContainsKey("capture") || values)
+            || capture == AuditFieldCapture.Excluded && values
+            || capture == AuditFieldCapture.Protected
+                && !(
+                    Cipher(members, "old")
+                    && Cipher(members, "new")
+                )
+        )
+        {
+            throw new AuditException(AuditErrorCodes.InvalidValue);
+        }
+        bool plain = capture == AuditFieldCapture.Plain && !storeGenerated;
+        var read = new AuditPayloadField(
+            name,
+            capture,
+            plain && members.TryGetValue("old", out JsonElement old)
+                ? old.Clone()
+                : null,
+            plain && members.TryGetValue("new", out JsonElement value)
+                ? value.Clone()
+                : null
+        )
+        {
+            StoreGenerated = storeGenerated,
+            Format = format is null ? null : ParseFormat(format),
+            OldLabel = oldLabel,
+            NewLabel = newLabel,
+            ReferenceType = reference,
+        };
+        // The write rules hold for what was read: labels on Plain enum
+        // fields only, a reference type exactly on Reference fields.
+        ValidateHint(read);
+        return read;
+    }
+
+    private static string? Text(
+        Dictionary<string, JsonElement> members,
+        string name
+    ) =>
+        !members.TryGetValue(name, out JsonElement value) ? null
+        : value.ValueKind == JsonValueKind.String ? value.GetString()
+        : throw new AuditException(AuditErrorCodes.InvalidValue);
+
+    // A protected side is absent, a readable null or a ciphertext string.
+    private static bool Cipher(
+        Dictionary<string, JsonElement> members,
+        string side
+    ) =>
+        !members.TryGetValue(side, out JsonElement value)
+        || value.ValueKind is JsonValueKind.Null or JsonValueKind.String;
+
+    private static AuditValueFormat ParseFormat(string name) =>
+        name switch
+        {
+            "text" => AuditValueFormat.Text,
+            "number" => AuditValueFormat.Number,
+            "decimal" => AuditValueFormat.Decimal,
+            "boolean" => AuditValueFormat.Boolean,
+            "date" => AuditValueFormat.Date,
+            "datetime" => AuditValueFormat.DateTime,
+            "enum" => AuditValueFormat.Enum,
+            "reference" => AuditValueFormat.Reference,
             _ => throw new AuditException(AuditErrorCodes.InvalidValue),
         };
 
