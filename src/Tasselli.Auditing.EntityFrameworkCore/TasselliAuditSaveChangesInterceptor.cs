@@ -249,6 +249,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 await _writer.GuardAsync(context, partition, cancellationToken);
                 if (
                     !await _writer.IsCapturedAsync(
+                        context,
                         partition,
                         root.Settings.EntityType,
                         cancellationToken
@@ -290,6 +291,7 @@ public sealed class TasselliAuditSaveChangesInterceptor : SaveChangesInterceptor
                 await _writer.GuardAsync(context, partition, cancellationToken);
                 if (
                     !await _writer.IsCapturedAsync(
+                        context,
                         partition,
                         root.Settings.EntityType,
                         cancellationToken

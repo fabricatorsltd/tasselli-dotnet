@@ -346,6 +346,26 @@ public sealed class AuditPartitionScopeTests
     }
 
     [Fact]
+    public async Task ASwitchCapturesTheRestOfItsOwnTransaction()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            false,
+            policy: true
+        );
+        await SameTransactionAsync(host);
+    }
+
+    [PostgresFact, Trait("Category", "Postgres")]
+    public async Task PostgresASwitchCapturesTheRestOfItsOwnTransaction()
+    {
+        await using PartitionHost host = await PartitionHost.CreateAsync(
+            true,
+            policy: true
+        );
+        await SameTransactionAsync(host);
+    }
+
+    [Fact]
     public async Task TheChainPolicyFollowsPatternPrecedenceAndCachesPerPartition()
     {
         await using PartitionHost host = await PartitionHost.CreateAsync(
@@ -572,6 +592,54 @@ public sealed class AuditPartitionScopeTests
                 .TryGetProperty("old", out JsonElement none)
                 && none.ValueKind != JsonValueKind.Null
         );
+    }
+
+    // Writes before the switch are skipped, writes after it in the same
+    // transaction are captured, and reads inside the transaction are not
+    // cached: the chain matches what the switch says.
+    private static async Task SameTransactionAsync(PartitionHost host)
+    {
+        string acme = AuditPartitions.Company(1, "acme");
+        await SwitchAsync(host, acme, "batch", false);
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        using (host.Scope.BeginPartition(acme, "company-member"))
+        {
+            await using AuditTestContext db = host.Create(1);
+            await using IDbContextTransaction transaction =
+                await db.Database.BeginTransactionAsync();
+            db.Add(new AuditBatch { Name = "before-1" });
+            await db.SaveChangesAsync();
+            host.Clock.Advance(TimeSpan.FromSeconds(31));
+            db.Add(new AuditBatch { Name = "before-2" });
+            await db.SaveChangesAsync();
+            await host
+                .Services.GetRequiredService<IAuditCaptureSwitch>()
+                .RecordAsync(db, acme, "batch", true, Switched, default);
+            db.Add(new AuditBatch { Name = "with-switch" });
+            await db.SaveChangesAsync();
+            db.Add(new AuditBatch { Name = "after" });
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        using (host.Scope.RunAs(AuditFixture.Staff with { ContextKey = null }))
+        {
+            Assert.Null(await host.SaveBatchAsync(1, acme));
+        }
+        // The switch and the batch saved with it share a timestamp.
+        Assert.Equal(
+            [
+                "batch:Created",
+                "batch:Created",
+                "batch:Created",
+                "tasselli.audit-capture:Created",
+                "tasselli.audit-capture:Modified",
+            ],
+            (await host.EntriesAsync(1))
+                .Select(entry => entry.EntityType + ":" + entry.Action)
+                .Order(StringComparer.Ordinal)
+        );
+        await using AuditTestContext check = host.CreateUnwatched(1);
+        Assert.Equal(5, await check.Set<AuditBatch>().CountAsync());
     }
 
     private static async Task SwitchAsync(

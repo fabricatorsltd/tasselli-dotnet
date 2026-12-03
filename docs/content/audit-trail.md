@@ -532,7 +532,16 @@ await context.SaveChangesAsync(cancellationToken);
   and caches them per partition for `CacheDuration` (30 seconds by default, at
   most 1 hour). A switch saved on the same node clears the cache after its
   commit; another node applies the old state for up to `CacheDuration`. A
-  switch saved inside an ambient `TransactionScope` clears it at the save only.
+  switch saved inside an ambient `TransactionScope` clears it at the save only,
+  so a read on this node between that save and the commit keeps the old state
+  for up to `CacheDuration`.
+- The writer asks the chain policy through the saving context, on its
+  connection and in its transaction, and does not cache what it reads inside a
+  transaction. While a context holds an uncommitted switch for a partition,
+  every entry it writes there is captured, so writes after a switch in the same
+  transaction are never skipped.
+- `tasselli.audit-capture` is reserved: `EntityType` and `AppendAsync` refuse
+  it.
 - Explicit appends: skipping `AppendAsync` for a disabled company is also
   possible. The chain then proves that what you wrote was not changed
   afterwards, not that every change was written.

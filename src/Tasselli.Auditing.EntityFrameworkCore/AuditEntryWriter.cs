@@ -237,8 +237,13 @@ internal sealed class AuditEntryWriter(
         }
     }
 
-    /// <summary>The capture policy's answer; a skipped entry is counted.</summary>
+    /// <summary>
+    /// The capture policy's answer; a skipped entry is counted. A partition
+    /// whose switch the context has not committed yet is captured: the
+    /// policy cannot see that switch, and capturing more never hides a change.
+    /// </summary>
     public async ValueTask<bool> IsCapturedAsync(
+        DbContext context,
         string partition,
         string entityType,
         CancellationToken cancellationToken
@@ -248,17 +253,29 @@ internal sealed class AuditEntryWriter(
             services.GetService<IAuditCapturePolicy>();
         if (
             policy is null
-            || await policy.IsEnabledAsync(
-                partition,
-                entityType,
-                cancellationToken
-            )
+            || services.GetService<AuditCaptureCache>() is { } cache
+                && cache.HasPending(context, partition)
         )
         {
             return true;
         }
-        AuditMetrics.CaptureSkipped.Add(1);
-        return false;
+        bool enabled = policy is ChainAuditCapturePolicy chain
+            ? await chain.IsEnabledAsync(
+                context,
+                partition,
+                entityType,
+                cancellationToken
+            )
+            : await policy.IsEnabledAsync(
+                partition,
+                entityType,
+                cancellationToken
+            );
+        if (!enabled)
+        {
+            AuditMetrics.CaptureSkipped.Add(1);
+        }
+        return enabled;
     }
 
     /// <summary>Draft authority, else scope authority, else the partition scope's.</summary>
@@ -372,7 +389,10 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(draft);
-        if (draft.Changes.IsDefault)
+        if (
+            draft.Changes.IsDefault
+            || draft.EntityType == AuditCaptureSwitches.EntityType
+        )
         {
             throw new AuditException(AuditErrorCodes.InvalidValue);
         }
@@ -394,6 +414,7 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
             await writer.GuardAsync(context, partition, cancellationToken);
             if (
                 !await writer.IsCapturedAsync(
+                    context,
                     partition,
                     draft.EntityType,
                     cancellationToken
@@ -421,6 +442,7 @@ internal sealed class EfAuditTrail(AuditEntryWriter writer) : IAuditTrail
             await writer.GuardAsync(context, partition, cancellationToken);
             if (
                 !await writer.IsCapturedAsync(
+                    context,
                     partition,
                     draft.EntityType,
                     cancellationToken

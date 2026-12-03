@@ -60,6 +60,7 @@ public sealed class AuditedRecordOptions<T>
             string.IsNullOrWhiteSpace(stableName)
             || stableName.Length > 256
             || !AuditCanonicalWriter.IsValid(stableName)
+            || stableName == AuditCaptureSwitches.EntityType
         )
         {
             throw new ArgumentException(

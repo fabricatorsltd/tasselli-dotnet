@@ -574,7 +574,16 @@ await context.SaveChangesAsync(cancellationToken);
   salvato sullo stesso nodo svuota la cache dopo il suo commit; un altro nodo
   applica lo stato precedente per al massimo `CacheDuration`. Un interruttore
   salvato dentro un `TransactionScope` ambientale la svuota solo al
-  salvataggio.
+  salvataggio, quindi una lettura su questo nodo tra quel salvataggio e il
+  commit mantiene lo stato precedente per al massimo `CacheDuration`.
+- Chi scrive interroga la policy sulla chain tramite il contesto che salva,
+  sulla sua connessione e nella sua transazione, e non mette in cache ciò che
+  legge dentro una transazione. Finché un contesto ha un interruttore non
+  ancora confermato per una partizione, ogni voce che vi scrive viene
+  catturata, così le scritture dopo un interruttore nella stessa transazione
+  non vengono mai saltate.
+- `tasselli.audit-capture` è riservato: `EntityType` e `AppendAsync` lo
+  rifiutano.
 - Voci esplicite: è possibile anche saltare `AppendAsync` per un'azienda
   disattivata. La chain prova allora che ciò che hai scritto non è stato
   cambiato dopo, non che ogni modifica sia stata scritta.

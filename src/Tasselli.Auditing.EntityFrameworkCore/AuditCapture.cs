@@ -82,63 +82,106 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
         ArgumentNullException.ThrowIfNull(entityType);
         AuditChains.RequirePartition(partition);
         long now = _clock.GetUtcNow().UtcTicks;
-        IReadOnlyDictionary<string, bool> switches = _cache.Find(partition, now)
-            ?? await LoadAsync(partition, now, cancellationToken);
+        IReadOnlyDictionary<string, bool>? switches = _cache.Find(
+            partition,
+            now
+        );
+        if (switches is null)
+        {
+            long generation = _cache.Generation(partition);
+            TenantDatabase database = await DatabaseAsync(
+                partition,
+                cancellationToken
+            );
+            // A connection of its own sees committed switches only, and must
+            // not enlist in the caller's ambient transaction.
+            using (
+                new TransactionScope(
+                    TransactionScopeOption.Suppress,
+                    TransactionScopeAsyncFlowOption.Enabled
+                )
+            )
+            {
+                await using DbContext context = await _router.OpenAsync(
+                    database,
+                    TenantDatabaseAccess.Application,
+                    cancellationToken
+                );
+                switches = await ReadAsync(
+                    context,
+                    partition,
+                    cancellationToken
+                );
+            }
+            Store(partition, generation, switches, now);
+        }
         return AuditCaptureSwitches.Decide(switches, entityType);
     }
 
-    private async Task<IReadOnlyDictionary<string, bool>> LoadAsync(
+    /// <summary>
+    /// The writer's question, read through the saving context: its own
+    /// connection and transaction, so a read never waits on locks of the
+    /// caller's uncommitted rows. A read inside a transaction is not cached.
+    /// </summary>
+    internal async ValueTask<bool> IsEnabledAsync(
+        DbContext context,
         string partition,
-        long now,
+        string entityType,
         CancellationToken cancellationToken
     )
     {
-        long generation = _cache.Generation(partition);
-        TenantDatabase database = await DatabaseAsync(
+        long now = _clock.GetUtcNow().UtcTicks;
+        IReadOnlyDictionary<string, bool>? switches = _cache.Find(
             partition,
-            cancellationToken
+            now
         );
-        string chainId = AuditChains.ChainId(AuditStream.Records, partition);
-        var latest = new Dictionary<string, SwitchRow>(StringComparer.Ordinal);
-        // A connection of its own sees committed switches only, and must not
-        // enlist in the caller's ambient transaction.
-        using (
-            new TransactionScope(
-                TransactionScopeOption.Suppress,
-                TransactionScopeAsyncFlowOption.Enabled
-            )
-        )
+        if (switches is null)
         {
-            await using DbContext context = await _router.OpenAsync(
-                database,
-                TenantDatabaseAccess.Application,
-                cancellationToken
-            );
-            List<SwitchRow> rows = await context
-                .Set<AuditEntryRecord>()
-                .AsNoTracking()
-                .Where(row =>
-                    row.ChainId == chainId
-                    && row.EntityType == AuditCaptureSwitches.EntityType
-                )
-                .Select(row => new SwitchRow(
-                    row.EntityKey,
-                    row.RecordedUtcTicks,
-                    row.Id,
-                    row.Payload
-                ))
-                .ToListAsync(cancellationToken);
-            foreach (SwitchRow row in rows)
+            long generation = _cache.Generation(partition);
+            switches = await ReadAsync(context, partition, cancellationToken);
+            if (
+                context.Database.CurrentTransaction is null
+                && Transaction.Current is null
+            )
             {
-                if (
-                    !latest.TryGetValue(row.EntityKey, out SwitchRow? seen)
-                    || row.RecordedUtcTicks > seen.RecordedUtcTicks
-                    || row.RecordedUtcTicks == seen.RecordedUtcTicks
-                        && row.Id.CompareTo(seen.Id) > 0
-                )
-                {
-                    latest[row.EntityKey] = row;
-                }
+                Store(partition, generation, switches, now);
+            }
+        }
+        return AuditCaptureSwitches.Decide(switches, entityType);
+    }
+
+    private static async Task<IReadOnlyDictionary<string, bool>> ReadAsync(
+        DbContext context,
+        string partition,
+        CancellationToken cancellationToken
+    )
+    {
+        string chainId = AuditChains.ChainId(AuditStream.Records, partition);
+        List<SwitchRow> rows = await context
+            .Set<AuditEntryRecord>()
+            .AsNoTracking()
+            .Where(row =>
+                row.ChainId == chainId
+                && row.EntityType == AuditCaptureSwitches.EntityType
+            )
+            .Select(row => new SwitchRow(
+                row.EntityKey,
+                row.RecordedUtcTicks,
+                row.Id,
+                row.Payload
+            ))
+            .ToListAsync(cancellationToken);
+        var latest = new Dictionary<string, SwitchRow>(StringComparer.Ordinal);
+        foreach (SwitchRow row in rows)
+        {
+            if (
+                !latest.TryGetValue(row.EntityKey, out SwitchRow? seen)
+                || row.RecordedUtcTicks > seen.RecordedUtcTicks
+                || row.RecordedUtcTicks == seen.RecordedUtcTicks
+                    && row.Id.CompareTo(seen.Id) > 0
+            )
+            {
+                latest[row.EntityKey] = row;
             }
         }
         var switches = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -150,14 +193,21 @@ public sealed class ChainAuditCapturePolicy : IAuditCapturePolicy
                     "A capture switch entry has no enabled value."
                 );
         }
+        return switches;
+    }
+
+    private void Store(
+        string partition,
+        long generation,
+        IReadOnlyDictionary<string, bool> switches,
+        long now
+    ) =>
         _cache.Store(
             partition,
             generation,
             switches,
             now + _options.CacheDuration.Ticks
         );
-        return switches;
-    }
 
     // The database the partition names; the guard has already refused a
     // partition that names no database in a multi-database host.
@@ -389,6 +439,19 @@ internal sealed class AuditCaptureCache
         if (Generation(partition) != generation)
         {
             _entries.TryRemove(KeyValuePair.Create(partition, entry));
+        }
+    }
+
+    /// <summary>True while context holds an uncommitted switch for partition.</summary>
+    public bool HasPending(DbContext context, string partition)
+    {
+        if (!_pending.TryGetValue(context, out HashSet<string>? pending))
+        {
+            return false;
+        }
+        lock (pending)
+        {
+            return pending.Contains(partition);
         }
     }
 
