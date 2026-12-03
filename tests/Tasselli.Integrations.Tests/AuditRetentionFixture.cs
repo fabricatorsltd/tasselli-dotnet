@@ -267,6 +267,25 @@ internal sealed class AuditRetentionFixture
             Anchors
         );
 
+    /// <summary>The built-in capture policy over this database.</summary>
+    public ChainAuditCapturePolicy CapturePolicy() =>
+        new(
+            new SingleTenantDatabaseRouter<RetentionContext>(
+                this,
+                null,
+                this,
+                NullLogger.Instance
+            ),
+            new AuditCaptureCache(),
+            Clock,
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditCapturePolicyOptions()
+            ),
+            Microsoft.Extensions.Options.Options.Create(
+                new AuditPartitionOptions()
+            )
+        );
+
     public async Task<(AuditRetirement? Retired, bool Refused)> RetireAsync()
     {
         using AuditRetention retention = Retention();
@@ -290,7 +309,18 @@ internal sealed class AuditRetentionFixture
     /// Writes count entries one hour apart and seals them, with a signed
     /// checkpoint every checkpointEvery entries.
     /// </summary>
-    public async Task WriteAndSealAsync(int count, long checkpointEvery = 3)
+    public async Task WriteAndSealAsync(int count, long checkpointEvery = 3) =>
+        await WriteAndSealAsync(count, checkpointEvery, null);
+
+    /// <summary>
+    /// As WriteAndSealAsync; entry n (1-based in this call) is a capture
+    /// switch when switches names it.
+    /// </summary>
+    public async Task WriteAndSealAsync(
+        int count,
+        long checkpointEvery,
+        IReadOnlyDictionary<int, (string Pattern, bool Enabled)>? switches
+    )
     {
         var sealer = new AuditChainSealer(
             new AuditSealerSettings
@@ -325,6 +355,21 @@ internal sealed class AuditRetentionFixture
                     PayloadVersion = 1,
                     Payload = "[]",
                 };
+                if (
+                    switches is not null
+                    && switches.TryGetValue(
+                        index + 1,
+                        out (string Pattern, bool Enabled) item
+                    )
+                )
+                {
+                    entry.EntityType = AuditCaptureSwitches.EntityType;
+                    entry.EntityKey = AuditCaptureSwitches.KeyOf(item.Pattern);
+                    entry.Payload =
+                        "[{\"name\":\"enabled\",\"new\":"
+                        + (item.Enabled ? "true" : "false")
+                        + "}]";
+                }
                 entry.ContentHash = entry.ToContent().ComputeHash();
                 context.Add(entry);
                 context.Add(
