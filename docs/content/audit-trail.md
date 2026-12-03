@@ -1002,7 +1002,10 @@ names the database, which is opened as the application principal with
 without one and throws only when used. Access chains stay in the identity
 database and use the registered access source. Without the opt-in, a router
 alone changes nothing: the registered sources answer and every partition
-belongs to the one database, as before.
+belongs to the one database, as before. The one exception keeps a host that
+forgot the opt-in safe: a company partition naming another index
+(`s5.c-acme`) answers null and the routes answer 404, so no chain is read or
+verified from the wrong database.
 
 A prefixed partition of a database the router does not know answers 404, while
 one it knows answers normally, even when that chain is empty. Anyone with the

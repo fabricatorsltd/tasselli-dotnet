@@ -1069,7 +1069,10 @@ un router. Per export e verifica non serve registrare alcun
 quando viene usato. Le chain degli accessi restano nel database delle identità
 e usano la sorgente degli accessi registrata. Senza questa scelta, un router da
 solo non cambia nulla: rispondono le sorgenti registrate e ogni partizione
-appartiene all'unico database, come prima.
+appartiene all'unico database, come prima. L'unica eccezione protegge un host
+che ha dimenticato la scelta: una partizione di azienda che indica un altro
+indice (`s5.c-acme`) risponde null e le route rispondono 404, quindi nessuna
+chain viene letta o verificata dal database sbagliato.
 
 Una partizione con prefisso di un database che il router non conosce risponde
 404, mentre una di un database noto risponde normalmente, anche quando la chain

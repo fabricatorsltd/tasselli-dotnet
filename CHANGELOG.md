@@ -187,14 +187,16 @@
   cursor.
 - Audit export and verify reach tenant databases. `AddTasselliAuditExport`
   registers `IAuditChainSources` (in `Tasselli.Auditing`): once the host opts
-  in with the new `AuditPartitionOptions.PrefixedPartitionsOnly` (also set by
-  `AuditTenantSealerOptions.PrefixedPartitionsOnly`), a Records chain is read
+  in with `PrefixedPartitionsOnly` on the new public options type
+  `AuditPartitionOptions` (in `Tasselli.Auditing.EntityFrameworkCore`, also set
+  by `AuditTenantSealerOptions.PrefixedPartitionsOnly`), a Records chain is read
   through the `ITenantDatabaseRouter` from the database its `s{Index}.`
   partition prefix names, opened as the application principal, so no
   `IDbContextFactory<TContext>` is needed, and the Records `IAuditChainSource`
   of `AddTasselliAuditTrail` now resolves without one. The host refuses to
   start with the opt-in and no router; without the opt-in the registered
-  sources answer, as before.
+  sources answer, as before, except that a company partition naming an index
+  other than 0 answers 404 rather than being read from the one database.
   An unprefixed legacy chain is reached only by naming the database:
   `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` or the
   `ExportAsync(output, TenantDatabase, request)` extension, and on the routes the

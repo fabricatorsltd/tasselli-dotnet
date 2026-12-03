@@ -212,15 +212,18 @@
   cursore.
 - Export e verifica dell'audit raggiungono i database dei tenant.
   `AddTasselliAuditExport` registra `IAuditChainSources` (in
-  `Tasselli.Auditing`): dopo che l'host lo sceglie con il nuovo
-  `AuditPartitionOptions.PrefixedPartitionsOnly` (impostato anche da
+  `Tasselli.Auditing`): dopo che l'host lo sceglie con `PrefixedPartitionsOnly`
+  del nuovo tipo pubblico di opzioni `AuditPartitionOptions` (in
+  `Tasselli.Auditing.EntityFrameworkCore`, impostato anche da
   `AuditTenantSealerOptions.PrefixedPartitionsOnly`), una chain Records viene
   letta tramite l'`ITenantDatabaseRouter` dal database indicato dal prefisso
   `s{Index}.` della sua partizione, aperto come principal applicativo, quindi
   non serve alcun `IDbContextFactory<TContext>`, e l'`IAuditChainSource`
   Records di `AddTasselliAuditTrail` ora si risolve anche senza. L'host rifiuta
   di avviarsi con questa scelta e senza router; senza la scelta rispondono le
-  sorgenti registrate, come prima. Una
+  sorgenti registrate, come prima, salvo che una partizione di azienda che
+  indica un indice diverso da 0 risponde 404 invece di essere letta dall'unico
+  database. Una
   chain legacy senza prefisso si raggiunge solo indicando il database:
   `IAuditChainSources.ForDatabaseAsync`, `AuditExportRequest.Database` o
   l'estensione `ExportAsync(output, TenantDatabase, request)`, e sulle route il
