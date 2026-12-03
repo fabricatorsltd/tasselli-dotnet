@@ -280,7 +280,7 @@ public static class NotificationEndpoints
     private static IResult Ok(object value) =>
         Results.Json(new ResultEnvelope<object>(true, value, null), Json);
 
-    // A missing or repeated scope is no scope; the inbox answers NotFound.
+    // A missing scope is no scope; a repeated one throws in Single (400).
     private static string Scope(HttpContext http) =>
         Single(http, "scope") ?? "";
 
