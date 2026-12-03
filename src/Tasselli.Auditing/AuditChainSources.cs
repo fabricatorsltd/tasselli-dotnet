@@ -31,7 +31,8 @@ public interface IAuditChainSources
 
 /// <summary>
 /// The first registered source of each stream: a host with one database,
-/// whose only database index is 0.
+/// whose only database index is 0. A Records chain whose company partition
+/// names another index has no source here.
 /// </summary>
 public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
     : IAuditChainSources
@@ -41,12 +42,31 @@ public sealed class AuditChainSources(IEnumerable<IAuditChainSource> sources)
     public ValueTask<IAuditChainSource?> ForChainAsync(
         string chainId,
         CancellationToken cancellationToken
-    ) =>
-        ValueTask.FromResult(
-            AuditChains.TryParse(chainId, out AuditStream stream, out _)
-                ? Stream(stream)
-                : null
+    )
+    {
+        if (
+            !AuditChains.TryParse(
+                chainId,
+                out AuditStream stream,
+                out string partition
+            )
+        )
+        {
+            return ValueTask.FromResult<IAuditChainSource?>(null);
+        }
+        // A multi-database host that forgot the prefix opt-in must not read
+        // another database's chain from the one registered source.
+        return ValueTask.FromResult(
+            stream == AuditStream.Records
+            && AuditPartitions.TryParse(
+                partition,
+                out AuditCompanyPartition company
+            )
+            && company.Index != 0
+                ? null
+                : Stream(stream)
         );
+    }
 
     public ValueTask<IAuditChainSource?> ForDatabaseAsync(
         string chainId,
